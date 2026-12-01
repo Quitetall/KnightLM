@@ -15,7 +15,7 @@ Releases are cut by a human. Nothing publishes itself. This describes what
    Stockfish 19 (`scripts/fetch_bundled_stockfish.sh`, smoke-tested with `uci`), then
    `tauri-action` builds the installers and attaches them to a **draft** release for the tag,
    with the body set in the workflow file.
-4. **Verify the assets.** Linux: `.AppImage`, `.deb`, `.rpm`. Windows: `-setup.exe`, `.msi`.
+4. **Verify the assets.** Linux: `.AppImage`, `.deb`, `.rpm`, and `rusty-brick-chess-web-linux-x64.tar.gz` (the web server; the `web` job attaches it). Windows: `-setup.exe`, `.msi`.
    Compare against the previous release (`gh release view <tag> --json assets`).
 5. **Edit the notes.** The draft body is generic. State what changed, and keep the honest
    limits true for this build (see below).
