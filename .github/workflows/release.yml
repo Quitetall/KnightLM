@@ -87,7 +87,7 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "RustyBrickChess ${{ github.ref_name }}"
           releaseBody: |
-            RustyBrickChess desktop pre-alpha for Linux and Windows (no macOS build yet:
+            RustyBrickChess desktop pre-alpha for Linux and Windows (plus a Linux web-server tarball) (no macOS build yet:
             GitHub has not assigned a macOS runner; build from source on a Mac). A tag with
             a `-` in it (for example `v0.1.0-prealpha.1`) is published as a pre-release.
 
@@ -111,3 +111,73 @@ jobs:
             - Pre-alpha: expect rough edges. Nothing here is a strength claim.
           releaseDraft: true
           prerelease: ${{ contains(github.ref_name, '-') }}
+
+  # The standalone web server (the same wasm frontend and the same server crate the desktop app
+  # embeds), for people who want a browser app or a server instead of the desktop window.
+  # Linux x86-64 only; it is attached to the release the bundle job drafts.
+  web:
+    name: web server (linux-x64)
+    needs: bundle
+    # the macOS bundle job is always cancelled, which would skip this job without `always()`
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            apps/rusty-brick-chess -> target
+            apps/rusty-brick-chess/frontend -> target
+
+      - name: Install frontend tooling
+        uses: taiki-e/install-action@cargo-binstall
+
+      - name: Install cargo-leptos and wasm-bindgen
+        shell: bash
+        run: |
+          cargo binstall -y cargo-leptos
+          VERSION=$(grep -A1 '^name = "wasm-bindgen"$' apps/rusty-brick-chess/frontend/Cargo.lock \
+            | grep '^version' | head -1 | cut -d '"' -f2)
+          cargo binstall -y "wasm-bindgen-cli@${VERSION}" \
+            || cargo install wasm-bindgen-cli --version "${VERSION}" --locked
+
+      - name: Build frontend and server
+        shell: bash
+        run: |
+          (cd apps/rusty-brick-chess/frontend && ./deploy.sh)
+          (cd apps/rusty-brick-chess && cargo build --release --locked --bin rusty-brick-chess)
+
+      - name: Package and smoke-test
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="rusty-brick-chess-web-linux-x64"
+          mkdir -p "$out/frontend"
+          cp apps/rusty-brick-chess/target/release/rusty-brick-chess "$out/"
+          cp -r apps/rusty-brick-chess/frontend/public "$out/frontend/public"
+          cat > "$out/README.txt" <<'TXT'
+          RustyBrickChess web server (pre-alpha, Linux x86-64).
+          Run ./rusty-brick-chess, then open http://127.0.0.1:8090 in a browser.
+          RBC_ADDR sets the address; RBC_DB sets the database file.
+          The web server has no Stockfish: set STOCKFISH_PATH to an engine you installed.
+          TXT
+          tar -czf "$out.tar.gz" "$out"
+          # the packaged copy must serve its own frontend from a directory with no source tree
+          cd "$out"
+          RBC_DB="$RUNNER_TEMP/smoke.db" RBC_ADDR=127.0.0.1:8099 ./rusty-brick-chess &
+          pid=$!
+          for _ in $(seq 1 30); do curl -sf http://127.0.0.1:8099/ >/dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:8099/ | grep -qi '<html'
+          kill "$pid"
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ github.ref_name }}" rusty-brick-chess-web-linux-x64.tar.gz --clobber
