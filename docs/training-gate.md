@@ -1,12 +1,13 @@
 # Training gate: every arm, in run order (prepared, not run)
 
-Status: only Run 1 short has trained (625 steps, `keep/eval-run1short-playmode-300-20261120T221837Z`). Everything below is
+Status: Run 1 short (625 steps, `keep/eval-run1short-playmode-300-20261120T221837Z`) and the S0 step-1 arms T0, T2-lite and
+T2-full (A1 to A3, results below) have trained. Everything else below is
 prepared and its CPU preflight has run; each GPU command needs the owner's explicit "go" for that command. Numbers are
 tagged **M** (measured: tokenisation of real rows, a CPU run, the Run 1 short run) or **U** (unmeasured: planned from M
 figures; re-measure on the first 200 steps of the first run, see "Run order and stop rules").
 
 Planning throughput: 14,000 tokens/s on the shared RTX 4090 (measured range 6.5k to 26k); Run 1 short took 24 min for
-625 steps x 32 rows (**M**), peak 14.5 GB GPU (**M**). "Time" below is tokens / 14k unless a block says otherwise.
+625 steps x 32 rows (**M**), peak 14.5 GB GPU (**M**, Run 1 rows only; S0 rows need more, see the S0 line below). "Time" below is tokens / 14k unless a block says otherwise.
 
 ## All arms
 
@@ -30,7 +31,8 @@ trainer's own tokenisation of real rows.
 | 8 | A11 | perceiver | image to placement (a separate model) | n/a | 10-20 min GPU | unit smoke only | its own scorecard |
 
 Every LLM arm trains 20,000 rows, 625 steps of 32 (batch 8 x accumulation 4), seq_len 2048, LoRA rank 8, alpha 16, lr 2e-4,
-cosine, seed 42: the recipe of Run 1 short, so arms differ in the data and the model path only.
+cosine, seed 42: the recipe of Run 1 short, so arms differ in the data and the model path only. On S0 rows batch 8 x
+accumulation 4 runs out of GPU memory (needs more than 21 GB free); use `--batch-size 4 --grad-accum 8` (the same 32 rows per step).
 
 ## Before any launch
 
@@ -45,7 +47,7 @@ df -h / /mnt/4tb | tail -2                                          # keep 80 GB
 
 | arm | GPU free needed (`--gpu` refuses below) | run writes | note |
 |---|---|---|---|
-| S0 arms, v2a (`model.train.run`) | 16 GB (peak 14.5 GB, M) | a few hundred MB | the recipe path |
+| S0 arms, v2a (`model.train.run`) | 21 GB with `--batch-size 4 --grad-accum 8` (peak about 19 GB, M); batch 8 needs more than 21 GB and ran out of memory | a few hundred MB | the recipe path |
 | S1 (`model.policy_head.train`) | 12 GB (plan about 10, U) | adapter, head, snapshots | refuses under 5 GB disk |
 | T4/T5 (`model.encoder.task`) | 10 GB (plan about 8, U) | adapter, projector, rows, resume state | needs a pretrained `--encoder` |
 | v2b (`model.train.masked`) | 16 GB (plan about 15, U) | adapter, rows, resume state | |
@@ -79,7 +81,8 @@ an interrupted and resumed run equals the uninterrupted run bit for bit on CPU (
 Each step ends with its scorecard and `model.eval.compare`; the next step starts only after reading it.
 
 0. **Baselines (A0)**, 5 min each: the S0 untrained cards (the play baselines already exist).
-1. **T0, T2-lite, T2-full** (A1 to A3), 1.2 h total. Do S0 questions improve when the position is a graph?
+1. **T0, T2-lite, T2-full** (A1 to A3), DONE (about 1 h per arm with evaluation, M). Step-1 gate passed; the text graph arms tie
+   overall (results in A1 to A3). Do S0 questions improve when the position is a graph? Not as text; the encoder path is next.
 2. **S1 warm-up** (A5 step 2), minutes. The cheapest signal on the human-move head.
 3. **P0** (A6), under an hour. The gate before anything board-encoder.
 4. **T4, then T5** (A8; A7 optional), 1 to 1.5 h. The arm the work exists for: Run 1 had 295 of 300 reasonings with a false claim.
@@ -152,7 +155,7 @@ never the human move; `attackers_of`/`defenders_of` are reported apart (`groups.
 
 ```bash
 for arm in t0 t2 t2-full; do   # each prints its CPU preflight first; read it, then it launches with --gpu
-  python -m model.train.run --corpus $C/$S0-$arm --run s0b-$arm --baseline $K/eval-s0b-$arm-base-<stamp> \
+  python -m model.train.run --corpus $C/$S0-$arm --run s0b-$arm-mb4 --batch-size 4 --grad-accum 8 --baseline $K/eval-s0b-$arm-base-<stamp> \
     --eval-arg=--no-stockfish --eval-arg=--no-tactics --gpu
 done
 python -m model.eval.compare $K/eval-s0b-t0-base-<stamp> $K/eval-s0b-t0-<stamp>      # did training help
@@ -161,11 +164,37 @@ python -m model.eval.compare $K/eval-s0b-t0-<stamp> $K/eval-s0b-t2-full-<stamp> 
 ```
 
 Tokens (M, 64-row sample; 625 steps x 32 rows, no row dropped): T0 20.86M (p95 1194, max 1291), T2-lite 16.16M (842, 857), T2-full 21.52M
-(1154, 1170). About 700 tokens of every prompt are the fixed play schema. End to end 20 to 35 min per arm plus about 5 min of evaluation
-(U, from Run 1 short). The adapter lands in `$R/<run>/adapter`; the recipe evaluates the 1,000 holdout rows and compares to `--baseline`.
+(1154, 1170). About 700 tokens of every prompt are the fixed play schema. Measured on S0 (M): about 29k tokens/s at `--batch-size 4 --grad-accum 8`, peak about 19 GB, about 12 min of training plus about 7 min of
+evaluation per arm. Batch 8 x accumulation 4 ran out of GPU memory on S0 rows (it needs more than 21 GB free). The adapter lands in `$R/<run>/adapter`; the recipe evaluates the 1,000 holdout rows and compares to `--baseline`.
 Preflight evidence: `$K/s0-pilot-2026-11b/` (audits, token costs, `preflight-<arm>.json`; CPU optimiser steps were recorded for t1 only, the
 recipe is Run 1 short's). Read `groups.node` across all arms and `groups.edge` only between arms that print edges (T2-full, T3-full); a
 lower `claim_failure_rate` is better.
+
+Run rules: a rerun of a failed run needs a new `--run` name (an existing run directory is refused without `--resume`). Loss and tokens/s
+per step are in `~/.local/share/lamu/train-jobs/<job>/status.jsonl`.
+
+**Results (M; 1,000 holdout rows, one seed; under about 3 points is a tie).** Exact match %, scorecards
+`keep/eval-s0b-{t0,t2,t2-full}-mb4-*`, adapters `expire/runs/s0b-*-mb4`. The untrained base scores 0 (it parses nothing).
+
+| arm | overall | node | edge |
+|---|---|---|---|
+| T0 (FEN) | 44.7 | 58.4 | 2.45 |
+| T2-lite | 42.0 | 53.9 | 5.3 |
+| T2-full | 43.9 | 56.0 | 6.5 |
+
+| question type | T0 | T2-lite | T2-full |
+|---|---|---|---|
+| side_to_move | 100 | 100 | 100 |
+| in_check | 99.2 | 97.6 | 97.6 |
+| legal_moves_of | 80.3 | 57.6 | 52.3 |
+| piece_on_square | 42.9 | 41.2 | 51.3 |
+| material | 19.6 | 17.8 | 20.6 |
+| attackers_of | 4.8 | 10.5 | 11.3 |
+| captures | 0.7 | 2.2 | 8.2 |
+| defenders_of | 0 | 0 | 1.7 |
+
+Conclusion: the step-1 gate passed (trained T0 beats the untrained base). The text graph arms tie T0 overall; printing the edges does
+not make the model copy them. The encoder path (T4, T5) is next.
 
 ### A4 T1, T3, T3-full (ctok/1 board tokens; the extended base)
 
