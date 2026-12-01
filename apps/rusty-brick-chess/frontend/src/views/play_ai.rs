@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use crate::ai_api;
 use crate::board::Board;
 use crate::i18n;
+use crate::model::Tab;
 use crate::views::AppCtx;
 
 const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -42,13 +43,14 @@ const STYLE: &str = r#"
 .playai:has(.playai-game) > .muted,
 .playai:has(.playai-game) > .playai-setup,
 .playai:has(.playai-game) > .playai-model,
-.main:has(.playai-game) > .workspaces { display: none; }
+.main:has(.playai-game) > .workspaces,
+.main:has(.playai-game) > .play-switch { display: none; }
 .playai-game { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(14rem, 1fr); gap: 1rem; align-items: start; --board-reserve: 8rem; }
 .playai-boardcol, .playai-side { min-width: 0; }
 .playai-side { display: grid; gap: 8px; align-content: start; }
 .playai-side h4 { margin: 0; }
 .playai-log { max-height: 40vh; }
-@media (max-width: 900px) { .playai-game { --board-reserve: 22rem; } }
+@media (max-width: 900px) { .playai-game { --board-reserve: 13rem; } }
 @media (max-width: 620px) { .playai-game { grid-template-columns: minmax(0, 1fr); } }
 "#;
 
@@ -566,5 +568,28 @@ pub fn play_ai(ctx: AppCtx) -> impl IntoView {
                 }.into_any()
             }}
         </section>
+    }
+}
+
+/// Switch inside the Play destination: the board (people and engines) or Play AI (a bot you talk to).
+pub fn play_switch(ctx: AppCtx) -> impl IntoView {
+    let language = ctx.language;
+    let tab = ctx.tab;
+    let item = move |target: Tab, key: &'static str| {
+        view! {
+            <button
+                class=move || if tab.get() == target { "active" } else { "" }
+                aria-pressed=move || (tab.get() == target).to_string()
+                on:click=move |_| ctx.switch_tab.run(target)
+            >
+                {move || i18n::t(&language.get(), key)}
+            </button>
+        }
+    };
+    view! {
+        <div class="play-switch" role="group" aria-label=move || i18n::t(&language.get(), "nav.play")>
+            {item(Tab::Play, "play.switch_board")}
+            {item(Tab::PlayAi, "nav.play_ai")}
+        </div>
     }
 }
