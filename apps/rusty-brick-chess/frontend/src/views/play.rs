@@ -983,8 +983,6 @@ pub fn play(ctx: AppCtx) -> impl IntoView {
                             </div>
                             </aside>
                             </div>
-                            </aside>
-                            </div>
                         }.into_any()
                     }}
                     {move || detail.get().is_none().then(|| view! {
