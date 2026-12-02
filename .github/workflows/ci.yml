@@ -1,5 +1,13 @@
 name: scaffold
-on: [push, pull_request]
+# A branch with an open PR used to run everything twice (push and pull_request).
+# Now: pushes to main, and every PR; a newer push to the same ref cancels the older run.
+on:
+  push:
+    branches: [main]
+  pull_request:
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 permissions:
   contents: read
 jobs:
@@ -7,15 +15,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Cache cargo downloads and build output
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            apps/*/target
+            apps/*/*/target
+          key: cargo-cpu-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain*') }}
+          restore-keys: cargo-cpu-${{ runner.os }}-
       - run: rustup update stable && rustup default stable
       - run: rustup component add rustfmt clippy
       # The frontend only compiles for wasm; clippy on the host target would lint
       # code that never ships.
       - run: rustup target add wasm32-unknown-unknown
       - name: Install Stockfish for the UCI smoke test
-        run: |
-          timeout 120 sudo apt-get update
-          timeout 120 sudo apt-get install -y --no-install-recommends stockfish
+        run: scripts/ci_apt_install.sh stockfish
       - run: make check
         env:
           STOCKFISH_PATH: /usr/games/stockfish
@@ -42,15 +59,29 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Cache cargo downloads and build output
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            apps/*/target
+            apps/*/*/target
+          key: cargo-torch-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain*') }}
+          restore-keys: cargo-torch-${{ runner.os }}-
       - run: rustup update stable && rustup default stable
       - run: cargo build --locked -j 2
       - name: Stockfish for the knightlm-uci game gate
-        run: |
-          timeout 120 sudo apt-get update
-          timeout 120 sudo apt-get install -y --no-install-recommends stockfish
+        run: scripts/ci_apt_install.sh stockfish
       - run: python3 -m venv "$RUNNER_TEMP/venv"
+      - name: Cache pip downloads (torch CPU wheel is large)
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ~/.cache/pip
+          key: pip-torch-${{ runner.os }}-${{ hashFiles('model/ci-requirements.txt') }}
       - run: >
-          timeout 900 "$RUNNER_TEMP/venv/bin/pip" install --no-cache-dir
+          timeout 900 "$RUNNER_TEMP/venv/bin/pip" install
           --extra-index-url https://download.pytorch.org/whl/cpu
           -r model/ci-requirements.txt
       - run: make check-torch PYTHON="$RUNNER_TEMP/venv/bin/python" FORBID_SKIP='torch|transformers|peft|Pillow|numpy|fastapi|httpx|openai|not built|not installed'
@@ -62,19 +93,40 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Cache cargo downloads and build output
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            apps/*/target
+            apps/*/*/target
+          key: cargo-shell-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain*') }}
+          restore-keys: cargo-shell-${{ runner.os }}-
       - run: rustup update stable && rustup default stable
       - run: rustup component add rustfmt clippy
       - name: Tauri system libraries, virtual display and Stockfish
-        run: |
-          timeout 120 sudo apt-get update
-          timeout 300 sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf \
-            xvfb xdotool imagemagick curl stockfish
+        run: >
+          scripts/ci_apt_install.sh
+          libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+          xvfb xdotool imagemagick curl stockfish
       - run: make check-desktop
   mojo-parity:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Cache cargo downloads and build output
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            apps/*/target
+            apps/*/*/target
+          key: cargo-mojo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain*') }}
+          restore-keys: cargo-mojo-${{ runner.os }}-
       - run: rustup update stable && rustup default stable
       - run: cargo build --locked -j 2
       - run: python3 -m venv model/parity/mojo/.venv
