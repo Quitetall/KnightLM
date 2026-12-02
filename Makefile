@@ -25,6 +25,8 @@ check:
 	python3 scripts/test_check_model_runtime_files.py
 	python3 scripts/check_model_runtime_files.py
 	python3 scripts/check_layers.py
+	python3 scripts/test_publish_checkpoint.py
+	python3 scripts/test_check_checkpoint.py
 	python3 scripts/test_docs_tools.py
 	python3 scripts/check_doc_links.py
 
@@ -42,6 +44,7 @@ check-torch:
 		model.policy_head.test_policy_head model.eval.test_move_head model.serve.test_uci_gate \
 		model.serve.test_serve model.serve.test_play model.serve.test_chat model.serve.test_coach model.serve.test_head \
 		model.policy_head.test_joint model.encoder.test_task model.encoder.test_writers model.train.test_masked
+	$(PYTHON) scripts/check_checkpoint.py --fake --require-chat --python $(PYTHON)
 
 # The application crates, which the workspace excludes: clippy, fmt and tests for
 # the server and the wasm frontend. `check` alone would stay green while both rot.
