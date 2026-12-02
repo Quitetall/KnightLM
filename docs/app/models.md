@@ -108,6 +108,25 @@ repository's GitHub release. Only those URLs are used. Files are downloaded to a
 as ready. The adapter archive is unpacked by hand and refused on `..`, absolute paths, links,
 unlisted names or wrong hashes.
 
+### Swapping in a new checkpoint (no code change)
+
+A checkpoint is a `model-*` release of this repository holding one adapter tarball; the manifest
+names it, and `model_runtime.rs` accepts any URL of the form
+`https://github.com/Quitetall/KnightLM/releases/download/model-<tag>/<file>.tar.gz` (nothing else).
+After training:
+
+1. `python3 scripts/check_checkpoint.py --base-dir BASE --adapter-dir ADAPTER [--require-chat]`
+   starts the real server and checks the wire (health, manifest, `/v1/play`, `/v1/move`, a coach turn
+   and a play turn on `/v1/chat/completions`). It judges the seam, not strength: a weak model passes;
+   one that sends no chat text is reported as `NO CHAT`, a failure only with `--require-chat`.
+2. `python3 scripts/publish_checkpoint.py --adapter-dir ADAPTER --tag model-<name>-v1` writes a
+   deterministic tarball, rewrites the manifest's `adapter` block (url, sha256, size, per-file
+   hashes) and prints the `gh release create` command (`--upload` runs it).
+3. Create the release first, then merge the manifest change by pull request.
+
+`make check` tests both scripts offline; `make check-torch` runs the contract check against the fake
+predictor. Run 1 short on this machine: wire PASS, `NO CHAT` (it was not trained to coach).
+
 Python (`src/py_runtime.rs`). The model needs no Python on your machine. The interpreter that
 builds the environment is chosen in this order, and the first one that qualifies wins:
 

@@ -41,7 +41,10 @@ use crate::py_runtime::{self, Candidate, Kind};
 const EMBEDDED_MANIFEST: &str = include_str!("knightlm_manifest.json");
 /// The only places the real runtime downloads from.
 const PINNED_BASE_PREFIX: &str = "https://huggingface.co/HuggingFaceTB/SmolVLM-500M-Instruct/resolve/a7da5b986cb59b408707209984f360a5f4ad7e47/";
-const PINNED_ADAPTER_URL: &str = "https://github.com/Quitetall/KnightLM/releases/download/model-run1-short-adapter-v1/knightlm-run1-short-adapter.tar.gz";
+/// A checkpoint is a `model-*` release of this repository: `<prefix><tag>/<file>.tar.gz`. Which
+/// one the app downloads is the manifest's business (scripts/publish_checkpoint.py edits it).
+const PINNED_ADAPTER_PREFIX: &str =
+    "https://github.com/Quitetall/KnightLM/releases/download/model-";
 /// The only place the private Python is downloaded from.
 const PINNED_PYTHON_PREFIX: &str =
     "https://github.com/astral-sh/python-build-standalone/releases/download/20261123/";
@@ -109,8 +112,8 @@ impl Manifest {
             "the base weights are not at the pinned Hugging Face revision"
         );
         ensure!(
-            self.adapter.url == PINNED_ADAPTER_URL,
-            "the adapter is not at the pinned release URL"
+            adapter_url_is_pinned(&self.adapter.url),
+            "the adapter is not at a pinned model release URL"
         );
         for build in &self.python {
             ensure!(
@@ -154,6 +157,27 @@ impl Manifest {
     fn total_bytes(&self) -> u64 {
         self.base.files.iter().map(|f| f.size).sum::<u64>() + self.adapter.size
     }
+}
+
+/// `<prefix><tag>/<file>.tar.gz` and nothing else: no query, no extra path, no traversal.
+fn adapter_url_is_pinned(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix(PINNED_ADAPTER_PREFIX) else {
+        return false;
+    };
+    let mut parts = rest.split('/');
+    let (Some(tag), Some(file), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    let plain = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    };
+    plain(tag)
+        && plain(file)
+        && file.ends_with(".tar.gz")
+        && !tag.contains("..")
+        && !file.contains("..")
 }
 
 fn plain_name(name: &str) -> bool {

@@ -225,6 +225,23 @@ fn the_embedded_manifest_is_pinned_and_other_urls_are_refused() {
     let mut other = manifest.clone();
     other.base.url_prefix = "https://evil.example/".into();
     assert!(other.check_pinned().is_err());
+    // A later checkpoint is another `model-*` release of this repository: a manifest edit only.
+    let release = "https://github.com/Quitetall/KnightLM/releases/download/";
+    let mut next = manifest.clone();
+    next.adapter.url = format!("{release}model-run2-t4-v1/knightlm-run2-t4.tar.gz");
+    next.check_pinned().unwrap();
+    for refused in [
+        format!("{release}v0.1.0/knightlm-run2.tar.gz"),
+        format!("{release}model-run2/sub/knightlm.tar.gz"),
+        format!("{release}model-run2/knightlm.tar.gz?x=1"),
+        format!("{release}model-../knightlm.tar.gz"),
+        format!("{release}model-run2/knightlm.zip"),
+        "https://github.com/Other/KnightLM/releases/download/model-run2/a.tar.gz".to_string(),
+    ] {
+        let mut bad = manifest.clone();
+        bad.adapter.url = refused.clone();
+        assert!(bad.check_pinned().is_err(), "{refused} must be refused");
+    }
     let mut other = manifest;
     other.base.files[0].name = "../escape".into();
     assert!(other.check_shape().is_err());
