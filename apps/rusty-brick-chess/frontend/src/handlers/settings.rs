@@ -1,0 +1,565 @@
+//! Settings handlers: persisted settings, engines, piece sets, sounds, vision, the console.
+
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
+
+use crate::model::*;
+use crate::views::AppState;
+use crate::{api, i18n};
+use leptos::ev::MouseEvent;
+
+pub(crate) fn persist_settings(s: AppState) -> impl Fn() + Copy + 'static {
+    let AppState {
+        animate_last_move,
+        engines,
+        keybinds,
+        language,
+        pending_settings,
+        piece_animation_ms,
+        profile_name,
+        profile_player,
+        puzzle_rating,
+        saving_settings,
+        settings_coords,
+        settings_dark,
+        settings_depth,
+        settings_engine,
+        settings_hash,
+        settings_light,
+        settings_model,
+        settings_online,
+        settings_pieces,
+        settings_status,
+        settings_syzygy,
+        settings_theme,
+        settings_threads,
+        settings_variant_engine,
+        sound_enabled,
+        sound_theme,
+        sound_volume,
+        ..
+    } = s;
+    move || {
+        let settings = api::Settings {
+            engine_path: {
+                let v = settings_engine.get_untracked();
+                if v.trim().is_empty() { None } else { Some(v) }
+            },
+            model_url: {
+                let v = settings_model.get_untracked();
+                if v.trim().is_empty() { None } else { Some(v) }
+            },
+            depth: settings_depth.get_untracked(),
+            theme: settings_theme.get_untracked(),
+            pieces: settings_pieces.get_untracked(),
+            board_light: settings_light.get_untracked(),
+            board_dark: settings_dark.get_untracked(),
+            show_coords: settings_coords.get_untracked(),
+            language: language.get_untracked(),
+            threads: settings_threads.get_untracked(),
+            hash_mb: settings_hash.get_untracked(),
+            syzygy_path: {
+                let v = settings_syzygy.get_untracked();
+                if v.trim().is_empty() { None } else { Some(v) }
+            },
+            variant_engine_path: {
+                let v = settings_variant_engine.get_untracked();
+                if v.trim().is_empty() { None } else { Some(v) }
+            },
+            online_explorer: settings_online.get_untracked(),
+            animate_last_move: animate_last_move.get_untracked(),
+            sound_enabled: sound_enabled.get_untracked(),
+            sound_theme: sound_theme.get_untracked(),
+            sound_volume: sound_volume.get_untracked(),
+            piece_animation_ms: piece_animation_ms.get_untracked(),
+            puzzle_rating: puzzle_rating.get_untracked(),
+            profile_name: profile_name.get_untracked(),
+            profile_player: {
+                let v = profile_player.get_untracked();
+                if v.trim().is_empty() { None } else { Some(v) }
+            },
+            keybinds: serde_json::to_string(&keybinds.get_untracked()).unwrap_or_default(),
+            engines: engines.get_untracked(),
+        };
+        pending_settings.set(Some(settings));
+        if saving_settings.get_untracked() {
+            return;
+        }
+        saving_settings.set(true);
+        // Settings saves carry a full snapshot. Send them in order so an older
+        // request cannot overwrite a more recent change.
+        spawn_local(async move {
+            while let Some(settings) = pending_settings.get_untracked() {
+                pending_settings.set(None);
+                let result = api::save_settings(&settings).await;
+                if pending_settings.with_untracked(Option::is_some) {
+                    continue;
+                }
+                match result {
+                    Ok(saved) => {
+                        settings_status
+                            .set(i18n::t(&language.get_untracked(), "status.m23").into());
+                        if puzzle_rating.get_untracked() == settings.puzzle_rating {
+                            puzzle_rating.set(saved.puzzle_rating);
+                        }
+                    }
+                    Err(error) => settings_status.set(error),
+                }
+            }
+            saving_settings.set(false);
+        });
+    }
+}
+
+pub(crate) fn console_start(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
+    let AppState {
+        console_busy,
+        console_log,
+        console_name,
+        console_path,
+        console_running,
+        engines,
+        ..
+    } = s;
+    move |_: leptos::ev::MouseEvent| {
+        let path = {
+            let selected = console_path.get_untracked();
+            if selected.trim().is_empty() {
+                engines
+                    .get_untracked()
+                    .first()
+                    .map(|engine| engine.path.clone())
+                    .unwrap_or_default()
+            } else {
+                selected
+            }
+        };
+        console_busy.set(true);
+        console_log.update(|log| {
+            log.push(format!(
+                "> starting {}",
+                if path.is_empty() { "engine" } else { &path }
+            ))
+        });
+        spawn_local(async move {
+            match api::console_start((!path.is_empty()).then_some(path.as_str())).await {
+                Ok(status) => {
+                    console_running.set(true);
+                    console_name.set(status.name.clone());
+                    console_log.update(|log| log.push(format!("< {}", status.name)));
+                }
+                Err(error) => console_log.update(|log| log.push(format!("< {error}"))),
+            }
+            console_busy.set(false);
+        });
+    }
+}
+
+pub(crate) fn console_stop(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
+    let AppState {
+        console_busy,
+        console_log,
+        console_name,
+        console_running,
+        ..
+    } = s;
+    move |_: leptos::ev::MouseEvent| {
+        console_busy.set(true);
+        spawn_local(async move {
+            let _ = api::console_stop().await;
+            console_running.set(false);
+            console_name.set(String::new());
+            console_log.update(|log| log.push("< stopped".into()));
+            console_busy.set(false);
+        });
+    }
+}
+
+pub(crate) fn console_send(s: AppState) -> impl Fn() + Copy + 'static {
+    let AppState {
+        console_busy,
+        console_cmd,
+        console_log,
+        ..
+    } = s;
+    move || {
+        let command = console_cmd.get_untracked();
+        if command.trim().is_empty() {
+            return;
+        }
+        console_cmd.set(String::new());
+        console_log.update(|log| log.push(format!("> {}", command.trim())));
+        console_busy.set(true);
+        let wait = if command.trim().starts_with("go") {
+            8000
+        } else {
+            800
+        };
+        spawn_local(async move {
+            match api::console_command(command.trim(), wait).await {
+                Ok(lines) => {
+                    console_log.update(|log| {
+                        for line in lines {
+                            log.push(line);
+                        }
+                    });
+                }
+                Err(error) => console_log.update(|log| log.push(format!("< {error}"))),
+            }
+            console_busy.set(false);
+        });
+    }
+}
+
+pub(crate) fn upload_piece_set(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + 'static {
+    let AppState {
+        custom_sets,
+        language,
+        piece_set_msg,
+        piece_set_name,
+        piece_upload_busy,
+        settings_pieces,
+        ..
+    } = s;
+    let persist_settings = crate::handlers::persist_settings(s);
+    move |ev: leptos::ev::Event| {
+        let Some(input) = ev
+            .current_target()
+            .and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok())
+        else {
+            return;
+        };
+        let name = piece_set_name.get_untracked().trim().to_lowercase();
+        if name.is_empty() {
+            piece_set_msg.set(i18n::t(&language.get(), "status.d36").into());
+            return;
+        }
+        let Some(files) = input.files() else {
+            return;
+        };
+        let total = files.length();
+        if total == 0 {
+            return;
+        }
+        let collected = std::rc::Rc::new(std::cell::RefCell::new(std::collections::BTreeMap::<
+            String,
+            String,
+        >::new()));
+        let pending = std::rc::Rc::new(std::cell::RefCell::new(total));
+        piece_upload_busy.set(true);
+        piece_set_msg.set(i18n::tf(
+            &language.get(),
+            "status.d37",
+            &[("total", total.to_string())],
+        ));
+        for index in 0..total {
+            let Some(file) = files.get(index) else {
+                continue;
+            };
+            let filename = file.name();
+            let stem = filename
+                .rsplit_once('.')
+                .map(|(stem, _)| stem)
+                .unwrap_or(&filename)
+                .to_owned();
+            let code = match stem.as_str() {
+                "wK" => "K",
+                "wQ" => "Q",
+                "wR" => "R",
+                "wB" => "B",
+                "wN" => "N",
+                "wP" => "P",
+                "bK" => "k",
+                "bQ" => "q",
+                "bR" => "r",
+                "bB" => "b",
+                "bN" => "n",
+                "bP" => "p",
+                other => other,
+            }
+            .to_owned();
+            let Ok(reader) = web_sys::FileReader::new() else {
+                continue;
+            };
+            let reader_for_load = reader.clone();
+            let collected = collected.clone();
+            let pending = pending.clone();
+            let name = name.clone();
+            let code = code.clone();
+            let onload = Closure::<dyn FnMut()>::new(move || {
+                if let Ok(result) = reader_for_load.result()
+                    && let Some(text) = result.as_string()
+                {
+                    collected.borrow_mut().insert(code.clone(), text);
+                }
+                let ready = {
+                    let mut left = pending.borrow_mut();
+                    *left = left.saturating_sub(1);
+                    *left == 0
+                };
+                if !ready {
+                    return;
+                }
+                let files = collected.borrow().clone();
+                let missing: Vec<&str> =
+                    ["K", "Q", "R", "B", "N", "P", "k", "q", "r", "b", "n", "p"]
+                        .into_iter()
+                        .filter(|code| !files.contains_key(*code))
+                        .collect();
+                if !missing.is_empty() {
+                    piece_set_msg.set(i18n::tf(
+                        &language.get(),
+                        "status.d38",
+                        &[("list", missing.join(", "))],
+                    ));
+                    piece_upload_busy.set(false);
+                    return;
+                }
+                let upload_name = name.clone();
+                spawn_local(async move {
+                    match api::upload_piece_set(&upload_name, &files).await {
+                        Ok(list) => {
+                            custom_sets.set(list);
+                            settings_pieces.set(format!("custom:{upload_name}"));
+                            persist_settings();
+                            piece_set_msg.set(i18n::tf(
+                                &language.get(),
+                                "status.d31",
+                                &[("name", upload_name.clone())],
+                            ));
+                        }
+                        Err(error) => piece_set_msg.set(error),
+                    }
+                    piece_upload_busy.set(false);
+                });
+            });
+            reader.set_onload(Some(onload.as_ref().unchecked_ref()));
+            let _ = reader.read_as_text(&file);
+            onload.forget();
+        }
+        input.set_value("");
+    }
+}
+
+pub(crate) fn set_engine_option(
+    s: AppState,
+) -> impl Fn(usize, &'static str, String) + Copy + 'static {
+    let AppState { engines, .. } = s;
+    move |index: usize, key: &'static str, value: String| {
+        engines.update(|list| {
+            if let Some(entry) = list.get_mut(index) {
+                if value.trim().is_empty() {
+                    entry.options.remove(key);
+                } else {
+                    entry.options.insert(key.to_owned(), value);
+                }
+            }
+        });
+    }
+}
+
+pub(crate) fn run_engine_test(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
+    let AppState {
+        engine_dialog,
+        engine_test,
+        engine_test_busy,
+        engines,
+        ..
+    } = s;
+    move |_| {
+        let Some(index) = engine_dialog.get_untracked() else {
+            return;
+        };
+        let path = engines
+            .get_untracked()
+            .get(index)
+            .map(|entry| entry.path.clone())
+            .unwrap_or_default();
+        engine_test_busy.set(true);
+        engine_test.set(None);
+        spawn_local(async move {
+            match api::test_engine(&path).await {
+                Ok(info) => engine_test.set(Some(info)),
+                Err(error) => engine_test.set(Some(api::EngineInfo {
+                    ok: false,
+                    name: String::new(),
+                    author: String::new(),
+                    options: Vec::new(),
+                    error: Some(error),
+                })),
+            }
+            engine_test_busy.set(false);
+        });
+    }
+}
+
+pub(crate) fn add_engine(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
+    let AppState {
+        engines,
+        new_engine_name,
+        new_engine_path,
+        ..
+    } = s;
+    let persist_settings = crate::handlers::persist_settings(s);
+    move |_| {
+        let name = new_engine_name.get();
+        let path = new_engine_path.get();
+        if name.trim().is_empty() || path.trim().is_empty() {
+            return;
+        }
+        let path = path.trim().to_owned();
+        engines.update(|v| {
+            if !v.iter().any(|e| e.path == path) {
+                v.push(api::EngineEntry {
+                    name: name.trim().to_owned(),
+                    path: path.clone(),
+                    options: Default::default(),
+                });
+            }
+        });
+        new_engine_name.set(String::new());
+        new_engine_path.set(String::new());
+        persist_settings();
+    }
+}
+
+pub(crate) fn download_vision(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
+    let AppState {
+        language,
+        vision,
+        vision_busy,
+        vision_msg,
+        ..
+    } = s;
+    move |_| {
+        vision_busy.set(true);
+        vision_msg.set(i18n::t(&language.get(), "status.d32").into());
+        spawn_local(async move {
+            match api::download_vision().await {
+                Ok(status) => {
+                    vision.set(Some(status));
+                    vision_msg.set(i18n::t(&language.get(), "status.d33").into());
+                }
+                Err(e) => vision_msg.set(e),
+            }
+            vision_busy.set(false);
+        });
+    }
+}
+
+pub(crate) fn scan_image(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + 'static {
+    let AppState {
+        board_variant,
+        editor_castling,
+        editor_ep,
+        editor_open,
+        editor_pieces,
+        editor_turn,
+        editor_variant,
+        language,
+        vision_msg,
+        ..
+    } = s;
+    move |ev: leptos::ev::Event| {
+        let Some(input) = ev
+            .current_target()
+            .and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok())
+        else {
+            return;
+        };
+        let Some(file) = input.files().and_then(|files| files.get(0)) else {
+            return;
+        };
+        let Ok(reader) = web_sys::FileReader::new() else {
+            return;
+        };
+        let reader_for_load = reader.clone();
+        let onload = Closure::<dyn FnMut()>::new(move || {
+            let Ok(result) = reader_for_load.result() else {
+                return;
+            };
+            let Some(url) = result.as_string() else {
+                return;
+            };
+            vision_msg.set(i18n::t(&language.get(), "status.d34").into());
+            spawn_local(async move {
+                match api::recognize_image(&url).await {
+                    Ok(found) => {
+                        let fen = format!("{} {} - - 0 1", found.placement, found.turn);
+                        editor_pieces.set(pieces_from_fen(&fen));
+                        editor_turn.set(found.turn.clone());
+                        editor_castling.set("-".into());
+                        editor_ep.set("-".into());
+                        editor_variant.set(board_variant.get_untracked());
+                        editor_open.set(true);
+                        vision_msg.set(i18n::tf(
+                            &language.get(),
+                            "status.d35",
+                            &[
+                                ("n", found.detections.to_string()),
+                                ("pct", format!("{:.0}", found.confidence * 100.0)),
+                            ],
+                        ));
+                    }
+                    Err(e) => vision_msg.set(e),
+                }
+            });
+        });
+        reader.set_onload(Some(onload.as_ref().unchecked_ref()));
+        let _ = reader.read_as_data_url(&file);
+        onload.forget();
+    }
+}
+
+pub(crate) fn upload_sound(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + 'static {
+    let AppState {
+        language,
+        sound_msg,
+        sound_theme,
+        ..
+    } = s;
+    move |ev: leptos::ev::Event| {
+        let Some(input) = ev
+            .current_target()
+            .and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok())
+        else {
+            return;
+        };
+        let Some(file) = input.files().and_then(|files| files.get(0)) else {
+            return;
+        };
+        let name = file.name();
+        let stem = name.split('.').next().unwrap_or("unknown").to_owned();
+        let Ok(reader) = web_sys::FileReader::new() else {
+            return;
+        };
+        let reader_for_load = reader.clone();
+        let onload = Closure::<dyn FnMut()>::new(move || {
+            let Ok(result) = reader_for_load.result() else {
+                return;
+            };
+            let Some(url) = result.as_string() else {
+                return;
+            };
+            let stem = stem.clone();
+            spawn_local(async move {
+                match api::upload_sound(&stem, &url).await {
+                    Ok(()) => {
+                        sound_msg.set(i18n::tf(
+                            &language.get(),
+                            "status.d31",
+                            &[("name", stem.clone())],
+                        ));
+                        sound_theme.set("custom".into());
+                    }
+                    Err(e) => sound_msg.set(e),
+                }
+            });
+        });
+        reader.set_onload(Some(onload.as_ref().unchecked_ref()));
+        let _ = reader.read_as_data_url(&file);
+        onload.forget();
+    }
+}
