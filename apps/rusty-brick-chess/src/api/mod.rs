@@ -1,0 +1,249 @@
+//! HTTP API: games, collections, players/events, position search, engine
+//! analysis, move classification, AI chat.
+
+use axum::{
+    Json,
+    extract::{Path, Query, State},
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use brick_chess_analysis::{AnalysisConfig, Eval, MoveInput};
+use rbc_db::{
+    Annotation, AnnotationInput, Collection, Db, EventRow, Game, GameQuery, GameTags, PlayerRow,
+    QueryResponse,
+};
+use serde::{Deserialize, Serialize};
+use shakmaty::{
+    CastlingMode, Chess, EnPassantMode, Position,
+    fen::Fen,
+    san::{San, SanPlus},
+    uci::UciMove,
+};
+use shakmaty_syzygy::Tablebase;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
+mod accounts;
+mod analysis;
+mod assets;
+mod chat;
+mod collections;
+mod databases;
+mod games;
+mod import;
+mod positions;
+mod puzzles;
+mod repertoire;
+mod settings;
+mod vision;
+
+pub use accounts::*;
+pub use analysis::*;
+pub use assets::*;
+pub use chat::*;
+pub use collections::*;
+pub use databases::*;
+pub use games::*;
+pub use import::*;
+pub use positions::*;
+pub use puzzles::*;
+pub use repertoire::*;
+pub use settings::*;
+pub use vision::*;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub db: Db,
+    /// Directory that holds the selectable `.db` files.
+    pub db_dir: std::path::PathBuf,
+    pub data_dir: std::path::PathBuf,
+    pub engine_path: Option<String>,
+    pub model_url: Option<String>,
+    pub lamu_child: Arc<tokio::sync::Mutex<Option<tokio::process::Child>>>,
+    pub tournament_actions: Arc<tokio::sync::Mutex<()>>,
+    pub default_depth: u32,
+    /// Persistent UCI session used by the engine console.
+    pub console: Arc<Mutex<Option<crate::console::Console>>>,
+    /// The cancellation token of every turn currently running, by session id.
+    ///
+    /// A turn is one blocking request; stopping it means reaching into the
+    /// provider's read loop from another request, which is what this holds.
+    pub turn_cancels: Arc<Mutex<std::collections::HashMap<String, rbc_ai::provider::Cancellation>>>,
+}
+
+#[derive(Debug)]
+pub enum ApiError {
+    BadRequest(String),
+    NotFound,
+    /// A caller that did not present the right credential.
+    Unauthorized,
+    /// A connection that has spent its request budget for the window.
+    TooManyRequests,
+    Unavailable(&'static str),
+    /// A remote service refused or failed the request; the message is safe to show.
+    Upstream(String),
+    Internal(anyhow::Error),
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let (status, message) = match self {
+            ApiError::BadRequest(m) => (StatusCode::BAD_REQUEST, m),
+            ApiError::NotFound => (StatusCode::NOT_FOUND, "not found".to_owned()),
+            ApiError::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized".to_owned()),
+            ApiError::TooManyRequests => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "too many requests".to_owned(),
+            ),
+            ApiError::Unavailable(m) => (StatusCode::SERVICE_UNAVAILABLE, m.to_owned()),
+            ApiError::Upstream(m) => (StatusCode::BAD_GATEWAY, m),
+            ApiError::Internal(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        };
+        (status, Json(serde_json::json!({ "error": message }))).into_response()
+    }
+}
+
+impl From<anyhow::Error> for ApiError {
+    fn from(e: anyhow::Error) -> Self {
+        ApiError::Internal(e)
+    }
+}
+
+impl From<rusqlite::Error> for ApiError {
+    fn from(e: rusqlite::Error) -> Self {
+        ApiError::Internal(e.into())
+    }
+}
+
+impl From<serde_json::Error> for ApiError {
+    fn from(e: serde_json::Error) -> Self {
+        ApiError::Internal(e.into())
+    }
+}
+
+impl From<std::io::Error> for ApiError {
+    fn from(e: std::io::Error) -> Self {
+        ApiError::Internal(e.into())
+    }
+}
+
+pub async fn health(State(state): State<AppState>) -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "ok": true,
+        "app": "rusty-brick-chess",
+        "games": state.db.count().unwrap_or(0),
+        "engine": state.engine_path.is_some(),
+        "engine_note": if state.engine_path.is_some() { "" } else { crate::engine_locate::NO_ENGINE },
+        "model": state.model_url.is_some(),
+        "schema": state.db.schema_version().unwrap_or(0),
+    }))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EngineEntry {
+    pub name: String,
+    pub path: String,
+    /// UCI options applied when this engine is spawned (Hash, Threads,
+    /// MultiPV, SyzygyPath, Skill Level, UCI_Elo, ...).
+    #[serde(default)]
+    pub options: BTreeMap<String, String>,
+}
+
+fn canonical_variant(name: &str) -> String {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "" | "standard" | "chess" | "from position" => "standard".into(),
+        "chess960" | "chess 960" | "fischer random" => "chess960".into(),
+        "king of the hill" | "kingofthehill" => "kingofthehill".into(),
+        "three-check" | "three check" | "threecheck" => "3check".into(),
+        other => other.to_owned(),
+    }
+}
+
+fn variant_uci(name: &str) -> Option<&'static str> {
+    match name {
+        "atomic" => Some("atomic"),
+        "antichess" => Some("antichess"),
+        "kingofthehill" => Some("kingofthehill"),
+        "3check" => Some("3check"),
+        "crazyhouse" => Some("crazyhouse"),
+        "racingkings" => Some("racingkings"),
+        "horde" => Some("horde"),
+        _ => None,
+    }
+}
+
+fn apply_entry_options(options: &mut knightlm_engine::EngineOptions, entry: Option<&EngineEntry>) {
+    if let Some(entry) = entry {
+        for (name, value) in &entry.options {
+            if value.trim().is_empty() {
+                continue;
+            }
+            options.extra.push((name.clone(), value.clone()));
+        }
+    }
+}
+
+fn engine_options(
+    settings: &SettingsResponse,
+    fen: &str,
+    variant: &str,
+) -> knightlm_engine::EngineOptions {
+    let canonical = canonical_variant(variant);
+    let chess960 = canonical == "chess960"
+        || knightlm_core::state::parse_chess(fen)
+            .map(|(_, mode)| mode.is_chess960())
+            .unwrap_or(false);
+    knightlm_engine::EngineOptions {
+        threads: (settings.threads > 0).then_some(settings.threads),
+        hash_mb: (settings.hash_mb > 0).then_some(settings.hash_mb),
+        syzygy_path: settings.syzygy_path.clone(),
+        multipv: None,
+        chess960,
+        variant: variant_uci(&canonical).map(str::to_owned),
+        extra: Vec::new(),
+    }
+}
+
+fn engine_for(
+    settings: &SettingsResponse,
+    fen: &str,
+    variant: &str,
+) -> Result<(String, knightlm_engine::EngineOptions), ApiError> {
+    let canonical = canonical_variant(variant);
+    let path = if variant_uci(&canonical).is_some() {
+        settings
+            .variant_engine_path
+            .clone()
+            .ok_or(ApiError::Unavailable(
+                "configure a variant-capable engine (e.g. Fairy-Stockfish)",
+            ))?
+    } else {
+        settings
+            .engine_path
+            .clone()
+            .ok_or(ApiError::Unavailable(crate::engine_locate::NO_ENGINE))?
+    };
+    let mut options = engine_options(settings, fen, &canonical);
+    let entry = settings.engines.iter().find(|e| e.path == path);
+    apply_entry_options(&mut options, entry);
+    Ok((path, options))
+}
+
+fn fen_of<P: Position>(pos: &P) -> String {
+    Fen::from_position(pos, EnPassantMode::Legal).to_string()
+}
+
+fn to_eval(a: &knightlm_engine::Analysis) -> Eval {
+    if let Some(m) = a.mate {
+        Eval::Mate(m)
+    } else {
+        Eval::Cp(a.score_cp.unwrap_or(0))
+    }
+}
+
+fn negate(e: Eval) -> Eval {
+    match e {
+        Eval::Cp(c) => Eval::Cp(-c),
+        Eval::Mate(m) => Eval::Mate(-m),
+    }
+}
