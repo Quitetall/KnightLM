@@ -7,7 +7,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
-PLAN = Path(__file__).resolve().parents[1] / "apps/rusty-brick-chess/UI-REDESIGN-PLAN.md"
+PLAN = Path(__file__).resolve().parents[1] / "docs/app/ui-redesign/plan.md"
 CHECK = re.compile(r"^(?:\| |\- )\[[ x]\] (RBCUI-[A-Z]+-\d+)\b", re.MULTILINE)
 FIELDS = ("build", "platform", "input", "fixture", "old_path", "new_path", "expected", "check", "evidence")
 

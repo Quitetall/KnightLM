@@ -420,7 +420,7 @@ public model shape, not chess.com's proprietary code.
 
 ## Redesign parity verification
 
-[The plan](UI-REDESIGN-PLAN.md) maps all 60 current-function checks. [The checkpoint](UI-REDESIGN-STATUS.md) records coverage and the remaining cutover blockers.
+[The plan](../../docs/app/ui-redesign/plan.md) maps all 60 current-function checks. [The checkpoint](../../docs/app/ui-redesign/status.md) records coverage and the remaining cutover blockers.
 
 From the repository root, use a matching built server and deployed frontend:
 
