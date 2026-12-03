@@ -27,6 +27,7 @@ check:
 	python3 scripts/check_layers.py
 	python3 scripts/test_publish_checkpoint.py
 	python3 scripts/test_check_checkpoint.py
+	python3 scripts/test_check_release.py
 	python3 scripts/test_docs_tools.py
 	python3 scripts/check_doc_links.py
 

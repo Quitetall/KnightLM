@@ -17,6 +17,10 @@ Releases are cut by a human. Nothing publishes itself. This describes what
    with the body set in the workflow file.
 4. **Verify the assets.** Linux: `.AppImage`, `.deb`, `.rpm`, and `rusty-brick-chess-web-linux-x64.tar.gz` (the web server; the `web` job attaches it). Windows: `-setup.exe`, `.msi`.
    Compare against the previous release (`gh release view <tag> --json assets`).
+   `python3 scripts/check_release.py <tag> --deep` does steps 3 to 5 in one go: the tag is on
+   `main`, the pre-release flag matches the tag, every job passed (macOS is a known WARN),
+   every asset is there, the `.deb`'s Stockfish answers `uci`, the web tarball serves its page
+   and `/api/health`, and the notes are no longer the generic draft. It changes nothing.
 5. **Edit the notes.** The draft body is generic. State what changed, and keep the honest
    limits true for this build (see below).
 6. **Publish the draft** (GitHub UI, or `gh release edit <tag> --draft=false`).
