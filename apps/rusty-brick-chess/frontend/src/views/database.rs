@@ -1,10 +1,11 @@
 use crate::i18n;
 use crate::model::Tab;
 use crate::views::AppCtx;
+use crate::views::AppState;
 use leptos::prelude::*;
 
 pub fn database(ctx: AppCtx) -> impl IntoView {
-    let AppCtx {
+    let AppState {
         active_collection,
         collection_name,
         collections,
@@ -35,7 +36,7 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
         sort_by,
         total,
         ..
-    } = ctx;
+    } = ctx.state;
     let add_collection_clicked = move |a| ctx.add_collection_clicked.run(a);
     let create_db = move |a| ctx.create_db.run(a);
     let delete_collection = move |a| ctx.delete_collection.run(a);

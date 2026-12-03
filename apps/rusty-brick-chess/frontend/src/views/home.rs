@@ -1,6 +1,7 @@
 use crate::i18n;
 use crate::model::*;
 use crate::views::AppCtx;
+use crate::views::AppState;
 use leptos::prelude::*;
 
 fn destinations(ctx: AppCtx, tabs: &'static [Tab]) -> impl IntoView {
@@ -27,7 +28,7 @@ pub fn hub(ctx: AppCtx, tab: Tab, tabs: &'static [Tab]) -> impl IntoView {
 }
 
 pub fn home(ctx: AppCtx) -> impl IntoView {
-    let AppCtx {
+    let AppState {
         account_busy,
         account_import_max,
         account_msg,
@@ -47,7 +48,7 @@ pub fn home(ctx: AppCtx) -> impl IntoView {
         status,
         tab,
         ..
-    } = ctx;
+    } = ctx.state;
     let import_account = move |a| ctx.import_account.run(a);
     let link_account = move |a| ctx.link_account.run(a);
     let new_workspace = move || ctx.new_workspace.run(());

@@ -12,6 +12,7 @@ use crate::api as db_api;
 use crate::board::Board;
 use crate::i18n;
 use crate::views::AppCtx;
+use crate::views::AppState;
 
 pub(crate) const KNIGHTLM_MODEL: &str = "knightlm-smolvlm-500m";
 
@@ -113,13 +114,13 @@ fn download_pgn(pgn: &str) {
 }
 
 pub fn play(ctx: AppCtx) -> impl IntoView {
-    let AppCtx {
+    let AppCtx { open_game_at, .. } = ctx;
+    let AppState {
         language,
-        open_game_at,
         play_match_id: selected,
         settings_model,
         ..
-    } = ctx;
+    } = ctx.state;
 
     let matches = RwSignal::new(Vec::<serde_json::Value>::new());
     let replay_ply = RwSignal::new(None::<usize>);

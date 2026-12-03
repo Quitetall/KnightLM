@@ -2,13 +2,14 @@ use crate::api;
 use crate::board::Keybinds;
 use crate::i18n;
 use crate::views::AppCtx;
+use crate::views::AppState;
 use gloo_timers::callback::Timeout;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 
 pub fn settings(ctx: AppCtx) -> impl IntoView {
-    let AppCtx {
+    let AppState {
         animate_last_move,
         custom_sets,
         engine_dialog,
@@ -45,7 +46,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
         vision_busy,
         vision_msg,
         ..
-    } = ctx;
+    } = ctx.state;
     let engine_dialog_ref = NodeRef::<leptos::html::Div>::new();
     Effect::new(move |_| {
         if engine_dialog.get().is_some() {

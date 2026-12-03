@@ -5,6 +5,7 @@ use crate::ai_api;
 use crate::i18n;
 use crate::model::BoardRef;
 use crate::views::AppCtx;
+use crate::views::AppState;
 
 /// The board strip above the board.
 ///
@@ -18,21 +19,24 @@ use crate::views::AppCtx;
 /// locked board refuses edits until it is unlocked or copied.
 pub fn boards_bar(ctx: AppCtx) -> impl IntoView {
     let AppCtx {
+        copy_active_board,
+        move_active_board,
+        new_board,
+        select_board,
+        toggle_active_board_lock,
+        ..
+    } = ctx;
+    let AppState {
         active_ws,
         ai_session_id,
         ai_target_board,
         board_move_target,
         boards_busy,
         boards_msg,
-        copy_active_board,
         language,
-        move_active_board,
-        new_board,
-        select_board,
-        toggle_active_board_lock,
         workspaces,
         ..
-    } = ctx;
+    } = ctx.state;
 
     let current = move || {
         workspaces
