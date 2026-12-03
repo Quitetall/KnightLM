@@ -117,6 +117,8 @@ def check_suite(suite, args, scratch, expected_assets):
                MODEL_URL=f"http://127.0.0.1:{provider_port}/v1/chat",
                RBC_CDP_URL=base, RBC_CDP_PORT=str(cdp_port), RBC_CDP_PROVIDER_PORT=str(provider_port),
                RBC_CDP_EVIDENCE=str(logs),
+               # Suites run from a copy in scratch, so they cannot find the repo by their own path.
+               RBC_BIN=str(Path(args.server).resolve()), RBC_REPO=str(ROOT),
                MOCK_REASONING="controls the centre")
     if suite.stem in {"cdp_engine_preview", "cdp_game_report", "cdp_sparring", "cdp_engine_match", "cdp_analysis_engine_play", "cdp_engine_settings"} and "STOCKFISH_PATH" not in env:
         if engine := shutil.which("stockfish"):
