@@ -53,7 +53,14 @@ class Handler(BaseHTTPRequestHandler):
             }
 
         reasoning = None
-        if "casual chess game" in system:
+        if body.get("grammar"):
+            # A KnightLM seat sends a GBNF grammar listing every legal UCI move and wants
+            # exactly one of them back. Prefer the opening move the other checks expect.
+            choices = re.findall(r'"([a-h][1-8][a-h][1-8][qrbn]?)"', body["grammar"])
+            text = os.environ.get("MOCK_MOVE", "").strip()
+            if text not in choices:
+                text = next((m for m in ("e7e5", "e2e4") if m in choices), choices[0] if choices else "")
+        elif "casual chess game" in system:
             text = "Try Nf3: it develops a piece toward the centre."
         elif "Legal moves:" in system:
             forced = os.environ.get("MOCK_MOVE", "").strip()

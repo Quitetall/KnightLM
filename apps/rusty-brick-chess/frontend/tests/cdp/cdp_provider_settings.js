@@ -28,7 +28,7 @@ withBrowser(async ({ base, command, evaluate, click, setField, destination, view
     await click(row(id)+" .provider-test");
     await waitFor(()=>evaluate('!!window.providerProbe'),"provider connection test did not complete");
     assert.equal(await evaluate("window.providerProbe.ok"),ok);
-    await waitFor(()=>evaluate(`document.querySelector(".settings-providers")?.textContent.includes("${ok?"ok:":"failed:"}")`),"test result missing");
+    await waitFor(()=>evaluate(`document.querySelector(".settings-providers")?.textContent.includes("${ok?"ok:":"failed ("}")`),"test result missing");
   };
   await evaluate(`(() => {
     const original=window.fetch.bind(window);

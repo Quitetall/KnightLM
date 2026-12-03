@@ -13,7 +13,7 @@ const http = require("http");
 const os = require("os");
 const path = require("path");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const root = path.resolve(__dirname, "../../../../..");
+const root = process.env.RBC_REPO || path.resolve(__dirname, "../../../../..");
 const app = path.join(root, "apps/rusty-brick-chess");
 const bin = process.env.RBC_BIN || path.join(app, "target/debug/rusty-brick-chess");
 const python = process.env.RBC_KNIGHTLM_PYTHON || "python3";
@@ -51,7 +51,7 @@ function fixtures(corrupt) {
 function startServer(port, manifest, tag) {
   const env = {
     ...process.env, RBC_ADDR: `127.0.0.1:${port}`, RBC_DB: path.join(work, `${tag}.db`), RBC_DATA: path.join(work, `${tag}-data`),
-    RBC_STATIC: path.join(app, "frontend/public"), RBC_KNIGHTLM_FAKE: "1", RBC_KNIGHTLM_MANIFEST: manifest,
+    RBC_STATIC: process.env.RBC_STATIC || path.join(app, "frontend/public"), RBC_KNIGHTLM_FAKE: "1", RBC_KNIGHTLM_MANIFEST: manifest,
     RBC_KNIGHTLM_PYTHON: python, RBC_MODEL_CODE: root,
   };
   return spawn(bin, [], { env, stdio: "ignore" });
