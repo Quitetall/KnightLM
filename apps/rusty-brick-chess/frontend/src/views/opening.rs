@@ -6,15 +6,16 @@ use crate::board::Board;
 use crate::i18n;
 use crate::model::*;
 use crate::views::AppCtx;
+use crate::views::AppState;
 
 pub fn opening(ctx: AppCtx) -> impl IntoView {
-    let AppCtx {
+    let AppCtx { opening_fen, .. } = ctx;
+    let AppState {
         analysis: _,
         fen,
         games: _,
         language,
         opening,
-        opening_fen,
         opening_mode,
         opening_source,
         rep_board,
@@ -34,7 +35,7 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
         settings_theme,
         status,
         ..
-    } = ctx;
+    } = ctx.state;
     let opening_request = RwSignal::new(0_u64);
     let request_opening = move |f: String| {
         if f.trim().is_empty() {

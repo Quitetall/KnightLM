@@ -3,11 +3,12 @@ use crate::board::Board;
 use crate::i18n;
 use crate::model::*;
 use crate::views::AppCtx;
+use crate::views::AppState;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 pub fn puzzle(ctx: AppCtx) -> impl IntoView {
-    let AppCtx {
+    let AppState {
         attempts,
         fen: _,
         language,
@@ -32,7 +33,7 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
         show_solution,
         status,
         ..
-    } = ctx;
+    } = ctx.state;
     let load = move |_| {
         let theme = puzzle_theme.get_untracked();
         let theme = if theme.is_empty() { None } else { Some(theme) };

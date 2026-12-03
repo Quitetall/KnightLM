@@ -1,5 +1,6 @@
 pub mod analysis;
 pub mod app_ctx;
+pub mod app_state;
 pub mod assistant;
 pub mod boards;
 pub mod compare;
@@ -15,3 +16,4 @@ pub mod stats;
 pub mod study;
 pub mod workspaces;
 pub use app_ctx::AppCtx;
+pub use app_state::AppState;

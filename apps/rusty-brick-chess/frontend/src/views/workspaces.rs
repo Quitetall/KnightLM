@@ -5,10 +5,11 @@ use wasm_bindgen::JsCast;
 use crate::i18n;
 use crate::model::Workspace;
 use crate::views::AppCtx;
+use crate::views::AppState;
 
 /// The tab strip above the board: switch, rename, reorder and close workspaces.
 pub fn workspaces_bar(ctx: AppCtx) -> impl IntoView {
-    let AppCtx {
+    let AppState {
         workspaces,
         active_ws,
         renaming_ws,
@@ -16,7 +17,7 @@ pub fn workspaces_bar(ctx: AppCtx) -> impl IntoView {
         new_tab_kind,
         language,
         ..
-    } = ctx;
+    } = ctx.state;
     let activate_workspace = move |key| ctx.activate_workspace.run(key);
     let close_workspace = move |key| ctx.close_workspace.run(key);
     let commit_rename = move || ctx.commit_rename.run(());

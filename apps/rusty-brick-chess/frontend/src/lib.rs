@@ -18,240 +18,224 @@ use board::Keybinds;
 
 mod model;
 use model::*;
+use views::AppState;
 
 #[component]
 pub fn App() -> impl IntoView {
-    let tab = RwSignal::new(Tab::Home);
-    let play_match_id = RwSignal::new(None::<String>);
-    let workspaces = RwSignal::new(Vec::<Workspace>::new());
-    let active_ws = RwSignal::new(0u32);
-    let ws_seq = RwSignal::new(1u32);
-    let renaming_ws = RwSignal::new(None::<u32>);
-    let rename_text = RwSignal::new(String::new());
-    let new_tab_kind = RwSignal::new(String::new());
-    let session_restored = RwSignal::new(false);
-    let profile_name = RwSignal::new("Player".to_string());
-    let profile_player = RwSignal::new(String::new());
-    let profile = RwSignal::new(None::<api::Profile>);
-    let keybinds = RwSignal::new(Keybinds::default());
-    let home_recent = RwSignal::new(Vec::<api::GameSummary>::new());
-    let accounts = RwSignal::new(Vec::<api::AccountState>::new());
-    let lichess_user_input = RwSignal::new(String::new());
-    let lichess_token_input = RwSignal::new(String::new());
-    let chesscom_user_input = RwSignal::new(String::new());
-    let account_busy = RwSignal::new(false);
-    let account_msg = RwSignal::new(String::new());
-    let account_import_max = RwSignal::new(20u32);
-    let games = RwSignal::new(Vec::<api::GameSummary>::new());
-    let total = RwSignal::new(0i64);
-    let query = RwSignal::new(String::new());
-    let status = RwSignal::new(String::new());
-    let import_text = RwSignal::new(String::new());
-    let recent_files = RwSignal::new(read_recent_files());
-    let selected_pgn = RwSignal::new(String::new());
-    let game_detail = RwSignal::new(None::<api::GameDetail>);
-    let tree_current = RwSignal::new(String::new());
-    let ann_ply = RwSignal::new(0i64);
-    let evals = RwSignal::new(Vec::<api::EvalRow>::new());
-    let eval_hover = RwSignal::new(None::<usize>);
-    let shapes = RwSignal::new(Vec::<brick_chess::Shape>::new());
-    let goto_seq = RwSignal::new(0u32);
-    let settings_theme = RwSignal::new("green".to_string());
-    let settings_pieces = RwSignal::new("cburnett".to_string());
-    let settings_light = RwSignal::new("#eeeed2".to_string());
-    let settings_dark = RwSignal::new("#769656".to_string());
-    let settings_coords = RwSignal::new(true);
-    let language = RwSignal::new("en".to_string());
-    let custom_sets = RwSignal::new(Vec::<api::PieceSetInfo>::new());
-    let cloud = RwSignal::new(None::<api::CloudEval>);
-    let annotating = RwSignal::new(false);
-    let piece_set_name = RwSignal::new(String::new());
-    let piece_set_msg = RwSignal::new(String::new());
-    let piece_upload_busy = RwSignal::new(false);
-    let settings_threads = RwSignal::new(0u32);
-    let settings_hash = RwSignal::new(0u32);
-    let settings_syzygy = RwSignal::new(String::new());
-    let settings_variant_engine = RwSignal::new(String::new());
-    let settings_online = RwSignal::new(false);
-    let animate_last_move = RwSignal::new(false);
-    let sound_enabled = RwSignal::new(true);
-    let sound_theme = RwSignal::new("sfx".to_string());
-    let sound_volume = RwSignal::new(70u32);
-    let piece_animation_ms = RwSignal::new(0u32);
-    let puzzle_theme = RwSignal::new(String::new());
-    let puzzle_themes = RwSignal::new(Vec::<api::ThemeCount>::new());
-    let puzzle_pgn = RwSignal::new(String::new());
-    let puzzle_orientation = RwSignal::new("white".to_string());
-    let puzzle_solution = RwSignal::new(Vec::<String>::new());
-    let puzzle_san = RwSignal::new(Vec::<String>::new());
-    let puzzle_step = RwSignal::new(0usize);
-    let puzzle_state = RwSignal::new(String::new());
-    let puzzle_recorded = RwSignal::new(false);
-    let puzzle_delta = RwSignal::new(None::<(i32, i32)>);
-    let collections = RwSignal::new(Vec::<api::Collection>::new());
-    let active_collection = RwSignal::new(None::<i64>);
-    let new_collection = RwSignal::new(String::new());
-    let add_collection = RwSignal::new(0i64);
-    let players = RwSignal::new(Vec::<api::PlayerRow>::new());
-    let events = RwSignal::new(Vec::<api::EventRow>::new());
-    let event_filter = RwSignal::new(None::<String>);
-    let engines = RwSignal::new(Vec::<api::EngineEntry>::new());
-    let new_engine_name = RwSignal::new(String::new());
-    let new_engine_path = RwSignal::new(String::new());
-    let show_tags = RwSignal::new(false);
-    let tag_event = RwSignal::new(String::new());
-    let tag_site = RwSignal::new(String::new());
-    let tag_date = RwSignal::new(String::new());
-    let tag_round = RwSignal::new(String::new());
-    let tag_white = RwSignal::new(String::new());
-    let tag_black = RwSignal::new(String::new());
-    let tag_result = RwSignal::new(String::new());
-    let tag_white_elo = RwSignal::new(String::new());
-    let tag_black_elo = RwSignal::new(String::new());
-    let tag_time_control = RwSignal::new(String::new());
-    let vs_engine = RwSignal::new(false);
-    let play_as = RwSignal::new("white".to_string());
-    let play_uci = RwSignal::new(None::<(u32, String)>);
-    let play_seq = RwSignal::new(0u32);
-    let thinking = RwSignal::new(false);
-    let editor_open = RwSignal::new(false);
-    let editor_pieces = RwSignal::new([None::<char>; 64]);
-    let editor_palette = RwSignal::new(Some('P'));
-    let editor_turn = RwSignal::new("w".to_string());
-    let editor_castling = RwSignal::new("KQkq".to_string());
-    let editor_ep = RwSignal::new("-".to_string());
-    let load_fen_sig = RwSignal::new(None::<(u32, String, String)>);
-    let load_seq = RwSignal::new(0u32);
-    let tb_result = RwSignal::new(None::<api::Tablebase>);
-    let tb_status = RwSignal::new(String::new());
-    let clock = RwSignal::new(None::<(i64, i64)>);
-    let clock_inc = RwSignal::new(0i64);
-    let clock_epoch = RwSignal::new(0u32);
-    let clock_game = RwSignal::new(None::<i64>);
-    let clock_active = RwSignal::new(false);
-    let clock_base_input = RwSignal::new(180u32);
-    let clock_inc_input = RwSignal::new(0u32);
-    let variant_only = RwSignal::new(false);
-    let board_variant = RwSignal::new("standard".to_string());
-    let editor_variant = RwSignal::new("standard".to_string());
-    let vision = RwSignal::new(None::<api::VisionStatus>);
-    let vision_busy = RwSignal::new(false);
-    let vision_msg = RwSignal::new(String::new());
-    let sound_msg = RwSignal::new(String::new());
-    let record_moves = RwSignal::new(false);
-    let db_list = RwSignal::new(Vec::<api::DatabaseInfo>::new());
-    let stats = RwSignal::new(api::Stats::default());
-    let opening_source = RwSignal::new("local".to_string());
-    let attempts = RwSignal::new(Vec::<api::PuzzleAttempt>::new());
-    let online_provider = RwSignal::new("lichess".to_string());
-    let online_user = RwSignal::new(String::new());
-    let online_max = RwSignal::new(30u32);
-    let partial_search = RwSignal::new(false);
-    let position_variant = RwSignal::new("standard".to_string());
-    let engine_results = RwSignal::new(Vec::<api::EngineAnalysis>::new());
-    let opening_mode = RwSignal::new("explorer".to_string());
-    let reps = RwSignal::new(Vec::<api::Repertoire>::new());
-    let rep_name = RwSignal::new(String::new());
-    let rep_color = RwSignal::new("white".to_string());
-    let rep_selected = RwSignal::new(0i64);
-    let rep_pgn_input = RwSignal::new(String::new());
-    let rep_id = RwSignal::new(0i64);
-    let rep_card = RwSignal::new(None::<api::RepertoireCard>);
-    let rep_board = RwSignal::new(String::new());
-    let rep_feedback = RwSignal::new(String::new());
-    let rep_correct = RwSignal::new(false);
-    let analysis_rep = RwSignal::new(0i64);
-    let manage_collection = RwSignal::new(0i64);
-    let collection_name = RwSignal::new(String::new());
-    let edit_moves_open = RwSignal::new(false);
-    let moves_text = RwSignal::new(String::new());
-    let new_database = RwSignal::new(String::new());
-    let position_fen = RwSignal::new(String::new());
-    let practice_mode = RwSignal::new("guess".to_string());
-    let practice_game = RwSignal::new(None::<api::GameDetail>);
-    let practice_sans = RwSignal::new(Vec::<String>::new());
-    let practice_step = RwSignal::new(0usize);
-    let practice_hits = RwSignal::new(0u32);
-    let practice_misses = RwSignal::new(0u32);
-    let practice_feedback = RwSignal::new(String::new());
-    let practice_pgn = RwSignal::new(String::new());
-    let practice_goto = RwSignal::new(None::<(u32, usize)>);
-    let practice_seq = RwSignal::new(0u32);
-    let practice_pick = RwSignal::new(0i64);
-    let practice_query = RwSignal::new(String::new());
-    let match_white = RwSignal::new(0usize);
-    let match_black = RwSignal::new(1usize);
-    let match_depth = RwSignal::new(10u32);
-    let match_start_fen = RwSignal::new(String::new());
-    let match_pgn = RwSignal::new(String::new());
-    let match_play = RwSignal::new(None::<(u32, String)>);
-    let match_seq = RwSignal::new(0u32);
-    let match_running = RwSignal::new(false);
-    let match_epoch = RwSignal::new(0u32);
-    let match_status = RwSignal::new(String::new());
-    let match_moves = RwSignal::new(Vec::<String>::new());
-    let match_result = RwSignal::new(String::new());
-    let practice_games = RwSignal::new(Vec::<api::GameSummary>::new());
-    let spar_pgn = RwSignal::new(String::new());
-    let spar_fen = RwSignal::new(String::new());
-    let spar_color = RwSignal::new("white".to_string());
-    let spar_play = RwSignal::new(None::<(u32, String)>);
-    let spar_seq = RwSignal::new(0u32);
-    let spar_epoch = RwSignal::new(0u32);
-    let spar_player = RwSignal::new("white".to_string());
-    let spar_finished = RwSignal::new(false);
-    let spar_thinking = RwSignal::new(false);
-    let spar_status = RwSignal::new(String::new());
-    let filter_date_from = RwSignal::new(String::new());
-    let filter_date_to = RwSignal::new(String::new());
-    let filter_result = RwSignal::new(String::new());
-    let filter_elo_min = RwSignal::new(String::new());
-    let filter_elo_max = RwSignal::new(String::new());
-    let filter_variant = RwSignal::new("any".to_string());
-    let sort_by = RwSignal::new("newest".to_string());
-    let fen = RwSignal::new(String::new());
-    let analysis = RwSignal::new(None::<api::Analysis>);
-    let analyzing = RwSignal::new(false);
-    let selected_game_id = RwSignal::new(None::<i64>);
-    let report = RwSignal::new(None::<api::GameReport>);
-    let reporting = RwSignal::new(false);
-    let opening = RwSignal::new(None::<api::Explorer>);
+    let state = AppState::new();
+    let AppState {
+        tab,
+        workspaces,
+        active_ws,
+        ws_seq,
+        renaming_ws,
+        rename_text,
+        session_restored,
+        profile_name,
+        profile_player,
+        profile,
+        keybinds,
+        home_recent,
+        accounts,
+        lichess_user_input,
+        lichess_token_input,
+        chesscom_user_input,
+        account_busy,
+        account_msg,
+        account_import_max,
+        games,
+        total,
+        query,
+        status,
+        import_text,
+        recent_files,
+        selected_pgn,
+        game_detail,
+        tree_current,
+        ann_ply,
+        evals,
+        shapes,
+        goto_seq,
+        settings_theme,
+        settings_pieces,
+        settings_light,
+        settings_dark,
+        settings_coords,
+        language,
+        custom_sets,
+        cloud,
+        annotating,
+        piece_set_name,
+        piece_set_msg,
+        piece_upload_busy,
+        settings_threads,
+        settings_hash,
+        settings_syzygy,
+        settings_variant_engine,
+        settings_online,
+        animate_last_move,
+        sound_enabled,
+        sound_theme,
+        sound_volume,
+        piece_animation_ms,
+        puzzle_themes,
+        collections,
+        active_collection,
+        new_collection,
+        add_collection,
+        players,
+        events,
+        event_filter,
+        engines,
+        new_engine_name,
+        new_engine_path,
+        show_tags,
+        tag_event,
+        tag_site,
+        tag_date,
+        tag_round,
+        tag_white,
+        tag_black,
+        tag_result,
+        tag_white_elo,
+        tag_black_elo,
+        tag_time_control,
+        vs_engine,
+        play_as,
+        play_uci,
+        play_seq,
+        thinking,
+        editor_open,
+        editor_pieces,
+        editor_turn,
+        editor_castling,
+        editor_ep,
+        load_fen_sig,
+        load_seq,
+        tb_result,
+        tb_status,
+        clock,
+        clock_inc,
+        clock_epoch,
+        clock_game,
+        clock_active,
+        clock_base_input,
+        clock_inc_input,
+        variant_only,
+        board_variant,
+        editor_variant,
+        vision,
+        vision_busy,
+        vision_msg,
+        sound_msg,
+        record_moves,
+        db_list,
+        stats,
+        attempts,
+        online_provider,
+        online_user,
+        online_max,
+        partial_search,
+        position_variant,
+        engine_results,
+        reps,
+        analysis_rep,
+        manage_collection,
+        collection_name,
+        edit_moves_open,
+        moves_text,
+        new_database,
+        position_fen,
+        practice_mode,
+        practice_game,
+        practice_sans,
+        practice_step,
+        practice_hits,
+        practice_misses,
+        practice_feedback,
+        practice_pgn,
+        practice_goto,
+        practice_seq,
+        practice_query,
+        match_white,
+        match_black,
+        match_depth,
+        match_start_fen,
+        match_pgn,
+        match_play,
+        match_seq,
+        match_running,
+        match_epoch,
+        match_status,
+        match_moves,
+        match_result,
+        practice_games,
+        spar_pgn,
+        spar_fen,
+        spar_color,
+        spar_play,
+        spar_seq,
+        spar_epoch,
+        spar_player,
+        spar_finished,
+        spar_thinking,
+        spar_status,
+        filter_date_from,
+        filter_date_to,
+        filter_result,
+        filter_elo_min,
+        filter_elo_max,
+        filter_variant,
+        sort_by,
+        fen,
+        analysis,
+        analyzing,
+        selected_game_id,
+        report,
+        reporting,
+        puzzle_rating,
+        settings_engine,
+        settings_model,
+        settings_depth,
+        settings_status,
+        selected_moves,
+        selected_title,
+        tree_ply,
+        goto_sig,
+        annotations,
+        ann_text,
+        ann_nag,
+        lines,
+        chat_text,
+        chat_messages,
+        chat_tools,
+        ai_shapes,
+        console_running,
+        console_name,
+        console_log,
+        console_cmd,
+        console_path,
+        console_busy,
+        engine_dialog,
+        engine_test,
+        engine_test_busy,
+        library_request,
+        home_refresh,
+        profile_request,
+        boards_msg,
+        boards_busy,
+        board_move_target,
+        reset_notice,
+        session_write,
+        pending_settings,
+        saving_settings,
+        chat_request,
+        engine_reply_seq,
+        ..
+    } = state;
     let opening_fen =
         RwSignal::new("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string());
-    let puzzle = RwSignal::new(None::<api::Puzzle>);
-    let show_solution = RwSignal::new(false);
-    let puzzle_rating = RwSignal::new(1500i32);
-    let puzzle_csv = RwSignal::new(String::new());
-    let settings_engine = RwSignal::new(String::new());
-    let settings_model = RwSignal::new(String::new());
-    let settings_depth = RwSignal::new(15u32);
-    let settings_status = RwSignal::new(String::new());
-    let selected_moves = RwSignal::new(Vec::<String>::new());
-    let selected_title = RwSignal::new(String::new());
-    let tree_ply = RwSignal::new(0usize);
-    let goto_sig = RwSignal::new(None::<(u32, usize)>);
-    let annotations = RwSignal::new(Vec::<api::Annotation>::new());
-    let ann_text = RwSignal::new(String::new());
-    let ann_nag = RwSignal::new(0i64);
-    let lines = RwSignal::new(Vec::<api::EngineLine>::new());
-    let chat_text = RwSignal::new(String::new());
-    let assistant_draft = RwSignal::new(String::new());
-    let dock = RwSignal::new(String::new());
-    let chat_messages = RwSignal::new(Vec::<(String, String)>::new());
-    let chat_tools = RwSignal::new(Vec::<String>::new());
-    let ai_shapes = RwSignal::new(Vec::<brick_chess::Shape>::new());
-    let console_running = RwSignal::new(false);
-    let console_name = RwSignal::new(String::new());
-    let console_log = RwSignal::new(Vec::<String>::new());
-    let console_cmd = RwSignal::new(String::new());
-    let console_path = RwSignal::new(String::new());
-    let console_busy = RwSignal::new(false);
-    let engine_dialog = RwSignal::new(None::<usize>);
-    let engine_test = RwSignal::new(None::<api::EngineInfo>);
-    let engine_test_busy = RwSignal::new(false);
 
-    let library_request = RwSignal::new(0_u64);
-    let home_refresh = RwSignal::new(0_u64);
     let reload = move || {
         home_refresh.update(|epoch| *epoch += 1);
         let q = query.get();
@@ -560,7 +544,6 @@ pub fn App() -> impl IntoView {
         });
     });
 
-    let profile_request = RwSignal::new(0_u64);
     Effect::new(move |_| {
         let current_tab = tab.get();
         let player = profile_player.get();
@@ -648,8 +631,6 @@ pub fn App() -> impl IntoView {
     // A workspace's boards live on the server; the local `boards` list is a
     // cached view of them. Everything here goes through the repository so the
     // same revision checks apply as for the assistant.
-    let boards_msg = RwSignal::new(String::new());
-    let boards_busy = RwSignal::new(false);
 
     // Map a server board onto the shape the strip renders.
     fn to_board_ref(info: &api::BoardInfo) -> BoardRef {
@@ -812,8 +793,6 @@ pub fn App() -> impl IntoView {
             }
         });
     };
-
-    let board_move_target = RwSignal::new(String::new());
 
     // Move the open board into another workspace.
     //
@@ -1268,7 +1247,6 @@ pub fn App() -> impl IntoView {
     };
 
     // Tell a person, once, that the v4 reset moved their old tabs aside.
-    let reset_notice = RwSignal::new(String::new());
     Effect::new(move |_| {
         spawn_local(async move {
             const SEEN: &str = "rbc.resetNotice.seen";
@@ -1308,7 +1286,6 @@ pub fn App() -> impl IntoView {
                 .ok()
         })
         .is_some_and(|navigation| navigation.type_() == web_sys::NavigationType::Reload);
-    let session_write = RwSignal::new(0_u64);
     Effect::new(move |_| {
         if !session_restored.get() {
             return;
@@ -2298,8 +2275,6 @@ pub fn App() -> impl IntoView {
         .into_any()
     };
 
-    let pending_settings = RwSignal::new(None::<api::Settings>);
-    let saving_settings = RwSignal::new(false);
     let persist_settings = move || {
         let settings = api::Settings {
             engine_path: {
@@ -2433,7 +2408,6 @@ pub fn App() -> impl IntoView {
         _ => {}
     };
 
-    let chat_request = RwSignal::new(0_u64);
     let send_chat = move || {
         let message = chat_text.get_untracked();
         if message.trim().is_empty() {
@@ -2833,7 +2807,6 @@ pub fn App() -> impl IntoView {
         onload.forget();
     };
 
-    let engine_reply_seq = RwSignal::new(0_u64);
     let cancel_engine_reply = move || {
         engine_reply_seq.update(|seq| *seq += 1);
         thinking.set(false);
@@ -3601,226 +3574,10 @@ pub fn App() -> impl IntoView {
 
     // Which board the assistant is working on, shared with the board strip so a
     // target that is not on screen is still visible.
-    let ai_session_id = RwSignal::new(read_active_ai_session());
-    let ai_target_board = RwSignal::new(None::<String>);
     let app_ctx = views::AppCtx {
+        state,
         analysis_position,
-        account_busy,
-        account_import_max,
-        account_msg,
-        accounts,
-        active_collection,
-        add_collection,
-        ai_session_id,
-        ai_shapes,
-        ai_target_board,
-        analysis,
-        analysis_rep,
-        analyzing,
-        animate_last_move,
-        ann_nag,
-        ann_text,
-        annotating,
-        attempts,
-        chat_messages,
-        chat_text,
-        assistant_draft,
-        chat_tools,
-        chesscom_user_input,
-        clock,
-        clock_active,
-        clock_base_input,
-        clock_epoch,
-        clock_inc,
-        clock_inc_input,
-        cloud,
-        collection_name,
-        collections,
-        console_busy,
-        console_cmd,
-        console_log,
-        console_name,
-        console_path,
-        console_running,
-        custom_sets,
-        db_list,
-        dock,
-        edit_moves_open,
-        editor_castling,
-        editor_ep,
-        editor_open,
-        editor_palette,
-        editor_pieces,
-        editor_turn,
-        editor_variant,
-        engine_dialog,
-        engine_results,
-        engine_test,
-        engine_test_busy,
-        engines,
-        eval_hover,
-        evals,
-        event_filter,
-        events,
-        fen,
-        board_variant,
-        filter_date_from,
-        filter_date_to,
-        filter_elo_max,
-        filter_elo_min,
-        filter_result,
-        filter_variant,
-        game_detail,
-        games,
-        goto_sig,
-        home_recent,
-        import_text,
-        keybinds,
-        language,
-        lichess_token_input,
-        lichess_user_input,
-        lines,
-        load_fen_sig,
-        manage_collection,
-        match_black,
-        match_depth,
-        match_moves,
-        match_pgn,
-        match_play,
-        match_result,
-        match_running,
-        match_start_fen,
-        match_status,
-        match_white,
-        moves_text,
-        new_collection,
-        new_database,
-        new_engine_name,
-        new_engine_path,
-        online_max,
-        online_provider,
-        online_user,
-        opening,
         opening_fen,
-        opening_mode,
-        opening_source,
-        partial_search,
-        piece_animation_ms,
-        piece_set_msg,
-        piece_set_name,
-        piece_upload_busy,
-        play_as,
-        play_uci,
-        players,
-        position_fen,
-        position_variant,
-        practice_feedback,
-        practice_game,
-        practice_games,
-        practice_goto,
-        practice_hits,
-        practice_misses,
-        practice_mode,
-        practice_pgn,
-        practice_pick,
-        practice_query,
-        practice_sans,
-        practice_seq,
-        practice_step,
-        profile,
-        profile_name,
-        profile_player,
-        puzzle,
-        puzzle_csv,
-        puzzle_delta,
-        puzzle_orientation,
-        puzzle_pgn,
-        puzzle_rating,
-        puzzle_recorded,
-        puzzle_san,
-        puzzle_solution,
-        puzzle_state,
-        puzzle_step,
-        puzzle_theme,
-        puzzle_themes,
-        query,
-        recent_files,
-        record_moves,
-        rep_board,
-        rep_card,
-        rep_color,
-        rep_correct,
-        rep_feedback,
-        rep_id,
-        rep_name,
-        rep_pgn_input,
-        rep_selected,
-        report,
-        reporting,
-        reps,
-        selected_game_id,
-        selected_pgn,
-        selected_title,
-        settings_coords,
-        settings_dark,
-        settings_depth,
-        settings_engine,
-        settings_hash,
-        settings_light,
-        settings_model,
-        settings_pieces,
-        settings_status,
-        settings_syzygy,
-        settings_theme,
-        settings_threads,
-        settings_variant_engine,
-        shapes,
-        show_solution,
-        show_tags,
-        sort_by,
-        sound_enabled,
-        sound_msg,
-        sound_theme,
-        sound_volume,
-        spar_color,
-        spar_player,
-        spar_finished,
-        spar_fen,
-        spar_pgn,
-        spar_play,
-        spar_status,
-        spar_thinking,
-        stats,
-        status,
-        tab,
-        tag_black,
-        tag_black_elo,
-        tag_date,
-        tag_event,
-        tag_result,
-        tag_round,
-        tag_site,
-        tag_time_control,
-        tag_white,
-        tag_white_elo,
-        tb_result,
-        tb_status,
-        thinking,
-        total,
-        tree_ply,
-        variant_only,
-        vision,
-        vision_busy,
-        vision_msg,
-        vs_engine,
-        workspaces,
-        active_ws,
-        boards_busy,
-        boards_msg,
-        board_move_target,
-        renaming_ws,
-        rename_text,
-        new_tab_kind,
         activate_workspace: views::app_ctx::view_callback(activate_workspace),
         pin_session: views::app_ctx::view_callback(pin_session),
         select_board: views::app_ctx::view_callback(select_board),
@@ -3882,7 +3639,6 @@ pub fn App() -> impl IntoView {
         open_editor: views::app_ctx::view_callback(open_editor),
         open_game: views::app_ctx::view_callback(open_game),
         open_game_at: views::app_ctx::view_callback(open_game_at),
-        play_match_id,
         detailed_workspaces: RwSignal::new(std::collections::BTreeSet::new()),
         pause_match: views::app_ctx::view_callback(pause_match),
         persist_settings: views::app_ctx::view_callback(move |_: ()| persist_settings()),

@@ -3,6 +3,7 @@ use crate::board::Board;
 use crate::i18n;
 use crate::model::*;
 use crate::views::AppCtx;
+use crate::views::AppState;
 use brick_chess::scene::index_to_name;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -49,7 +50,7 @@ struct LinePreview {
 }
 
 pub fn analysis(ctx: AppCtx) -> impl IntoView {
-    let AppCtx {
+    let AppState {
         add_collection,
         ai_shapes,
         analysis,
@@ -133,7 +134,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
         vision_msg,
         vs_engine,
         ..
-    } = ctx;
+    } = ctx.state;
     let add_game_to_collection = move |a| ctx.add_game_to_collection.run(a);
     let add_game_to_repertoire = move |a| ctx.add_game_to_repertoire.run(a);
     let add_line_to_repertoire = move |a| ctx.add_line_to_repertoire.run(a);

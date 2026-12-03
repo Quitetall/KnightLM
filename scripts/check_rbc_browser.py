@@ -55,7 +55,9 @@ def start(stack, cmd, log, env):
 
 
 def serve_ready(proc, base):
-    deadline = time.monotonic() + 30
+    # A debug build on a host shared with CI and other projects can take well over 30 s
+    # to answer; a slow start is not what these suites test.
+    deadline = time.monotonic() + float(os.environ.get("RBC_CDP_HEALTH_TIMEOUT", "120"))
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise RuntimeError(f"app process exited ({proc.returncode})")

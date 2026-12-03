@@ -2,10 +2,11 @@ use crate::board::Board;
 use crate::i18n;
 use crate::model::*;
 use crate::views::AppCtx;
+use crate::views::AppState;
 use leptos::prelude::*;
 
 pub fn practice(ctx: AppCtx) -> impl IntoView {
-    let AppCtx {
+    let AppState {
         engines,
         fen,
         keybinds,
@@ -48,7 +49,7 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
         spar_status,
         spar_thinking,
         ..
-    } = ctx;
+    } = ctx.state;
     let on_match_play = move |args| ctx.on_match_play.run(args);
     let on_practice_move = move |args| ctx.on_practice_move.run(args);
     let on_spar_move = move |args| ctx.on_spar_move.run(args);
