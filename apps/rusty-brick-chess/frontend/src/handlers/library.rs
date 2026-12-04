@@ -1,0 +1,869 @@
+//! Library handlers: the game database, collections, imports, tags, reports, online accounts.
+
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
+
+use crate::model::*;
+use crate::views::AppState;
+use crate::{api, i18n};
+use leptos::ev::MouseEvent;
+
+pub(crate) fn reload(s: AppState) -> impl Fn() + Copy + 'static {
+    let AppState {
+        active_collection,
+        attempts,
+        collections,
+        db_list,
+        event_filter,
+        events,
+        filter_date_from,
+        filter_date_to,
+        filter_elo_max,
+        filter_elo_min,
+        filter_result,
+        filter_variant,
+        games,
+        home_refresh,
+        library_request,
+        players,
+        query,
+        reps,
+        sort_by,
+        stats,
+        status,
+        total,
+        ..
+    } = s;
+    move || {
+        home_refresh.update(|epoch| *epoch += 1);
+        let q = query.get();
+        let collection = active_collection.get();
+        let event = event_filter.get();
+        let request = library_request.get_untracked() + 1;
+        library_request.set(request);
+        let filters = api::Filters {
+            player: q,
+            event,
+            collection,
+            date_from: filter_date_from.get_untracked(),
+            date_to: filter_date_to.get_untracked(),
+            result: filter_result.get_untracked(),
+            elo_min: filter_elo_min.get_untracked(),
+            elo_max: filter_elo_max.get_untracked(),
+            variant: filter_variant.get_untracked(),
+            sort: sort_by.get_untracked(),
+        };
+        spawn_local(async move {
+            let result = api::list_games(&filters).await;
+            if library_request.get_untracked() != request {
+                return;
+            }
+            match result {
+                Ok((g, t)) => {
+                    games.set(g);
+                    total.set(t);
+                }
+                Err(e) => status.set(e),
+            }
+        });
+        spawn_local(async move {
+            if let Ok(list) = api::databases().await {
+                db_list.set(list);
+            }
+            if let Ok(s) = api::stats().await {
+                stats.set(s);
+            }
+            if let Ok(a) = api::puzzle_attempts(8).await {
+                attempts.set(a);
+            }
+            if let Ok(r) = api::repertoires().await {
+                reps.set(r);
+            }
+            if let Ok(c) = api::collections().await {
+                collections.set(c);
+            }
+            if let Ok(p) = api::players().await {
+                players.set(p);
+            }
+            if let Ok(e) = api::events().await {
+                events.set(e);
+            }
+        });
+    }
+}
+
+pub(crate) fn add_collection_clicked(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
+    let AppState {
+        language,
+        new_collection,
+        status,
+        ..
+    } = s;
+    let reload = crate::handlers::reload(s);
+    move |_| {
+        let name = new_collection.get();
+        if name.trim().is_empty() {
+            return;
+        }
+        spawn_local(async move {
+            match api::create_collection(name.trim()).await {
+                Ok(c) => {
+                    new_collection.set(String::new());
+                    status.set(i18n::tf(
+                        &language.get(),
+                        "status.d01",
+                        &[("name", c.name.clone())],
+                    ));
+                    reload();
+                }
+                Err(e) => status.set(e),
+            }
+        });
+    }
+}
+
+pub(crate) fn switch_db(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + 'static {
+    let AppState {
+        active_collection,
+        event_filter,
+        game_detail,
+        language,
+        query,
+        selected_game_id,
+        selected_pgn,
+        status,
+        ..
+    } = s;
+    let reload = crate::handlers::reload(s);
+    move |ev: leptos::ev::Event| {
+        let name = event_target_value(&ev);
+        if name.is_empty() {
+            return;
+        }
+        spawn_local(async move {
+            match api::switch_database(&name).await {
+                Ok(()) => {
+                    query.set(String::new());
+                    active_collection.set(None);
+                    event_filter.set(None);
+                    selected_game_id.set(None);
+                    selected_pgn.set(String::new());
+                    game_detail.set(None);
+                    status.set(i18n::tf(
+                        &language.get(),
+                        "status.d02",
+                        &[("name", name.clone())],
+                    ));
+                    reload();
+                }
+                Err(e) => status.set(e),
+            }
+        });
+    }
+}
+
+pub(crate) fn create_db(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
+    let AppState {
+        active_collection,
+        game_detail,
+        language,
+        new_database,
+        query,
+        selected_game_id,
+        selected_pgn,
+        status,
+        ..
+    } = s;
+    let reload = crate::handlers::reload(s);
+    move |_: leptos::ev::MouseEvent| {
+        let name = new_database.get();
+        if name.trim().is_empty() {
+            return;
+        }
+        spawn_local(async move {
+            match api::create_database(name.trim()).await {
+                Ok(()) => {
+                    new_database.set(String::new());
+                    query.set(String::new());
+                    active_collection.set(None);
+                    selected_game_id.set(None);
+                    selected_pgn.set(String::new());
+                    game_detail.set(None);
+                    status.set(i18n::tf(
+                        &language.get(),
+                        "status.d03",
+                        &[("name", name.trim().to_string())],
+                    ));
+                    reload();
+                }
+                Err(e) => status.set(e),
+            }
+        });
+    }
+}
+
+pub(crate) fn rename_collection(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
+    let AppState {
+        collection_name,
+        language,
+        manage_collection,
+        status,
+        ..
+    } = s;
+    let reload = crate::handlers::reload(s);
+    move |_: leptos::ev::MouseEvent| {
+        let id = manage_collection.get();
+        let name = collection_name.get();
+        if id <= 0 || name.trim().is_empty() {
+            return;
+        }
+        spawn_local(async move {
+            match api::rename_collection(id, name.trim()).await {
+                Ok(()) => {
+                    collection_name.set(String::new());
+                    status.set(i18n::t(&language.get(), "status.m07").into());
+                    reload();
+                }
+                Err(e) => status.set(e),
+            }
+        });
+    }
+}
+
+pub(crate) fn delete_collection(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
+    let AppState {
+        active_collection,
+        language,
+        manage_collection,
+        status,
+        ..
+    } = s;
+    let reload = crate::handlers::reload(s);
+    move |_: leptos::ev::MouseEvent| {
+        let id = manage_collection.get();
+        if id <= 0 {
+            return;
+        }
+        let confirmed = web_sys::window()
+            .and_then(|w| {
+                w.confirm_with_message(i18n::t(&language.get(), "db.delete_collection"))
+                    .ok()
+            })
+            .unwrap_or(false);
+        if !confirmed {
+            return;
+        }
+        spawn_local(async move {
+            match api::delete_collection(id).await {
+                Ok(()) => {
+                    if active_collection.get_untracked() == Some(id) {
+                        active_collection.set(None);
+                    }
+                    manage_collection.set(0);
+                    status.set(i18n::t(&language.get(), "status.m06").into());
+                    reload();
+                }
+                Err(e) => status.set(e),
+            }
+        });
+    }
+}
+
+pub(crate) fn search_position(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
+    let AppState {
+        games,
+        language,
+        library_request,
+        partial_search,
+        position_fen,
+        position_variant,
+        status,
+        total,
+        ..
+    } = s;
+    move |_: leptos::ev::MouseEvent| {
+        let f = position_fen.get();
+        if f.trim().is_empty() {
+            return;
+        }
+        let request = library_request.get_untracked() + 1;
+        library_request.set(request);
+        let partial = partial_search.get_untracked();
+        let variant = position_variant.get_untracked();
+        spawn_local(async move {
+            let result = api::search_position(&f, partial, &variant).await;
+            if library_request.get_untracked() != request {
+                return;
+            }
+            match result {
+                Ok(found) => {
+                    total.set(found.len() as i64);
+                    games.set(found);
+                    status.set(i18n::t(&language.get(), "status.m19").into());
+                }
+                Err(e) => status.set(e),
+            }
+        });
+    }
+}
+
+pub(crate) fn add_game_to_collection(
+    s: AppState,
+) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
+    let AppState {
+        add_collection,
+        language,
+        selected_game_id,
+        status,
+        ..
+    } = s;
+    let reload = crate::handlers::reload(s);
+    move |_: leptos::ev::MouseEvent| {
+        let Some(gid) = selected_game_id.get() else {
+            return;
+        };
+        let cid = add_collection.get();
+        if cid <= 0 {
+            return;
+        }
+        spawn_local(async move {
+            match api::add_to_collection(cid, gid).await {
+                Ok(()) => {
+                    status.set(i18n::t(&language.get(), "status.m00").into());
+                    reload();
+                }
+                Err(e) => status.set(e),
+            }
+        });
+    }
+}
+
+pub(crate) fn import(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
+    let AppState {
+        import_text,
+        language,
+        status,
+        ..
+    } = s;
+    let reload = crate::handlers::reload(s);
+    move |_| {
+        let text = import_text.get();
+        if text.trim().is_empty() {
+            return;
+        }
+        spawn_local(async move {
+            match api::import_pgn(&text).await {
+                Ok(n) => {
+                    status.set(i18n::tf(
+                        &language.get(),
+                        "status.d05",
+                        &[("n", n.to_string())],
+                    ));
+                    import_text.set(String::new());
+                    reload();
+                }
+                Err(e) => status.set(e),
+            }
+        });
+    }
+}
+
+pub(crate) fn import_file(s: AppState) -> impl Fn(String, String) + Copy + 'static {
+    let AppState {
+        language,
+        recent_files,
+        status,
+        ..
+    } = s;
+    let reload = crate::handlers::reload(s);
+    move |name: String, text: String| {
+        if text.trim().is_empty() {
+            status.set(i18n::tf(
+                &language.get(),
+                "status.d06",
+                &[("name", name.clone())],
+            ));
+            return;
+        }
+        spawn_local(async move {
+            match api::import_pgn(&text).await {
+                Ok(n) => {
+                    status.set(i18n::tf(
+                        &language.get(),
+                        "status.d07",
+                        &[("n", n.to_string()), ("name", name.clone())],
+                    ));
+                    recent_files.update(|list| {
+                        list.retain(|(existing, _)| existing != &name);
+                        list.insert(0, (name.clone(), n));
+                        list.truncate(8);
+                    });
+                    write_recent_files(&recent_files.get_untracked());
+                    reload();
+                }
+                Err(error) => status.set(i18n::tf(
+                    &language.get(),
+                    "status.d08",
+                    &[("name", name.clone()), ("error", error.to_string())],
+                )),
+            }
+        });
+    }
+}
+
+pub(crate) fn read_file(s: AppState) -> impl Fn(web_sys::File) + Copy + 'static {
+    let _ = s;
+    let import_file = crate::handlers::import_file(s);
+    move |file: web_sys::File| {
+        let name = file.name();
+        let Ok(reader) = web_sys::FileReader::new() else {
+            return;
+        };
+        let reader_for_load = reader.clone();
+        let onload = Closure::<dyn FnMut()>::new(move || {
+            let Ok(result) = reader_for_load.result() else {
+                return;
+            };
+            if let Some(text) = result.as_string() {
+                import_file(name.clone(), text);
+            }
+        });
+        reader.set_onload(Some(onload.as_ref().unchecked_ref()));
+        let _ = reader.read_as_text(&file);
+        onload.forget();
+    }
+}
+
+pub(crate) fn on_file_pick(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + 'static {
+    let _ = s;
+    let read_file = crate::handlers::read_file(s);
+    move |ev: leptos::ev::Event| {
+        let Some(input) = ev
+            .current_target()
+            .and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok())
+        else {
+            return;
+        };
+        if let Some(files) = input.files() {
+            for index in 0..files.length() {
+                if let Some(file) = files.get(index) {
+                    read_file(file);
+                }
+            }
+        }
+        input.set_value("");
+    }
+}
+
+pub(crate) fn import_online(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
+    let AppState {
+        language,
+        online_max,
+        online_provider,
+        online_user,
+        status,
+        ..
+    } = s;
+    let reload = crate::handlers::reload(s);
+    move |_: leptos::ev::MouseEvent| {
+        let user = online_user.get();
+        if user.trim().is_empty() {
+            return;
+        }
+        let provider = online_provider.get_untracked();
+        let max = online_max.get_untracked();
+        status.set(i18n::t(&language.get(), "status.m11").into());
+        spawn_local(async move {
+            let result = match provider.as_str() {
+                "chesscom" => api::import_chesscom(user.trim(), max).await,
+                _ => api::import_lichess(user.trim(), max).await,
+            };
+            match result {
+                Ok((n, skipped)) => {
+                    status.set(if skipped > 0 {
+                        i18n::tf(
+                            &language.get(),
+                            "status.d09",
+                            &[
+                                ("n", n.to_string()),
+                                ("provider", provider.clone()),
+                                ("skipped", skipped.to_string()),
+                            ],
+                        )
+                    } else {
+                        i18n::tf(
+                            &language.get(),
+                            "status.d10",
+                            &[("n", n.to_string()), ("provider", provider.clone())],
+                        )
+                    });
+                    reload();
+                }
+                Err(e) => status.set(e),
+            }
+        });
+    }
+}
+
+pub(crate) fn classify(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
+    let AppState {
+        evals,
+        report,
+        reporting,
+        selected_game_id,
+        settings_depth,
+        status,
+        ..
+    } = s;
+    move |_| {
+        let Some(id) = selected_game_id.get() else {
+            return;
+        };
+        reporting.set(true);
+        spawn_local(async move {
+            let depth = settings_depth.get_untracked();
+            match api::game_report(id, depth).await {
+                Ok(r) => {
+                    report.set(Some(r));
+                    reporting.set(false);
+                    if let Ok(e) = api::evals(id, None).await {
+                        evals.set(e);
+                    }
+                }
+                Err(e) => {
+                    status.set(e);
+                    reporting.set(false);
+                }
+            }
+        });
+    }
+}
+
+pub(crate) fn save_tags(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
+    let AppState {
+        game_detail,
+        language,
+        selected_game_id,
+        selected_title,
+        show_tags,
+        status,
+        tag_black,
+        tag_black_elo,
+        tag_date,
+        tag_event,
+        tag_result,
+        tag_round,
+        tag_site,
+        tag_time_control,
+        tag_white,
+        tag_white_elo,
+        ..
+    } = s;
+    let reload = crate::handlers::reload(s);
+    move |_: leptos::ev::MouseEvent| {
+        let Some(id) = selected_game_id.get() else {
+            return;
+        };
+        let text = |value: String| {
+            let value = value.trim().to_owned();
+            if value.is_empty() {
+                serde_json::Value::Null
+            } else {
+                serde_json::Value::String(value)
+            }
+        };
+        let number = |value: String| {
+            value
+                .trim()
+                .parse::<i32>()
+                .ok()
+                .map(serde_json::Value::from)
+                .unwrap_or(serde_json::Value::Null)
+        };
+        let payload = serde_json::json!({
+            "event": text(tag_event.get_untracked()),
+            "site": text(tag_site.get_untracked()),
+            "date": text(tag_date.get_untracked()),
+            "round": text(tag_round.get_untracked()),
+            "white": text(tag_white.get_untracked()),
+            "black": text(tag_black.get_untracked()),
+            "result": text(tag_result.get_untracked()),
+            "white_elo": number(tag_white_elo.get_untracked()),
+            "black_elo": number(tag_black_elo.get_untracked()),
+            "time_control": text(tag_time_control.get_untracked()),
+        });
+        spawn_local(async move {
+            match api::save_tags(id, payload).await {
+                Ok(d) => {
+                    status.set(i18n::t(&language.get(), "status.m28").into());
+                    selected_title.set(format!("{} vs {} · {}", d.white, d.black, d.result));
+                    game_detail.set(Some(d));
+                    show_tags.set(false);
+                    reload();
+                }
+                Err(e) => status.set(e),
+            }
+        });
+    }
+}
+
+pub(crate) fn delete_current(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
+    let AppState {
+        game_detail,
+        language,
+        selected_game_id,
+        selected_pgn,
+        status,
+        tab,
+        ..
+    } = s;
+    let reload = crate::handlers::reload(s);
+    move |_: leptos::ev::MouseEvent| {
+        let Some(id) = selected_game_id.get() else {
+            return;
+        };
+        let confirmed = web_sys::window()
+            .and_then(|w| {
+                w.confirm_with_message(i18n::t(&language.get(), "db.delete_game"))
+                    .ok()
+            })
+            .unwrap_or(false);
+        if !confirmed {
+            return;
+        }
+        spawn_local(async move {
+            match api::delete_game(id).await {
+                Ok(()) => {
+                    status.set(i18n::t(&language.get(), "status.m10").into());
+                    game_detail.set(None);
+                    selected_pgn.set(String::new());
+                    selected_game_id.set(None);
+                    reload();
+                    tab.set(Tab::Database);
+                }
+                Err(e) => status.set(e),
+            }
+        });
+    }
+}
+
+pub(crate) fn link_account(s: AppState) -> impl Fn(&'static str) + Copy + 'static {
+    let AppState {
+        account_busy,
+        account_msg,
+        accounts,
+        chesscom_user_input,
+        language,
+        lichess_token_input,
+        lichess_user_input,
+        ..
+    } = s;
+    move |provider: &'static str| {
+        let (username, token) = match provider {
+            "lichess" => (
+                lichess_user_input.get_untracked(),
+                Some(lichess_token_input.get_untracked()),
+            ),
+            _ => (chesscom_user_input.get_untracked(), None),
+        };
+        if username.trim().is_empty() {
+            account_msg.set(i18n::t(&language.get(), "account.enter_user").into());
+            return;
+        }
+        account_busy.set(true);
+        account_msg.set(i18n::tf(
+            &language.get(),
+            "status.d19",
+            &[("provider", provider.to_string())],
+        ));
+        spawn_local(async move {
+            match api::link_account(provider, username.trim(), token.as_deref()).await {
+                Ok(list) => {
+                    accounts.set(list);
+                    account_msg.set(i18n::tf(
+                        &language.get(),
+                        "status.d20",
+                        &[("provider", provider.to_string())],
+                    ));
+                    lichess_user_input.set(String::new());
+                    lichess_token_input.set(String::new());
+                    chesscom_user_input.set(String::new());
+                }
+                Err(error) => account_msg.set(error),
+            }
+            account_busy.set(false);
+        });
+    }
+}
+
+pub(crate) fn unlink_account(s: AppState) -> impl Fn(&'static str) + Copy + 'static {
+    let AppState {
+        account_busy,
+        account_msg,
+        accounts,
+        language,
+        ..
+    } = s;
+    move |provider: &'static str| {
+        account_busy.set(true);
+        spawn_local(async move {
+            match api::unlink_account(provider).await {
+                Ok(list) => {
+                    accounts.set(list);
+                    account_msg.set(i18n::tf(
+                        &language.get(),
+                        "status.d21",
+                        &[("provider", provider.to_string())],
+                    ));
+                }
+                Err(error) => account_msg.set(error),
+            }
+            account_busy.set(false);
+        });
+    }
+}
+
+pub(crate) fn import_account(s: AppState) -> impl Fn(&'static str) + Copy + 'static {
+    let AppState {
+        account_busy,
+        account_import_max,
+        account_msg,
+        language,
+        ..
+    } = s;
+    let reload = crate::handlers::reload(s);
+    move |provider: &'static str| {
+        let max = account_import_max.get_untracked().clamp(1, 500);
+        account_busy.set(true);
+        account_msg.set(i18n::tf(
+            &language.get(),
+            "status.d22",
+            &[("provider", provider.to_string())],
+        ));
+        spawn_local(async move {
+            match api::import_account(provider, max).await {
+                Ok(count) => {
+                    account_msg.set(i18n::tf(
+                        &language.get(),
+                        "status.d23",
+                        &[
+                            ("count", count.to_string()),
+                            ("provider", provider.to_string()),
+                        ],
+                    ));
+                    reload();
+                }
+                Err(error) => account_msg.set(error),
+            }
+            account_busy.set(false);
+        });
+    }
+}
+
+pub(crate) fn export_report(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
+    let AppState {
+        language,
+        report,
+        selected_title,
+        status,
+        ..
+    } = s;
+    move |_: leptos::ev::MouseEvent| {
+        let Some(report) = report.get_untracked() else {
+            status.set(i18n::t(&language.get(), "status.m05").into());
+            return;
+        };
+        let title = selected_title.get_untracked();
+        let mut text = format!(
+            "# {title}
+
+"
+        );
+        if let (Some(white), Some(black)) = (report.white_accuracy, report.black_accuracy) {
+            text.push_str(&format!(
+                "Accuracy: White {:.1}% · Black {:.1}%
+
+",
+                white, black
+            ));
+        }
+        text.push_str("| Ply | Move | Label | Accuracy |\n|---|---|---|---|\n");
+        for m in &report.moves {
+            text.push_str(&format!(
+                "| {} | {} | {} | {:.0}% |\n",
+                m.ply, m.san, m.lichess, m.accuracy
+            ));
+        }
+        let name: String = title
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        download_text(&format!("{name}-report.md"), &text);
+        status.set(i18n::t(&language.get(), "status.m22").into());
+    }
+}
+
+pub(crate) fn annotate_game(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
+    let AppState {
+        annotating,
+        annotations,
+        language,
+        report,
+        selected_game_id,
+        status,
+        ..
+    } = s;
+    move |_: leptos::ev::MouseEvent| {
+        let Some(game_id) = selected_game_id.get_untracked() else {
+            status.set(i18n::t(&language.get(), "status.m16").into());
+            return;
+        };
+        let Some(report) = report.get_untracked() else {
+            status.set(i18n::t(&language.get(), "status.m05").into());
+            return;
+        };
+        annotating.set(true);
+        status.set(i18n::t(&language.get(), "status.m32").into());
+        spawn_local(async move {
+            let mut written = 0usize;
+            for m in &report.moves {
+                let nag = match m.lichess.as_str() {
+                    "brilliant" => 3,
+                    "great" => 1,
+                    "inaccuracy" => 5,
+                    "mistake" => 2,
+                    "blunder" => 4,
+                    _ => 0,
+                };
+                if nag == 0 {
+                    continue;
+                }
+                let comment = format!("{} · {:.0}% accuracy", m.lichess, m.accuracy);
+                if api::add_annotation(
+                    game_id,
+                    m.ply as i64,
+                    Some(m.ply.to_string()),
+                    Some(comment),
+                    Some(nag),
+                    None,
+                )
+                .await
+                .is_ok()
+                {
+                    written += 1;
+                }
+            }
+            if let Ok(list) = api::annotations(game_id).await {
+                annotations.set(list);
+            }
+            status.set(i18n::tf(
+                &language.get(),
+                "status.d15",
+                &[("written", written.to_string())],
+            ));
+            annotating.set(false);
+        });
+    }
+}
