@@ -1,8 +1,8 @@
 name: RBC test installers
 
+# Manual only: build the installers for a branch without cutting a release.
+# (It used to fire on pushes to the redesign branch, which is merged and gone.)
 on:
-  push:
-    branches: [agent/rbc-ui-redesign]
   workflow_dispatch:
 
 permissions:

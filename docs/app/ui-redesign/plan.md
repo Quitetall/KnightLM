@@ -8,7 +8,7 @@ Use `8294dd210fd21fcc43d53d70d64163aca4361f1f` as the source baseline. This was 
 
 Keep the same SQLite data, API semantics, and board rules during the layout migration. Prefer shared components and callbacks over copied controls that could diverge.
 
-Inspect baseline files using `git show <baseline>:<repo-relative-path>` or a clean worktree. The paths in the inventory are relative to this app directory. Use the view code as the authority for exposed controls, including conditional controls and gestures. Use the [app guide](README.md) for behavioral context and the [CDP suite](frontend/tests/cdp) for existing evidence paths. Before implementation, reconcile the inventory against the exact target revision and a freshly built baseline. Give each newly discovered action a row and an acceptance check before changing its screen.
+Inspect baseline files using `git show <baseline>:<repo-relative-path>` or a clean worktree. The paths in the inventory are relative to this app directory. Use the view code as the authority for exposed controls, including conditional controls and gestures. Use the [app guide](../../../apps/rusty-brick-chess/README.md) for behavioral context and the [CDP suite](../../../apps/rusty-brick-chess/frontend/tests/cdp) for existing evidence paths. Before implementation, reconcile the inventory against the exact target revision and a freshly built baseline. Give each newly discovered action a row and an acceptance check before changing its screen.
 
 ## Proposed layout and state
 
