@@ -23,10 +23,11 @@ KnightLM present and with any provider.
   variables) are in [Running RBC](docs/app/running.md).
 
 The desktop app and the web server (`rusty-brick-chess`) are two ways to run the same app.
-The main branch still has the original multi-tab interface; a redesign is in draft pull
-request #14 and is not released.
+The interface on `main` has five destinations: Home, Play, Train (puzzles, openings, studies,
+practice), Workbench (analysis, database, engines, tournaments, assistant, compare, stats) and
+Settings. The published pre-releases still carry the older multi-tab interface.
 
-**Play AI:** open the **Play AI** tab, pick a colour and press **Start**. The built-in test
+**Play an AI:** open **Play**, choose **An AI model**, pick a colour and press **Start**. The built-in test
 bot (random moves, canned chat, labelled as a test bot) works at once. The real KnightLM model
 is opt-in: **Get the model** downloads a private Python, CPU packages and pinned weights (about
 1.4 GB, about 2.4 GB on disk). It is weak and does not chat. See
@@ -36,8 +37,10 @@ is opt-in: **Get the model** downloads a private Python, CPU packages and pinned
 
 KnightLM asks whether a fresh, complete state packet from a deterministic rules compiler
 improves chess reasoning and token cost compared with carrying the game history forward.
-Only Run 1 short (625 steps, 20,000 rows) has trained; the full Run 1, every other arm and
-larger bases are prepared, not run, and every GPU run needs the owner's go. There is no
+Trained so far: Run 1 short (625 steps, 20,000 rows) and short probes (S0 rules QA with FEN
+text and graph text, the S1 move-head warm-up and the P0 board-encoder pretrain). The full
+Run 1, every other arm and larger bases are prepared, not run, and every GPU run needs the
+owner's go. There is no
 strength claim. The Run 1 short adapter is published as the release
 [`model-run1-short-adapter-v1`](https://github.com/Quitetall/KnightLM/releases/tag/model-run1-short-adapter-v1)
 (Apache-2.0). Start at the [model docs index](docs/model/README.md); tooling commands are in
@@ -55,7 +58,7 @@ Tauri shell. See [CONTRIBUTING](CONTRIBUTING.md#ci-jobs) for what CI runs.
 - [Getting started](docs/contributors/README.md) for a fresh clone, for the RBC and KnightLM paths.
 - [Contributor guide](CONTRIBUTING.md) for the branch and pull request flow.
 - [Work orders](docs/contributors/work/README.md) and [GitHub Issues](https://github.com/Quitetall/KnightLM/issues).
-- [Roadmap](apps/rusty-brick-chess/ROADMAP.md).
+- [Roadmap](apps/rusty-brick-chess/ROADMAP.md): vision, current state and what comes next.
 
 ## License
 

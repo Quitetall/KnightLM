@@ -65,7 +65,7 @@ install -m 0755 "$BIN" "$BINDIR/rusty-brick-chess"
 echo "[3/5] frontend -> $ASSETS"
 cp -r "$APPDIR/frontend/public/." "$ASSETS/"
 
-# The model server's Python code, so "Play AI" can download and run the model. The list is
+# The model server's Python code, so playing an AI can download and run the model. The list is
 # packaging/model-runtime.files (checked by scripts/check_model_runtime_files.py); the app finds
 # it at <exe>/../share/rustybrickchess/model-runtime.
 RUNTIME="$PREFIX/share/rustybrickchess/model-runtime"
@@ -91,7 +91,7 @@ installed to $PREFIX
   data:     \${RBC_DB:-\$XDG_DATA_HOME/rustybrickchess/rusty-brick-chess.db}
   assets:   $ASSETS
 
-Play AI:  open the app, choose "Play AI". The test bot works at once; "KnightLM model"
+Play AI:  open Play, choose "An AI model". The test bot works at once; "KnightLM model"
           offers a one-click download (about 1.4 GB, checked; it fetches its own Python
           when no Python 3.10 to 3.13 is installed, so you do not need to install one).
 

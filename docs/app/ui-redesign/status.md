@@ -1,5 +1,7 @@
 # Redesign verification checkpoint
 
+Historical record. The redesign was merged to `main` on 2026-12-01 at the owner's instruction, with RBCUI-LIB-09 still open as a human check; the Play screen was then rebuilt in #94. Current state: [roadmap](../../../apps/rusty-brick-chess/ROADMAP.md).
+
 Cutover is **BLOCKED: 59 PASS, 1 UNKNOWN, 0 unresolved product FAIL** out of 60 checklist rows. Checked boxes in [the plan](plan.md) refer to this candidate's named Linux browser checks, not desktop release qualification.
 
 Candidate fingerprint: `671ec47edd738438108f2fa0c342b6969c2295b7f5be32b84b7ae631ae5a9ac6` (server plus served entrypoint/JS/WASM hashes), re-verified after merging `origin/main` (3b137e6) on 2026-11-20.
