@@ -101,7 +101,7 @@ sits above it:
 
 `crates/brick-chess*` is not part of the rules layer: `cargo metadata` shows the compiler
 (`knightlm cgt`, `corpus-facts`) needs only core and notation, and the check does not treat
-brick-chess as a dependency either way. `scripts/check_layers.py` (in `make check`, with planted
+brick-chess as a dependency either way. `scripts/check_layers.py` (in `just check`, with planted
 violations in `scripts/test_check_layers.py`) fails if a rules crate declares a path dependency
 outside the rules layer or any dependency named after a crate above it. Today core has no workspace
 dependency and notation depends on core only.
