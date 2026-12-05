@@ -1,12 +1,12 @@
 """The bundled Lichess sample builds a real, audited corpus: the path `just sample-corpus` takes."""
 
 import json
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLE = ROOT / "fixtures/lichess-sample/lichess_2026-09_sample.pgn.zst"

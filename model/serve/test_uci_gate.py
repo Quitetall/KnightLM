@@ -22,7 +22,9 @@ def bin_dir():
 
 def have_server_deps():
     try:
-        import fastapi, httpx, uvicorn  # noqa: F401
+        import fastapi  # noqa: F401
+        import httpx  # noqa: F401
+        import uvicorn  # noqa: F401
 
         return True
     except ImportError:

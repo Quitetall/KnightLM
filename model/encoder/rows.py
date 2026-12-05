@@ -21,8 +21,8 @@ differ from each other only in the prompt kind.
 
 import argparse
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 from model import prompt as prompt_module
 from model.corpus.render import render_completion

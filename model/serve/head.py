@@ -15,12 +15,12 @@
 `resolve_head` is pure (no torch) and carries the whole decision logic; the tests drive it with scripted text.
 """
 
-from dataclasses import dataclass, field
 import time
+from dataclasses import dataclass, field
 
 from model.policy_head import agree, space
 from model.serve import play as play_module
-from model.serve.inference import MODES, PLAY_MAX_NEW_TOKENS, Predictor, PlayPrediction
+from model.serve.inference import MODES, PLAY_MAX_NEW_TOKENS, PlayPrediction, Predictor
 
 KIND = "play-head"
 
@@ -121,6 +121,7 @@ class HeadPredictor(Predictor):
 
     def attach_head(self, head_dir):
         from pathlib import Path
+
         from model.corpus.pipeline import sha256_file
         from model.policy_head.head import load_head
 

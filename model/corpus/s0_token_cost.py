@@ -53,6 +53,7 @@ def main(argv=None):
     tok = Tokenizer.from_file(str(args.tokenizer / "tokenizer.json"))
     if args.ctok1:
         from tokenizers import AddedToken
+
         from model.tokenizer import vocab
 
         tok.add_tokens(

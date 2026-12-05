@@ -1,14 +1,15 @@
 """Reasoning v2 (text and tool-quoting variants) and the rejection-sampling loop, with fake predictors."""
 
 import json
-from pathlib import Path
 import re
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from model import prompt
-from model.corpus import pipeline, reasoning, reasoning2 as r2, rejection
+from model.corpus import pipeline, reasoning, rejection
+from model.corpus import reasoning2 as r2
 from model.corpus.test_reasoning import BANNED, FIXTURES, walk
 from model.corpus.test_s0 import CURRENT, SOURCE, split_rows
 from model.eval import explain
@@ -61,7 +62,7 @@ class Generated(unittest.TestCase):
         self.assertGreaterEqual(len(self.positions), 1500)
         for variant in "ab":
             results = []
-            for (fen, facts, uci), (plan, calls, rendered, text) in zip(
+            for (fen, facts, uci), (_plan, _calls, _rendered, text) in zip(
                 self.positions, self.built[variant], strict=True
             ):
                 result = explain.check_explanation(fen, facts["legal_moves"], text, uci)
@@ -77,7 +78,7 @@ class Generated(unittest.TestCase):
     def test_short_fixed_and_free_of_judgement(self):
         for variant in "ab":
             texts = [t for *_, t in self.built[variant]]
-            for (fen, facts, uci), text in zip(self.positions, texts, strict=True):
+            for (_fen, _facts, uci), text in zip(self.positions, texts, strict=True):
                 self.assertLessEqual(len(text), r2.LIMITS[variant]["chars"], text)
                 self.assertLessEqual(len(text.split()), r2.LIMITS[variant]["words"], text)
                 self.assertIsNone(BANNED.search(text), text)
@@ -98,7 +99,7 @@ class Generated(unittest.TestCase):
 
     def test_variant_b_uses_every_read_tool_and_results_are_the_compilers(self):
         used = set()
-        for (fen, facts, uci), (plan, calls, rendered, text) in zip(self.positions, self.built["b"], strict=True):
+        for (fen, _facts, _uci), (_plan, calls, rendered, _text) in zip(self.positions, self.built["b"], strict=True):
             used |= {n for n, _ in calls}
             self.assertLessEqual(len(calls), r2.MAX_READS)
             self.assertEqual(r2.compute_reads(BINARY, [{"fen": fen, "calls": calls}])[0], rendered)
@@ -107,9 +108,9 @@ class Generated(unittest.TestCase):
         self.assertEqual(used, set(r2.READ_TOOLS))
 
     def test_transcript_round_trips_and_masks_results(self):
-        for (fen, facts, uci), (plan, calls, rendered, text) in list(zip(self.positions, self.built["b"], strict=True))[
-            :200
-        ]:
+        for (_fen, _facts, uci), (_plan, calls, rendered, text) in list(
+            zip(self.positions, self.built["b"], strict=True)
+        )[:200]:
             completion, segments = r2.transcript(calls, rendered, text, uci)
             reads, final = r2.parse_transcript(completion)
             self.assertEqual(final, {"reasoning": text, "move": uci})
@@ -219,7 +220,9 @@ class Corpus(unittest.TestCase):
 
     def test_trainer_readers_accept_the_format(self):
         from model.tests import _payload  # noqa: F401
-        from knightlm_blut import materialize
+
+        # isort: split
+        from knightlm_blut import materialize  # importable once _payload has set sys.path
 
         for variant in "ab":
             with tempfile.TemporaryDirectory() as tmp:

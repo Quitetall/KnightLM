@@ -4,12 +4,12 @@ import contextlib
 import io
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import stat
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from model.corpus.pipeline import MANIFEST
@@ -239,9 +239,9 @@ class EntryPointTests(unittest.TestCase):
     def test_successful_launch_records_the_entry_manifest(self):
         # The recipe writes run-manifest.json; the stub does it from the args JSON.
         body = (
-            f"python3 - \"$5\" <<'PY'\nimport json,sys\na=json.loads(sys.argv[1])\n"
-            f'from pathlib import Path\nd=Path(a["run_root"])/a["run"]\nd.mkdir(parents=True,exist_ok=True)\n'
-            f'(d/"run-manifest.json").write_text(json.dumps({{"adapter_sha256":"ab","corpus_manifest_sha256":"cd"}}))\nPY\n'
+            "python3 - \"$5\" <<'PY'\nimport json,sys\na=json.loads(sys.argv[1])\n"
+            'from pathlib import Path\nd=Path(a["run_root"])/a["run"]\nd.mkdir(parents=True,exist_ok=True)\n'
+            '(d/"run-manifest.json").write_text(json.dumps({"adapter_sha256":"ab","corpus_manifest_sha256":"cd"}))\nPY\n'
         )
         code, out, _ = self.launch(body, "ok1")
         self.assertEqual(code, 0, out)

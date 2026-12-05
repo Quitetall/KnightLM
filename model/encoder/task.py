@@ -32,18 +32,20 @@ Exit status: 0 plan ready (or run succeeded), 2 refused, 3 run failed.
 import argparse
 import json
 import math
-from pathlib import Path
 import shutil
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 from model import prompt as prompt_module
-from model.corpus.pipeline import MANIFEST, sha256_file
-from model.encoder import manifest as manifest_module, rows as rows_module
+from model.corpus.pipeline import sha256_file
+from model.encoder import manifest as manifest_module
+from model.encoder import rows as rows_module
 from model.encoder.planes import build_planes, packet_planes
 from model.policy_head import joint
-from model.train import resume as resume_module, segments as segments_module
+from model.train import resume as resume_module
+from model.train import segments as segments_module
 from model.train.bases import BASES, DEFAULT_RUN_ROOT, RECOMMENDED
 
 MODES = ("joint", "projector-only")
@@ -149,6 +151,7 @@ def train_loop(model, encoder, projector, processor, data, shards, cfg, emit, de
     checkpoint_dir, resume. Returns a summary dict. The caller saves the final adapter and projector."""
     import torch
     from transformers import get_scheduler
+
     from model.encoder.inject import host_forward
 
     mode = cfg["mode"]
@@ -395,6 +398,7 @@ def reload_equivalence(
     `Predictor._load_board` (the loader the server runs, task and pair manifests checked). Largest absolute
     difference."""
     import torch
+
     from model.encoder.inject import host_forward
     from model.serve.inference import Predictor
 
@@ -498,6 +502,7 @@ def execute(
     import peft
     import torch
     from transformers import AutoModelForImageTextToText
+
     from model.encoder.encoder import Projector, load_encoder, load_projector
     from model.policy_head.train import load_stack
 
@@ -592,8 +597,9 @@ def execute(
 
 
 def plan_for(args):
-    from model.train.run import Refused as RunRefused, check_corpus, corpus_path
     from model.policy_head.train import load_stack, resources
+    from model.train.run import Refused as RunRefused
+    from model.train.run import check_corpus, corpus_path
 
     corpus = corpus_path(args.corpus)
     args.corpus = corpus

@@ -23,9 +23,9 @@ a real ETL step would produce the same kind of directory. `ingest()` is the seam
 import argparse
 import json
 import os
-from pathlib import Path
 import shutil
 import sys
+from pathlib import Path
 
 from model.corpus.pipeline import MANIFEST, read_corpus, sha256_file
 from model.tests.fixtures import slice_corpus
@@ -105,7 +105,7 @@ def link_report(snapshot, work, run):
     run_dir = Path(work) / "runs" / run
     digest = sha256_file(snapshot / MANIFEST)
     found = {"snapshot": digest}
-    for name, path, key in (("entry", run_dir / "entry.json", None), ("run", run_dir / "run-manifest.json", None)):
+    for name, path, _key in (("entry", run_dir / "entry.json", None), ("run", run_dir / "run-manifest.json", None)):
         if path.is_file():
             body = json.loads(path.read_text())
             found[name] = body["corpus_manifest_sha256"] if name == "run" else body["corpus"]["manifest_sha256"]

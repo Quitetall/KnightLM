@@ -5,7 +5,6 @@ are loaded by `Predictor._load_board`, the code the server runs, and must give t
 as the in-memory modules. Nothing here says anything about chess strength.
 """
 
-import json
 import tempfile
 import unittest
 from pathlib import Path

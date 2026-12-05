@@ -17,14 +17,14 @@ Modes
   simplicity. The app's GBNF grammar (crates/ai/src/play.rs) restricts the same way.
 """
 
-from dataclasses import dataclass
-from pathlib import Path
 import json
 import threading
 import time
+from dataclasses import dataclass
+from pathlib import Path
 
-from model.corpus.pipeline import sha256_file
 from model import prompt as prompt_module
+from model.corpus.pipeline import sha256_file
 from model.prompt import mode_chat, packet_json, play_prompt, user_chat
 from model.serve import play as play_module
 

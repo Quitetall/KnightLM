@@ -12,9 +12,9 @@ Every refusal has a stable `code`; there is no repair and no fallback move. The 
 below the parser's are spelled as `model.prompt.PlayCompletionError.code`.
 """
 
-from dataclasses import dataclass
 import json
 import re
+from dataclasses import dataclass
 
 from model.prompt import MAX_REASONING_CHARS, PlayCompletionError, format_play_completion, parse_play_completion
 

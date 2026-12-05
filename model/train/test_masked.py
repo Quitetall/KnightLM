@@ -4,22 +4,24 @@ Uses the BLUT trainer's data module when it is on this machine and the stand-in 
 Nothing here says anything about chess strength.
 """
 
-import json
 import tempfile
 import unittest
 from pathlib import Path
 
 from model import prompt
-from model.encoder import rows as rows_module, task
+from model.encoder import rows as rows_module
+from model.encoder import task
 from model.eval.fakes import fixture_rows
 from model.policy_head.test_joint import Interrupted, Processor, real_backend
 from model.serve import test_head as T
 from model.tests import fake_backend
-from model.train import masked, resume as resume_module, segments as segments_module
+from model.train import masked
+from model.train import resume as resume_module
+from model.train import segments as segments_module
 
 try:
-    import torch
     import peft
+    import torch
 except ImportError:
     torch = None
 

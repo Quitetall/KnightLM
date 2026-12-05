@@ -25,18 +25,20 @@ other. Output (`out_dir`):
   train_summary.json
 """
 
-from contextlib import nullcontext
 import json
 import math
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 from model import prompt as prompt_module
 from model.corpus.pipeline import sha256_file
 from model.corpus.render import render_completion
-from model.policy_head import agree, manifest as manifest_module, space
+from model.policy_head import agree, space
+from model.policy_head import manifest as manifest_module
 from model.serve.inference import Predictor
-from model.train import resume as resume_module, segments as segments_module
+from model.train import resume as resume_module
+from model.train import segments as segments_module
 
 KIND = "play-head"
 MODES = ("joint", "head-only")
@@ -132,6 +134,7 @@ def check_mask_legality(rows, hidden_size=16, seed=0):
     """Mask row of every sample: non-empty, in ctok/1, contains the target. Then a fresh random head's masked
     argmax is legal for every row while the unmasked one need not be (the mask is the product)."""
     import torch
+
     from model.policy_head import head as head_module
 
     legal_lists = [r["packet"]["legal_moves"] for r in rows]
@@ -176,6 +179,7 @@ def pad(seqs, pad_id):
 def head_forward(model, head, ids, attn, train_host):
     """Hidden state at the last prompt token (the serve contract: hidden_states[-1], final norm applied) -> head."""
     import torch
+
     from model.policy_head.head import last_hidden
 
     with nullcontext() if train_host else torch.no_grad():
@@ -188,6 +192,7 @@ def make_batch(rows, processor, data, stub, mode, seq_len, device, pad_id):
     """One micro-batch: the head-read ids and mask/target tensors, and (joint) the language example tensors.
     Returns None-able pieces; rows longer than seq_len are dropped by the caller via `fits`."""
     import torch
+
     from model.policy_head import head as head_module
 
     vs = [views(r, need_completion=(mode == "joint")) for r in rows]
@@ -227,6 +232,7 @@ def train_loop(model, head, processor, data, shards, cfg, emit, device="cpu"):
     import torch
     import torch.nn.functional as F
     from transformers import get_scheduler
+
     from model.policy_head.head import mask_logits
 
     mode = cfg["mode"]
@@ -422,6 +428,7 @@ def reload_equivalence(
     in-memory (adapter + head) against a fresh host + `PeftModel.from_pretrained(adapter_dir)` + `attach_head`
     (the HeadPredictor loader, manifest check included). Returns the largest absolute difference."""
     import torch
+
     from model.serve.head import HeadPredictor
 
     def predictor(model, attach=None, head=None):

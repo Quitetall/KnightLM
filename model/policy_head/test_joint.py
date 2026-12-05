@@ -15,11 +15,12 @@ from model.eval.fakes import fixture_rows
 from model.policy_head import joint, manifest, space
 from model.serve import test_head as T
 from model.tests import fake_backend
-from model.train import resume as resume_module, segments as segments_module
+from model.train import resume as resume_module
+from model.train import segments as segments_module
 
 try:
-    import torch
     import peft  # noqa: F401
+    import torch
 except ImportError:
     torch = None
 

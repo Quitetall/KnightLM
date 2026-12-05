@@ -10,9 +10,9 @@ so what is checked is what the GPU run will execute.
 import glob
 import importlib
 import os
-from pathlib import Path
 import re
 import sys
+from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -75,6 +75,7 @@ def cpu_steps(
     `extension` = (tokenizer, base, mode) for a ctok1 run: the model is extended in memory and the new rows train
     through `trainable_token_indices` (model/train/ctok.py)."""
     import time
+
     import peft
     import torch
     from transformers import AutoModelForImageTextToText

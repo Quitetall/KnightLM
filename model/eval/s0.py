@@ -16,9 +16,9 @@ other type); `overall` still counts all rows. Compare arms on a group with the e
 """
 
 from model import prompt as prompt_module
+from model.corpus.s0 import EDGE_TYPES, TYPES
 from model.eval import explain as explain_module
 from model.eval.scorecard import call_with_timeout, rate
-from model.corpus.s0 import EDGE_TYPES, TYPES
 
 
 class _Complete:

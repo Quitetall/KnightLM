@@ -1,9 +1,7 @@
 import json
-from pathlib import Path
-import shutil
 import subprocess
-import tempfile
 import unittest
+from pathlib import Path
 
 from model.corpus.book import compact, games, inline_sequences, paragraphs_and_rows
 from model.corpus.commentary import clean_comment, extract, reject_reason

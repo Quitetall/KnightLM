@@ -20,12 +20,12 @@ Exit status: 0 plan ready (or run succeeded), 2 refused by preflight, 3 launch f
 """
 
 import argparse
-from datetime import datetime, timezone
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from datetime import UTC, datetime
+from pathlib import Path
 
 from model.corpus.pipeline import MANIFEST, read_corpus, sha256_file
 from model.prompt import CTOK_KINDS, PLAY_KINDS, play_prompt, qa_prompt, user_chat
@@ -48,7 +48,7 @@ class Refused(Exception):
 
 
 def utc_now():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def check(status, **detail):
@@ -102,8 +102,8 @@ def check_base(profile, base_dir):
 def check_extended_base(profile, ext_dir):
     """The extended snapshot `ctok build-base` wrote: its record names this checkout's vocabulary and the pinned
     stock weights, and the extended weights hash to what it recorded (the recipe re-checks all of it)."""
-    from model.train import ctok
     from model.tokenizer import vocab
+    from model.train import ctok
 
     try:
         record = ctok.check_extension(ext_dir)
@@ -473,8 +473,8 @@ def preflight(args):
         else:
             ctok_base = None
             if args.tokenizer == "ctok1":
-                from model.train import ctok
                 from model.tokenizer import vocab as ctok_vocab
+                from model.train import ctok
 
                 if extended:  # the snapshot's tokenizer is already extended: it must be exactly ours
                     ctok_base = ext_record["base"]

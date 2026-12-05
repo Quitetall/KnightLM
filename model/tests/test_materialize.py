@@ -3,15 +3,18 @@
 import contextlib
 import io
 import json
-from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from pathlib import Path
 
 from model.corpus.pipeline import read_corpus
 from model.corpus.test_pipeline import plant_leak, write_fixture
 from model.prompt import user_chat
 from model.tests import _payload  # noqa: F401  (sys.path)
+
+# isort: split
+# knightlm_blut is importable only after _payload has put the BLUT payload on sys.path.
 from knightlm_blut import materialize as mat
 
 ROOT = _payload.ROOT

@@ -24,12 +24,12 @@ Exit status: 0 plan ready (or run succeeded), 2 refused, 3 run failed.
 
 import argparse
 import json
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 from model.corpus.pipeline import MANIFEST, sha256_file
 from model.policy_head import joint, space
@@ -193,6 +193,7 @@ def execute(args, shards, run_dir, device, dtype_name, max_steps=None, reload_at
     import peft
     import torch
     from transformers import AutoModelForImageTextToText
+
     from model.policy_head.head import MoveHead
 
     data, train_mod, processor, base_dir, base, _ = load_stack(args)

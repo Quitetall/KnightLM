@@ -4,7 +4,7 @@ Styles in `TRAIN_STYLES` are used for fitting; `HELDOUT_STYLES` differ in
 board colours AND (for most) in the piece artwork, and are never fitted.
 """
 
-from dataclasses import dataclass, asdict
+from dataclasses import asdict, dataclass
 
 
 @dataclass(frozen=True)

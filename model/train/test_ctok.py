@@ -13,7 +13,8 @@ from pathlib import Path
 try:
     import peft
     import torch
-    from model.tokenizer.test_hf import host_tokenizer, tiny_model, sample_ids
+
+    from model.tokenizer.test_hf import host_tokenizer, sample_ids, tiny_model
 except ImportError:  # pragma: no cover
     peft = None
 

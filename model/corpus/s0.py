@@ -27,8 +27,8 @@ in each manifest hashes (id, type, question, answer) over all rows, so equality 
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 from model import prompt as prompt_module
 from model.corpus import pipeline

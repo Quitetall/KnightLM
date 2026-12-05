@@ -1,8 +1,8 @@
 import json
-from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from pathlib import Path
 
 from model.corpus.pipeline import (
     MANIFEST,

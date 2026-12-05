@@ -9,22 +9,20 @@ import json
 import platform
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
+from model.corpus.s0 import FORMATS as S0_FORMATS
 from model.eval import explain as explain_module
 from model.eval import games as games_module
 from model.eval import move_head as move_head_module
-from model.eval import playmode
-from model.eval import oracles
+from model.eval import oracles, playmode
 from model.eval.corpus import load_holdout, sha256_file
 from model.eval.engine import REPO, StockfishScorer
 from model.eval.predictors import MODES, load_predictor, predictor_manifest
 from model.eval.render import render_markdown
 from model.eval.scorecard import PLAY_KINDS, PROMPT_KINDS, attach_cpl, build_scorecard, call_with_timeout, predict_rows
 from model.eval.tactics import load_tactics
-
-from model.corpus.s0 import FORMATS as S0_FORMATS
 
 KEEP_ROOT = Path("/mnt/4tb/artifacts/KnightLM/keep")
 DEFAULT_CORPUS = Path("/mnt/4tb/artifacts/KnightLM/expire/corpus/run1-2026-09-a")
@@ -120,6 +118,7 @@ def play_settings(play):
     if not play:
         return {}
     import hashlib
+
     from model import prompt as prompt_module
     from model.serve.inference import PLAY_MAX_NEW_TOKENS
 
@@ -284,7 +283,7 @@ def write_outputs(out, records, scorecard, inputs, games_summary):
         scorecard["axes"]["games"] = games_module.games_axis(games_summary)
         (out / "games.json").write_text(json.dumps(games_summary, indent=1, sort_keys=True) + "\n")
     scorecard["inputs"] = inputs
-    scorecard["run"] = {"utc": datetime.now(timezone.utc).isoformat(timespec="seconds"), "dir": str(out)}
+    scorecard["run"] = {"utc": datetime.now(UTC).isoformat(timespec="seconds"), "dir": str(out)}
     (out / "scorecard.json").write_text(json.dumps(scorecard, indent=1, sort_keys=True) + "\n")
     (out / "inputs.json").write_text(json.dumps(inputs, indent=1, sort_keys=True) + "\n")
     (out / "scorecard.md").write_text(render_markdown(scorecard))
@@ -350,7 +349,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.no_tactics:
         args.tactics = None
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     out = args.out_root / f"eval-{args.label}-{stamp}"
     if out.exists():
         parser.error(f"{out} already exists")

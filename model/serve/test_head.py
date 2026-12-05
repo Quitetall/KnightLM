@@ -13,7 +13,7 @@ from pathlib import Path
 from model import prompt
 from model.policy_head import space
 from model.serve import head as head_module
-from model.serve.head import HeadPick, pick_from_logits, resolve_head
+from model.serve.head import pick_from_logits, resolve_head
 
 try:
     import torch
@@ -329,7 +329,7 @@ class BoardServingTests(HostCase):
         b = predictor.last_hidden(ids, predictor._soft_tokens(OTHER))
         self.assertFalse(torch.allclose(a, b))
         # the same ids with no soft tokens fail loudly: the host cannot merge slots it was not given
-        with self.assertRaises(Exception):
+        with self.assertRaises(Exception):  # noqa: B017 (any loud failure; the host's error type is not ours)
             predictor.last_hidden(ids)
 
     def test_decoding_from_embeddings_matches_the_forward_pass(self):

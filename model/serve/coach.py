@@ -12,8 +12,8 @@ OpenAI `tool_calls` for the Rust executors (crates/ai/src/coach.rs). A coach too
 the real move; `submit_move` and every app tool are refused.
 """
 
-from dataclasses import dataclass, field
 import json
+from dataclasses import dataclass, field
 
 from model.prompt import (
     MAX_MESSAGE_CHARS,

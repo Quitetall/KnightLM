@@ -12,7 +12,7 @@ from model.tokenizer import hf, vocab
 
 try:
     import torch
-    from tokenizers import Tokenizer, models, pre_tokenizers, trainers, decoders
+    from tokenizers import Tokenizer, decoders, models, pre_tokenizers, trainers
     from transformers import Idefics3Config, Idefics3ForConditionalGeneration, PreTrainedTokenizerFast
 except ImportError:  # pragma: no cover
     torch = None

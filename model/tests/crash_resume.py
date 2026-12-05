@@ -23,11 +23,11 @@ deviation. The report carries all the numbers.
 import argparse
 import json
 import os
-from pathlib import Path
 import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 from model.corpus.pipeline import sha256_file
 from model.run_pipeline import DEFAULT_SOURCE, ingest

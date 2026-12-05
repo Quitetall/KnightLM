@@ -36,7 +36,7 @@ def slug(heading):
     return s.replace(" ", "-")
 
 
-def anchors(path, cache={}):
+def anchors(path, cache={}):  # noqa: B006 (the default is the memo cache)
     if path not in cache:
         found, seen, fenced = set(), {}, False
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines():

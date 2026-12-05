@@ -23,7 +23,7 @@ def _iter_epoch(shards, seed, epoch, buffer):
     rng = random.Random(seed * 1_000_003 + epoch)
     buf = []
     for shard in shards:
-        with open(shard, "r", encoding="utf-8") as stream:
+        with open(shard, encoding="utf-8") as stream:
             for line in stream:
                 if not line.strip():
                     continue

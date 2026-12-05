@@ -1,21 +1,24 @@
 """Reasoning corpus: generator vs the explanation scorecard, render format, and audit."""
 
 import json
-from pathlib import Path
 import random
 import re
 import shutil
 import tempfile
 import unittest
+from pathlib import Path
 
 from model import prompt
-from model.corpus import pipeline, reasoning
-from model.corpus.render import render_completion, render_play
-from model.eval import explain
+from model.corpus import reasoning
 from model.corpus.pipeline import MANIFEST, REASONING_FORMAT, read_corpus, sha256_file, write_corpus
+from model.corpus.render import render_completion, render_play
 from model.corpus.test_pipeline import fixture_splits, plant_leak, provenance
+from model.eval import explain
 from model.eval.explain import Board
 from model.tests import _payload  # noqa: F401  (puts the BLUT payload on sys.path)
+
+# isort: split
+# knightlm_blut is importable only after _payload has put the BLUT payload on sys.path.
 from knightlm_blut import materialize as mat
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -118,7 +121,7 @@ class ScorecardOverGeneratedReasoning(unittest.TestCase):
         self.assertEqual(sum(card["unchecked_claims"].values()), 0, card["unchecked_claims"])
 
     def test_length_wording_and_determinism(self):
-        for fen, facts, uci, text in self.texts:
+        for _fen, facts, uci, text in self.texts:
             words = len(text.split())
             self.assertTrue(20 <= words <= 60, (words, text))
             self.assertLessEqual(len(text), reasoning.MAX_CHARS)
@@ -131,7 +134,7 @@ class ScorecardOverGeneratedReasoning(unittest.TestCase):
 
     def test_counts_match_an_independent_board(self):
         """Count facts the scorecard does not check, verified on explain.Board (no shakmaty)."""
-        for fen, facts, uci, text in self.texts[::7]:
+        for fen, facts, _uci, text in self.texts[::7]:
             board, legal = Board(fen), facts["legal_moves"]
             self.assertEqual(facts["legal_count"], len(legal))
             self.assertEqual(facts["legal_capture_count"], sum(board.is_capture(m) for m in legal))
@@ -240,6 +243,7 @@ class ReasoningCorpusFormat(unittest.TestCase):
     def test_training_preflight_checks_the_play_prompt_parity(self):
         import contextlib
         import io
+
         from model.train import run
 
         root = self.write()
