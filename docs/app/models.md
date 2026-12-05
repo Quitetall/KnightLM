@@ -77,6 +77,16 @@ arrows and marked squares from `tools.marks`, highlights the ply the coach point
 (`show_ply`) in the move list, and shows that position on a small read-only board.
 The UI interprets data and never parses model text.
 
+## Engine seat
+
+A match seat can also be a UCI engine: `{"kind": "engine", "engine": "", "elo": 1600}`.
+An empty `engine` means the default engine (the bundled Stockfish or `STOCKFISH_PATH`);
+otherwise it names an engine from Settings. `elo` sets `UCI_LimitStrength` and `UCI_Elo`
+(clamped to Stockfish's 1320 to 3190) and caps the search at depth 14; leave it out for full
+strength. `POST /api/ai/matches/{id}/engine-move` plays the engine's move when it is that
+seat's turn and refuses otherwise. The engine never chats; this is the "An engine" opponent
+on the Play screen.
+
 ## Play AI (one-click opponent)
 
 The **Play AI** tab (`frontend/src/views/play_ai.rs`) is the short path to an opponent that

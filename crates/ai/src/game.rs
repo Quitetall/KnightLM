@@ -14,8 +14,42 @@ use shakmaty::{CastlingMode, Chess, Color, EnPassantMode, Position};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Player {
-    Human { name: String },
-    Model { provider: String, model: String },
+    Human {
+        name: String,
+    },
+    Model {
+        provider: String,
+        model: String,
+    },
+    /// A UCI engine seat. `engine` names a configured engine (empty means the
+    /// default engine); `elo` asks the engine to limit its strength.
+    Engine {
+        #[serde(default)]
+        engine: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        elo: Option<u32>,
+    },
+}
+
+impl Player {
+    /// The name this seat carries in a PGN header.
+    pub fn display_name(&self) -> String {
+        match self {
+            Player::Human { name } => name.clone(),
+            Player::Model { provider, model } => format!("{provider}/{model}"),
+            Player::Engine { engine, elo } => {
+                let name = if engine.trim().is_empty() {
+                    "Engine"
+                } else {
+                    engine.as_str()
+                };
+                match elo {
+                    Some(elo) => format!("{name} (Elo {elo})"),
+                    None => name.to_string(),
+                }
+            }
+        }
+    }
 }
 
 /// A chess clock in milliseconds.
@@ -587,25 +621,8 @@ impl Match {
 
     pub fn pgn(&self) -> String {
         let mut out = String::new();
-        let (white, black) = match (&self.config.white, &self.config.black) {
-            (Player::Human { name }, Player::Model { provider, model }) => {
-                (name.clone(), format!("{provider}/{model}"))
-            }
-            (Player::Model { provider, model }, Player::Human { name }) => {
-                (format!("{provider}/{model}"), name.clone())
-            }
-            (Player::Human { name: w }, Player::Human { name: b }) => (w.clone(), b.clone()),
-            (
-                Player::Model {
-                    provider: p1,
-                    model: m1,
-                },
-                Player::Model {
-                    provider: p2,
-                    model: m2,
-                },
-            ) => (format!("{p1}/{m1}"), format!("{p2}/{m2}")),
-        };
+        let white = self.config.white.display_name();
+        let black = self.config.black.display_name();
         out.push_str("[Event \"Assistant match\"]\n");
         if let Some(control) = self.config.time_control {
             out.push_str(&format!(
@@ -655,6 +672,37 @@ impl Match {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn engine_seat_round_trips_and_names_itself() {
+        let seat: Player = serde_json::from_str(r#"{"kind":"engine","elo":1600}"#).unwrap();
+        assert_eq!(
+            seat,
+            Player::Engine {
+                engine: String::new(),
+                elo: Some(1600)
+            }
+        );
+        assert_eq!(seat.display_name(), "Engine (Elo 1600)");
+        let full = Player::Engine {
+            engine: "Stockfish".into(),
+            elo: None,
+        };
+        assert_eq!(full.display_name(), "Stockfish");
+        let json = serde_json::to_value(&full).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"kind": "engine", "engine": "Stockfish"})
+        );
+
+        let config = MatchConfig {
+            white: seat,
+            ..MatchConfig::default()
+        };
+        let pgn = Match::new(config).unwrap().pgn();
+        assert!(pgn.contains("[White \"Engine (Elo 1600)\"]"), "{pgn}");
+        assert!(pgn.contains("[Black \"test/test\"]"), "{pgn}");
+    }
 
     #[test]
     fn fools_mate_finishes_and_exports_pgn() {

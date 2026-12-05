@@ -307,6 +307,70 @@ pub async fn analyze_engine(
     }))
 }
 
+/// Stockfish's `UCI_Elo` range; other engines that honour the option clamp
+/// it themselves.
+pub(crate) const ENGINE_ELO_MIN: u32 = 1320;
+pub(crate) const ENGINE_ELO_MAX: u32 = 3190;
+/// Depth cap for a strength-limited opponent: a weakened engine gains
+/// nothing from a deep search and should answer quickly.
+const LIMITED_DEPTH: u32 = 14;
+
+/// The `setoption` pairs that limit an engine to `elo`.
+pub(crate) fn strength_options(elo: Option<u32>) -> Vec<(String, String)> {
+    match elo {
+        Some(elo) => vec![
+            ("UCI_LimitStrength".into(), "true".into()),
+            (
+                "UCI_Elo".into(),
+                elo.clamp(ENGINE_ELO_MIN, ENGINE_ELO_MAX).to_string(),
+            ),
+        ],
+        None => Vec::new(),
+    }
+}
+
+/// One move for an engine seat in a match: the named engine (or the default
+/// one when `engine` is empty), limited to `elo` when given.
+pub(crate) async fn engine_seat_move(
+    state: &AppState,
+    fen: &str,
+    engine: &str,
+    elo: Option<u32>,
+) -> Result<String, ApiError> {
+    let settings = effective(state);
+    let (path, mut options) = if engine.trim().is_empty() {
+        engine_for(&settings, fen, "standard")?
+    } else {
+        let entry = settings
+            .engines
+            .iter()
+            .find(|e| e.path == engine || e.name == engine)
+            .cloned()
+            .ok_or_else(|| ApiError::BadRequest(format!("unknown engine {engine}")))?;
+        let mut options = engine_options(&settings, fen, "standard");
+        apply_entry_options(&mut options, Some(&entry));
+        (entry.path, options)
+    };
+    // The seat's strength wins over any strength option the entry carries.
+    options
+        .extra
+        .retain(|(name, _)| name != "UCI_LimitStrength" && name != "UCI_Elo");
+    options.extra.extend(strength_options(elo));
+    let depth = if elo.is_some() {
+        settings.depth.clamp(1, LIMITED_DEPTH)
+    } else {
+        settings.depth.clamp(1, 30)
+    };
+    let fen = fen.to_string();
+    let analysis = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+        let mut engine = knightlm_engine::Engine::spawn_with(&path, 60, options)?;
+        engine.analyse(&fen, depth)
+    })
+    .await
+    .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))??;
+    Ok(analysis.best_move)
+}
+
 #[derive(Deserialize)]
 pub struct ReportBody {
     pub moves: Vec<brick_chess_analysis::MoveInput>,
