@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def run(*cmd):
     """stdout+stderr of a command, or None when it is missing or fails."""
     try:
-        done = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        done = subprocess.run(cmd, capture_output=True, text=True, timeout=600, cwd=ROOT)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return (done.stdout + done.stderr).strip() if done.returncode == 0 else None
@@ -38,16 +38,17 @@ def tool_version(name, *args):
 
 def checks():
     """(group, label, ok, fix) rows. `fix` is shown only when the row is not ok."""
-    rust = tool_version("rustc", "--version")
+    pinned = re.search(r'channel = "([^"]+)"', (ROOT / "rust-toolchain.toml").read_text()).group(1)
+    # Inside the checkout rustc is the pinned toolchain; rustup installs it on first use.
+    rust = tool_version("rustc", "--version") if shutil.which("rustup") else ()
     python = sys.version_info[:2]
-    targets = run("rustup", "target", "list", "--installed") or ""
     leptos = tool_version("cargo-leptos", "--version")
     binary = next((p for p in (ROOT / "target/release/knightlm", ROOT / "target/debug/knightlm") if p.exists()), None)
     stockfish = os.environ.get("STOCKFISH_PATH") or shutil.which("stockfish")
     return [
         ("Everyone", "git", bool(shutil.which("git")), "install git"),
-        ("Everyone", f"Rust {'.'.join(map(str, rust)) or 'missing'} (needs 1.85+ for edition 2024)",
-         rust >= (1, 85), "curl https://sh.rustup.rs -sSf | sh, then rustup update"),
+        ("Everyone", f"Rust {pinned} through rustup (rust-toolchain.toml)", ".".join(map(str, rust)) == pinned,
+         "install rustup (https://rustup.rs); it fetches the pinned Rust on the first cargo command"),
         ("Everyone", "just (runs every task: `just` lists them)", bool(shutil.which("just")),
          "cargo install just (or your package manager; https://just.systems)"),
         ("Everyone", f"Python {python[0]}.{python[1]} (needs 3.11+)", python >= (3, 11), "install Python 3.11 or newer"),
@@ -59,8 +60,6 @@ def checks():
          "curl -LsSf https://astral.sh/uv/install.sh | sh (or use python -m venv)"),
         ("Model and data", "Stockfish (evaluation oracle; optional)", bool(stockfish),
          "install stockfish, or set STOCKFISH_PATH"),
-        ("Chess app", "wasm32 target (the frontend)", "wasm32-unknown-unknown" in targets,
-         "rustup target add wasm32-unknown-unknown"),
         ("Chess app", "cargo-leptos 0.3.11 (builds the frontend)", leptos[:3] == (0, 3, 11),
          "cargo install cargo-leptos --version 0.3.11 --locked"),
         ("Optional", "war (OpenWarrant: claim tickets)", bool(shutil.which("war")),
