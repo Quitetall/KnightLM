@@ -50,6 +50,8 @@ pub struct AppState {
     pub shapes: RwSignal<Vec<Shape>>,
     pub goto_seq: RwSignal<u32>,
     pub settings_theme: RwSignal<String>,
+    /// The app's look (`styles/tokens.css`); `crate::look` applies it to the page.
+    pub ui_look: RwSignal<String>,
     pub settings_pieces: RwSignal<String>,
     pub settings_light: RwSignal<String>,
     pub settings_dark: RwSignal<String>,
@@ -300,7 +302,8 @@ impl AppState {
             eval_hover: RwSignal::new(None::<usize>),
             shapes: RwSignal::new(Vec::<brick_chess::Shape>::new()),
             goto_seq: RwSignal::new(0u32),
-            settings_theme: RwSignal::new("green".to_string()),
+            settings_theme: RwSignal::new("look".to_string()),
+            ui_look: RwSignal::new(crate::look::current()),
             settings_pieces: RwSignal::new("cburnett".to_string()),
             settings_light: RwSignal::new("#eeeed2".to_string()),
             settings_dark: RwSignal::new("#769656".to_string()),

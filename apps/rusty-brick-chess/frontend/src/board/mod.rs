@@ -26,6 +26,10 @@ pub use shapes::*;
 
 // ---------------------------------------------------------------------------
 
+/// The board theme a board uses when its caller passes none (the Settings choice).
+#[derive(Clone, Copy)]
+pub struct DefaultTheme(pub Signal<String>);
+
 #[component]
 pub fn Board(
     #[prop(into)] pgn: Signal<String>,
@@ -139,7 +143,9 @@ pub fn Board(
         });
     }
 
-    // Saved appearance (Settings) and forced orientation (puzzles).
+    // Saved appearance (Settings) and forced orientation (puzzles). A board given
+    // no theme follows the app's board-theme setting.
+    let theme = theme.or_else(|| use_context::<DefaultTheme>().map(|d| d.0));
     if let Some(theme) = theme {
         Effect::new(move |_| {
             let value = theme.get();
@@ -1173,6 +1179,7 @@ pub fn Board(
                                 brick_chess::Theme::Brown => "brown",
                                 brick_chess::Theme::Blue => "blue",
                                 brick_chess::Theme::Custom => "custom",
+                                brick_chess::Theme::Look => "look",
                             };
                             let animated = animate_last.map(|s| s.get()).unwrap_or(false);
                             format!(
@@ -1259,9 +1266,11 @@ pub fn Board(
                                 brick_chess::Theme::Brown => "brown",
                                 brick_chess::Theme::Blue => "blue",
                                 brick_chess::Theme::Custom => "custom",
+                                brick_chess::Theme::Look => "look",
                             }
                             on:change=set_theme
                         >
+                            <option value="look">"Match the look"</option>
                             <option value="green">"Green"</option>
                             <option value="brown">"Brown"</option>
                             <option value="blue">"Blue"</option>

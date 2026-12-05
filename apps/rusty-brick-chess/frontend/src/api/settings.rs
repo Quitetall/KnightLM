@@ -16,6 +16,9 @@ pub struct Settings {
     pub model_url: Option<String>,
     pub depth: u32,
     pub theme: String,
+    /// The app's look: deep (default), hall, hall-dark or informator.
+    #[serde(default = "default_look")]
+    pub ui_look: String,
     pub pieces: String,
     pub board_light: String,
     pub board_dark: String,
@@ -44,7 +47,8 @@ impl Default for Settings {
             engine_path: None,
             model_url: None,
             depth: 15,
-            theme: "green".into(),
+            theme: "look".into(),
+            ui_look: default_look(),
             pieces: "cburnett".into(),
             board_light: "#eeeed2".into(),
             board_dark: "#769656".into(),
@@ -69,6 +73,25 @@ impl Default for Settings {
     }
 }
 
+fn default_look() -> String {
+    "deep".into()
+}
+
+/// Saves the look alone, so a change in Settings sticks without pressing Save.
+pub async fn save_ui_look(look: &str) -> Result<(), String> {
+    let resp = Request::put("/api/settings")
+        .json(&serde_json::json!({ "ui_look": look }))
+        .map_err(|e| e.to_string())?
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if resp.ok() {
+        Ok(())
+    } else {
+        Err(resp.text().await.unwrap_or_default())
+    }
+}
+
 pub async fn get_settings() -> Result<Settings, String> {
     let resp = Request::get("/api/settings")
         .send()
@@ -87,6 +110,7 @@ pub async fn save_settings(settings: &Settings) -> Result<Settings, String> {
             "model_url": settings.model_url,
             "depth": settings.depth,
             "theme": settings.theme,
+            "ui_look": settings.ui_look,
             "pieces": settings.pieces,
             "board_light": settings.board_light,
             "board_dark": settings.board_dark,

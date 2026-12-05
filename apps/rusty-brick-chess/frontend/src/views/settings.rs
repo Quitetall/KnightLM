@@ -42,6 +42,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
         sound_msg,
         sound_theme,
         sound_volume,
+        ui_look,
         vision,
         vision_busy,
         vision_msg,
@@ -183,11 +184,36 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                 </label>
                 <div class="settings-row">
                     <label>
+                        {move || i18n::t(&language.get(), "settings.look")}
+                        <select
+                            class="look-picker"
+                            prop:value=move || ui_look.get()
+                            on:change=move |ev| {
+                                let look = event_target_value(&ev);
+                                ui_look.set(look.clone());
+                                spawn_local(async move {
+                                    let _ = api::save_ui_look(&look).await;
+                                });
+                            }
+                        >
+                            {crate::look::LOOKS
+                                .into_iter()
+                                .map(|l| {
+                                    let key = format!("look.{l}");
+                                    view! { <option value=l>{move || i18n::t(&language.get(), &key)}</option> }
+                                })
+                                .collect_view()}
+                        </select>
+                    </label>
+                </div>
+                <div class="settings-row">
+                    <label>
                         {move || i18n::t(&language.get(), "settings.board_theme")}
                         <select
                             prop:value=move || settings_theme.get()
                             on:change=move |ev| settings_theme.set(event_target_value(&ev))
                         >
+                            <option value="look">{move || i18n::t(&language.get(), "theme.look")}</option>
                             <option value="green">{move || i18n::t(&language.get(), "theme.green")}</option>
                             <option value="brown">{move || i18n::t(&language.get(), "theme.brown")}</option>
                             <option value="blue">{move || i18n::t(&language.get(), "theme.blue")}</option>

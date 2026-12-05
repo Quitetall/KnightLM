@@ -17,6 +17,7 @@ use wasm_bindgen::closure::Closure;
 
 use board::Keybinds;
 
+mod look;
 mod model;
 use model::*;
 use views::AppState;
@@ -24,6 +25,7 @@ use views::AppState;
 #[component]
 pub fn App() -> impl IntoView {
     let state = AppState::new();
+    provide_context(board::DefaultTheme(state.settings_theme.into()));
     let AppState {
         tab,
         workspaces,
@@ -142,6 +144,7 @@ pub fn App() -> impl IntoView {
                 settings_model.set(s.model_url.unwrap_or_default());
                 settings_depth.set(s.depth);
                 settings_theme.set(s.theme);
+                state.ui_look.set(s.ui_look);
                 settings_pieces.set(s.pieces);
                 settings_light.set(s.board_light);
                 settings_dark.set(s.board_dark);
@@ -175,6 +178,8 @@ pub fn App() -> impl IntoView {
             }
         });
     });
+
+    Effect::new(move |_| look::apply(&state.ui_look.get()));
 
     Effect::new(move |_| {
         sound::configure(sound_enabled.get(), &sound_theme.get(), sound_volume.get());

@@ -247,7 +247,8 @@ The report returns, per move, both a **Lichess-style** label and a
   verbatim. The board exposes an accessible group
   with a label per square ("e4, white pawn"), a skip link, aria labels on
   icon-only controls and live status announcements.
-- **Settings**: engine binary, model URL, analysis depth, board theme, piece
+- **Settings**: engine binary, model URL, analysis depth, the look (Deep
+  water, Hall light or dark, Informator), board theme, piece
   set, board colours, coordinates, engine Threads/Hash, Syzygy path and a
   **multi-engine list**
   (add/remove/select), sound options, move-animation speed, keybinds, the
@@ -260,6 +261,12 @@ cd frontend && ./deploy.sh
 ```
 
 The server serves `frontend/public` at `/`.
+
+Styles live in `frontend/styles/`: `tokens.css` defines each look as one set of
+colour and type tokens, `app.css` uses only those tokens, and `fonts.css` loads
+the bundled OFL typefaces from `frontend/fonts/` (licences beside them), so the
+app needs no network for fonts. `deploy.sh` copies both folders into `public/`;
+`tests/bundled_styles.rs` fails if the copies drift.
 
 ## Desktop (Tauri)
 

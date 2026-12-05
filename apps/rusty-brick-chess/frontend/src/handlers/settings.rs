@@ -39,6 +39,7 @@ pub(crate) fn persist_settings(s: AppState) -> impl Fn() + Copy + 'static {
         sound_enabled,
         sound_theme,
         sound_volume,
+        ui_look,
         ..
     } = s;
     move || {
@@ -53,6 +54,7 @@ pub(crate) fn persist_settings(s: AppState) -> impl Fn() + Copy + 'static {
             },
             depth: settings_depth.get_untracked(),
             theme: settings_theme.get_untracked(),
+            ui_look: ui_look.get_untracked(),
             pieces: settings_pieces.get_untracked(),
             board_light: settings_light.get_untracked(),
             board_dark: settings_dark.get_untracked(),
