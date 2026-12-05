@@ -6,19 +6,24 @@ on:
       - "v*"
   workflow_dispatch:
 
+# Each job that uploads to the release asks for write access itself.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   bundle:
     name: bundle (${{ matrix.platform }})
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
         platform: [ubuntu-22.04, macos-14, windows-2022]
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Linux system dependencies
         if: matrix.platform == 'ubuntu-22.04'
@@ -30,19 +35,13 @@ jobs:
             librsvg2-dev \
             patchelf
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: wasm32-unknown-unknown
 
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            . -> target
-            apps/rusty-brick-chess/src-tauri -> target
-            apps/rusty-brick-chess/frontend -> target
 
       - name: Install frontend tooling
-        uses: taiki-e/install-action@cargo-binstall
+        uses: taiki-e/install-action@30ee8b493d5884068ba48641294278e854ddbf2a # cargo-binstall
 
       - name: Install cargo-leptos and wasm-bindgen
         shell: bash
@@ -79,7 +78,7 @@ jobs:
           echo "$reply" | head -5
           echo "$reply" | grep -q '^uciok'
 
-      - uses: tauri-apps/tauri-action@v0
+      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
@@ -116,26 +115,25 @@ jobs:
   # embeds), for people who want a browser app or a server instead of the desktop window.
   # Linux x86-64 only; it is attached to the release the bundle job drafts.
   web:
+    permissions:
+      contents: write
     name: web server (linux-x64)
     needs: bundle
     # the macOS bundle job is always cancelled, which would skip this job without `always()`
     if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: wasm32-unknown-unknown
 
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            apps/rusty-brick-chess -> target
-            apps/rusty-brick-chess/frontend -> target
 
       - name: Install frontend tooling
-        uses: taiki-e/install-action@cargo-binstall
+        uses: taiki-e/install-action@30ee8b493d5884068ba48641294278e854ddbf2a # cargo-binstall
 
       - name: Install cargo-leptos and wasm-bindgen
         shell: bash
@@ -180,4 +178,5 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.ref_name }}" rusty-brick-chess-web-linux-x64.tar.gz --clobber
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" rusty-brick-chess-web-linux-x64.tar.gz --clobber

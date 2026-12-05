@@ -160,13 +160,14 @@ request. A few governed work orders need a person's signature; see the
 | Desktop shell | `just check-desktop` (Linux, Tauri libraries, a virtual display) |
 | Docs | `python3 scripts/check_doc_links.py` and `typos` (`typos -w` fixes; chess notation is already ignored in `_typos.toml`) |
 | `Cargo.toml` or a `Cargo.lock` | `just deny` (licences, duplicate crates, sources and security advisories; see `deny.toml`) |
+| A shell script or a GitHub workflow | `just check-scripts` (shellcheck, and zizmor for workflow security) |
 | A release candidate | `just gate` (maintainers; needs Stockfish) |
 
 CI runs on every push and pull request; these jobs must pass:
 
 | Job | What it checks |
 | --- | --- |
-| `cpu` | `just check` with Stockfish, cargo-deny's licence, ban and source checks, then `just check-apps` |
+| `cpu` | `just check` with Stockfish, cargo-deny's licence, ban and source checks, `just check-scripts`, then `just check-apps` |
 | `model-torch` | `just check-torch` with CPU torch installed; a skip for a missing dependency or an unbuilt binary fails |
 | `desktop-shell` | lints and builds the Tauri shell, launches it under a virtual display |
 | `mojo-parity` | Mojo packet parity against Rust and Python |

@@ -115,6 +115,12 @@ def checks():
         ),
         (
             "Optional",
+            "shellcheck (shell scripts: `just check-scripts`)",
+            bool(shutil.which("shellcheck")),
+            "your package manager (apt, brew, pacman: shellcheck), or mise install",
+        ),
+        (
+            "Optional",
             "war (OpenWarrant: claim tickets)",
             bool(shutil.which("war")),
             "see https://github.com/Quitetall/OpenWarrant/releases",
