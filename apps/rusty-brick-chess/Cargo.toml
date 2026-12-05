@@ -15,7 +15,7 @@ tokio-stream = "0.1"
 tower-http = { version = "0.6", features = ["fs", "trace"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 ureq = { version = "3", features = ["json"] }
 brick-chess-analysis = { path = "../../crates/brick-chess-analysis" }
 rbc-db = { path = "../../crates/rbc-db" }
