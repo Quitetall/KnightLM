@@ -156,7 +156,7 @@ After training:
    hashes) and prints the `gh release create` command (`--upload` runs it).
 3. Create the release first, then merge the manifest change by pull request.
 
-`make check` tests both scripts offline; `make check-torch` runs the contract check against the fake
+`just check` tests both scripts offline; `just check-torch` runs the contract check against the fake
 predictor. Run 1 short on this machine: wire PASS, `NO CHAT` (it was not trained to coach).
 
 Python (`src/py_runtime.rs`). The model needs no Python on your machine. The interpreter that

@@ -15,7 +15,7 @@ one of three levels its fields decide.
 
 ```bash
 war start                                    # take the next ready item; its brief holds the records it cites
-make check && war done --note "what you did"  # close it at the first passing test run, before polish
+just check && war done --note "what you did"  # close it at the first passing test run, before polish
 war create "What it accomplishes" --item "..."
 war status                                   # progress; --next: whose step; --ready: what can start
 war check                                    # record integrity

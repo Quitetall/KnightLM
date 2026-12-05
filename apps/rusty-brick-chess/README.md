@@ -284,7 +284,7 @@ server and frontend. It uses Tauri's own mechanisms:
   `docs/app/third-party.md`) as the `engine/` resource. Order: `STOCKFISH_PATH`, the bundled
   binary, then `stockfish` from `PATH` (or `/usr/games`, `/usr/local/bin`,
   `/opt/homebrew/bin`), else none ("No chess engine found" in Settings and on the engine
-  routes). **File -> Choose engine...** or Settings overrides it. A local `make rbc-desktop-bundle`
+  routes). **File -> Choose engine...** or Settings overrides it. A local `just rbc-desktop-bundle`
   has no engine in it unless you run `scripts/fetch_bundled_stockfish.sh` first.
 - **Single instance.** A second launch focuses the running window and hands it
   any `.pgn` files from its arguments (`tauri-plugin-single-instance`).
@@ -304,9 +304,9 @@ server and frontend. It uses Tauri's own mechanisms:
 ```bash
 # needs webkit2gtk-4.1 + gtk3 development packages (see docs/app/running.md)
 apps/rusty-brick-chess/frontend/deploy.sh   # build the web assets once
-make rbc-desktop                            # run the desktop app (release build)
-make rbc-desktop-bundle                     # .deb + .AppImage (+ .rpm) on Linux
-make check-desktop                          # fmt, clippy, virtual-display smoke test
+just rbc-desktop                            # run the desktop app (release build)
+just rbc-desktop-bundle                     # .deb + .AppImage (+ .rpm) on Linux
+just check-desktop                          # fmt, clippy, virtual-display smoke test
 ```
 
 Icons live in `src-tauri/icons/`. The Linux bundles install a launcher entry
@@ -425,7 +425,7 @@ public model shape, not chess.com's proprietary code.
 From the repository root, use a matching built server and deployed frontend:
 
 ```bash
-priority-build make check-apps
+priority-build just check-apps
 python3 -B scripts/check_rbc_browser.py \
   --server apps/rusty-brick-chess/target/debug/rusty-brick-chess \
   --static apps/rusty-brick-chess/frontend/public \

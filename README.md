@@ -48,16 +48,14 @@ strength claim. The Run 1 short adapter is published as the release
 
 ## Build and check
 
-`make check` runs the Rust workspace, the Python model tests and the contract and layering
-checks; `make check-apps` and `make check-desktop` cover the server, the wasm frontend and the
-Tauri shell. See [CONTRIBUTING](CONTRIBUTING.md#ci-jobs) for what CI runs.
+`just check` runs the Rust workspace, the Python model tests and the contract and layering
+checks; `just check-apps` and `just check-desktop` cover the server, the wasm frontend and the
+Tauri shell. See [CONTRIBUTING](CONTRIBUTING.md#send-a-change) for what CI runs.
 
 ## Documentation and contributing
 
+- [Contributing](CONTRIBUTING.md): the one guide for setup, paths, work and pull requests.
 - [Documentation index](docs/README.md).
-- [Getting started](docs/contributors/README.md) for a fresh clone, for the RBC and KnightLM paths.
-- [Contributor guide](CONTRIBUTING.md) for the branch and pull request flow.
-- [Work orders](docs/contributors/work/README.md) and [GitHub Issues](https://github.com/Quitetall/KnightLM/issues).
 - [Roadmap](apps/rusty-brick-chess/ROADMAP.md): vision, current state and what comes next.
 
 ## License
