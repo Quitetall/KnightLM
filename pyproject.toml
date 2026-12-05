@@ -18,7 +18,7 @@ dependencies = []
 serve = [
     "fastapi==0.115.12",
     "uvicorn==0.34.2",
-    "httpx==0.28.1",
+    "httpx==0.29.0",
     "openai==1.93.0",
 ]
 # Everything `just check-torch` needs: CPU-only torch plus the serve group.
