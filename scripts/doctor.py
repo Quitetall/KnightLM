@@ -109,6 +109,12 @@ def checks():
         ),
         (
             "Optional",
+            "cargo-deny (licences and advisories: `just deny`)",
+            bool(run("cargo", "deny", "--version")),
+            "cargo install cargo-deny --locked (or mise install)",
+        ),
+        (
+            "Optional",
             "war (OpenWarrant: claim tickets)",
             bool(shutil.which("war")),
             "see https://github.com/Quitetall/OpenWarrant/releases",
