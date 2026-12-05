@@ -1,0 +1,46 @@
+# Weekly dependency update pull requests. Each ecosystem's minor and patch bumps arrive as one
+# grouped pull request; a major bump gets its own. A release must be a week old first (cooldown),
+# so a compromised or broken release has time to be pulled. Security updates are not delayed.
+# The Rust toolchain itself is pinned in rust-toolchain.toml and bumped by hand.
+version: 2
+updates:
+  # Actions are pinned by commit SHA; Dependabot keeps the SHA and its version comment current.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # The workspace and the app workspaces (excluded from the root workspace, each with its own lock).
+  - package-ecosystem: cargo
+    directories:
+      - /
+      - /apps/rusty-brick-chess
+      - /apps/rusty-brick-chess/frontend
+      - /apps/rusty-brick-chess/src-tauri
+      - /apps/blut-knightlm
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      cargo-minor-patch:
+        update-types: [minor, patch]
+
+  # pyproject.toml and uv.lock. A bump to a package that also ships in
+  # model/serve/requirements.txt fails `just check` (scripts/check_python_pins.py)
+  # until that file gets the same version.
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      python-minor-patch:
+        update-types: [minor, patch]

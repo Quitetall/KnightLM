@@ -26,14 +26,11 @@ jobs:
             apps/*/*/target
           key: cargo-cpu-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain*') }}
           restore-keys: cargo-cpu-${{ runner.os }}-
-      - run: rustup update stable && rustup default stable
+      # rust-toolchain.toml names the version, components and targets.
+      - run: rustup toolchain install
       - uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
         with:
-          tool: just
-      - run: rustup component add rustfmt clippy
-      # The frontend only compiles for wasm; clippy on the host target would lint
-      # code that never ships.
-      - run: rustup target add wasm32-unknown-unknown
+          tool: just,uv,typos
       - name: Install Stockfish for the UCI smoke test
         run: scripts/ci_apt_install.sh stockfish
       - run: just check
@@ -44,14 +41,11 @@ jobs:
       # The app's seam test (apps/rusty-brick-chess/tests/knightlm_seam.rs) drives the real routes
       # against the real serving app over a fake predictor (python -m model.serve.fake_server):
       # fastapi, uvicorn and httpx only, no torch. In CI a missing server is a failure, not a skip.
-      - name: Python for the fake KnightLM server
-        run: |
-          python3 -m venv "$RUNNER_TEMP/seam-venv"
-          timeout 600 "$RUNNER_TEMP/seam-venv/bin/pip" install --no-cache-dir \
-            fastapi==0.115.12 uvicorn==0.34.2 httpx==0.28.1
+      - name: Python for the fake KnightLM server (pyproject.toml `serve` group, locked)
+        run: timeout 600 uv sync --group serve --locked
       - run: just check-apps
         env:
-          KNIGHTLM_FAKE_SERVER_PYTHON: ${{ runner.temp }}/seam-venv/bin/python
+          KNIGHTLM_FAKE_SERVER_PYTHON: ${{ github.workspace }}/.venv/bin/python
           RBC_REQUIRE_FAKE_SERVER: "1"
   # The torch-dependent model tests skip when torch is missing, which `just check` only
   # lists. Here CPU-only torch (official PyTorch CPU wheel index), pillow, transformers
@@ -73,24 +67,22 @@ jobs:
             apps/*/*/target
           key: cargo-torch-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain*') }}
           restore-keys: cargo-torch-${{ runner.os }}-
-      - run: rustup update stable && rustup default stable
+      # rust-toolchain.toml names the version, components and targets.
+      - run: rustup toolchain install
       - uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
         with:
-          tool: just
+          tool: just,uv
       - run: cargo build --locked -j 2
       - name: Stockfish for the knightlm-uci game gate
         run: scripts/ci_apt_install.sh stockfish
-      - run: python3 -m venv "$RUNNER_TEMP/venv"
-      - name: Cache pip downloads (torch CPU wheel is large)
+      - name: Cache uv downloads (the torch CPU wheel is large)
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
-          path: ~/.cache/pip
-          key: pip-torch-${{ runner.os }}-${{ hashFiles('model/ci-requirements.txt') }}
-      - run: >
-          timeout 900 "$RUNNER_TEMP/venv/bin/pip" install
-          --extra-index-url https://download.pytorch.org/whl/cpu
-          -r model/ci-requirements.txt
-      - run: just check-torch "$RUNNER_TEMP/venv/bin/python" 'torch|transformers|peft|Pillow|numpy|fastapi|httpx|openai|not built|not installed'
+          path: ~/.cache/uv
+          key: uv-ci-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+      - name: The `ci` dependency group from uv.lock (CPU torch)
+        run: timeout 900 uv sync --group ci --locked
+      - run: just check-torch .venv/bin/python 'torch|transformers|peft|Pillow|numpy|fastapi|httpx|openai|not built|not installed'
         env:
           STOCKFISH_PATH: /usr/games/stockfish
   # The Tauri desktop shell: lint it, build it, launch it under a virtual display
@@ -110,11 +102,11 @@ jobs:
             apps/*/*/target
           key: cargo-shell-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain*') }}
           restore-keys: cargo-shell-${{ runner.os }}-
-      - run: rustup update stable && rustup default stable
+      # rust-toolchain.toml names the version, components and targets.
+      - run: rustup toolchain install
       - uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
         with:
           tool: just
-      - run: rustup component add rustfmt clippy
       - name: Tauri system libraries, virtual display and Stockfish
         run: >
           scripts/ci_apt_install.sh
@@ -136,7 +128,8 @@ jobs:
             apps/*/*/target
           key: cargo-mojo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain*') }}
           restore-keys: cargo-mojo-${{ runner.os }}-
-      - run: rustup update stable && rustup default stable
+      # rust-toolchain.toml names the version, components and targets.
+      - run: rustup toolchain install
       - run: cargo build --locked -j 2
       - run: python3 -m venv model/parity/mojo/.venv
       - run: model/parity/mojo/.venv/bin/pip install -r model/parity/mojo/requirements.txt

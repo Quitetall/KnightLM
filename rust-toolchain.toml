@@ -1,0 +1,7 @@
+# One Rust for everyone: rustup installs this toolchain on the first cargo command in the
+# checkout, and CI uses the same one. Bump it in its own pull request.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+targets = ["wasm32-unknown-unknown"]
+profile = "minimal"

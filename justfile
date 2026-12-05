@@ -57,9 +57,11 @@ check:
     python3 scripts/test_check_release.py
     python3 scripts/test_docs_tools.py
     python3 scripts/test_doctor.py
+    python3 scripts/test_check_python_pins.py
     python3 scripts/check_doc_links.py
+    typos
 
-# python: one with model/ci-requirements.txt installed. CI also forbids "not built|not installed".
+# python: one with the `ci` group installed (uv sync --group ci). CI also forbids "not built|not installed".
 # The two GPU tests (KNIGHTLM_BASE_DIR, CUDA) skip by design and name themselves.
 # Torch-dependent model tests; a skip for a missing dependency fails. Pass a venv python.
 check-torch python="python3" forbid="torch|transformers|peft|Pillow|numpy|fastapi|httpx|openai":
