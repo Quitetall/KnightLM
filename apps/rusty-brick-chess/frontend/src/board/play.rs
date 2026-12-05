@@ -73,6 +73,25 @@ pub(super) fn piece_svg(set: PieceSet, kind: Kind, color: Color) -> String {
     )
 }
 
+/// A piece as a standalone icon ("wK", "bN"), always in the Cburnett set so
+/// icons look the same whatever set the board uses.
+pub fn piece_icon(code: &str) -> String {
+    let color = if code.starts_with('b') {
+        Color::Black
+    } else {
+        Color::White
+    };
+    let kind = match code.chars().nth(1) {
+        Some('Q') => Kind::Queen,
+        Some('R') => Kind::Rook,
+        Some('B') => Kind::Bishop,
+        Some('N') => Kind::Knight,
+        Some('P') => Kind::Pawn,
+        _ => Kind::King,
+    };
+    piece_svg(PieceSet::Cburnett, kind, color)
+}
+
 pub(super) fn candidates(w: &Widget, from: usize, to: usize) -> Vec<String> {
     let f = index_to_name(from);
     let t = index_to_name(to);

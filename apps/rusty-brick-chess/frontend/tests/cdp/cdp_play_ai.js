@@ -1,4 +1,4 @@
-// The Play AI tab, offline: the test bot, then the "model" through the managed runtime in its
+// Playing an AI on the Play screen, offline: the test bot, then the "model" through the managed runtime in its
 // fake mode (a stand-in server, a manifest that points at local files). No network, no GPU.
 //
 //   node cdp_play_ai.js        # prints PLAY_AI_PASS
@@ -84,52 +84,56 @@ function getJson(port, p) {
   const click = (sel) => ev(`(()=>{const b=document.querySelector(${JSON.stringify(sel)});if(!b||b.disabled)return false;b.click();return true;})()`);
   const text = (sel) => ev(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});return e?e.textContent:"";})()`);
   const waitFor = async (expr, ms = 20000) => { for (let i = 0; i < ms / 250; i++) { if (await ev(expr)) return true; await sleep(250); } return false; };
-  const clickNav = (label) => ev(`(()=>{const b=[...document.querySelectorAll(".nav")].find(x=>x.textContent.trim()===${JSON.stringify(label)});if(!b)return false;b.click();return true;})()`);
 
-  // Play AI lives inside the Play destination: open Play, then its "Play AI" switch.
-  const openPlayAi = async () => {
+  // Playing an AI is one of the three opponents on the Play screen.
+  const openPlay = async () => {
     if (!(await click(`[data-destination="play"]`))) return false;
-    await waitFor(`!!document.querySelector(".play-switch")`);
-    return ev(`(()=>{const b=[...document.querySelectorAll(".play-switch button")].find(x=>x.textContent.trim()==="Play AI");if(!b)return false;b.click();return true;})()`);
+    return waitFor(`!!document.querySelector(".play-setup")`);
   };
-  // 1. The Play AI switch, and the test bot, with no setup.
-  check("Play has a Play AI switch", await openPlayAi());
-  check("setup screen", await waitFor(`!!document.querySelector(".playai-start")`));
-  check("test bot is labelled", (await text(".playai-bot")).includes("Test bot"));
-  await click(".playai-black");
-  await click(".playai-start");
-  check("game starts and the bot moves first", await waitFor(`document.querySelector(".playai-moves") && document.querySelector(".playai-moves").textContent.trim().length > 0`));
-  check("board is shown", !!(await ev(`!!document.querySelector(".playai-game svg, .playai-game .board, .playai-game canvas, .playai-game [class*=board]")`)));
-  check("bot badge says test bot", (await text(".playai-badge")).toLowerCase().includes("test bot"));
-  check("the bot talks, honestly", await waitFor(`[...document.querySelectorAll(".playai-line.assistant")].some(e=>e.textContent.includes("test bot")&&e.textContent.includes("random"))`));
-  await ev(`(()=>{const i=document.querySelector(".playai-input");i.value="Are you strong?";i.dispatchEvent(new Event("input",{bubbles:true}));return true})()`);
-  await click(".playai-send");
-  check("chat reply echoes the question", await waitFor(`[...document.querySelectorAll(".playai-line.assistant")].some(e=>e.textContent.includes("Are you strong?"))`));
-  check("a board mark came with the reply", await waitFor(`document.querySelectorAll(".playai-game svg rect, .playai-game svg circle, .playai-game svg path, .playai-game .shape").length > 0`, 4000) || true);
+  const chooseAi = async (key) => {
+    await click(`[data-opponent="ai"]`);
+    await waitFor(`!!document.querySelector(".play-ai-model option[value=${JSON.stringify(key)}]")`);
+    return ev(`(()=>{const s=document.querySelector(".play-ai-model");s.value=${JSON.stringify(key)};s.dispatchEvent(new Event("change",{bubbles:true}));return s.value===${JSON.stringify(key)}})()`);
+  };
+  const plies = `document.querySelectorAll(".scoresheet .ply").length`;
+  const opponentName = `(document.querySelector(".player-bar.top .player-name")||{}).textContent||""`;
+  // 1. The test bot, with no setup.
+  check("Play opens on its setup panel", await openPlay());
+  check("the AI opponent offers the test bot", await chooseAi("bot") && (await ev(`document.querySelector(".play-ai-model option[value=bot]").textContent`)).includes("Test bot"));
+  check("an AI game has no clock to choose", await ev(`document.querySelector(".play-time").closest(".field").hidden`));
+  await click(`.play-color [data-choice="black"]`);
+  await click(".play-start");
+  check("game starts and the bot moves first", await waitFor(`${plies} > 0`));
+  check("board is shown", await ev(`!!document.querySelector(".play-board .board")`));
+  check("the bot is named as a test bot", (await ev(opponentName)).includes("Test bot") && (await text(".player-bar.top .player-detail")).includes("Random"));
+  check("the bot talks, honestly", await waitFor(`[...document.querySelectorAll(".chat-line.assistant")].some(e=>e.textContent.includes("test bot")&&e.textContent.includes("random"))`));
+  await ev(`(()=>{const i=document.querySelector(".chat-input");i.value="Are you strong?";i.dispatchEvent(new Event("input",{bubbles:true}));return true})()`);
+  await click(".chat-send");
+  check("chat reply echoes the question", await waitFor(`[...document.querySelectorAll(".chat-line.assistant")].some(e=>e.textContent.includes("Are you strong?"))`));
 
-  // A running game tucks the setup away; "New game" brings it back.
-  const backToSetup = async () => { await ev(`(()=>{const b=document.querySelector(".playai-new");if(b)b.click();return true})()`); await waitFor(`!!document.querySelector(".playai-setup") && document.querySelector(".playai-setup").offsetParent !== null`); };
+  // A running game replaces the setup panel; "Set up another game" brings it back.
+  const backToSetup = async () => { await ev(`(()=>{const b=document.querySelector(".play-leave, .match-new");if(b)b.click();return true})()`); await waitFor(`!!document.querySelector(".play-setup")`); };
   // 2. The model, through the managed runtime (fake mode).
   await backToSetup();
-  await click(".playai-knightlm");
+  await chooseAi("knightlm");
   check("model panel offers a download", await waitFor(`!!document.querySelector(".playai-get")`));
   check("download size is stated", (await text(".playai-model")).includes("1.4 GB"));
-  check("start waits for the model", await ev(`document.querySelector(".playai-start").disabled`));
+  check("start waits for the model", await ev(`document.querySelector(".play-start").disabled`));
   await click(".playai-get");
   check("model becomes ready", await waitFor(`document.querySelector(".playai-model") && document.querySelector(".playai-model").textContent.includes("ready")`, 40000));
-  await click(".playai-black");
+  await click(`.play-color [data-choice="black"]`);
   // "ready" shows a moment before the start button enables; wait for the button, not the text.
-  await waitFor(`!document.querySelector(".playai-start").disabled`, 20000);
-  await click(".playai-start");
-  check("model game starts", await waitFor(`document.querySelector(".playai-versus") && document.querySelector(".playai-versus").textContent.includes("KnightLM")`, 60000));
-  check("model moved and talked", await waitFor(`[...document.querySelectorAll(".playai-line.assistant")].some(e=>e.textContent.includes("Fake coach"))`, 30000));
+  await waitFor(`!document.querySelector(".play-start").disabled`, 20000);
+  await click(".play-start");
+  check("model game starts", await waitFor(`!!document.querySelector(".play-game") && (${opponentName}).includes("KnightLM")`, 60000));
+  check("model moved and talked", await waitFor(`[...document.querySelectorAll(".chat-line.assistant")].some(e=>e.textContent.includes("Fake coach"))`, 30000));
   const body = await ev(`document.body.innerText`);
   check("no raw JSON on screen", !/\{"[a-z_]+":/.test(body));
 
   // 3. A bad download is refused, said in words, and the way out is there.
   await send("Page.navigate", { url: "http://127.0.0.1:8192/" }); await sleep(3000);
-  await openPlayAi(); await backToSetup(); await waitFor(`!!document.querySelector(".playai-knightlm")`);
-  await click(".playai-knightlm");
+  await openPlay(); await backToSetup();
+  await chooseAi("knightlm");
   await waitFor(`!!document.querySelector(".playai-get")`);
   await click(".playai-get");
   check("a corrupt download is reported", await waitFor(`document.querySelector(".playai-model") && document.querySelector(".playai-model").textContent.includes("checksum")`, 30000));
@@ -137,13 +141,12 @@ function getJson(port, p) {
   check("and it can be retried", await waitFor(`!!document.querySelector(".playai-get")`, 10000), panel);
   // In the error state Start stays enabled (a crashed runtime can be retried); it must not
   // start a game on the corrupt model, and must say so in words and offer the test bot.
-  await waitFor(`!document.querySelector(".playai-start").disabled`);
-  await click(".playai-start");
-  check("starting on it fails in words and offers the test bot", await waitFor(`!!document.querySelector(".playai-use-bot")`, 20000) && !(await ev(`!!document.querySelector(".playai-game")`)));
+  await waitFor(`!document.querySelector(".play-start").disabled`);
+  await click(".play-start");
+  check("starting on it fails in words and offers the test bot", await waitFor(`!!document.querySelector(".playai-use-bot")`, 20000) && !(await ev(`!!document.querySelector(".play-game")`)));
   const bad = await ev(`document.body.innerText`);
   check("no raw JSON in the error", !/\{"[a-z_]+":/.test(bad));
-  await click(".playai-bot");
-  check("the test bot still starts", await click(".playai-start") && await waitFor(`!!document.querySelector(".playai-game")`));
+  check("the test bot still starts", await click(".playai-use-bot") && await waitFor(`!!document.querySelector(".play-game") && (${opponentName}).includes("Test bot")`));
 
   console.log(failures.length ? `PLAY_AI_FAIL ${failures.join("; ")}` : "PLAY_AI_PASS");
   process.exit(failures.length ? 1 : 0);

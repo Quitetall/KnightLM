@@ -4,9 +4,11 @@ const { withBrowser, waitFor } = require("./browser");
 withBrowser(async ({ command, evaluate, click, clickText, setField, destination, view }) => {
   await view("home");
   if (!process.env.STOCKFISH_PATH) throw new Error("Set STOCKFISH_PATH for sparring verification");
-  await destination("play");
-  await clickText(".play button", "Play an engine");
+  // Engine games on Play are their own screen; sparring from a position lives in Train > Practice.
+  await destination("train");
+  await click('[data-open-view="practice"]');
   await view("practice");
+  await clickText(".practice button.mode", "Sparring");
   const fen = () => evaluate('document.querySelector(".practice .fen-line code")?.textContent');
   const status = () => evaluate('document.querySelector(".practice .engine-body .best")?.textContent');
   const move = async (from, to) => {

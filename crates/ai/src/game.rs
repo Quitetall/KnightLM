@@ -571,6 +571,19 @@ impl Match {
         true
     }
 
+    /// A draw both players agreed to. Refused once the game is over.
+    pub fn agree_draw(&mut self) -> bool {
+        if matches!(self.state, MatchState::Finished | MatchState::Aborted) {
+            return false;
+        }
+        self.result = Some(MatchResult {
+            score: "1/2-1/2".into(),
+            termination: "agreement".into(),
+        });
+        self.state = MatchState::Finished;
+        true
+    }
+
     pub fn resign(&mut self, color: Color) {
         let score = if color == Color::White { "0-1" } else { "1-0" };
         self.result = Some(MatchResult {
@@ -716,6 +729,18 @@ mod tests {
         assert_eq!(game.state(), &MatchState::Finished);
         assert!(game.pgn().contains("Qxf7#"));
         assert!(game.pgn().contains("[Result \"1-0\"]"));
+    }
+
+    #[test]
+    fn an_agreed_draw_ends_the_game_once() {
+        let mut game = Match::new(MatchConfig::default()).unwrap();
+        game.apply("e4").unwrap();
+        assert!(game.agree_draw());
+        let result = game.result().expect("finished");
+        assert_eq!(result.score, "1/2-1/2");
+        assert_eq!(result.termination, "agreement");
+        assert!(!game.agree_draw(), "a finished game cannot be drawn again");
+        assert!(game.pgn().contains("[Result \"1/2-1/2\"]"));
     }
 
     #[test]

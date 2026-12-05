@@ -70,8 +70,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("nav.openings", "Openings", "Aperturas"),
     ("nav.puzzles", "Puzzles", "Puzzles"),
     ("nav.stats", "Stats", "Estadísticas"),
-    ("play.friend", "Play a friend", "Jugar con un amigo"),
-    ("play.engine", "Play an engine", "Jugar contra un motor"),
     ("play.side_turn", "{side} to move", "Juegan: {side}"),
     ("play.return_live", "Return to live", "Volver a la partida"),
     (
@@ -80,23 +78,7 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Revisando la media jugada {ply}",
     ),
     ("nav.play", "Play", "Jugar"),
-    ("play.new_casual", "Start game", "Empezar partida"),
-    (
-        "play.ready",
-        "Choose an opponent and start a game. You play White.",
-        "Elige un oponente y empieza una partida. Juegas con blancas.",
-    ),
     ("play.your_turn", "Your move", "Tu turno"),
-    (
-        "play.thinking",
-        "Opponent is thinking…",
-        "El oponente está pensando…",
-    ),
-    (
-        "play.opponent_turn",
-        "Opponent to move",
-        "Turno del oponente",
-    ),
     (
         "play.longer_thinking",
         "Longer thinking",
@@ -129,19 +111,12 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     ("play.load_model", "Load model", "Cargar modelo"),
     ("play.unload_model", "Unload model", "Descargar modelo"),
-    (
-        "play.model_load_hint",
-        "Starting a game or loading a model can free GPU memory by unloading other LAMU models.",
-        "Iniciar una partida o cargar un modelo puede liberar memoria de GPU al descargar otros modelos de LAMU.",
-    ),
-    ("play.more", "More play options", "Más opciones de juego"),
     ("play.from_assistant", "Play a game", "Jugar una partida"),
     (
         "play.scan_models",
         "Find local models",
         "Buscar modelos locales",
     ),
-    ("play.opponent", "Opponent model", "Modelo oponente"),
     (
         "play.chat_on",
         "Chat with the coach",
@@ -158,7 +133,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Same as opponent",
         "El mismo que el oponente",
     ),
-    ("play.chat_title", "Coach chat", "Chat con el entrenador"),
     ("play.chat_send", "Send", "Enviar"),
     (
         "play.chat_placeholder",
@@ -176,15 +150,133 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "El entrenador señala la jugada {ply}",
     ),
     (
-        "play.default_model",
-        "Default endpoint",
-        "Servidor predeterminado",
+        "play.ai_untimed",
+        "Games against a model have no clock.",
+        "Las partidas contra un modelo no tienen reloj.",
+    ),
+    ("play.analyse", "Analyse this game", "Analizar esta partida"),
+    ("play.ask_move", "Ask for its move", "Pedir su jugada"),
+    ("play.board_faces", "Board faces", "El tablero mira hacia"),
+    (
+        "play.by_agreement",
+        "Draw agreed",
+        "Tablas de mutuo acuerdo",
+    ),
+    ("play.by_checkmate", "By checkmate", "Por jaque mate"),
+    (
+        "play.by_fifty",
+        "By the fifty-move rule",
+        "Por la regla de las cincuenta jugadas",
     ),
     (
-        "play.model_move",
-        "Retry opponent move",
-        "Reintentar jugada del oponente",
+        "play.by_material",
+        "Not enough material to mate",
+        "Material insuficiente para dar mate",
     ),
+    (
+        "play.by_move_limit",
+        "The move limit was reached",
+        "Se alcanzó el límite de jugadas",
+    ),
+    ("play.by_resignation", "By resignation", "Por abandono"),
+    ("play.by_stalemate", "By stalemate", "Por ahogado"),
+    ("play.draw", "Agree a draw", "Acordar tablas"),
+    ("play.game_over", "The game is over", "La partida terminó"),
+    (
+        "play.is_thinking",
+        "{name} is thinking…",
+        "{name} está pensando…",
+    ),
+    ("play.leave", "Set up another game", "Preparar otra partida"),
+    ("play.model", "Model", "Modelo"),
+    (
+        "play.model_knightlm_note",
+        "Runs on this computer. Weak at chess for now, but explains its moves.",
+        "Funciona en este ordenador. Por ahora juega flojo, pero explica sus jugadas.",
+    ),
+    (
+        "play.model_other_note",
+        "A model you set up in Settings, or one found on this computer.",
+        "Un modelo configurado en Ajustes o encontrado en este ordenador.",
+    ),
+    (
+        "play.model_settings",
+        "Model settings",
+        "Ajustes del modelo",
+    ),
+    ("play.new_game", "New game", "Nueva partida"),
+    ("play.no_clock", "No clock", "Sin reloj"),
+    ("play.no_moves", "No moves yet.", "Aún no hay jugadas."),
+    ("play.on_time", "On time", "Por tiempo"),
+    ("play.opp_ai", "An AI model", "Un modelo de IA"),
+    (
+        "play.opp_ai_note",
+        "Talks to you about the game as it plays.",
+        "Te habla de la partida mientras juega.",
+    ),
+    ("play.opp_engine", "An engine", "Un motor"),
+    (
+        "play.opp_engine_note",
+        "Stockfish at the strength you choose.",
+        "Stockfish con la fuerza que elijas.",
+    ),
+    ("play.opp_person", "A person", "Una persona"),
+    (
+        "play.opp_person_note",
+        "Pass and play on this device.",
+        "Jugad por turnos en este dispositivo.",
+    ),
+    ("play.over_the_board", "Over the board", "Sobre el tablero"),
+    ("play.play", "Play", "Jugar"),
+    ("play.random", "Random", "Al azar"),
+    ("play.recent", "Recent games", "Partidas recientes"),
+    ("play.result_black_won", "Black wins", "Ganan las negras"),
+    ("play.result_draw", "Draw", "Tablas"),
+    (
+        "play.result_line",
+        "{why}, after {moves} moves.",
+        "{why}, tras {moves} jugadas.",
+    ),
+    (
+        "play.result_line_one",
+        "{why}, after 1 move.",
+        "{why}, tras 1 jugada.",
+    ),
+    ("play.result_over", "Game over", "Partida terminada"),
+    ("play.result_white_won", "White wins", "Ganan las blancas"),
+    ("play.result_you_lost", "You lost", "Has perdido"),
+    ("play.result_you_won", "You won", "Has ganado"),
+    (
+        "play.saved",
+        "Saved to library",
+        "Guardada en la biblioteca",
+    ),
+    ("play.starting", "Starting…", "Empezando…"),
+    (
+        "play.strength",
+        "Strength: about {elo} Elo",
+        "Fuerza: unos {elo} Elo",
+    ),
+    (
+        "play.strength_note",
+        "Lowest is a casual club player; highest is beyond any human.",
+        "Lo más bajo es un jugador de club aficionado; lo más alto supera a cualquier humano.",
+    ),
+    ("play.time", "Time", "Tiempo"),
+    ("play.to_move", "{name} to move", "Juega {name}"),
+    (
+        "play.turn_board",
+        "Turn the board after each move",
+        "Girar el tablero tras cada jugada",
+    ),
+    (
+        "play.turn_board_note",
+        "Both players use this board.",
+        "Los dos jugadores usan este tablero.",
+    ),
+    ("play.versus", "vs {name}", "contra {name}"),
+    ("play.who", "Who are you playing?", "¿Contra quién juegas?"),
+    ("play.you_play", "You play", "Juegas con"),
     ("play.resign", "Resign", "Abandonar"),
     ("play.new_watch", "Watch two models", "Ver a dos modelos"),
     ("play.empty", "No matches yet", "Aún no hay partidas"),
@@ -197,8 +289,7 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("play.takeback", "Take back", "Deshacer"),
     ("play.rematch", "Rematch", "Revancha"),
     ("play.reset", "Reset", "Reiniciar"),
-    ("play.save", "Save to database", "Guardar en la base"),
-    ("play.open", "Open in Analysis", "Abrir en Análisis"),
+    ("play.save", "Save to library", "Guardar en la biblioteca"),
     ("play.export", "Export PGN", "Exportar PGN"),
     ("play.leaderboard", "Leaderboard", "Clasificación"),
     ("play.filter", "Filter competitors", "Filtrar competidores"),
@@ -1411,35 +1502,10 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("settings.no_key", "no key", "sin clave"),
     ("settings.multipv", "Lines to analyse", "Líneas a analizar"),
     ("assistant.composer", "Message", "Mensaje"),
-    ("nav.play_ai", "Play AI", "Jugar con IA"),
-    ("play.switch_board", "Board", "Tablero"),
-    ("playai.title", "Play AI", "Jugar con IA"),
-    (
-        "playai.intro",
-        "Play a game against an opponent that talks to you. Pick who to play, pick your colour, press Start.",
-        "Juega contra un oponente que te habla. Elige contra quién, tu color y pulsa Empezar.",
-    ),
-    ("playai.opponent", "Opponent", "Oponente"),
-    (
-        "playai.bot",
-        "Test bot (random moves)",
-        "Bot de prueba (jugadas al azar)",
-    ),
     (
         "playai.bot_note",
         "Always available, nothing to install. It plays random legal moves and answers with a canned message. It is not the AI model.",
         "Siempre disponible, sin instalar nada. Juega jugadas legales al azar y responde con un mensaje fijo. No es el modelo de IA.",
-    ),
-    (
-        "playai.badge_bot",
-        "Test bot, not the AI model",
-        "Bot de prueba, no el modelo de IA",
-    ),
-    ("playai.model", "KnightLM model", "Modelo KnightLM"),
-    (
-        "playai.model_note",
-        "A small chess model that runs on this computer. It is weak, but it talks about the game.",
-        "Un modelo de ajedrez pequeño que se ejecuta en este equipo. Es débil, pero habla de la partida.",
     ),
     (
         "playai.get_size",
@@ -1492,36 +1558,11 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Test mode: a stand-in server is used instead of the real model.",
         "Modo de prueba: se usa un servidor de sustitución en lugar del modelo real.",
     ),
-    ("playai.color", "Your colour", "Tu color"),
-    ("playai.white", "White", "Blancas"),
-    ("playai.black", "Black", "Negras"),
-    ("playai.start", "Start", "Empezar"),
-    ("playai.new_game", "New game", "Nueva partida"),
     (
         "playai.use_bot",
         "Play the test bot instead",
         "Jugar con el bot de prueba",
     ),
-    ("playai.you", "You", "Tú"),
-    ("playai.your_turn", "Your move", "Tu turno"),
-    (
-        "playai.thinking",
-        "Opponent is thinking...",
-        "El oponente está pensando...",
-    ),
-    ("playai.finished", "Game over.", "Partida terminada."),
-    (
-        "playai.chat",
-        "Chat with your opponent",
-        "Habla con tu oponente",
-    ),
-    (
-        "playai.chat_placeholder",
-        "Say something about the game",
-        "Di algo sobre la partida",
-    ),
-    ("playai.send", "Send", "Enviar"),
-    ("playai.resign", "Resign", "Abandonar"),
 ];
 
 /// Like [`t`], but substitutes `{name}` placeholders. Used for messages that
@@ -1559,8 +1600,9 @@ mod tests {
             include_str!("lib.rs"),
             include_str!("views/assistant.rs"),
             include_str!("views/settings.rs"),
-            include_str!("views/play.rs"),
-            include_str!("views/play_ai.rs"),
+            include_str!("views/play/mod.rs"),
+            include_str!("views/play/knightlm.rs"),
+            include_str!("views/tournaments.rs"),
             include_str!("views/study.rs"),
             include_str!("views/compare.rs"),
             include_str!("views/analysis.rs"),
@@ -1572,6 +1614,39 @@ mod tests {
             for key in literals_in(source) {
                 if !STRINGS.iter().any(|(known, _, _)| *known == key) {
                     missing.push(key);
+                }
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        assert!(missing.is_empty(), "keys with no string: {missing:?}");
+    }
+
+    /// The Play screen passes keys through helpers, tables and matches, which
+    /// the call-site scan above cannot see, so every key-shaped literal in its
+    /// sources must be a known key.
+    #[test]
+    fn every_key_the_play_screen_names_exists() {
+        let sources = [
+            include_str!("views/play/mod.rs"),
+            include_str!("views/play/seats.rs"),
+            include_str!("views/play/knightlm.rs"),
+        ];
+        let mut missing: Vec<String> = Vec::new();
+        for source in sources {
+            for prefix in ["\"play.", "\"playai.", "\"common.", "\"nav."] {
+                let mut rest = source;
+                while let Some(at) = rest.find(prefix) {
+                    rest = &rest[at + 1..];
+                    let Some(end) = rest.find('"') else { break };
+                    let key = &rest[..end];
+                    if key
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._".contains(c))
+                        && !STRINGS.iter().any(|(known, _, _)| *known == key)
+                    {
+                        missing.push(key.to_string());
+                    }
                 }
             }
         }

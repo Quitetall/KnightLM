@@ -100,7 +100,7 @@ The report returns, per move, both a **Lichess-style** label and a
 
 `frontend/` is a Leptos CSR app (`rbc-frontend`) with the En Croissant shell:
 
-- sidebar tabs on `main`: Home, Database, Analysis, Assistant, Play, Play AI, Study, Compare,
+- sidebar tabs on `main`: Home, Database, Analysis, Assistant, Play, Study, Compare,
   Practice, Openings, Puzzles, Stats, Settings (a redesign is in draft PR #14, not on `main`)
 - **Database**: PGN import, search, game table; click a game to analyze it
 - **Analysis**: BrickChess board + move list + engine panel (eval, best move,

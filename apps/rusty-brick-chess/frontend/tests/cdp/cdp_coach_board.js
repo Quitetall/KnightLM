@@ -67,7 +67,9 @@ const cleanup = () => { try { chrome && chrome.kill(); } catch {} try { app.kill
     return {id: m.id};
   })()`);
   await ev("location.reload()"); await sleep(2600);
-  await clickText(".nav", "Play"); await sleep(1200);
+  await ev(`document.querySelector('[data-destination="play"]').click()`); await sleep(1200);
+  // The chat toggle is part of the AI opponent's setup.
+  await ev(`document.querySelector('[data-opponent="ai"]').click()`); await sleep(300);
   const chatToggle = await ev(`!!document.querySelector(".play-chat-toggle") && document.querySelector(".play-chat-toggle").checked`);
   await ev(`(()=>{const c=document.querySelector(".match-card");if(c)c.click();})()`); await sleep(1500);
   await ev(`(()=>{const b=document.querySelector(".match-model-move");if(b)b.click();})()`); await sleep(2500);
@@ -78,9 +80,11 @@ const cleanup = () => { try { chrome && chrome.kill(); } catch {} try { app.kill
   const chatLines = await ev(`[...document.querySelectorAll(".chat-line.assistant")].map(p=>p.textContent.trim())`);
   const moves = await ev(`[...document.querySelectorAll(".match-moves .ply")].map(p=>p.textContent.trim())`);
 
-  // Chat off: the panel gives way to its note, and the choice is stored.
+  // Chat off (from setup): the game's chat gives way to its note, and the choice is stored.
+  await ev(`document.querySelector(".play-leave").click()`); await sleep(500);
   await ev(`(()=>{const c=document.querySelector(".play-chat-toggle");c.click();})()`); await sleep(800);
-  const offNote = await ev(`!document.querySelector(".chat-log") && !!document.querySelector(".match-chat .muted")`);
+  await ev(`(()=>{const c=document.querySelector(".match-card");if(c)c.click();})()`); await sleep(1500);
+  const offNote = await ev(`!document.querySelector(".chat-log") && !!document.querySelector(".match-chat .hint")`);
   const stored = await ev(`fetch('/api/model-seats').then(r=>r.json())`);
 
   const out = { chatToggle, arrows, pointed, pointerBox, chatLines, moves, offNote, stored };
