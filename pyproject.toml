@@ -19,7 +19,7 @@ serve = [
     "fastapi==0.115.12",
     "uvicorn==0.34.2",
     "httpx==0.28.1",
-    "openai==1.93.0",
+    "openai==3.60.0",
 ]
 # Everything `just check-torch` needs: CPU-only torch plus the serve group.
 ci = [
