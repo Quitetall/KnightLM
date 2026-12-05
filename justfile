@@ -109,9 +109,23 @@ check-deps:
         (cd "$app" && cargo shear) || exit 1; \
     done
 
+# Shell scripts (shellcheck, warnings and up) and GitHub workflows (zizmor: pinned actions,
+# token scope, template injection). Needs shellcheck and uv.
+check-scripts:
+    shellcheck -S warning $(git ls-files '*.sh')
+    uvx zizmor@1.33.1 --offline .github/workflows
+
 # Committed credentials anywhere in history; CI runs the same policy as `secret-scan`. Needs gitleaks.
 check-secrets:
     gitleaks detect --source . --config .gitleaks.toml --redact --no-banner --log-opts="--all"
+
+# Dependencies (deny.toml): licences, duplicate crates and sources for the workspace, and known
+# security advisories for it and every app's lockfile. Needs cargo-deny. Fetches the advisory database.
+deny:
+    cargo deny check
+    for app in apps/rusty-brick-chess apps/rusty-brick-chess/frontend apps/rusty-brick-chess/src-tauri apps/blut-knightlm; do \
+        echo "advisories: $app"; cargo deny --manifest-path "$app/Cargo.toml" --config deny.toml check advisories || exit 1; \
+    done
 
 # Everything a release rests on: the fast tier, the app crates and every browser suite.
 gate: check check-apps

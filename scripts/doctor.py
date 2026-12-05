@@ -109,6 +109,18 @@ def checks():
         ),
         (
             "Optional",
+            "cargo-deny (licences and advisories: `just deny`)",
+            bool(run("cargo", "deny", "--version")),
+            "cargo install cargo-deny --locked (or mise install)",
+        ),
+        (
+            "Optional",
+            "shellcheck (shell scripts: `just check-scripts`)",
+            bool(shutil.which("shellcheck")),
+            "your package manager (apt, brew, pacman: shellcheck), or mise install",
+        ),
+        (
+            "Optional",
             "cargo-shear (unused Rust dependencies: `just check-deps`)",
             bool(run("cargo", "shear", "--version")),
             "cargo install cargo-shear --locked (or mise install)",
