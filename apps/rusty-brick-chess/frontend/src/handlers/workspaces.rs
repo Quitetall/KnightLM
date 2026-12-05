@@ -31,6 +31,7 @@ fn to_board_ref(info: &api::BoardInfo) -> BoardRef {
 pub(crate) fn save_workspace(s: AppState) -> impl Fn() + Copy + 'static {
     let AppState {
         active_ws,
+        selected_moves,
         selected_pgn,
         tree_ply,
         workspaces,
@@ -43,12 +44,14 @@ pub(crate) fn save_workspace(s: AppState) -> impl Fn() + Copy + 'static {
         }
         let ply = tree_ply.get_untracked();
         let pgn = selected_pgn.get_untracked();
+        let moves = selected_moves.get_untracked();
         workspaces.update(|list| {
             if let Some(ws) = list.iter_mut().find(|w| w.key == key)
                 && ws.kind == "analysis"
             {
                 ws.ply = ply;
                 ws.pgn = pgn;
+                ws.moves = moves;
             }
         });
     }
@@ -77,22 +80,27 @@ pub(crate) fn remember_workspace(
             None => {
                 let key = ws_seq.get_untracked();
                 ws_seq.set(key + 1);
+                let active = active_ws.get_untracked();
                 workspaces.update(|list| {
-                    list.push(Workspace {
-                        key,
-                        kind: "analysis".into(),
-                        game_id,
-                        title: title.clone(),
-                        pgn: pgn.clone(),
-                        ply: 0,
-                        variant: variant.clone(),
-                        preview_only,
-                        moves: moves.clone(),
-                        boards: Vec::new(),
-                        active_board: 0,
-                        server_id: None,
-                        session_id: None,
-                    })
+                    place_tab(
+                        list,
+                        active,
+                        Workspace {
+                            key,
+                            kind: "analysis".into(),
+                            game_id,
+                            title: title.clone(),
+                            pgn: pgn.clone(),
+                            ply: 0,
+                            variant: variant.clone(),
+                            preview_only,
+                            moves: moves.clone(),
+                            boards: Vec::new(),
+                            active_board: 0,
+                            server_id: None,
+                            session_id: None,
+                        },
+                    )
                 });
                 key
             }
@@ -491,10 +499,14 @@ pub(crate) fn activate_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
             return;
         };
         active_ws.set(key);
-        // The strip shows whatever the server holds for this workspace.
-        ensure_workspace(key);
+        // The strip shows whatever the server holds for this workspace. A blank
+        // New tab has nothing on the server until it becomes something.
+        if ws.kind != "new" {
+            ensure_workspace(key);
+        }
         if ws.kind != "analysis" {
             tab.set(match ws.kind.as_str() {
+                "new" => Tab::Blank,
                 "database" => Tab::Database,
                 "openings" => Tab::Openings,
                 "puzzles" => Tab::Puzzles,
@@ -553,12 +565,12 @@ pub(crate) fn close_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
         selected_moves,
         selected_pgn,
         selected_title,
-        tab,
         tree_ply,
         workspaces,
         ..
     } = s;
     let activate_workspace = crate::handlers::activate_workspace(s);
+    let new_blank_tab = crate::handlers::new_blank_tab(s);
     move |key: u32| {
         let was_active = active_ws.get_untracked() == key;
         let next = workspaces.with_untracked(|list| {
@@ -580,7 +592,8 @@ pub(crate) fn close_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
                     selected_game_id.set(None);
                     selected_moves.set(Vec::new());
                     tree_ply.set(0);
-                    tab.set(Tab::Home);
+                    // Like En Croissant: closing the last tab leaves a New tab.
+                    new_blank_tab();
                 }
             }
         }
@@ -626,22 +639,27 @@ pub(crate) fn create_analysis_workspace(
         save_workspace();
         let key = ws_seq.get_untracked();
         ws_seq.set(key + 1);
+        let active = active_ws.get_untracked();
         workspaces.update(|list| {
-            list.push(Workspace {
-                key,
-                kind: "analysis".into(),
-                game_id: None,
-                title: title.clone(),
-                pgn: pgn.clone(),
-                ply,
-                variant: variant.clone(),
-                preview_only: false,
-                moves: moves.clone(),
-                boards: Vec::new(),
-                active_board: 0,
-                server_id: None,
-                session_id: None,
-            })
+            place_tab(
+                list,
+                active,
+                Workspace {
+                    key,
+                    kind: "analysis".into(),
+                    game_id: None,
+                    title: title.clone(),
+                    pgn: pgn.clone(),
+                    ply,
+                    variant: variant.clone(),
+                    preview_only: false,
+                    moves: moves.clone(),
+                    boards: Vec::new(),
+                    active_board: 0,
+                    server_id: None,
+                    session_id: None,
+                },
+            )
         });
         // Create the server side straight away. Without it the strip's board
         // actions can only refuse ("the workspace has no server side yet"),
@@ -739,22 +757,27 @@ pub(crate) fn pin_session(s: AppState) -> impl Fn(String) + Copy + 'static {
             None => {
                 let key = ws_seq.get_untracked();
                 ws_seq.set(key + 1);
+                let active = active_ws.get_untracked();
                 workspaces.update(|list| {
-                    list.push(Workspace {
-                        key,
-                        kind: "assistant".into(),
-                        game_id: None,
-                        title: i18n::t(&language.get_untracked(), "nav.assistant").to_string(),
-                        pgn: String::new(),
-                        ply: 0,
-                        variant: "standard".into(),
-                        preview_only: false,
-                        moves: Vec::new(),
-                        boards: Vec::new(),
-                        active_board: 0,
-                        server_id: None,
-                        session_id: Some(session_id.clone()),
-                    })
+                    place_tab(
+                        list,
+                        active,
+                        Workspace {
+                            key,
+                            kind: "assistant".into(),
+                            game_id: None,
+                            title: i18n::t(&language.get_untracked(), "nav.assistant").to_string(),
+                            pgn: String::new(),
+                            ply: 0,
+                            variant: "standard".into(),
+                            preview_only: false,
+                            moves: Vec::new(),
+                            boards: Vec::new(),
+                            active_board: 0,
+                            server_id: None,
+                            session_id: Some(session_id.clone()),
+                        },
+                    )
                 });
                 key
             }
@@ -778,8 +801,14 @@ pub(crate) fn open_page_tab(s: AppState) -> impl Fn(String) + Copy + 'static {
         save_workspace();
         let existing =
             workspaces.with_untracked(|list| list.iter().find(|w| w.kind == kind).map(|w| w.key));
+        let active = active_ws.get_untracked();
         let key = match existing {
-            Some(key) => key,
+            Some(key) => {
+                // The page already has a tab: go there, and drop the blank tab
+                // that asked for it.
+                workspaces.update(|list| list.retain(|w| !(w.key == active && w.kind == "new")));
+                key
+            }
             None => {
                 let key = ws_seq.get_untracked();
                 ws_seq.set(key + 1);
@@ -790,21 +819,25 @@ pub(crate) fn open_page_tab(s: AppState) -> impl Fn(String) + Copy + 'static {
                     _ => i18n::t(&language.get(), "nav.analysis"),
                 };
                 workspaces.update(|list| {
-                    list.push(Workspace {
-                        key,
-                        kind: kind.clone(),
-                        game_id: None,
-                        title: title.into(),
-                        pgn: String::new(),
-                        ply: 0,
-                        variant: "standard".into(),
-                        preview_only: false,
-                        moves: Vec::new(),
-                        boards: Vec::new(),
-                        active_board: 0,
-                        server_id: None,
-                        session_id: None,
-                    })
+                    place_tab(
+                        list,
+                        active,
+                        Workspace {
+                            key,
+                            kind: kind.clone(),
+                            game_id: None,
+                            title: title.into(),
+                            pgn: String::new(),
+                            ply: 0,
+                            variant: "standard".into(),
+                            preview_only: false,
+                            moves: Vec::new(),
+                            boards: Vec::new(),
+                            active_board: 0,
+                            server_id: None,
+                            session_id: None,
+                        },
+                    )
                 });
                 key
             }
@@ -1051,4 +1084,216 @@ pub(crate) fn open_game(s: AppState) -> impl Fn(api::GameSummary) + Copy + 'stat
     let _ = s;
     let open_game_at = crate::handlers::open_game_at(s);
     move |game| open_game_at((game, 0))
+}
+
+/// A new tab takes the place of the blank New tab the user is on (En Croissant's
+/// rule); otherwise it goes at the end.
+pub(crate) fn place_tab(list: &mut Vec<Workspace>, active: u32, ws: Workspace) {
+    match list.iter().position(|w| w.key == active && w.kind == "new") {
+        Some(index) => list[index] = ws,
+        None => list.push(ws),
+    }
+}
+
+/// Whether closing this tab would lose moves: an analysis tab whose moves are
+/// not a Library game.
+pub(crate) fn has_unsaved_moves(ws: &Workspace) -> bool {
+    ws.kind == "analysis" && ws.game_id.is_none() && !ws.moves.is_empty()
+}
+
+/// A blank tab showing the New tab page. Reuses the blank tab if there is one.
+pub(crate) fn new_blank_tab(s: AppState) -> impl Fn() + Copy + 'static {
+    let AppState {
+        active_ws,
+        language,
+        tab,
+        workspaces,
+        ws_seq,
+        ..
+    } = s;
+    let save_workspace = crate::handlers::save_workspace(s);
+    move || {
+        save_workspace();
+        let key = match workspaces
+            .with_untracked(|list| list.iter().find(|w| w.kind == "new").map(|w| w.key))
+        {
+            Some(key) => key,
+            None => {
+                let key = ws_seq.get_untracked();
+                ws_seq.set(key + 1);
+                workspaces.update(|list| {
+                    list.push(Workspace {
+                        key,
+                        kind: "new".into(),
+                        game_id: None,
+                        title: i18n::t(&language.get_untracked(), "ws.new_tab").into(),
+                        pgn: String::new(),
+                        ply: 0,
+                        variant: "standard".into(),
+                        preview_only: false,
+                        moves: Vec::new(),
+                        boards: Vec::new(),
+                        active_board: 0,
+                        server_id: None,
+                        session_id: None,
+                    })
+                });
+                key
+            }
+        };
+        active_ws.set(key);
+        tab.set(Tab::Blank);
+    }
+}
+
+/// A copy of an analysis tab, opened beside the others.
+pub(crate) fn duplicate_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
+    let AppState { workspaces, .. } = s;
+    let save_workspace = crate::handlers::save_workspace(s);
+    let create_analysis_workspace = crate::handlers::create_analysis_workspace(s);
+    move |key: u32| {
+        save_workspace();
+        let Some(ws) =
+            workspaces.with_untracked(|list| list.iter().find(|w| w.key == key).cloned())
+        else {
+            return;
+        };
+        if ws.kind != "analysis" {
+            return;
+        }
+        create_analysis_workspace(
+            format!("{} (2)", ws.title),
+            ws.pgn,
+            ws.moves,
+            ws.variant,
+            ws.ply,
+        );
+    }
+}
+
+/// Moves a tab to `index` (drag and drop).
+pub(crate) fn reorder_workspace(s: AppState) -> impl Fn(u32, usize) + Copy + 'static {
+    let AppState { workspaces, .. } = s;
+    move |key: u32, index: usize| {
+        workspaces.update(|list| {
+            let Some(from) = list.iter().position(|w| w.key == key) else {
+                return;
+            };
+            let ws = list.remove(from);
+            list.insert(index.min(list.len()), ws);
+        });
+    }
+}
+
+/// Activates the tab `delta` places from the active one, wrapping around.
+pub(crate) fn cycle_workspace(s: AppState) -> impl Fn(i32) + Copy + 'static {
+    let AppState {
+        active_ws,
+        workspaces,
+        ..
+    } = s;
+    let activate_workspace = crate::handlers::activate_workspace(s);
+    move |delta: i32| {
+        let next = workspaces.with_untracked(|list| {
+            if list.is_empty() {
+                return None;
+            }
+            let at = list
+                .iter()
+                .position(|w| w.key == active_ws.get_untracked())
+                .unwrap_or(0) as i32;
+            let n = list.len() as i32;
+            Some(list[((at + delta) % n + n) as usize % list.len()].key)
+        });
+        if let Some(key) = next {
+            activate_workspace(key);
+        }
+    }
+}
+
+/// Activates the tab at a 1-based position; 9 is always the last tab.
+pub(crate) fn activate_position(s: AppState) -> impl Fn(usize) + Copy + 'static {
+    let AppState { workspaces, .. } = s;
+    let activate_workspace = crate::handlers::activate_workspace(s);
+    move |position: usize| {
+        let key = workspaces.with_untracked(|list| {
+            if position >= 9 {
+                list.last().map(|w| w.key)
+            } else {
+                list.get(position.saturating_sub(1)).map(|w| w.key)
+            }
+        });
+        if let Some(key) = key {
+            activate_workspace(key);
+        }
+    }
+}
+
+/// Closes a tab, first asking when it holds moves that are not saved.
+pub(crate) fn request_close(s: AppState) -> impl Fn(u32) + Copy + 'static {
+    let AppState {
+        confirm_close,
+        workspaces,
+        ..
+    } = s;
+    let save_workspace = crate::handlers::save_workspace(s);
+    let close_workspace = crate::handlers::close_workspace(s);
+    move |key: u32| {
+        save_workspace();
+        let dirty = workspaces.with_untracked(|list| {
+            list.iter()
+                .find(|w| w.key == key)
+                .is_some_and(has_unsaved_moves)
+        });
+        if dirty {
+            confirm_close.set(Some(key));
+        } else {
+            close_workspace(key);
+        }
+    }
+}
+
+/// Closes every tab but `key`, skipping (and keeping) any with unsaved moves.
+pub(crate) fn close_others(s: AppState) -> impl Fn(u32) + Copy + 'static {
+    let AppState { workspaces, .. } = s;
+    let save_workspace = crate::handlers::save_workspace(s);
+    let activate_workspace = crate::handlers::activate_workspace(s);
+    move |key: u32| {
+        save_workspace();
+        workspaces.update(|list| list.retain(|w| w.key == key || has_unsaved_moves(w)));
+        activate_workspace(key);
+    }
+}
+
+/// Answers the unsaved-moves prompt: "save" keeps the moves in the Library first.
+pub(crate) fn resolve_close(s: AppState) -> impl Fn(&'static str) + Copy + 'static {
+    let AppState {
+        confirm_close,
+        status,
+        workspaces,
+        ..
+    } = s;
+    let close_workspace = crate::handlers::close_workspace(s);
+    move |choice: &'static str| {
+        let Some(key) = confirm_close.get_untracked() else {
+            return;
+        };
+        confirm_close.set(None);
+        match choice {
+            "discard" => close_workspace(key),
+            "save" => {
+                let pgn = workspaces.with_untracked(|list| {
+                    list.iter().find(|w| w.key == key).map(|w| w.pgn.clone())
+                });
+                let Some(pgn) = pgn else { return };
+                spawn_local(async move {
+                    match api::import_pgn_ids(&pgn).await {
+                        Ok(_) => close_workspace(key),
+                        Err(error) => status.set(error),
+                    }
+                });
+            }
+            _ => {}
+        }
+    }
 }

@@ -1,0 +1,118 @@
+// The v2 shell: En Croissant-style workspace tabs, the command bar and the
+// shortcut sheet, through the served WASM app.
+const assert = require("node:assert/strict");
+const { withBrowser, waitFor } = require("./browser");
+
+withBrowser(async ({ base, command, evaluate, click, view, screenshot }) => {
+  await command("Page.navigate", { url: base + "?cold-launch" });
+  await view("home");
+  const tabs = () => evaluate(`[...document.querySelectorAll(".ws-tab")].map(t => t.querySelector(".ws-name")?.textContent.trim() ?? "(renaming)")`);
+  const activeKind = () => evaluate(`document.querySelector(".ws-tab.active .ws-kind")?.className.replace("ws-kind kind-", "") || ""`);
+  const key = (k, extra = {}) => evaluate(`(document.activeElement || document.body).dispatchEvent(new KeyboardEvent("keydown", Object.assign({key: ${JSON.stringify(k)}, bubbles: true, cancelable: true}, ${JSON.stringify(extra)})))`);
+  const palette = async (text, expectResults = true) => {
+    await key("/");
+    await waitFor(() => evaluate(`!!document.querySelector(".palette-input")`), "command bar did not open");
+    await evaluate(`(() => { const i = document.querySelector(".palette-input"); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event("input", {bubbles: true})); })()`);
+    await waitFor(() => evaluate(`document.querySelectorAll(${expectResults ? '".palette-item"' : '".palette-item, .palette-empty"'}).length > 0`), "command bar did not answer " + text);
+  };
+  const enter = () => evaluate(`document.querySelector(".palette-input").dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true, cancelable: true}))`);
+
+  // "+" opens a blank New tab; a second "+" reuses it instead of piling up blanks.
+  assert.deepEqual(await tabs(), [], "cold launch should have no tabs");
+  await click(".ws-plus");
+  await view("newtab");
+  await click(".ws-plus");
+  assert.equal((await tabs()).length, 1, "a second + made another blank tab");
+  await screenshot("newtab");
+
+  // Choosing on the New tab page converts that tab in place.
+  await click('[data-newtab="puzzles"]');
+  await view("puzzles");
+  assert.equal((await tabs()).length, 1, "choosing a card added a tab instead of converting");
+  assert.equal(await activeKind(), "puzzles");
+
+  // Ctrl/Alt+T opens a New tab; the strip's menu then replaces that blank too.
+  await key("t", { altKey: true });
+  await view("newtab");
+  assert.equal((await tabs()).length, 2);
+  await evaluate(`(() => { const p = document.querySelector("select.ws-new"); p.value = "analysis"; p.dispatchEvent(new Event("change", {bubbles: true})); })()`);
+  await view("analysis");
+  assert.equal((await tabs()).length, 2, "opening into a blank tab added a third tab");
+
+  // The command bar plays a typed move on the Analysis board, and refuses an illegal one.
+  await palette("e4");
+  assert.match(await evaluate(`document.querySelector(".palette-item").textContent`), /e4/, "e4 was not offered as a move");
+  await enter();
+  await waitFor(() => evaluate(`!document.querySelector(".palette")`), "command bar did not close after Enter");
+  await waitFor(() => evaluate(`[...document.querySelectorAll(".tree .tnode")].some(n => n.textContent.includes("e4"))`), "typed move was not played");
+  await palette("Ke2", false);
+  const offered = await evaluate(`[...document.querySelectorAll(".palette-item")].map(i => i.textContent)`);
+  assert.ok(!offered.some(t => t.startsWith("Play")), "an illegal move was offered: " + offered.join(" | "));
+  await key("Escape");
+  await waitFor(() => evaluate(`!document.querySelector(".palette")`), "Escape did not close the command bar");
+
+  // A tab with unsaved moves asks before closing; Cancel keeps it, discard closes it.
+  await click(".ws-tab.active .ws-close");
+  await waitFor(() => evaluate(`!!document.querySelector('[role="alertdialog"]')`), "unsaved tab closed without asking");
+  await screenshot("close-prompt");
+  await evaluate(`document.querySelector('[role="alertdialog"] .btn.ghost').click()`);
+  assert.equal((await tabs()).length, 2, "Cancel closed the tab");
+
+  // Right-click: Duplicate copies the analysis tab.
+  await evaluate(`document.querySelector(".ws-tab.active").dispatchEvent(new MouseEvent("contextmenu", {bubbles: true, clientX: 300, clientY: 80}))`);
+  await waitFor(() => evaluate(`!!document.querySelector(".ctx")`), "tab menu did not open");
+  await screenshot("tab-menu");
+  await evaluate(`[...document.querySelectorAll(".ctx button")][1].click()`);
+  await waitFor(async () => (await tabs()).length === 3, "Duplicate did not add a tab");
+  assert.match((await tabs())[2], /\(2\)$/, "duplicate is not named as a copy");
+
+  // F2 renames the focused tab.
+  await evaluate(`document.querySelector(".ws-tab.active .ws-name").focus()`);
+  await key("F2");
+  await waitFor(() => evaluate(`document.activeElement?.classList.contains("ws-rename")`), "F2 did not start a rename");
+  await evaluate(`(() => { const i = document.querySelector(".ws-rename"); i.value = "Typed line"; i.dispatchEvent(new Event("input", {bubbles: true})); i.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true})); })()`);
+  await waitFor(async () => (await tabs()).includes("Typed line"), "F2 rename did not save");
+
+  // Alt+1 and Alt+9 pick tabs by position; middle-click closes.
+  await key("1", { altKey: true });
+  await view("puzzles");
+  await key("9", { altKey: true });
+  await waitFor(async () => (await evaluate(`document.querySelector(".ws-tab.active .ws-name")?.textContent`)) === "Typed line", "Alt+9 did not pick the last tab");
+  await evaluate(`document.querySelector(".ws-tab").dispatchEvent(new MouseEvent("auxclick", {bubbles: true, button: 1}))`);
+  await waitFor(async () => (await tabs()).length === 2, "middle-click did not close the puzzles tab");
+
+  // Close others keeps a tab with unsaved moves rather than dropping them.
+  await evaluate(`document.querySelector(".ws-tab.active").dispatchEvent(new MouseEvent("contextmenu", {bubbles: true, clientX: 300, clientY: 80}))`);
+  await evaluate(`[...document.querySelectorAll(".ctx button")][3].click()`);
+  assert.equal((await tabs()).length, 2, "Close others dropped a tab with unsaved moves");
+
+  // Discarding closes; closing the last tab leaves a New tab, as En Croissant does.
+  for (let i = 0; i < 2; i++) {
+    await click(".ws-tab.active .ws-close");
+    await waitFor(() => evaluate(`!!document.querySelector('[role="alertdialog"]')`), "unsaved tab closed without asking");
+    await evaluate(`document.querySelector('[role="alertdialog"] .btn:not(.primary):not(.ghost)').click()`);
+  }
+  await view("newtab");
+  assert.deepEqual(await tabs(), ["New tab"], "closing the last tab did not leave a New tab");
+
+  // The command bar goes to pages; "?" lists the shortcuts.
+  await palette("sett");
+  await enter();
+  await view("settings");
+  await key("?");
+  await waitFor(() => evaluate(`document.querySelectorAll(".keys dt").length >= 8`), "shortcut sheet did not open");
+  await screenshot("shortcuts");
+  await key("Escape");
+  await waitFor(() => evaluate(`!document.querySelector(".keys")`), "Escape did not close the shortcut sheet");
+
+  // "/" typed into a text field is text, not the command bar.
+  await evaluate(`(() => { const i = document.querySelector("input[type=text], input:not([type])"); i.focus(); })()`);
+  await key("/");
+  assert.equal(await evaluate(`!!document.querySelector(".palette")`), false, "/ in a text field opened the command bar");
+
+  console.log("RBC_SHELL_TABS_PASS");
+}).catch(error => {
+  console.error(error);
+  console.log("RBC_SHELL_TABS_FAIL");
+  process.exitCode = 1;
+});

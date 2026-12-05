@@ -276,24 +276,7 @@ nav { display: flex; flex-direction: column; gap: .25rem; }
 .match-move { display: grid; grid-template-columns: 2.2rem 1fr 1fr; gap: .4rem; }
 
 /* ---- workspaces + home ---- */
-.workspaces { display: flex; align-items: center; gap: .35rem; flex: 0 0 auto; overflow-x: auto; overflow-y: hidden; padding-bottom: .15rem; }
 
-.ws-label { font-size: .68rem; text-transform: uppercase; letter-spacing: .09em; color: var(--muted); margin-right: .2rem; }
-.ws-tab { display: flex; align-items: stretch; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); overflow: hidden; max-width: 260px; flex: 0 0 auto; }
-.ws-tab.active { border-color: var(--act-hi); background: var(--act); }
-.ws-name { background: none; border: none; color: var(--ink-2); font-size: .76rem; padding: .3rem .55rem; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ws-tab.active .ws-name { color: var(--act-ink); }
-.ws-close { background: none; border: none; border-left: 1px solid var(--line); color: var(--muted); cursor: pointer; padding: 0 .45rem; font-size: .85rem; }
-.ws-close:hover { background: var(--bad-bg); color: var(--bad); }
-.ws-new { background: var(--surface); border: 1px dashed var(--line-strong); color: var(--ink-2); border-radius: 7px; padding: .3rem .5rem; font-size: .76rem; cursor: pointer; flex: 0 0 auto; }
-.ws-kind { font-size: .58rem; letter-spacing: .06em; color: var(--act-ink); background: var(--act); border-right: 1px solid var(--line); padding: .35rem .35rem; }
-.ws-kind.kind-database { color: var(--ink-2); background: var(--raised); }
-.ws-kind.kind-openings { color: var(--ink-2); background: var(--raised); }
-.ws-kind.kind-puzzles { color: var(--ink-2); background: var(--raised); }
-.ws-icon { background: none; border: none; border-left: 1px solid var(--line); color: var(--muted); cursor: pointer; padding: 0 .3rem; font-size: .78rem; }
-.ws-icon:hover { color: var(--ink); background: var(--raised); }
-.ws-rename { background: var(--sunk); color: var(--ink); border: 1px solid var(--act-hi); border-radius: 0; padding: .25rem .4rem; font-size: .76rem; width: 9rem; }
-.ws-new:hover { color: var(--ink); border-color: var(--muted); }
 
 .home { display: flex; flex-direction: column; gap: 1rem; overflow-y: auto; min-height: 0; padding-right: .2rem; }
 .home-hero { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-end; flex-wrap: wrap; }

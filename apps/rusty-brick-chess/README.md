@@ -138,10 +138,21 @@ The report returns, per move, both a **Lichess-style** label and a
   game; the editor follows the tree
 - **Game tags**: edit Event/Site/Date/Round/players/result/Elo/TimeControl
 - **Workspaces**: tabs of any kind — Analysis (one per game, with its board,
-  ply and annotations), Database, Openings and Puzzles. New tabs come from the
-  strip's menu, tabs can be renamed (✎ or double-click), reordered (‹ ›),
-  closed, and the whole session (kinds, names, order, active tab) is restored
-  after a reload.
+  ply and annotations), Database, Openings and Puzzles — that work like En
+  Croissant's. `+` (Ctrl+T) opens a blank New tab whose page offers what it can
+  become and your recent games; choosing converts that tab in place. Rename by
+  double-click, F2 or the right-click menu (which also has Duplicate, Close and
+  Close others); middle-click closes; drag reorders (‹ › on hover do the same).
+  Closing the last tab leaves a New tab, and an analysis tab with moves that
+  are not in the Library asks before it closes (save, discard or cancel).
+  Ctrl+W closes, Ctrl+Tab / Ctrl+Shift+Tab cycle, Ctrl+1–9 picks by position
+  (9 is the last); in a browser, which keeps those for itself, Alt does the
+  same. The whole session (kinds, names, order, active tab) is restored after
+  a reload.
+- **Command bar**: `/` or Ctrl+K opens it. Type to go to any page, open or
+  close a tab, switch the look, or play a move on the Analysis board as text
+  (`Nf3`, `e2e4`, `0-0`). `?` lists every shortcut, with the board keys as you
+  bound them.
 - **Board feel**: a piece follows the cursor at its own size while dragging,
   with pointer samples coalesced into one compositor transform per animation
   frame (no per-event layout or shadow work),
