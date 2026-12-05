@@ -37,8 +37,10 @@ check:
     ruff format --check .
     ruff check .
     cargo clippy --workspace --all-targets --locked -j 2 -- -D warnings
-    cargo test --workspace --locked -j 2
-    cargo test --workspace --all-features --locked -j 2
+    # Rust tests through cargo-nextest (.config/nextest.toml); doctests need cargo test.
+    cargo nextest run --workspace --locked --build-jobs 2
+    cargo nextest run --workspace --all-features --locked --build-jobs 2
+    cargo test --workspace --all-features --doc --locked -j 2
     cargo build --locked -j 2
     python3 -m unittest discover -s model/parity/python
     # One runner so every skip (module and reason) is printed at the end, not hidden in "skipped=N".

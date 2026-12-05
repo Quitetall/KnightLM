@@ -73,6 +73,12 @@ def checks():
         ),
         (
             "Everyone",
+            "cargo-nextest (runs the Rust tests in `just check`)",
+            bool(run("cargo", "nextest", "--version")),
+            "cargo install cargo-nextest --locked (or mise install)",
+        ),
+        (
+            "Everyone",
             f"Python {python[0]}.{python[1]} (needs 3.11+)",
             python >= (3, 11),
             "install Python 3.11 or newer",
