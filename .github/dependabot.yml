@@ -12,8 +12,10 @@ updates:
     cooldown:
       default-days: 7
     groups:
-      actions:
-        patterns: ["*"]
+      # Major bumps arrive one per pull request: release.yml is not run by pull request CI, so
+      # an action it uses (tauri-action, upload-artifact) needs a test release before merging.
+      actions-minor-patch:
+        update-types: [minor, patch]
 
   # The workspace and the app workspaces (excluded from the root workspace, each with its own lock).
   - package-ecosystem: cargo
@@ -28,19 +30,41 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
+    ignore:
+      # Exact pins on purpose. shakmaty is the rules engine: its version is the rules revision
+      # recorded in every corpus manifest and checked by model/tokenizer/test_tokenizer.py, so a
+      # bump is a deliberate change with new corpora. burn is pinned for the Track B parity study.
+      - dependency-name: shakmaty
+      - dependency-name: burn
     groups:
       cargo-minor-patch:
         update-types: [minor, patch]
+      # A major bump to a crate used by several workspaces (sha2, rusqlite) is one pull
+      # request across all of them, not one per directory.
+      cargo-major:
+        update-types: [major]
+        group-by: dependency-name
 
-  # pyproject.toml and uv.lock. A bump to a package that also ships in
-  # model/serve/requirements.txt fails `just check` (scripts/check_python_pins.py)
-  # until that file gets the same version.
+  # pyproject.toml and uv.lock. scripts/check_python_pins.py (in `just check`) fails if the
+  # shipped model/serve/requirements.txt and the ci group ever disagree.
   - package-ecosystem: uv
     directory: /
     schedule:
       interval: weekly
     cooldown:
       default-days: 7
+    ignore:
+      # The model runtime that ships with the app (model/serve/requirements.txt): changing it
+      # changes what users' machines install and what the model runs on, so bump these by hand
+      # in both files together. Dev-only packages (httpx, openai) still get updates.
+      - dependency-name: torch
+      - dependency-name: torchvision
+      - dependency-name: numpy
+      - dependency-name: pillow
+      - dependency-name: transformers
+      - dependency-name: peft
+      - dependency-name: fastapi
+      - dependency-name: uvicorn
     groups:
       python-minor-patch:
         update-types: [minor, patch]
