@@ -1,0 +1,18 @@
+# cargo-nextest: `just check` runs the Rust tests with it (doctests still go through `cargo test --doc`).
+[profile.default]
+# Report a test as slow after 60 s. Locally, stop it after 15 minutes: a busy or nearly full disk
+# can stretch the SQLite tests in rbc-db to minutes without anything being wrong.
+slow-timeout = { period = "60s", terminate-after = 15 }
+# Run everything and report every failure, not just the first.
+fail-fast = false
+
+# CI (NEXTEST_PROFILE=ci): a test still running after 5 minutes is a hang and fails by name,
+# instead of stalling the job until GitHub's timeout.
+[profile.ci]
+slow-timeout = { period = "60s", terminate-after = 5 }
+fail-fast = false
+# One retry; a test that passes on retry is reported as FLAKY in the summary, not hidden.
+retries = 1
+final-status-level = "flaky"
+# The failing tests' output again at the end, where a CI log reader looks first.
+failure-output = "immediate-final"
