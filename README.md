@@ -30,7 +30,7 @@ request #14 and is not released.
 bot (random moves, canned chat, labelled as a test bot) works at once. The real KnightLM model
 is opt-in: **Get the model** downloads a private Python, CPU packages and pinned weights (about
 1.4 GB, about 2.4 GB on disk). It is weak and does not chat. See
-[Play AI](docs/app/models.md#play-ai-one-click-opponent).
+[Playing an AI](docs/app/models.md#playing-an-ai-one-click-opponent).
 
 ## KnightLM in brief
 
