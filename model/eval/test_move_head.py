@@ -71,6 +71,7 @@ class MoveHeadAxis(unittest.TestCase):
         class Short:
             def logits(self, packet):
                 return [0.0] * 10
+
         records, _ = move_head.evaluate(self.rows, Short())
         self.assertTrue(all("1968" in r["error"] for r in records))
 

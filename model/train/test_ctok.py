@@ -45,8 +45,8 @@ class Extension(unittest.TestCase):
         self.assertTrue(self.untied)
         embed = self.model.get_input_embeddings().weight
         self.assertEqual(embed.shape[0], self.host_n + vocab.SIZE)
-        self.assertTrue(torch.equal(embed[:self.host_n], self.host_embed))
-        self.assertTrue(torch.equal(self.model.get_output_embeddings().weight[:self.host_n], self.host_head))
+        self.assertTrue(torch.equal(embed[: self.host_n], self.host_embed))
+        self.assertTrue(torch.equal(self.model.get_output_embeddings().weight[: self.host_n], self.host_head))
 
     def test_only_new_rows_and_lora_train_and_counts_beat_modules_to_save(self):
         hidden = self.host_embed.shape[1]
@@ -56,8 +56,9 @@ class Extension(unittest.TestCase):
         only = self.ctok.parameter_report(self.wrap(self._fresh(), "embed"))
         self.assertEqual(only["new_token_rows"], vocab.SIZE * hidden)
         full = self._fresh()
-        full = peft.get_peft_model(full, peft.LoraConfig(r=4, lora_alpha=8, target_modules=REGEX,
-                                                         modules_to_save=["embed_tokens", "lm_head"]))
+        full = peft.get_peft_model(
+            full, peft.LoraConfig(r=4, lora_alpha=8, target_modules=REGEX, modules_to_save=["embed_tokens", "lm_head"])
+        )
         copies = sum(p.numel() for p in full.parameters() if p.requires_grad)
         self.assertLess(both["trainable"], copies)
         self.assertEqual(both["modules_to_save_alternative"], 2 * (self.host_n + vocab.SIZE) * hidden)
@@ -111,9 +112,9 @@ class Extension(unittest.TestCase):
             with torch.no_grad():
                 self.assertTrue(torch.allclose(merged(input_ids=ids).logits, want, atol=1e-4, rtol=0))
             embed = merged.get_input_embeddings().weight
-            self.assertTrue(torch.equal(embed[:self.host_n], self.host_embed))  # host rows never moved
-            self.assertFalse(torch.equal(embed[self.base:], self.extended.get_input_embeddings().weight[self.base:]))
-            self.assertTrue(torch.equal(merged.get_output_embeddings().weight[:self.host_n], self.host_head))
+            self.assertTrue(torch.equal(embed[: self.host_n], self.host_embed))  # host rows never moved
+            self.assertFalse(torch.equal(embed[self.base :], self.extended.get_input_embeddings().weight[self.base :]))
+            self.assertTrue(torch.equal(merged.get_output_embeddings().weight[: self.host_n], self.host_head))
 
 
 def trainer_module():
@@ -141,9 +142,13 @@ class TrainerPassThrough(unittest.TestCase):
         self.base = ctok.extend_processor(type("P", (), {"tokenizer": self.tok})())
         self.model = tiny_model(self.host_n)
         ctok.extend_model(self.model, self.tok, self.base)
-        self.spec = {"peft": {"method": "lora", "rank": 4, "alpha": 8}, "trainable_token_indices": {
-            "embed_tokens": {"start": self.base, "end": self.base + vocab.SIZE},
-            "lm_head": {"start": self.base, "end": self.base + vocab.SIZE}}}
+        self.spec = {
+            "peft": {"method": "lora", "rank": 4, "alpha": 8},
+            "trainable_token_indices": {
+                "embed_tokens": {"start": self.base, "end": self.base + vocab.SIZE},
+                "lm_head": {"start": self.base, "end": self.base + vocab.SIZE},
+            },
+        }
 
     def test_the_trainer_config_names_the_same_rows_as_the_preflight_config(self):
         ours = self.train.build_lora_config(peft, self.spec, REGEX, self.model, self.tok)
@@ -157,7 +162,9 @@ class TrainerPassThrough(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             base_dir, adapter = Path(tmp) / "base", Path(tmp) / "adapter"
             self.model.save_pretrained(base_dir)
-            wrapped = peft.get_peft_model(self.model, self.train.build_lora_config(peft, self.spec, REGEX, self.model, self.tok))
+            wrapped = peft.get_peft_model(
+                self.model, self.train.build_lora_config(peft, self.spec, REGEX, self.model, self.tok)
+            )
             params = [p for p in wrapped.parameters() if p.requires_grad]
             report = self.ctok.parameter_report(wrapped)
             self.assertEqual(report["trainable"], sum(p.numel() for p in params))
@@ -179,8 +186,8 @@ class TrainerPassThrough(unittest.TestCase):
             with torch.no_grad():
                 self.assertTrue(torch.equal(reloaded(input_ids=ids).logits, want))
             merged = reloaded.merge_and_unload()
-            self.assertTrue(torch.equal(merged.get_input_embeddings().weight[:self.host_n], host_embed[:self.host_n]))
-            self.assertTrue(torch.equal(merged.get_output_embeddings().weight[:self.host_n], host_head[:self.host_n]))
+            self.assertTrue(torch.equal(merged.get_input_embeddings().weight[: self.host_n], host_embed[: self.host_n]))
+            self.assertTrue(torch.equal(merged.get_output_embeddings().weight[: self.host_n], host_head[: self.host_n]))
 
 
 class RealShape(unittest.TestCase):
@@ -190,7 +197,9 @@ class RealShape(unittest.TestCase):
 
     def test_trainable_parameters_are_5_611_520(self):
         kv = self.HIDDEN // self.HEADS * self.KV_HEADS
-        lora = self.LAYERS * self.RANK * ((self.HIDDEN + self.HIDDEN) + (self.HIDDEN + kv))  # q_proj and v_proj, A and B
+        lora = (
+            self.LAYERS * self.RANK * ((self.HIDDEN + self.HIDDEN) + (self.HIDDEN + kv))
+        )  # q_proj and v_proj, A and B
         rows = 2 * vocab.SIZE * self.HIDDEN  # new embed_tokens rows and new untied lm_head rows
         self.assertEqual((lora, rows, lora + rows), (819_200, 4_792_320, 5_611_520))
         self.assertEqual((49280 + vocab.SIZE) * self.HIDDEN * 2, 99_409_920)  # modules_to_save full copies, rejected

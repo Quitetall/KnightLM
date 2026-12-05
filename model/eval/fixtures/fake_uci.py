@@ -10,6 +10,7 @@ Config (JSON file named by FAKE_UCI_SCRIPT):
   need_weights  a path: exit with status 4 unless `setoption name WeightsFile value <path>` arrived
 Every received line is appended to FAKE_UCI_LOG when that variable is set.
 """
+
 import json
 import os
 import sys
@@ -39,7 +40,7 @@ for raw in sys.stdin:
         out("readyok")
     elif words[0] == "setoption":
         name = words[words.index("name") + 1]
-        value = " ".join(words[words.index("value") + 1:]) if "value" in words else ""
+        value = " ".join(words[words.index("value") + 1 :]) if "value" in words else ""
         if name == "Hash" and config.get("strict"):
             sys.exit(3)
         if name == "MultiPV":

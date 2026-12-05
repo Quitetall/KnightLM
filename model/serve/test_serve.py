@@ -11,16 +11,26 @@ import unittest
 from model.prompt import INSTRUCTION, user_chat, user_text
 from model.serve.inference import MODES, Prediction, allowed_next, build_trie
 
-PACKET = {"schema_version": 1, "ruleset": "standard", "fen": "startpos", "legal_moves": ["e2e4", "g1f3"],
-          "facts": {"b": 1, "a": 2}}
+PACKET = {
+    "schema_version": 1,
+    "ruleset": "standard",
+    "fen": "startpos",
+    "legal_moves": ["e2e4", "g1f3"],
+    "facts": {"b": 1, "a": 2},
+}
 
 
 def old_harness_chat(packet):
     """The expression model/train/harness.py used before the prompt was extracted."""
     packet = json.dumps(packet, sort_keys=True, separators=(",", ":"))
-    return [{"role": "user", "content": [{"type": "text", "text": (
-        "Choose a legal chess move. Reply with just the UCI move.\n" + packet
-    )}]}]
+    return [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": ("Choose a legal chess move. Reply with just the UCI move.\n" + packet)}
+            ],
+        }
+    ]
 
 
 class PromptTests(unittest.TestCase):
@@ -29,14 +39,19 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(json.dumps(user_chat(PACKET)), json.dumps(old_harness_chat(PACKET)))
 
     def test_golden_text(self):
-        self.assertEqual(user_text(PACKET), (
-            "Choose a legal chess move. Reply with just the UCI move.\n"
-            '{"facts":{"a":2,"b":1},"fen":"startpos","legal_moves":["e2e4","g1f3"],'
-            '"ruleset":"standard","schema_version":1}'))
+        self.assertEqual(
+            user_text(PACKET),
+            (
+                "Choose a legal chess move. Reply with just the UCI move.\n"
+                '{"facts":{"a":2,"b":1},"fen":"startpos","legal_moves":["e2e4","g1f3"],'
+                '"ruleset":"standard","schema_version":1}'
+            ),
+        )
         self.assertTrue(INSTRUCTION.endswith("\n"))
 
     def test_harness_uses_the_shared_prompt(self):
         import model.train.harness as harness
+
         self.assertIs(harness.user_chat, user_chat)
 
 
@@ -63,8 +78,13 @@ class FakePredictor:
         self.reply = reply
 
     def manifest(self):
-        return {"base_sha256": self.base_sha256, "adapter_sha256": "none", "prompt_sha256": "p",
-                "tokenizer_sha256": "t", "chat_template_sha256": "c"}
+        return {
+            "base_sha256": self.base_sha256,
+            "adapter_sha256": "none",
+            "prompt_sha256": "p",
+            "tokenizer_sha256": "t",
+            "chat_template_sha256": "c",
+        }
 
     def predict(self, packet, mode):
         if mode not in MODES:
@@ -82,6 +102,7 @@ class ServerContractTests(unittest.TestCase):
             self.skipTest("fastapi/httpx not installed")
         from pathlib import Path
         import model.serve.server as server
+
         (Path(tmp) / "tokenizer.json").write_text("{}")
         (Path(tmp) / "chat_template.json").write_text("{}")
         predictor = FakePredictor(reply)
@@ -90,6 +111,7 @@ class ServerContractTests(unittest.TestCase):
 
     def test_move_health_manifest(self):
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp:
             client = self.client("e2e4", tmp)
             self.assertEqual(client.get("/v1/health").json()["engine_access"], False)
@@ -100,13 +122,16 @@ class ServerContractTests(unittest.TestCase):
             body = {"packet": PACKET, "packet_format_version": 1}
             response = client.post("/v1/move", json=body)
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json(), {"move": "e2e4", "manifest_hash": manifest["manifest_hash"],
-                                               "legal": True, "raw_reply": "e2e4"})
+            self.assertEqual(
+                response.json(),
+                {"move": "e2e4", "manifest_hash": manifest["manifest_hash"], "legal": True, "raw_reply": "e2e4"},
+            )
 
     def test_per_request_mode_and_explicit_raw_illegal_is_a_200_record(self):
         import tempfile
         from pathlib import Path
         import model.serve.server as server
+
         with tempfile.TemporaryDirectory() as tmp:
             client = self.client("zzzz", tmp)  # server default mode raw
             body = {"packet": PACKET, "packet_format_version": 1}
@@ -121,15 +146,22 @@ class ServerContractTests(unittest.TestCase):
 
     def test_errors_are_http_errors_never_a_guess(self):
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp:
             client = self.client("zzzz", tmp)
             body0 = {"packet": PACKET, "packet_format_version": 1}
             self.assertEqual(client.post("/v1/move", json=body0).status_code, 502)
             # Default (constrained here is "raw" server): illegal never emitted without an explicit raw ask.
             self.assertEqual(client.post("/v1/move", json=dict(body0, mode="constrained")).json()["move"], "e2e4")
-            self.assertEqual(client.post("/v1/move", json={"packet": PACKET, "packet_format_version": 2}).status_code, 400)
-            self.assertEqual(client.post("/v1/move", json={"packet": {"fen": "x"}, "packet_format_version": 1}).status_code, 422)
-            self.assertEqual(client.post("/v1/move", json={"packet": "str", "packet_format_version": 1}).status_code, 422)
+            self.assertEqual(
+                client.post("/v1/move", json={"packet": PACKET, "packet_format_version": 2}).status_code, 400
+            )
+            self.assertEqual(
+                client.post("/v1/move", json={"packet": {"fen": "x"}, "packet_format_version": 1}).status_code, 422
+            )
+            self.assertEqual(
+                client.post("/v1/move", json={"packet": "str", "packet_format_version": 1}).status_code, 422
+            )
 
 
 @unittest.skipUnless(os.environ.get("KNIGHTLM_BASE_DIR"), "GPU test: set KNIGHTLM_BASE_DIR to the pinned snapshot")
@@ -138,9 +170,11 @@ class GpuPredictorTests(unittest.TestCase):
 
     def test_constrained_is_always_legal_and_counts_tokens(self):
         import torch
+
         if not torch.cuda.is_available():
             self.skipTest("no CUDA")
         from model.serve.inference import Predictor
+
         predictor = Predictor(os.environ["KNIGHTLM_BASE_DIR"])
         raw = predictor.predict(PACKET, "raw")
         constrained = predictor.predict(PACKET, "constrained")

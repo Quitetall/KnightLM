@@ -24,7 +24,10 @@ def build_call(reasoning_host_ids, uci, base):
         raise TokenizerError("reasoning is required and must not be empty")
     if any(not isinstance(t, int) or not 0 <= t < base for t in reasoning):
         raise TokenizerError("reasoning ids must be host ids below the ctok base")
-    frame = [ID["<call:submit_move>"], ID["<reasoning>"]], [ID["</reasoning>"], ID["<arg:move>"], move_to_id(uci), ID["</call>"]]
+    frame = (
+        [ID["<call:submit_move>"], ID["<reasoning>"]],
+        [ID["</reasoning>"], ID["<arg:move>"], move_to_id(uci), ID["</call>"]],
+    )
     return [t + base for t in frame[0]] + reasoning + [t + base for t in frame[1]]
 
 
@@ -44,7 +47,7 @@ def split_call(ids, base):
     reasoning = ids[2:close]
     if not reasoning or any(local(t) is not None for t in reasoning):
         raise TokenizerError("reasoning must be non-empty host text with no ctok tokens")
-    tail = [local(t) for t in ids[close + 1:]]
+    tail = [local(t) for t in ids[close + 1 :]]
     if len(tail) != 3 or tail[0] != ID["<arg:move>"] or tail[2] != ID["</call>"] or tail[1] is None:
         raise TokenizerError("a call ends with <arg:move> <move> </call>")
     return reasoning, id_to_move(tail[1])

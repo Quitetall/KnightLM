@@ -39,8 +39,15 @@ def predict_rows(rows, predictor, timeout_s=60.0):
     for index, row in enumerate(rows):
         packet, target = row["packet"], row["target"]
         legal_idx = space.indices(packet["legal_moves"])
-        record = {"idx": index, "game_id": row.get("game_id"), "fen": packet["fen"], "target": target,
-                  "legal_count": len(legal_idx), "error": None, "stats": None}
+        record = {
+            "idx": index,
+            "game_id": row.get("game_id"),
+            "fen": packet["fen"],
+            "target": target,
+            "legal_count": len(legal_idx),
+            "error": None,
+            "stats": None,
+        }
         empty = {"move": None, "status": "missing", "matches_target": False}
         record["masked"], record["raw"] = dict(empty), dict(empty)
         value, kind, text, _wall = call_with_timeout(adapter, packet, None, timeout_s)
@@ -53,8 +60,11 @@ def predict_rows(rows, predictor, timeout_s=60.0):
             record["stats"] = stats
             top, raw = space.UCI[stats["masked_top1"]], space.UCI[stats["raw_top1"]]
             record["masked"] = {"move": top, "status": "ok", "matches_target": top == target}
-            record["raw"] = {"move": raw, "status": "ok" if stats["raw_top1_legal"] else "illegal",
-                             "matches_target": raw == target}
+            record["raw"] = {
+                "move": raw,
+                "status": "ok" if stats["raw_top1_legal"] else "illegal",
+                "matches_target": raw == target,
+            }
         records.append(record)
     return records
 
@@ -62,10 +72,15 @@ def predict_rows(rows, predictor, timeout_s=60.0):
 def cpl_block(records, mode):
     cpls = [r[mode]["cpl"] for r in records if r[mode].get("cpl") is not None]
     n = len(records)
-    return {"rows_scored": len(cpls), "rows_unscored": n - len(cpls), "n": n,
-            "note": "defined only for legal moves; raw-mode rows with an illegal argmax are unscored",
-            "mean": r4(statistics.fmean(cpls)) if cpls else None,
-            "median": percentile(cpls, 50), "p90": percentile(cpls, 90)}
+    return {
+        "rows_scored": len(cpls),
+        "rows_unscored": n - len(cpls),
+        "n": n,
+        "note": "defined only for legal moves; raw-mode rows with an illegal argmax are unscored",
+        "mean": r4(statistics.fmean(cpls)) if cpls else None,
+        "median": percentile(cpls, 50),
+        "p90": percentile(cpls, 90),
+    }
 
 
 def scorecard(records, n_rows, scorer_info=None):
@@ -80,22 +95,33 @@ def scorecard(records, n_rows, scorer_info=None):
         return {"count": count, "n": n, "rate": rate(count, n)}
 
     axis = {
-        "label": LABEL, "rows": n, "rows_with_logits": ok,
-        "masked": {"top1_match": over_n(sum(s["masked_top1_hit"] for s in stats)),
-                   "top3_match": over_n(sum(s["masked_top3_hit"] for s in stats)),
-                   "nll_mean_over_scored_rows": agg.get("masked_nll"),
-                   "calibration": agg.get("calibration"), "legality": over_n(ok)},
-        "raw": {"argmax_legal": over_n(sum(s["raw_top1_legal"] for s in stats)),
-                "top1_match": over_n(sum(s["raw_top1_hit"] for s in stats)),
-                "illegal_mass_mean": agg.get("raw_illegal_mass_mean"),
-                "note": "diagnostic only: the product is the masked distribution"},
+        "label": LABEL,
+        "rows": n,
+        "rows_with_logits": ok,
+        "masked": {
+            "top1_match": over_n(sum(s["masked_top1_hit"] for s in stats)),
+            "top3_match": over_n(sum(s["masked_top3_hit"] for s in stats)),
+            "nll_mean_over_scored_rows": agg.get("masked_nll"),
+            "calibration": agg.get("calibration"),
+            "legality": over_n(ok),
+        },
+        "raw": {
+            "argmax_legal": over_n(sum(s["raw_top1_legal"] for s in stats)),
+            "top1_match": over_n(sum(s["raw_top1_hit"] for s in stats)),
+            "illegal_mass_mean": agg.get("raw_illegal_mass_mean"),
+            "note": "diagnostic only: the product is the masked distribution",
+        },
         "centipawn_loss": None,
     }
     if scorer_info is not None:
         axis["centipawn_loss"] = {m: cpl_block(records, m) for m in MODES} | {"engine": scorer_info}
-    return {"schema": SCHEMA, "composite_score": None,
-            "composite_note": "none by design: the move_head axis is reported per measure",
-            "arm": LABEL, "axes": {"move_head": axis}}
+    return {
+        "schema": SCHEMA,
+        "composite_score": None,
+        "composite_note": "none by design: the move_head axis is reported per measure",
+        "arm": LABEL,
+        "axes": {"move_head": axis},
+    }
 
 
 def evaluate(rows, predictor, scorer=None, timeout_s=60.0):

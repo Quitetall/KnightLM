@@ -44,7 +44,7 @@ def encode(prompt, row_or_segments, processor, data):
         segments = row_or_segments.get("segments") or [{"text": row_or_segments["completion"], "loss": True}]
     completion = completion_of(segments)
     prompt_ids, ids = data.encode(prompt, completion, processor)
-    labels = [IGNORE] * len(prompt_ids) + list(ids[len(prompt_ids):])
+    labels = [IGNORE] * len(prompt_ids) + list(ids[len(prompt_ids) :])
     if not masked_spans(segments):
         return prompt_ids, ids, labels
     templater, tokenizer = _templater(processor), processor.tokenizer
@@ -53,14 +53,14 @@ def encode(prompt, row_or_segments, processor, data):
     chat.append({"role": "assistant", "content": [{"type": "text", "text": completion}]})
     text = templater.apply_chat_template(chat, tokenize=False)
     at = text.find(completion, len(prompt_text))
-    if not text.startswith(prompt_text) or at < 0 or text[len(prompt_text):at].strip():
+    if not text.startswith(prompt_text) or at < 0 or text[len(prompt_text) : at].strip():
         raise SegmentError("the chat template does not place the completion verbatim after the generation prompt")
     cut = len(prompt_text)
     lead = at - cut  # whitespace the template writes between the generation prompt and the reply (SmolVLM: one space)
 
     def boundary(chars):
         part = tokenizer.encode(text[:chars], add_special_tokens=False)
-        if ids[:len(part)] != part:
+        if ids[: len(part)] != part:
             raise SegmentError("a segment boundary falls inside a token (the spans do not tokenise independently)")
         return len(part)
 

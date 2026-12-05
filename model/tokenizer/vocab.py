@@ -21,13 +21,36 @@ RANKS = "12345678"
 SQUARES = [f + r for r in RANKS for f in FILES]  # a1, b1, ... h8 (index = 8*rank + file)
 PIECES = "KQRBNPkqrbnp"  # canonical node order: white then black, K Q R B N P
 PROMOS = "qrbn"
-TERMS = ("checkmate", "stalemate", "proven_dead_position", "fivefold_repetition",
-         "seventy_five_move", "white_wins", "black_wins", "draw")
+TERMS = (
+    "checkmate",
+    "stalemate",
+    "proven_dead_position",
+    "fivefold_repetition",
+    "seventy_five_move",
+    "white_wins",
+    "black_wins",
+    "draw",
+)
 MAX_HALFMOVE = 199
 MAX_REP = 9
 RESERVED_MIN = 128
-CGT_KEYS = ("turn", "castle", "ep", "clock", "rep", "term", "W", "B", "moves",
-            "atk", "def", "pin", "hang", "check", "ksafe")
+CGT_KEYS = (
+    "turn",
+    "castle",
+    "ep",
+    "clock",
+    "rep",
+    "term",
+    "W",
+    "B",
+    "moves",
+    "atk",
+    "def",
+    "pin",
+    "hang",
+    "check",
+    "ksafe",
+)
 CGT_GROUPS = ("open", "hit", "own")
 CGT_MOVE_MARKS = ("x", "ep", "=Q", "=R", "=B", "=N", "+", "#", "O-O", "O-O-O")
 CASTLE_RIGHTS = "KQkq"
@@ -75,7 +98,9 @@ def move_space():
                 if 0 <= f + df < 8:
                     for p in PROMOS:
                         moves.append(SQUARES[frm_rank * 8 + f] + SQUARES[to_rank * 8 + f + df] + p)
-    moves.sort(key=lambda m: (_square_index(m[:2]), _square_index(m[2:4]), PROMOS.index(m[4]) + 1 if len(m) == 5 else 0))
+    moves.sort(
+        key=lambda m: (_square_index(m[:2]), _square_index(m[2:4]), PROMOS.index(m[4]) + 1 if len(m) == 5 else 0)
+    )
     return moves
 
 
@@ -88,8 +113,22 @@ def _build():
         tokens.extend(items)
         ranges[name] = (start, len(tokens))
 
-    section("structure", ["<pos>", "</pos>", "<cgt/1>", "</cgt>", "<nl>", "<dash>", "<board>", "<moves>", "</moves>",
-                          "<v:lite>", "<v:full>"])
+    section(
+        "structure",
+        [
+            "<pos>",
+            "</pos>",
+            "<cgt/1>",
+            "</cgt>",
+            "<nl>",
+            "<dash>",
+            "<board>",
+            "<moves>",
+            "</moves>",
+            "<v:lite>",
+            "<v:full>",
+        ],
+    )
     section("call", ["<call:submit_move>", "</call>", "<reasoning>", "</reasoning>", "<arg:move>"])
     section("side", ["<side:w>", "<side:b>"])
     section("castle", [f"<cr:{c}>" for c in CASTLE_RIGHTS] + ["<cr:none>"])

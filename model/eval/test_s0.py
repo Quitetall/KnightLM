@@ -48,8 +48,22 @@ def build(root, arm):
 def evaluate(root, arm, label):
     corpus, holdout = build(root, arm)
     STATE["replies"] = {row["prompt"]: row for row in holdout}
-    out = run.main(["--predictor", "model.eval.test_s0:oracle", "--label", label, "--rows", str(len(holdout)),
-                    "--corpus", str(corpus), "--out-root", str(Path(root) / "out"), "--no-stockfish", "--no-tactics"])
+    out = run.main(
+        [
+            "--predictor",
+            "model.eval.test_s0:oracle",
+            "--label",
+            label,
+            "--rows",
+            str(len(holdout)),
+            "--corpus",
+            str(corpus),
+            "--out-root",
+            str(Path(root) / "out"),
+            "--no-stockfish",
+            "--no-tactics",
+        ]
+    )
     return out, holdout
 
 
@@ -64,7 +78,9 @@ class S0Axis(unittest.TestCase):
         axis = card["axes"]["s0_rules_qa"]
         self.assertEqual(card["prompt_kind"], "play")
         self.assertIsNone(card["composite_score"])
-        self.assertEqual(axis["overall"], {"n": 3, "exact": 3, "rate": 1.0, "claim_failure_rate": 0.0, "parse_failures": 0})
+        self.assertEqual(
+            axis["overall"], {"n": 3, "exact": 3, "rate": 1.0, "claim_failure_rate": 0.0, "parse_failures": 0}
+        )
         for name, block in axis["by_type"].items():
             self.assertEqual(block["claim_failure_rate"], 0.0, name)
         self.assertEqual(axis["groups"]["node"]["n"] + axis["groups"]["edge"]["n"], axis["overall"]["n"])
@@ -76,8 +92,12 @@ class S0Axis(unittest.TestCase):
         def record(kind, exact):
             return {"type": kind, "exact": exact, "code": "ok", "explain": None}
 
-        records = [record("side_to_move", True), record("material", True), record("attackers_of", False),
-                   record("defenders_of", True)]
+        records = [
+            record("side_to_move", True),
+            record("material", True),
+            record("attackers_of", False),
+            record("defenders_of", True),
+        ]
         axis = eval_s0.axis(records)
         self.assertEqual((axis["groups"]["node"]["n"], axis["groups"]["node"]["exact"]), (2, 2))
         self.assertEqual((axis["groups"]["edge"]["n"], axis["groups"]["edge"]["exact"]), (2, 1))
@@ -101,6 +121,7 @@ class S0Axis(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             corpus, holdout = build(tmp, "t2")
             from model.eval import s0 as eval_s0
+
             drifted = [dict(holdout[0], prompt=holdout[0]["prompt"] + " ")]
             with self.assertRaisesRegex(ValueError, "stored prompt differs"):
                 eval_s0.predict_rows(drifted, Oracle(), "play-cgt")
@@ -108,8 +129,16 @@ class S0Axis(unittest.TestCase):
     def test_matched_arms_compare_without_the_flag_and_report_failure_rate_down(self):
         with tempfile.TemporaryDirectory() as tmp:
             a, _ = evaluate(tmp, "t0", "t0")
-            STATE["wrong_types"] = {"side_to_move", "in_check", "captures", "material", "piece_on_square",
-                                    "attackers_of", "defenders_of", "legal_moves_of"}
+            STATE["wrong_types"] = {
+                "side_to_move",
+                "in_check",
+                "captures",
+                "material",
+                "piece_on_square",
+                "attackers_of",
+                "defenders_of",
+                "legal_moves_of",
+            }
             b, _ = evaluate(tmp, "t2", "t2")
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
@@ -141,8 +170,23 @@ class KindGuard(unittest.TestCase):
 
     def test_run_accepts_the_new_kinds(self):
         from model.eval.scorecard import PROMPT_KINDS
-        self.assertEqual(PROMPT_KINDS, ("move", "play", "play-cgt", "play-cgt-full", "play-t1", "play-t3", "play-t3-full",
-                                        "play-head", "play-enc", "play-enc-cgt", "play-reads"))
+
+        self.assertEqual(
+            PROMPT_KINDS,
+            (
+                "move",
+                "play",
+                "play-cgt",
+                "play-cgt-full",
+                "play-t1",
+                "play-t3",
+                "play-t3-full",
+                "play-head",
+                "play-enc",
+                "play-enc-cgt",
+                "play-reads",
+            ),
+        )
 
 
 if __name__ == "__main__":

@@ -85,12 +85,13 @@ PROMPTS = ("move", "play")
 MODEL_ID = "knightlm"
 # The position packet rides in the last user message after the marker the play prompt
 # (model/prompt.py play_text) already uses; the marker is derived from it, not copied.
-PACKET_MARKER = play_text({})[:-len("{}")]
+PACKET_MARKER = play_text({})[: -len("{}")]
 STREAM_CHUNK_CHARS = 24
 
 
 class ChatRequest(BaseModel):
     """The OpenAI chat-completions fields we read; others are accepted and ignored."""
+
     model_config = ConfigDict(extra="allow")
     model: str
     messages: list[dict]
@@ -126,11 +127,12 @@ def packet_from_messages(messages):
 def packet_and_text(messages):
     """(packet, text the person typed before the packet marker in the last user message)."""
     if not messages or messages[-1].get("role") != "user":
-        raise ApiError(400, "the last message must have role 'user' and carry the position packet",
-                       "invalid_messages", "messages")
+        raise ApiError(
+            400, "the last message must have role 'user' and carry the position packet", "invalid_messages", "messages"
+        )
     text = message_text(messages[-1])
     at = text.rfind(PACKET_MARKER)
-    body = text[at + len(PACKET_MARKER):] if at >= 0 else text
+    body = text[at + len(PACKET_MARKER) :] if at >= 0 else text
     typed = text[:at] if at >= 0 else ""
     try:
         packet = json.loads(body.strip())
@@ -153,14 +155,20 @@ def check_tools(req, turn="play"):
     for i, tool in enumerate(req.tools or []):
         name = (tool.get("function") or {}).get("name") if tool.get("type") == "function" else None
         if name not in allowed:
-            raise ApiError(400, f"tool {name!r} is not available in {turn} mode; the server fixes the tools to {allowed}",
-                           "tool_not_allowed", f"tools[{i}]")
+            raise ApiError(
+                400,
+                f"tool {name!r} is not available in {turn} mode; the server fixes the tools to {allowed}",
+                "tool_not_allowed",
+                f"tools[{i}]",
+            )
     choice = req.tool_choice
     if choice in (None, "auto", "required"):
         return
     name = (choice.get("function") or {}).get("name") if isinstance(choice, dict) else None
     if name not in allowed:
-        raise ApiError(400, f"tool_choice {choice!r} is not available in {turn} mode", "tool_not_allowed", "tool_choice")
+        raise ApiError(
+            400, f"tool_choice {choice!r} is not available in {turn} mode", "tool_not_allowed", "tool_choice"
+        )
 
 
 def chat_completion(req, p, manifest, now=None):
@@ -168,17 +176,34 @@ def chat_completion(req, p, manifest, now=None):
     call = p.legal and p.move is not None
     message = {"role": "assistant", "content": None if call else p.raw_reply}
     if call:
-        message["tool_calls"] = [{"id": "call_" + uuid.uuid4().hex[:24], "type": "function",
-                                  "function": {"name": "submit_move", "arguments": json.dumps(
-                                      {"reasoning": p.reasoning, "move": p.move}, ensure_ascii=False)}}]
+        message["tool_calls"] = [
+            {
+                "id": "call_" + uuid.uuid4().hex[:24],
+                "type": "function",
+                "function": {
+                    "name": "submit_move",
+                    "arguments": json.dumps({"reasoning": p.reasoning, "move": p.move}, ensure_ascii=False),
+                },
+            }
+        ]
     return {
-        "id": "chatcmpl-" + uuid.uuid4().hex[:24], "object": "chat.completion", "created": int(now or time.time()),
+        "id": "chatcmpl-" + uuid.uuid4().hex[:24],
+        "object": "chat.completion",
+        "created": int(now or time.time()),
         "model": req.model,
         "choices": [{"index": 0, "message": message, "finish_reason": "tool_calls" if call else "stop"}],
-        "usage": {"prompt_tokens": p.input_tokens, "completion_tokens": p.output_tokens,
-                  "total_tokens": p.input_tokens + p.output_tokens},
-        "knightlm": {"path": p.path, "code": p.code, "raw_code": p.raw_code, "legal": p.legal,
-                     "manifest_hash": manifest["manifest_hash"]},
+        "usage": {
+            "prompt_tokens": p.input_tokens,
+            "completion_tokens": p.output_tokens,
+            "total_tokens": p.input_tokens + p.output_tokens,
+        },
+        "knightlm": {
+            "path": p.path,
+            "code": p.code,
+            "raw_code": p.raw_code,
+            "legal": p.legal,
+            "manifest_hash": manifest["manifest_hash"],
+        },
     }
 
 
@@ -191,24 +216,40 @@ def coach_completion(req, turn, manifest, now=None):
     message = {"role": "assistant", "content": turn.reply or None}
     if turn.tool_calls:
         message["tool_calls"] = [
-            {"id": "call_" + uuid.uuid4().hex[:24], "type": "function",
-             "function": {"name": c["name"], "arguments": json.dumps(c["arguments"], ensure_ascii=False)}}
-            for c in turn.tool_calls]
+            {
+                "id": "call_" + uuid.uuid4().hex[:24],
+                "type": "function",
+                "function": {"name": c["name"], "arguments": json.dumps(c["arguments"], ensure_ascii=False)},
+            }
+            for c in turn.tool_calls
+        ]
     legal = turn.move is not None
     from_model = legal and not turn.fallback
     return {
-        "id": "chatcmpl-" + uuid.uuid4().hex[:24], "object": "chat.completion", "created": int(now or time.time()),
+        "id": "chatcmpl-" + uuid.uuid4().hex[:24],
+        "object": "chat.completion",
+        "created": int(now or time.time()),
         "model": req.model,
-        "choices": [{"index": 0, "message": message,
-                     "finish_reason": "tool_calls" if turn.tool_calls else "stop"}],
-        "usage": {"prompt_tokens": turn.input_tokens, "completion_tokens": turn.output_tokens,
-                  "total_tokens": turn.input_tokens + turn.output_tokens},
-        "knightlm": {"path": "model" if from_model else ("constrained_move" if legal else "none"),
-                     "code": "ok" if legal else "no_provisional",
-                     "raw_code": "ok" if from_model else "no_provisional",
-                     "legal": legal, "manifest_hash": manifest["manifest_hash"],
-                     "coach": {"move": turn.move, "provisional": turn.provisional, "rejected": turn.rejected,
-                               "fallback": turn.fallback, "refused_calls": turn.refused_calls}},
+        "choices": [{"index": 0, "message": message, "finish_reason": "tool_calls" if turn.tool_calls else "stop"}],
+        "usage": {
+            "prompt_tokens": turn.input_tokens,
+            "completion_tokens": turn.output_tokens,
+            "total_tokens": turn.input_tokens + turn.output_tokens,
+        },
+        "knightlm": {
+            "path": "model" if from_model else ("constrained_move" if legal else "none"),
+            "code": "ok" if legal else "no_provisional",
+            "raw_code": "ok" if from_model else "no_provisional",
+            "legal": legal,
+            "manifest_hash": manifest["manifest_hash"],
+            "coach": {
+                "move": turn.move,
+                "provisional": turn.provisional,
+                "rejected": turn.rejected,
+                "fallback": turn.fallback,
+                "refused_calls": turn.refused_calls,
+            },
+        },
     }
 
 
@@ -220,8 +261,12 @@ def chat_stream(completion, include_usage):
     """The same completion as chat.completion.chunk events, then [DONE]."""
     choice = completion["choices"][0]
     message = choice["message"]
-    base = {"id": completion["id"], "object": "chat.completion.chunk", "created": completion["created"],
-            "model": completion["model"]}
+    base = {
+        "id": completion["id"],
+        "object": "chat.completion.chunk",
+        "created": completion["created"],
+        "model": completion["model"],
+    }
 
     def chunk(delta, finish=None, **extra):
         return dict(base, choices=[{"index": 0, "delta": delta, "finish_reason": finish}], **extra)
@@ -230,14 +275,27 @@ def chat_stream(completion, include_usage):
     calls = message.get("tool_calls") or []
     yield sse(chunk({"role": "assistant", "content": None if calls and not text else ""}))
     for i in range(0, len(text), STREAM_CHUNK_CHARS):
-        yield sse(chunk({"content": text[i:i + STREAM_CHUNK_CHARS]}))
+        yield sse(chunk({"content": text[i : i + STREAM_CHUNK_CHARS]}))
     for index, call in enumerate(calls):
         args = call["function"]["arguments"]
-        yield sse(chunk({"tool_calls": [{"index": index, "id": call["id"], "type": "function",
-                                         "function": {"name": call["function"]["name"], "arguments": ""}}]}))
+        yield sse(
+            chunk(
+                {
+                    "tool_calls": [
+                        {
+                            "index": index,
+                            "id": call["id"],
+                            "type": "function",
+                            "function": {"name": call["function"]["name"], "arguments": ""},
+                        }
+                    ]
+                }
+            )
+        )
         for i in range(0, len(args), STREAM_CHUNK_CHARS):
-            yield sse(chunk({"tool_calls": [{"index": index,
-                                             "function": {"arguments": args[i:i + STREAM_CHUNK_CHARS]}}]}))
+            yield sse(
+                chunk({"tool_calls": [{"index": index, "function": {"arguments": args[i : i + STREAM_CHUNK_CHARS]}}]})
+            )
     yield sse(chunk({}, choice["finish_reason"], knightlm=completion["knightlm"]))
     if include_usage:
         yield sse(dict(base, choices=[], usage=completion["usage"]))
@@ -322,8 +380,12 @@ def create_app(predictor, mode="constrained", prompt="move"):
     @app.post("/v1/chat/completions")
     def chat_completions(req: ChatRequest, mode: str | None = None):
         if req.model != MODEL_ID:
-            raise ApiError(404, f"the model {req.model!r} does not exist; this server serves {MODEL_ID!r}",
-                           "model_not_found", "model")
+            raise ApiError(
+                404,
+                f"the model {req.model!r} does not exist; this server serves {MODEL_ID!r}",
+                "model_not_found",
+                "model",
+            )
         ext = req.knightlm or {}
         turn = ext.get("turn", "play")
         if turn not in TURNS:
@@ -361,9 +423,18 @@ def create_app(predictor, mode="constrained", prompt="move"):
         check_request(req)
         p = play_prediction(req, mode)
         extra = {"head_move": p.head_move} if getattr(p, "head_move", None) is not None else {}
-        return PlayResponse(move=p.move, reasoning=p.reasoning, code=p.code, path=p.path, raw_code=p.raw_code,
-                            legal=p.legal, raw_reply=p.raw_reply, stated_move=p.stated_move,
-                            manifest_hash=manifest["manifest_hash"], **extra)
+        return PlayResponse(
+            move=p.move,
+            reasoning=p.reasoning,
+            code=p.code,
+            path=p.path,
+            raw_code=p.raw_code,
+            legal=p.legal,
+            raw_reply=p.raw_reply,
+            stated_move=p.stated_move,
+            manifest_hash=manifest["manifest_hash"],
+            **extra,
+        )
 
     @app.post("/v1/head", response_model=HeadResponse)
     def head_endpoint(req: MoveRequest):
@@ -375,17 +446,24 @@ def create_app(predictor, mode="constrained", prompt="move"):
             pick = predictor.pick(req.packet)
         except Exception as error:  # surfaced, never replaced by a guess
             raise HTTPException(500, f"inference failed: {error}") from error
-        return HeadResponse(move=pick.move, legal_logits=pick.legal_logits, probs=pick.probs, raw_move=pick.raw_move,
-                            raw_move_legal=pick.raw_move_legal, raw_illegal_mass=pick.raw_illegal_mass,
-                            manifest_hash=manifest["manifest_hash"])
+        return HeadResponse(
+            move=pick.move,
+            legal_logits=pick.legal_logits,
+            probs=pick.probs,
+            raw_move=pick.raw_move,
+            raw_move_legal=pick.raw_move_legal,
+            raw_illegal_mass=pick.raw_illegal_mass,
+            manifest_hash=manifest["manifest_hash"],
+        )
 
     @app.post("/v1/move", response_model=MoveResponse)
     def move_endpoint(req: MoveRequest, mode: str | None = None):
         if prompt == "play":
             check_request(req)
             p = play_prediction(req, mode)
-            return MoveResponse(move=p.move or "", manifest_hash=manifest["manifest_hash"],
-                                legal=p.legal, raw_reply=p.raw_reply)
+            return MoveResponse(
+                move=p.move or "", manifest_hash=manifest["manifest_hash"], legal=p.legal, raw_reply=p.raw_reply
+            )
         if req.packet_format_version != manifest["packet_format_version"]:
             raise HTTPException(400, "packet format version mismatch")
         if not req.packet.get("legal_moves"):
@@ -403,8 +481,12 @@ def create_app(predictor, mode="constrained", prompt="move"):
             raise HTTPException(502, f"model produced illegal move: {prediction.raw_reply!r}")
         # A client that explicitly asks for mode=raw (the evaluation) gets the
         # untouched reply and legal=false in a 200, so illegal is a record, not an error.
-        return MoveResponse(move=prediction.move, manifest_hash=manifest["manifest_hash"],
-                            legal=prediction.legal, raw_reply=prediction.raw_reply)
+        return MoveResponse(
+            move=prediction.move,
+            manifest_hash=manifest["manifest_hash"],
+            legal=prediction.legal,
+            raw_reply=prediction.raw_reply,
+        )
 
     return app
 
@@ -416,31 +498,56 @@ def main():
     parser.add_argument("--base-dir", type=Path, required=True)
     parser.add_argument("--adapter-dir", type=Path)
     parser.add_argument("--mode", choices=MODES, default="constrained")
-    parser.add_argument("--prompt", choices=PROMPTS, default="move",
-                        help="what /v1/move asks the model; /v1/play always uses the play prompt")
+    parser.add_argument(
+        "--prompt",
+        choices=PROMPTS,
+        default="move",
+        help="what /v1/move asks the model; /v1/play always uses the play prompt",
+    )
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--device", default="cuda")
-    parser.add_argument("--play-prompt-kind", choices=PLAY_KINDS, default="play",
-                        help="play prompt the model was trained on: play (FEN packet) or play-cgt / play-cgt-full "
-                             "(Chess Graph Text, needs the knightlm binary); play-enc / play-enc-cgt need "
-                             "--encoder-dir and --projector-dir")
-    parser.add_argument("--head-dir", type=Path, help="a move head (policy_head.head.save_head); serves prompt kind "
-                        "play-head, adds POST /v1/head and the head's move to /v1/play")
-    parser.add_argument("--encoder-dir", type=Path, help="board encoder (arms T4/T5); needs --projector-dir and "
-                        "--play-prompt-kind play-enc or play-enc-cgt")
+    parser.add_argument(
+        "--play-prompt-kind",
+        choices=PLAY_KINDS,
+        default="play",
+        help="play prompt the model was trained on: play (FEN packet) or play-cgt / play-cgt-full "
+        "(Chess Graph Text, needs the knightlm binary); play-enc / play-enc-cgt need "
+        "--encoder-dir and --projector-dir",
+    )
+    parser.add_argument(
+        "--head-dir",
+        type=Path,
+        help="a move head (policy_head.head.save_head); serves prompt kind "
+        "play-head, adds POST /v1/head and the head's move to /v1/play",
+    )
+    parser.add_argument(
+        "--encoder-dir",
+        type=Path,
+        help="board encoder (arms T4/T5); needs --projector-dir and --play-prompt-kind play-enc or play-enc-cgt",
+    )
     parser.add_argument("--projector-dir", type=Path, help="the host's projector for --encoder-dir")
     args = parser.parse_args()
     from model.prompt import ENC_KINDS, HEAD_KINDS
+
     if args.play_prompt_kind in HEAD_KINDS and args.head_dir is None:
         parser.error(f"--play-prompt-kind {args.play_prompt_kind} needs --head-dir")
     if (args.play_prompt_kind in ENC_KINDS) != (args.encoder_dir is not None):
-        parser.error("--encoder-dir and --projector-dir go with --play-prompt-kind play-enc / play-enc-cgt, and only with them")
+        parser.error(
+            "--encoder-dir and --projector-dir go with --play-prompt-kind play-enc / play-enc-cgt, and only with them"
+        )
     if args.head_dir is not None:
         from model.serve.head import HeadPredictor
+
         predictor = HeadPredictor(args.base_dir, args.adapter_dir, args.device, head_dir=args.head_dir)
     else:
-        predictor = Predictor(args.base_dir, args.adapter_dir, args.device, args.play_prompt_kind,
-                              encoder_dir=args.encoder_dir, projector_dir=args.projector_dir)
+        predictor = Predictor(
+            args.base_dir,
+            args.adapter_dir,
+            args.device,
+            args.play_prompt_kind,
+            encoder_dir=args.encoder_dir,
+            projector_dir=args.projector_dir,
+        )
     uvicorn.run(create_app(predictor, args.mode, args.prompt), host="127.0.0.1", port=args.port)
 
 

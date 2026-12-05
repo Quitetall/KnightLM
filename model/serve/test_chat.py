@@ -27,6 +27,7 @@ class AppRequestTests(unittest.TestCase):
         except ImportError:
             self.skipTest("fastapi/httpx not installed")
         from model.serve.fake_server import build_app
+
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         app = build_app(tmp.name, illegal)
@@ -34,9 +35,14 @@ class AppRequestTests(unittest.TestCase):
         return TestClient(app)
 
     def test_the_play_request_the_app_sends_gets_a_submit_move_call(self):
-        body = {"model": "knightlm", "messages": [{"role": "user", "content": play_text(PACKET)}],
-                "temperature": 0.0, "max_tokens": 600, "stream": False,
-                "knightlm": {"turn": "play", "mode": "raw"}}
+        body = {
+            "model": "knightlm",
+            "messages": [{"role": "user", "content": play_text(PACKET)}],
+            "temperature": 0.0,
+            "max_tokens": 600,
+            "stream": False,
+            "knightlm": {"turn": "play", "mode": "raw"},
+        }
         r = self.client().post("/v1/chat/completions", json=body)
         self.assertEqual(r.status_code, 200, r.text)
         call = r.json()["choices"][0]["message"]["tool_calls"][0]["function"]
@@ -45,17 +51,22 @@ class AppRequestTests(unittest.TestCase):
 
     def test_the_coach_request_the_app_sends_is_rendered_as_the_contract_coach_prompt(self):
         from model.prompt import combined_text
+
         recent = [{"role": "user", "text": "Why not Nf3?"}, {"role": "assistant", "text": "It blocks the f-pawn."}]
         messages = [{"role": m["role"], "content": m["text"]} for m in recent]
         messages.append({"role": "user", "content": json.dumps(PACKET)})
-        body = {"model": "knightlm", "messages": messages, "temperature": 0.0, "stream": False,
-                "knightlm": {"turn": "coach", "mode": "raw", "summary": "We discussed the Ruy Lopez."}}
+        body = {
+            "model": "knightlm",
+            "messages": messages,
+            "temperature": 0.0,
+            "stream": False,
+            "knightlm": {"turn": "coach", "mode": "raw", "summary": "We discussed the Ruy Lopez."},
+        }
         client = self.client()
         r = client.post("/v1/chat/completions", json=body)
         self.assertEqual(r.status_code, 200, r.text)
         shown = {k: v for k, v in PACKET.items() if k != "legal_moves"}
-        self.assertEqual(self.predictor.prompts,
-                         [combined_text(shown, "coach", "We discussed the Ruy Lopez.", recent)])
+        self.assertEqual(self.predictor.prompts, [combined_text(shown, "coach", "We discussed the Ruy Lopez.", recent)])
         self.assertIn("Mode: coach", self.predictor.prompts[0])
         self.assertNotIn('"legal_moves":', self.predictor.prompts[0])
         message = r.json()["choices"][0]["message"]
@@ -87,12 +98,16 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(json.loads(call["function"]["arguments"]), {"reasoning": SAY, "move": "e2e4"})
         self.assertEqual(list(json.loads(call["function"]["arguments"])), ["reasoning", "move"])
         self.assertEqual(body["usage"], {"prompt_tokens": 9, "completion_tokens": 5, "total_tokens": 14})
-        self.assertEqual((body["knightlm"]["path"], body["knightlm"]["code"], body["knightlm"]["legal"]),
-                         ("model", "ok", True))
+        self.assertEqual(
+            (body["knightlm"]["path"], body["knightlm"]["code"], body["knightlm"]["legal"]), ("model", "ok", True)
+        )
 
     def test_constrained_fallback_is_labelled(self):
         from model.serve.test_play import good as g
-        r = self.client(g(move="e2e5", reasoning="Advance."), mode="constrained").post("/v1/chat/completions", json=BODY)
+
+        r = self.client(g(move="e2e5", reasoning="Advance."), mode="constrained").post(
+            "/v1/chat/completions", json=BODY
+        )
         body = r.json()
         args = json.loads(body["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"])
         self.assertEqual(args["move"], "g1f3")
@@ -100,12 +115,15 @@ class ChatTests(unittest.TestCase):
 
     def test_raw_is_selectable_and_refusal_is_a_labelled_200(self):
         client = self.client("nonsense", mode="constrained")
-        for r in (client.post("/v1/chat/completions?mode=raw", json=BODY),
-                  client.post("/v1/chat/completions", json=dict(BODY, knightlm={"mode": "raw"}))):
+        for r in (
+            client.post("/v1/chat/completions?mode=raw", json=BODY),
+            client.post("/v1/chat/completions", json=dict(BODY, knightlm={"mode": "raw"})),
+        ):
             self.assertEqual(r.status_code, 200)
             body = r.json()
-            self.assertEqual((body["choices"][0]["finish_reason"], body["choices"][0]["message"]["content"]),
-                             ("stop", "nonsense"))
+            self.assertEqual(
+                (body["choices"][0]["finish_reason"], body["choices"][0]["message"]["content"]), ("stop", "nonsense")
+            )
             self.assertNotIn("tool_calls", body["choices"][0]["message"])
             self.assertEqual((body["knightlm"]["code"], body["knightlm"]["legal"]), ("not_one_call", False))
         r = self.client("nonsense", mode="raw").post("/v1/chat/completions", json=BODY)
@@ -113,13 +131,18 @@ class ChatTests(unittest.TestCase):
 
     def test_packet_forms(self):
         client = self.client(good(), mode="constrained")
-        for content in (json.dumps(PACKET), json.dumps({"packet": PACKET}),
-                        [{"type": "text", "text": play_text(PACKET)}]):
+        for content in (
+            json.dumps(PACKET),
+            json.dumps({"packet": PACKET}),
+            [{"type": "text", "text": play_text(PACKET)}],
+        ):
             body = dict(BODY, messages=[{"role": "system", "content": "x"}, {"role": "user", "content": content}])
             self.assertEqual(client.post("/v1/chat/completions", json=body).status_code, 200)
-        for messages, status in (([{"role": "user", "content": "hello"}], 400),
-                                 ([{"role": "assistant", "content": "x"}], 400),
-                                 ([{"role": "user", "content": json.dumps(dict(PACKET, legal_moves=[]))}], 422)):
+        for messages, status in (
+            ([{"role": "user", "content": "hello"}], 400),
+            ([{"role": "assistant", "content": "x"}], 400),
+            ([{"role": "user", "content": json.dumps(dict(PACKET, legal_moves=[]))}], 422),
+        ):
             r = client.post("/v1/chat/completions", json=dict(BODY, messages=messages))
             self.assertEqual(r.status_code, status)
             self.assertIn("error", r.json())
@@ -131,10 +154,12 @@ class ChatTests(unittest.TestCase):
             r = client.post("/v1/chat/completions", json=dict(BODY, tools=[PLAY_TOOL, tool]))
             self.assertEqual(r.status_code, 400)
             err = r.json()["error"]
-            self.assertEqual((err["type"], err["code"], err["param"]), ("invalid_request_error", "tool_not_allowed",
-                                                                        "tools[1]"))
-        r = client.post("/v1/chat/completions", json=dict(BODY, tool_choice={"type": "function",
-                                                                            "function": {"name": "analyze"}}))
+            self.assertEqual(
+                (err["type"], err["code"], err["param"]), ("invalid_request_error", "tool_not_allowed", "tools[1]")
+            )
+        r = client.post(
+            "/v1/chat/completions", json=dict(BODY, tool_choice={"type": "function", "function": {"name": "analyze"}})
+        )
         self.assertEqual(r.status_code, 400)
         ok = dict(BODY, tool_choice={"type": "function", "function": {"name": "submit_move"}})
         self.assertEqual(client.post("/v1/chat/completions", json=ok).status_code, 200)
@@ -152,22 +177,31 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(r.headers["content-type"].split(";")[0], "text/event-stream")
         lines = [l for l in r.text.split("\n\n") if l]
         self.assertEqual(lines[-1], "data: [DONE]")
-        chunks = [json.loads(l[len("data: "):]) for l in lines[:-1]]
+        chunks = [json.loads(l[len("data: ") :]) for l in lines[:-1]]
         self.assertTrue(all(c["object"] == "chat.completion.chunk" for c in chunks))
         self.assertEqual(chunks[0]["choices"][0]["delta"]["role"], "assistant")
-        calls = [c["choices"][0]["delta"]["tool_calls"][0] for c in chunks if c["choices"] and "tool_calls" in c["choices"][0]["delta"]]
+        calls = [
+            c["choices"][0]["delta"]["tool_calls"][0]
+            for c in chunks
+            if c["choices"] and "tool_calls" in c["choices"][0]["delta"]
+        ]
         self.assertEqual((calls[0]["function"]["name"], calls[0]["type"]), ("submit_move", "function"))
         args = "".join(c["function"]["arguments"] for c in calls)
         self.assertEqual(json.loads(args), {"reasoning": SAY, "move": "e2e4"})
         finals = [c for c in chunks if c["choices"] and c["choices"][0]["finish_reason"]]
-        self.assertEqual((len(finals), finals[0]["choices"][0]["finish_reason"], finals[0]["knightlm"]["code"]),
-                         (1, "tool_calls", "ok"))
+        self.assertEqual(
+            (len(finals), finals[0]["choices"][0]["finish_reason"], finals[0]["knightlm"]["code"]),
+            (1, "tool_calls", "ok"),
+        )
         self.assertEqual(chunks[-1]["usage"]["total_tokens"], 14)
 
     def test_response_keys_match_the_published_example(self):
         """crates/contract/schemas/chat_completion_example.json is the wire example Rust parses."""
-        example = json.loads((Path(__file__).resolve().parents[2] / "crates" / "contract" / "schemas"
-                              / "chat_completion_example.json").read_text())
+        example = json.loads(
+            (
+                Path(__file__).resolve().parents[2] / "crates" / "contract" / "schemas" / "chat_completion_example.json"
+            ).read_text()
+        )
         body = self.client(good(), mode="constrained").post("/v1/chat/completions", json=BODY).json()
 
         def shape(v):
@@ -178,8 +212,10 @@ class ChatTests(unittest.TestCase):
             return type(v).__name__
 
         self.assertEqual(shape(body), shape(example))
-        self.assertEqual(body["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"],
-                         example["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"])
+        self.assertEqual(
+            body["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"],
+            example["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"],
+        )
 
     def test_official_openai_client(self):
         try:
@@ -187,11 +223,18 @@ class ChatTests(unittest.TestCase):
         except ImportError:
             self.skipTest("openai package not installed in this environment")
         from fastapi.testclient import TestClient  # noqa: F401  (an httpx.Client)
+
         http = self.client(good(), mode="constrained")
         c = openai.OpenAI(base_url="http://testserver/v1", api_key="none", http_client=http)
         self.assertEqual([m.id for m in c.models.list().data], ["knightlm"])
-        done = c.chat.completions.create(model="knightlm", messages=BODY["messages"], tools=[PLAY_TOOL],
-                                         tool_choice="required", temperature=0, max_tokens=300)
+        done = c.chat.completions.create(
+            model="knightlm",
+            messages=BODY["messages"],
+            tools=[PLAY_TOOL],
+            tool_choice="required",
+            temperature=0,
+            max_tokens=300,
+        )
         self.assertEqual(done.choices[0].finish_reason, "tool_calls")
         call = done.choices[0].message.tool_calls[0]
         self.assertEqual((call.function.name, json.loads(call.function.arguments)["move"]), ("submit_move", "e2e4"))
@@ -200,8 +243,11 @@ class ChatTests(unittest.TestCase):
             final = s.get_final_completion()
         self.assertEqual(json.loads(final.choices[0].message.tool_calls[0].function.arguments)["move"], "e2e4")
         with self.assertRaises(openai.BadRequestError):
-            c.chat.completions.create(model="knightlm", messages=BODY["messages"],
-                                      tools=[{"type": "function", "function": {"name": "analyze"}}])
+            c.chat.completions.create(
+                model="knightlm",
+                messages=BODY["messages"],
+                tools=[{"type": "function", "function": {"name": "analyze"}}],
+            )
 
 
 if __name__ == "__main__":

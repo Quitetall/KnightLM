@@ -52,7 +52,9 @@ def run_replay(binary, pgn, source, timeout):
     with pgn.open("rb") as stream:
         result = subprocess.run(
             [str(binary), "corpus-commentary", "--source", source],
-            stdin=stream, capture_output=True, timeout=timeout,
+            stdin=stream,
+            capture_output=True,
+            timeout=timeout,
         )
     if result.returncode:
         raise ValueError(result.stderr.decode().strip())
@@ -97,12 +99,25 @@ def extract(rows, source_id, licence, source_sha256):
             positions = [{"role": "before", "fen": row["fen_before"]}]
             if row.get("fen_after"):
                 positions.append({"role": "after", "fen": row["fen_after"]})
-            records.append(make_record(
-                source_id, licence, "commentary", text, positions,
-                {"adapter": ADAPTER, "source_sha256": source_sha256, "game": row["game_id"],
-                 "ply": row["ply"], "san": row["san"], "uci": row.get("uci"), "nags": row["nags"],
-                 "start_fen": row["start_fen"]},
-            ))
+            records.append(
+                make_record(
+                    source_id,
+                    licence,
+                    "commentary",
+                    text,
+                    positions,
+                    {
+                        "adapter": ADAPTER,
+                        "source_sha256": source_sha256,
+                        "game": row["game_id"],
+                        "ply": row["ply"],
+                        "san": row["san"],
+                        "uci": row.get("uci"),
+                        "nags": row["nags"],
+                        "start_fen": row["start_fen"],
+                    },
+                )
+            )
             lengths.append(len(text.split()))
             by_origin[origin(row["game_id"])] += 1
             by_origin["words>=10:" + origin(row["game_id"])] += len(text.split()) >= 10
@@ -118,8 +133,13 @@ def length_summary(lengths):
     bins = Counter()
     for n in lengths:
         bins["4-9" if n < 10 else "10-24" if n < 25 else "25-49" if n < 50 else "50-99" if n < 100 else "100+"] += 1
-    return {"words_p10": pick(0.1), "words_p50": pick(0.5), "words_p90": pick(0.9),
-            "words_max": lengths[-1], "bins": dict(bins)}
+    return {
+        "words_p10": pick(0.1),
+        "words_p50": pick(0.5),
+        "words_p90": pick(0.9),
+        "words_max": lengths[-1],
+        "bins": dict(bins),
+    }
 
 
 def main():
@@ -139,9 +159,13 @@ def main():
     records, stats, quarantine, lengths = extract(rows, args.source_id, args.licence, digest)
     if args.records:
         write_records(args.records, records)
-    report = {"source": {"file": args.pgn.name, "bytes": args.pgn.stat().st_size, "sha256": digest},
-              "licence": args.licence, "stats": stats, "length": length_summary(lengths),
-              "quarantine_sample": quarantine[:20]}
+    report = {
+        "source": {"file": args.pgn.name, "bytes": args.pgn.stat().st_size, "sha256": digest},
+        "licence": args.licence,
+        "stats": stats,
+        "length": length_summary(lengths),
+        "quarantine_sample": quarantine[:20],
+    }
     with args.stats.open("x") as stream:
         json.dump(report, stream, indent=2)
         stream.write("\n")

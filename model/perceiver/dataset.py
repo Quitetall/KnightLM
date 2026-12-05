@@ -1,4 +1,5 @@
 """Positions from the corpus, rendered boards, and the 64-square dataset."""
+
 import hashlib
 import json
 import random

@@ -28,13 +28,32 @@ def derive(rows, scorer, depth=16, margin=150, min_best=-300):
             continue
         best, second = rank["lines"][0], rank["lines"][1]
         if rank["margin_cp"] >= margin and best["clipped_cp"] >= min_best:
-            items.append({"idx": idx, "game_id": row["game_id"], "fen": row["packet"]["fen"],
-                          "best_move": rank["best_move"], "best_cp": best["clipped_cp"],
-                          "second_cp": second["clipped_cp"], "margin_cp": rank["margin_cp"]})
-    return {"format": FORMAT, "derivation": {
-        "source": "holdout rows in manifest shard order", "rows_considered": len(rows), "depth": depth,
-        "multipv": 2, "min_margin_cp": margin, "min_best_cp": min_best, "cp_clip": 1000,
-        "engine": rank["engine"] if rows else None}, "rows_in_set": len(items), "items": items}
+            items.append(
+                {
+                    "idx": idx,
+                    "game_id": row["game_id"],
+                    "fen": row["packet"]["fen"],
+                    "best_move": rank["best_move"],
+                    "best_cp": best["clipped_cp"],
+                    "second_cp": second["clipped_cp"],
+                    "margin_cp": rank["margin_cp"],
+                }
+            )
+    return {
+        "format": FORMAT,
+        "derivation": {
+            "source": "holdout rows in manifest shard order",
+            "rows_considered": len(rows),
+            "depth": depth,
+            "multipv": 2,
+            "min_margin_cp": margin,
+            "min_best_cp": min_best,
+            "cp_clip": 1000,
+            "engine": rank["engine"] if rows else None,
+        },
+        "rows_in_set": len(items),
+        "items": items,
+    }
 
 
 def write(path, tactic_set):
@@ -54,8 +73,12 @@ def load_tactics(path, rows=None):
             row = rows[item["idx"]]
             if row["game_id"] != item["game_id"] or row["packet"]["fen"] != item["fen"]:
                 raise ValueError(f"tactical set does not match the corpus at row {item['idx']}")
-    return {"by_idx": {i["idx"]: i for i in items}, "path_sha256": hashlib.sha256(raw).hexdigest(),
-            "rows_in_set": len(items), "derivation": data["derivation"]}
+    return {
+        "by_idx": {i["idx"]: i for i in items},
+        "path_sha256": hashlib.sha256(raw).hexdigest(),
+        "rows_in_set": len(items),
+        "derivation": data["derivation"],
+    }
 
 
 def main():
@@ -68,6 +91,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     from model.eval.engine import StockfishScorer
+
     rows, _ = load_holdout(args.corpus, args.rows)
     scorer = StockfishScorer(depth=args.depth, workers=args.workers)
     tactic_set = derive(rows, scorer, args.depth, args.margin)

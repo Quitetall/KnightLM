@@ -34,9 +34,19 @@ BASES = {
 
 # The defaults the recipe applies (see apps/blut-knightlm/src/recipes/knightlm_lora.rs).
 RECOMMENDED = {
-    "epochs": 1, "batch_size": 8, "grad_accum": 4, "seq_len": 2048, "lr": 2e-4, "rank": 8,
-    "alpha": 16, "seed": 42, "lr_scheduler": "cosine", "warmup_ratio": 0.03, "max_grad_norm": 1.0,
-    "save_steps": 500, "keep_checkpoints": 3,
+    "epochs": 1,
+    "batch_size": 8,
+    "grad_accum": 4,
+    "seq_len": 2048,
+    "lr": 2e-4,
+    "rank": 8,
+    "alpha": 16,
+    "seed": 42,
+    "lr_scheduler": "cosine",
+    "warmup_ratio": 0.03,
+    "max_grad_norm": 1.0,
+    "save_steps": 500,
+    "keep_checkpoints": 3,
 }
 
 DEFAULT_CORPUS = Path("/mnt/4tb/artifacts/KnightLM/expire/corpus/run1-2026-09-a")

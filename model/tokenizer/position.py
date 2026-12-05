@@ -64,8 +64,11 @@ def parse_fen(fen):
         _bad(f"fen placement is not in compact form: {fen!r}")
     if side not in ("w", "b"):
         _bad(f"bad side to move in {fen!r}")
-    if castling != "-" and (not castling or any(c not in vocab.CASTLE_RIGHTS for c in castling)
-                            or "".join(sorted(set(castling), key=vocab.CASTLE_RIGHTS.index)) != castling):
+    if castling != "-" and (
+        not castling
+        or any(c not in vocab.CASTLE_RIGHTS for c in castling)
+        or "".join(sorted(set(castling), key=vocab.CASTLE_RIGHTS.index)) != castling
+    ):
         _bad(f"unsupported castling field {castling!r} (standard KQkq only)")
     if ep != "-":
         if ep not in vocab.SQUARES or ep[1] != ("6" if side == "w" else "3"):
@@ -81,7 +84,7 @@ def to_fen_placement(squares):
     rows = []
     for r in range(8):
         out, run = "", 0
-        for piece in squares[r * 8:(r + 1) * 8]:
+        for piece in squares[r * 8 : (r + 1) * 8]:
             if piece == ".":
                 run += 1
             else:

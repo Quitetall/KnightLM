@@ -17,6 +17,7 @@ from torch.nn import functional as F
 
 from model.encoder.planes import PLANES
 
+
 # Production size is about 5M parameters; tests use `EncoderConfig.tiny()`.
 @dataclass
 class EncoderConfig:
@@ -47,8 +48,14 @@ class BoardEncoder(nn.Module):
         self.square_pos = nn.Parameter(torch.randn(64, cfg.d_model) * 0.02)
         self.global_tokens = nn.Parameter(torch.randn(cfg.n_global, cfg.d_model) * 0.02)
         layer = nn.TransformerEncoderLayer(
-            cfg.d_model, cfg.n_heads, cfg.d_model * cfg.ff_mult, cfg.dropout,
-            activation="gelu", batch_first=True, norm_first=True)
+            cfg.d_model,
+            cfg.n_heads,
+            cfg.d_model * cfg.ff_mult,
+            cfg.dropout,
+            activation="gelu",
+            batch_first=True,
+            norm_first=True,
+        )
         self.blocks = nn.TransformerEncoder(layer, cfg.n_layers, enable_nested_tensor=False)
         self.norm = nn.LayerNorm(cfg.d_model)
 
@@ -64,19 +71,24 @@ class RulesHeads(nn.Module):
 
     def __init__(self, d):
         super().__init__()
-        self.piece = nn.Linear(d, 13)          # empty + 12 pieces, per square
-        self.attacked = nn.Linear(d, 2)        # attacked by white, by black, per square
-        self.move_from = nn.Linear(d, d)       # legal-move mask: from-square x to-square bilinear
+        self.piece = nn.Linear(d, 13)  # empty + 12 pieces, per square
+        self.attacked = nn.Linear(d, 2)  # attacked by white, by black, per square
+        self.move_from = nn.Linear(d, d)  # legal-move mask: from-square x to-square bilinear
         self.move_to = nn.Linear(d, d)
-        self.check = nn.Linear(d, 1)           # side to move is in check
-        self.material = nn.Linear(d, 10)       # P N B R Q counts, white then black
-        self.scale = d ** -0.5
+        self.check = nn.Linear(d, 1)  # side to move is in check
+        self.material = nn.Linear(d, 10)  # P N B R Q counts, white then black
+        self.scale = d**-0.5
 
     def forward(self, tokens):
         sq, pooled = tokens[:, :64], tokens.mean(dim=1)
         legal = torch.einsum("bid,bjd->bij", self.move_from(sq), self.move_to(sq)) * self.scale
-        return {"piece": self.piece(sq), "attacked": self.attacked(sq).transpose(1, 2), "legal": legal,
-                "check": self.check(pooled).squeeze(-1), "counts": self.material(pooled)}
+        return {
+            "piece": self.piece(sq),
+            "attacked": self.attacked(sq).transpose(1, 2),
+            "legal": legal,
+            "check": self.check(pooled).squeeze(-1),
+            "counts": self.material(pooled),
+        }
 
 
 class Projector(nn.Module):
@@ -85,8 +97,9 @@ class Projector(nn.Module):
     def __init__(self, d_encoder, host_hidden, mid=None):
         super().__init__()
         mid = mid or host_hidden
-        self.net = nn.Sequential(nn.LayerNorm(d_encoder), nn.Linear(d_encoder, mid), nn.GELU(),
-                                 nn.Linear(mid, host_hidden))
+        self.net = nn.Sequential(
+            nn.LayerNorm(d_encoder), nn.Linear(d_encoder, mid), nn.GELU(), nn.Linear(mid, host_hidden)
+        )
         self.d_encoder, self.host_hidden, self.mid = d_encoder, host_hidden, mid
 
     def forward(self, tokens):

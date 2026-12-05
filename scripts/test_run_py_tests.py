@@ -9,13 +9,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import run_py_tests  # noqa: E402
 
-SRC = textwrap.dedent('''
+SRC = textwrap.dedent("""
     import unittest
     class T(unittest.TestCase):
         def test_ok(self): pass
         @unittest.skip("torch not installed")
         def test_skipped(self): pass
-''')
+""")
 
 
 class RunnerTests(unittest.TestCase):

@@ -9,21 +9,58 @@ Needs `transformers` (and `torch` for init_new_rows); nothing else imports it.
 
 from model.tokenizer import vocab
 
-PIECE_WORDS = {"K": "white king", "Q": "white queen", "R": "white rook", "B": "white bishop", "N": "white knight",
-               "P": "white pawn", "k": "black king", "q": "black queen", "r": "black rook", "b": "black bishop",
-               "n": "black knight", "p": "black pawn"}
+PIECE_WORDS = {
+    "K": "white king",
+    "Q": "white queen",
+    "R": "white rook",
+    "B": "white bishop",
+    "N": "white knight",
+    "P": "white pawn",
+    "k": "black king",
+    "q": "black queen",
+    "r": "black rook",
+    "b": "black bishop",
+    "n": "black knight",
+    "p": "black pawn",
+}
 PROMO_WORDS = {"q": "queen", "r": "rook", "b": "bishop", "n": "knight"}
 STRUCTURE_WORDS = {
-    "<pos>": "position", "</pos>": "end position", "<cgt/1>": "graph", "</cgt>": "end graph", "<nl>": "\n",
-    "<dash>": "-", "<board>": "board", "<moves>": "moves", "</moves>": "end moves", "<v:lite>": "lite",
-    "<v:full>": "full", "<call:submit_move>": "submit_move", "</call>": "end call", "<reasoning>": "reasoning",
-    "</reasoning>": "end reasoning", "<arg:move>": "move",
+    "<pos>": "position",
+    "</pos>": "end position",
+    "<cgt/1>": "graph",
+    "</cgt>": "end graph",
+    "<nl>": "\n",
+    "<dash>": "-",
+    "<board>": "board",
+    "<moves>": "moves",
+    "</moves>": "end moves",
+    "<v:lite>": "lite",
+    "<v:full>": "full",
+    "<call:submit_move>": "submit_move",
+    "</call>": "end call",
+    "<reasoning>": "reasoning",
+    "</reasoning>": "end reasoning",
+    "<arg:move>": "move",
 }
-CGT_MOVE_WORDS = {"x": "captures", "ep": "en passant", "=Q": "promotes to queen", "=R": "promotes to rook",
-                  "=B": "promotes to bishop", "=N": "promotes to knight", "+": "check", "#": "checkmate",
-                  "O-O": "castles kingside", "O-O-O": "castles queenside"}
-CASTLE_WORDS = {"K": "white kingside", "Q": "white queenside", "k": "black kingside", "q": "black queenside",
-                "none": "no castling"}
+CGT_MOVE_WORDS = {
+    "x": "captures",
+    "ep": "en passant",
+    "=Q": "promotes to queen",
+    "=R": "promotes to rook",
+    "=B": "promotes to bishop",
+    "=N": "promotes to knight",
+    "+": "check",
+    "#": "checkmate",
+    "O-O": "castles kingside",
+    "O-O-O": "castles queenside",
+}
+CASTLE_WORDS = {
+    "K": "white kingside",
+    "Q": "white queenside",
+    "k": "black kingside",
+    "q": "black queenside",
+    "none": "no castling",
+}
 FROM_WEIGHT, TO_WEIGHT = 0.6, 0.4
 RESERVED_STD_SCALE = 0.02
 
@@ -71,8 +108,9 @@ def extend_tokenizer(tokenizer):
     if any(t in tokenizer.get_vocab() for t in vocab.TOKENS[:8]):
         raise ValueError("tokenizer already contains ctok tokens")
     base = len(tokenizer)
-    added = tokenizer.add_tokens([AddedToken(t, special=False, normalized=False, lstrip=False, rstrip=False)
-                                  for t in vocab.TOKENS])
+    added = tokenizer.add_tokens(
+        [AddedToken(t, special=False, normalized=False, lstrip=False, rstrip=False) for t in vocab.TOKENS]
+    )
     if added != vocab.SIZE or len(tokenizer) != base + vocab.SIZE:
         raise ValueError(f"expected {vocab.SIZE} new tokens, got {added}")
     for i in (0, vocab.ID["<sq:e4>"], vocab.SIZE - 1):
@@ -106,7 +144,9 @@ def init_new_rows(weight, tokenizer, base, seed=0):
         for i, token in enumerate(vocab.TOKENS):
             parts = move_parts(token)
             if parts:
-                row = FROM_WEIGHT * _mean_rows(weight, tokenizer, parts[0]) + TO_WEIGHT * _mean_rows(weight, tokenizer, parts[1])
+                row = FROM_WEIGHT * _mean_rows(weight, tokenizer, parts[0]) + TO_WEIGHT * _mean_rows(
+                    weight, tokenizer, parts[1]
+                )
                 if parts[2]:
                     row = (row + _mean_rows(weight, tokenizer, parts[2])) / 2
             else:

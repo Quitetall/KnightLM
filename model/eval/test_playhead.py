@@ -35,14 +35,22 @@ class HeadScripted(fakes.Fake):
 
     def predict(self, packet, mode):
         from model.prompt import format_play_completion as fmt
+
         i = self.index[packet["fen"]]
         head = pick_from_logits(self.logits(packet), packet["legal_moves"]).move
         other = next(m for m in packet["legal_moves"] if m != head)
-        text = [fmt(f"Develops. I choose {head}.", head), fmt("A quiet move.", other), fmt(f"I choose {other}.", other),
-                "I would play it.", fmt("Fine.", head), fmt("Fine.", head)][i]
+        text = [
+            fmt(f"Develops. I choose {head}.", head),
+            fmt("A quiet move.", other),
+            fmt(f"I choose {other}.", other),
+            "I would play it.",
+            fmt("Fine.", head),
+            fmt("Fine.", head),
+        ][i]
         fields, extra = resolve_head(text, packet["legal_moves"], head, mode, lambda: ("Develops a piece.", 6))
-        return PlayPrediction(raw_reply=text, input_tokens=300, output_tokens=40 + extra, latency_ms=15.0,
-                              head_move=head, **fields)
+        return PlayPrediction(
+            raw_reply=text, input_tokens=300, output_tokens=40 + extra, latency_ms=15.0, head_move=head, **fields
+        )
 
 
 def head_scripted():
@@ -55,8 +63,23 @@ class Plain(fakes.Perfect):
 
 class RunTests(unittest.TestCase):
     def run_cli(self, tmp, label, spec, *extra):
-        argv = ["--predictor", spec, "--label", label, "--rows", "6", "--corpus", str(make_corpus(Path(tmp) / "c")),
-                "--out-root", str(Path(tmp) / "out"), "--no-stockfish", "--no-tactics", "--timeout-s", "1", *extra]
+        argv = [
+            "--predictor",
+            spec,
+            "--label",
+            label,
+            "--rows",
+            "6",
+            "--corpus",
+            str(make_corpus(Path(tmp) / "c")),
+            "--out-root",
+            str(Path(tmp) / "out"),
+            "--no-stockfish",
+            "--no-tactics",
+            "--timeout-s",
+            "1",
+            *extra,
+        ]
         with contextlib.redirect_stdout(io.StringIO()):
             return run.main(argv)
 
@@ -75,7 +98,9 @@ class RunTests(unittest.TestCase):
 
     def test_move_head_axis_and_agreement_are_scored_beside_the_completion(self):
         with tempfile.TemporaryDirectory() as tmp:
-            out = self.run_cli(tmp, "h", "model.eval.test_playhead:head_scripted", "--prompt-kind", "play-head", "--move-head")
+            out = self.run_cli(
+                tmp, "h", "model.eval.test_playhead:head_scripted", "--prompt-kind", "play-head", "--move-head"
+            )
             card = self.card(out)
             axis = card["axes"]["move_head"]
             self.assertEqual(axis["label"], "human-only move head")
@@ -106,8 +131,12 @@ class RunTests(unittest.TestCase):
 
     def test_move_head_with_a_move_prompt_predictor_and_compare(self):
         with tempfile.TemporaryDirectory() as tmp:
-            a = self.run_cli(tmp, "a", "model.eval.test_playhead:head_scripted", "--prompt-kind", "play-head", "--move-head")
-            b = self.run_cli(tmp, "b", "model.eval.test_playhead:head_scripted", "--prompt-kind", "play-head", "--move-head")
+            a = self.run_cli(
+                tmp, "a", "model.eval.test_playhead:head_scripted", "--prompt-kind", "play-head", "--move-head"
+            )
+            b = self.run_cli(
+                tmp, "b", "model.eval.test_playhead:head_scripted", "--prompt-kind", "play-head", "--move-head"
+            )
             plain = self.run_cli(tmp, "c", "model.eval.test_playhead:head_scripted", "--prompt-kind", "play-head")
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
@@ -149,8 +178,13 @@ class FactoryTests(unittest.TestCase):
             def __init__(self, *args, **kwargs):
                 calls.append((args, kwargs))
 
-        env = {"KNIGHTLM_BASE_DIR": "/b", "KNIGHTLM_ADAPTER_DIR": "/a", "KNIGHTLM_DEVICE": "cpu",
-               "KNIGHTLM_ENCODER_DIR": "/e", "KNIGHTLM_PROJECTOR_DIR": "/p"}
+        env = {
+            "KNIGHTLM_BASE_DIR": "/b",
+            "KNIGHTLM_ADAPTER_DIR": "/a",
+            "KNIGHTLM_DEVICE": "cpu",
+            "KNIGHTLM_ENCODER_DIR": "/e",
+            "KNIGHTLM_PROJECTOR_DIR": "/p",
+        }
         with mock.patch.dict(os.environ, env), mock.patch("model.serve.inference.Predictor", Recorder):
             adapter = playmode.from_env()
         self.assertEqual(calls[0], (("/b", "/a", "cpu"), {"encoder_dir": "/e", "projector_dir": "/p"}))

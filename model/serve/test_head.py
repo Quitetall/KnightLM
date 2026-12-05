@@ -73,8 +73,10 @@ class ResolveTests(unittest.TestCase):
 
     def test_constrained_sets_the_move_field_to_the_head_move(self):
         fields, extra = resolve_head(call("A quiet developing move.", "d2d4"), LEGAL, "e2e4", "constrained")
-        self.assertEqual((fields["code"], fields["move"], fields["path"], fields["legal"], extra),
-                         ("ok", "e2e4", "constrained_move", True, 0))
+        self.assertEqual(
+            (fields["code"], fields["move"], fields["path"], fields["legal"], extra),
+            ("ok", "e2e4", "constrained_move", True, 0),
+        )
         self.assertEqual(fields["raw_code"], "stated_move_mismatch")
 
     def test_constrained_repairs_an_illegal_field_but_never_reasoning_that_disagrees(self):
@@ -85,10 +87,12 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual(stuck["stated_move"], "d2d4")
 
     def test_constrained_forces_reasoning_when_none_is_recoverable(self):
-        forced, spent = resolve_head("no call here", LEGAL, "e2e4", "constrained",
-                                     force=lambda: ("Develops the pawn.", 7))
-        self.assertEqual((forced["code"], forced["path"], forced["move"], spent),
-                         ("ok", "constrained_forced_reasoning", "e2e4", 7))
+        forced, spent = resolve_head(
+            "no call here", LEGAL, "e2e4", "constrained", force=lambda: ("Develops the pawn.", 7)
+        )
+        self.assertEqual(
+            (forced["code"], forced["path"], forced["move"], spent), ("ok", "constrained_forced_reasoning", "e2e4", 7)
+        )
         none, _ = resolve_head("no call here", LEGAL, "e2e4", "constrained", force=lambda: (None, 3))
         self.assertEqual((none["code"], none["move"], none["legal"]), ("constrained_no_reasoning", None, False))
         none, _ = resolve_head("no call here", LEGAL, "e2e4", "constrained")
@@ -108,9 +112,14 @@ class ResolveTests(unittest.TestCase):
 # --- tiny host ------------------------------------------------------------------------------
 
 IMAGE, EOS, PAD, VOCAB = 319, 318, 317, 320
-PACKET = {"schema_version": 1, "ruleset": "standard-untimed-v1", "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-          "legal_moves": ["e2e4", "d2d4", "g1f3"], "history_complete": True,
-          "facts": {"repetition_count": 1, "in_check": False}}
+PACKET = {
+    "schema_version": 1,
+    "ruleset": "standard-untimed-v1",
+    "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+    "legal_moves": ["e2e4", "d2d4", "g1f3"],
+    "history_complete": True,
+    "facts": {"repetition_count": 1, "in_check": False},
+}
 OTHER = dict(PACKET, fen="rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1")
 
 
@@ -149,13 +158,30 @@ class HostCase(unittest.TestCase):
 
     def host(self, seed=0):
         from transformers import SmolVLMConfig, SmolVLMForConditionalGeneration
+
         torch.manual_seed(seed)
         cfg = SmolVLMConfig(
-            vision_config=dict(hidden_size=16, intermediate_size=32, num_hidden_layers=1, num_attention_heads=2,
-                               image_size=32, patch_size=8),
-            text_config=dict(hidden_size=self.HIDDEN, intermediate_size=48, num_hidden_layers=2, num_attention_heads=4,
-                             num_key_value_heads=2, vocab_size=VOCAB, max_position_embeddings=1024),
-            image_token_id=IMAGE, scale_factor=2, vocab_size=VOCAB)
+            vision_config=dict(
+                hidden_size=16,
+                intermediate_size=32,
+                num_hidden_layers=1,
+                num_attention_heads=2,
+                image_size=32,
+                patch_size=8,
+            ),
+            text_config=dict(
+                hidden_size=self.HIDDEN,
+                intermediate_size=48,
+                num_hidden_layers=2,
+                num_attention_heads=4,
+                num_key_value_heads=2,
+                vocab_size=VOCAB,
+                max_position_embeddings=1024,
+            ),
+            image_token_id=IMAGE,
+            scale_factor=2,
+            vocab_size=VOCAB,
+        )
         return SmolVLMForConditionalGeneration(cfg).eval()
 
     def predictor(self, cls, kind, model=None, **attrs):
@@ -169,6 +195,7 @@ class HostCase(unittest.TestCase):
 
     def head_predictor(self, seed=0, **kw):
         from model.policy_head.head import MoveHead
+
         torch.manual_seed(seed)
         head = MoveHead(self.HIDDEN).eval()
         return self.predictor(head_module.HeadPredictor, "play-head", head=head, **kw)
@@ -216,7 +243,9 @@ class HeadPredictorTests(HostCase):
         self.assertTrue(seen["head_read"].endswith("Move head:</u><a>"))
         self.assertNotIn("Move head: ", seen["head_read"])
         self.assertTrue(seen["conditioned"].endswith(f"Move head: {pick.move}</u><a>"))
-        self.assertEqual((out.code, out.move, out.head_move, out.path, out.legal), ("ok", pick.move, pick.move, "model", True))
+        self.assertEqual(
+            (out.code, out.move, out.head_move, out.path, out.legal), ("ok", pick.move, pick.move, "model", True)
+        )
         self.assertEqual(out.raw_reply, text)
 
     def test_a_disagreeing_completion_is_a_mismatch_never_replaced(self):
@@ -225,9 +254,13 @@ class HeadPredictorTests(HostCase):
         other = next(m for m in PACKET["legal_moves"] if m != pick.move)
         self.scripted(predictor, call("A quiet developing move.", other), seen)
         raw = predictor.predict_play(PACKET, "raw")
-        self.assertEqual((raw.code, raw.legal, raw.move, raw.head_move), ("stated_move_mismatch", False, other, pick.move))
+        self.assertEqual(
+            (raw.code, raw.legal, raw.move, raw.head_move), ("stated_move_mismatch", False, other, pick.move)
+        )
         con = predictor.predict_play(PACKET, "constrained")
-        self.assertEqual((con.code, con.move, con.path, con.raw_code), ("ok", pick.move, "constrained_move", "stated_move_mismatch"))
+        self.assertEqual(
+            (con.code, con.move, con.path, con.raw_code), ("ok", pick.move, "constrained_move", "stated_move_mismatch")
+        )
 
     def test_a_real_greedy_decode_on_the_tiny_host_returns_a_checked_record(self):
         predictor = self.head_predictor()
@@ -249,6 +282,7 @@ class HeadPredictorTests(HostCase):
 
     def test_head_roundtrip_and_width_check(self):
         from model.policy_head.head import MoveHead, load_head, save_head
+
         predictor = self.head_predictor()
         with tempfile.TemporaryDirectory() as tmp:
             save_head(tmp, predictor.head)
@@ -268,6 +302,7 @@ class HeadPredictorTests(HostCase):
 class BoardServingTests(HostCase):
     def board(self, seed=0, n_global=0, hidden=None):
         from model.encoder.encoder import BoardEncoder, EncoderConfig, Projector
+
         torch.manual_seed(seed)
         cfg = EncoderConfig.tiny()
         cfg.n_global = n_global
@@ -276,6 +311,7 @@ class BoardServingTests(HostCase):
 
     def enc_predictor(self, kind="play-enc", model=None, n_global=0):
         from model.serve.inference import Predictor
+
         encoder, projector, n = self.board(n_global=n_global)
         return self.predictor(Predictor, kind, model=model, _board=(encoder, projector), n_board_tokens=n)
 
@@ -298,6 +334,7 @@ class BoardServingTests(HostCase):
 
     def test_decoding_from_embeddings_matches_the_forward_pass(self):
         from model.encoder.inject import host_forward
+
         predictor = self.enc_predictor()
         _, ids = predictor._play_prompt_ids(PACKET)
         soft = predictor._soft_tokens(PACKET)
@@ -341,6 +378,7 @@ class BoardServingTests(HostCase):
 
     def test_kind_and_encoder_must_agree(self):
         from model.serve.inference import Predictor
+
         plain = self.predictor(Predictor, "play-enc")
         with self.assertRaises(ValueError):
             plain.predict_play(PACKET, "raw")  # an enc kind with no board
@@ -352,11 +390,14 @@ class BoardServingTests(HostCase):
     def test_loading_checks_the_projector_against_the_host(self):
         from model.encoder.encoder import save_encoder, save_projector
         from model.serve.inference import Predictor
+
         encoder, projector, _ = self.board()
         with tempfile.TemporaryDirectory() as tmp:
             save_encoder(Path(tmp) / "e", encoder)
             save_projector(Path(tmp) / "p", projector)
-            predictor = self.predictor(Predictor, "play-enc", encoder_dir=Path(tmp) / "e", projector_dir=Path(tmp) / "p")
+            predictor = self.predictor(
+                Predictor, "play-enc", encoder_dir=Path(tmp) / "e", projector_dir=Path(tmp) / "p"
+            )
             predictor._load_board()
             self.assertEqual(predictor.n_board_tokens, 64)
             self.assertEqual(len(predictor.encoder_sha256), 64)
@@ -375,6 +416,7 @@ class ServerTests(unittest.TestCase):
         except ImportError:
             self.skipTest("fastapi/httpx not installed")
         import model.serve.server as server
+
         return TestClient(server.create_app(predictor, "raw", "play"))
 
     class Fake:
@@ -385,18 +427,36 @@ class ServerTests(unittest.TestCase):
                 self.pick = self._pick
 
         def manifest(self):
-            return {"base_sha256": "b", "adapter_sha256": "none", "prompt_sha256": "p", "tokenizer_sha256": "t",
-                    "chat_template_sha256": "c", "head_sha256": "h"}
+            return {
+                "base_sha256": "b",
+                "adapter_sha256": "none",
+                "prompt_sha256": "p",
+                "tokenizer_sha256": "t",
+                "chat_template_sha256": "c",
+                "head_sha256": "h",
+            }
 
         def _pick(self, packet):
             return pick_from_logits(logits_with("d2d4"), packet["legal_moves"])
 
         def predict_play(self, packet, mode):
             from model.serve.inference import PlayPrediction
+
             text = call("I choose d2d4.", "d2d4")
-            return PlayPrediction(move="d2d4", reasoning="I choose d2d4.", raw_reply=text, legal=True, code="ok",
-                                  path="model", raw_code="ok", stated_move="d2d4", input_tokens=5, output_tokens=6,
-                                  latency_ms=1.0, head_move="d2d4" if self.pick_on else None)
+            return PlayPrediction(
+                move="d2d4",
+                reasoning="I choose d2d4.",
+                raw_reply=text,
+                legal=True,
+                code="ok",
+                path="model",
+                raw_code="ok",
+                stated_move="d2d4",
+                input_tokens=5,
+                output_tokens=6,
+                latency_ms=1.0,
+                head_move="d2d4" if self.pick_on else None,
+            )
 
         pick_on = True
 

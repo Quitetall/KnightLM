@@ -1,4 +1,5 @@
 """CPU tests. Skip when numpy/Pillow/torch (or the Rust CLI) are missing, as in the fast CI tier."""
+
 import re
 import unittest
 from pathlib import Path
@@ -7,6 +8,7 @@ try:
     import numpy as np
     import torch
     from PIL import Image  # noqa: F401
+
     HAVE = True
 except ImportError:  # pragma: no cover
     HAVE = False
@@ -85,8 +87,14 @@ class SmokeTrainTests(unittest.TestCase):
         from model.perceiver.styles import VECTOR_ONLY, TRAIN_STYLES, HELDOUT_STYLES
 
         torch.set_num_threads(2)
-        positions = [START, MID, "4k3/8/8/3Q4/8/8/PPP5/4K2R", "r3k2r/8/8/8/8/8/8/R3K2R",
-                     "8/5k2/3p4/1p1Pp2p/pP2Pp1P/P4P1K/8/8", "6k1/5ppp/8/8/8/8/5PPP/3R2K1"]
+        positions = [
+            START,
+            MID,
+            "4k3/8/8/3Q4/8/8/PPP5/4K2R",
+            "r3k2r/8/8/8/8/8/8/R3K2R",
+            "8/5k2/3p4/1p1Pp2p/pP2Pp1P/P4P1K/8/8",
+            "6k1/5ppp/8/8/8/8/5PPP/3R2K1",
+        ]
         styles = [s for s in TRAIN_STYLES if s.pieces.startswith("vector")][:2]
         cells, labels, _, _ = dataset.build(positions, styles, 0, 6)
         self.assertEqual(len(cells), 6 * 2 * 64)

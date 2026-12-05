@@ -9,6 +9,7 @@ try:
     import torch
     from model.policy_head import head as head_module
     from model.policy_head.toy import ToyHost
+
     HAVE = True
 except ImportError:
     HAVE = False
@@ -76,6 +77,7 @@ class Preflight(unittest.TestCase):
         import tempfile
         from pathlib import Path
         from model.policy_head import train
+
         rows = [dict(r) for r in fixture_rows()[:3]]
         rows[2] = dict(rows[2], target="a1a1")
         with tempfile.TemporaryDirectory() as tmp:
@@ -92,7 +94,7 @@ class HeadOnToyHost(unittest.TestCase):
         g = torch.Generator().manual_seed(seed)
         ids = torch.randint(1, 64, (n, 12), generator=g)
         lengths = torch.randint(6, 13, (n,), generator=g)
-        attn = (torch.arange(12)[None] < lengths[:, None])
+        attn = torch.arange(12)[None] < lengths[:, None]
         ids = ids * attn
         legal_lists, targets = [], []
         for row in range(n):
@@ -142,6 +144,7 @@ class HeadOnToyHost(unittest.TestCase):
 
     def test_feeds_eval_axis(self):
         from model.eval import move_head
+
         rows = fixture_rows()
         host, head = ToyHost(seed=4), head_module.MoveHead(32)
 
@@ -150,6 +153,7 @@ class HeadOnToyHost(unittest.TestCase):
                 ids = torch.tensor([[1 + (ord(c) % 60) for c in packet["fen"][:12]]])
                 with torch.no_grad():
                     return head(host(ids, torch.ones_like(ids)))[0].tolist()
+
         _, card = move_head.evaluate(rows, P())
         self.assertEqual(card["axes"]["move_head"]["masked"]["legality"]["rate"], 1.0)
         json.dumps(card)

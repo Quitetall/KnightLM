@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """check_checkpoint.py against stub servers: a good one passes, each wrong shape is named and fails."""
+
 import json
 import sys
 import threading
@@ -23,7 +24,8 @@ def answers(**broken):
         ("POST", "/v1/play"): (200, {"move": move, "legal": broken.get("legal", True), "code": "ok", "path": "model"}),
         ("POST", "/v1/move"): (200, {"move": move, "manifest_hash": "a" * 64}),
         ("POST", "/v1/chat/completions"): None,  # decided per request
-        "chat": chat_text, "move": move,
+        "chat": chat_text,
+        "move": move,
     }
 
 
@@ -47,7 +49,9 @@ def serve(table):
             if self.path != "/v1/chat/completions":
                 return self.reply(*table[("POST", self.path)])
             if body.get("knightlm", {}).get("turn") == "coach":
-                return self.reply(200, {"choices": [{"message": {"content": table["chat"]}}], "knightlm": {"coach": {}}})
+                return self.reply(
+                    200, {"choices": [{"message": {"content": table["chat"]}}], "knightlm": {"coach": {}}}
+                )
             call = {"function": {"name": "submit_move", "arguments": json.dumps({"move": table["move"]})}}
             self.reply(200, {"choices": [{"message": {"tool_calls": [call]}}]})
 
@@ -60,8 +64,9 @@ class Contract(unittest.TestCase):
     def run_checks(self, require_chat=False, **broken):
         server = serve(answers(**broken))
         self.addCleanup(server.shutdown)
-        return {name: (ok, detail) for name, ok, detail in
-                cc.checks(f"http://127.0.0.1:{server.server_port}", require_chat)}
+        return {
+            name: (ok, detail) for name, ok, detail in cc.checks(f"http://127.0.0.1:{server.server_port}", require_chat)
+        }
 
     def test_a_good_server_passes_every_check(self):
         results = self.run_checks()

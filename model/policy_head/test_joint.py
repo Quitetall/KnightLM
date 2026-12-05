@@ -26,6 +26,7 @@ except ImportError:
 
 def real_backend():
     from model.train import preflight
+
     path = preflight.locate_backend_python()
     return None if path is None else preflight.load_backend(path)[0]
 
@@ -64,8 +65,10 @@ class FakeBackendParity(unittest.TestCase):
         proc = Processor()
         for row in rows():
             v = joint.views(row)
-            self.assertEqual(fake_backend.encode(v["cond_prompt"], v["completion"], proc),
-                             real.encode(v["cond_prompt"], v["completion"], proc))
+            self.assertEqual(
+                fake_backend.encode(v["cond_prompt"], v["completion"], proc),
+                real.encode(v["cond_prompt"], v["completion"], proc),
+            )
         with tempfile.TemporaryDirectory() as tmp:
             shard = Path(tmp) / "s.jsonl"
             shard.write_text("".join(f"{i}\n" for i in range(40)))
@@ -121,9 +124,24 @@ class MaskTests(unittest.TestCase):
             joint.check_mask_legality([bad])
 
 
-CFG = dict(mode="joint", epochs=4, batch_size=2, grad_accum=1, seq_len=100000, lr=2e-3, head_lr_mult=10.0,
-           head_weight=1.0, warmup_ratio=0.0, lr_scheduler="constant", max_grad_norm=1.0, seed=0,
-           shuffle_buffer=1, max_steps=None, save_steps=0, logging_steps=1)
+CFG = dict(
+    mode="joint",
+    epochs=4,
+    batch_size=2,
+    grad_accum=1,
+    seq_len=100000,
+    lr=2e-3,
+    head_lr_mult=10.0,
+    head_weight=1.0,
+    warmup_ratio=0.0,
+    lr_scheduler="constant",
+    max_grad_norm=1.0,
+    seed=0,
+    shuffle_buffer=1,
+    max_steps=None,
+    save_steps=0,
+    logging_steps=1,
+)
 
 
 @unittest.skipIf(torch is None, "torch or peft not installed")
@@ -142,15 +160,18 @@ class JointTests(T.HostCase):
 
     def train(self, model, mode="joint", **over):
         from model.policy_head.head import MoveHead
+
         torch.manual_seed(0)
         head = MoveHead(self.HIDDEN)
         logged = []
-        summary = joint.train_loop(model, head, Processor(), DATA, [self.shard], dict(CFG, mode=mode, **over),
-                                   logged.append)
+        summary = joint.train_loop(
+            model, head, Processor(), DATA, [self.shard], dict(CFG, mode=mode, **over), logged.append
+        )
         return head, summary, logged
 
     def test_hidden_state_contract_batched_equals_the_serve_read(self):
         from model.policy_head.head import MoveHead
+
         model, head = self.peft_host().eval(), MoveHead(self.HIDDEN).eval()
         batch = rows(3)
         stub = joint.serve_stub(Processor())
@@ -160,8 +181,8 @@ class JointTests(T.HostCase):
         with torch.no_grad():
             got = joint.head_forward(model, head, ids, attn, train_host=False)
         from model.serve.head import HeadPredictor
-        predictor = self.predictor(HeadPredictor,
-                                   "play-head", model=model, head=head)
+
+        predictor = self.predictor(HeadPredictor, "play-head", model=model, head=head)
         for i, r in enumerate(batch):
             torch.testing.assert_close(got[i], torch.tensor(predictor.logits(r["packet"])), rtol=0, atol=1e-5)
 
@@ -187,17 +208,28 @@ class JointTests(T.HostCase):
     def test_written_outputs_reload_to_the_same_logits_through_the_serve_loader(self):
         model = self.peft_host()
         head, _, _ = self.train(model)
-        out = joint.write_outputs(self.dir / "run", model, head, mode="joint", base_sha256="b" * 64,
-                                  corpus_manifest_sha256="c" * 64)
+        out = joint.write_outputs(
+            self.dir / "run", model, head, mode="joint", base_sha256="b" * 64, corpus_manifest_sha256="c" * 64
+        )
         self.assertTrue((self.dir / "run/adapter/adapter_model.safetensors").is_file())
         self.assertTrue((self.dir / "run/head/head.pt").is_file() and (self.dir / "run/head/head.json").is_file())
         bound = manifest.read(self.dir / "run/head")
-        self.assertEqual((bound["base_sha256"], bound["adapter_sha256"], bound["head_sha256"]),
-                         ("b" * 64, out["adapter_sha256"], out["head_sha256"]))
+        self.assertEqual(
+            (bound["base_sha256"], bound["adapter_sha256"], bound["head_sha256"]),
+            ("b" * 64, out["adapter_sha256"], out["head_sha256"]),
+        )
         self.assertEqual(bound["ctok"]["spec_version"], "ctok/1")
         self.assertEqual(bound["rules"]["prompt_kind"], "play-head")
-        worst = joint.reload_equivalence(self.host(), out["adapter_dir"], out["head_dir"], model, head,
-                                         [r["packet"] for r in rows(3)], Processor(), base_sha256="b" * 64)
+        worst = joint.reload_equivalence(
+            self.host(),
+            out["adapter_dir"],
+            out["head_dir"],
+            model,
+            head,
+            [r["packet"] for r in rows(3)],
+            Processor(),
+            base_sha256="b" * 64,
+        )
         self.assertLess(worst, 1e-6)
 
     def test_the_manifest_refuses_a_head_served_on_another_adapter_or_base(self):
@@ -205,19 +237,27 @@ class JointTests(T.HostCase):
         head, _, _ = self.train(model, max_steps=2)
         out = joint.write_outputs(self.dir / "run", model, head, mode="joint", base_sha256="b" * 64)
         from model.serve.head import HeadPredictor
-        predictor = self.predictor(HeadPredictor, "play-head", model=self.host(), base_sha256="b" * 64,
-                                   adapter_sha256=out["adapter_sha256"])
+
+        predictor = self.predictor(
+            HeadPredictor, "play-head", model=self.host(), base_sha256="b" * 64, adapter_sha256=out["adapter_sha256"]
+        )
         predictor.attach_head(out["head_dir"])  # matches
         for attrs in ({"adapter_sha256": "0" * 64}, {"adapter_sha256": None}, {"base_sha256": "f" * 64}):
-            other = self.predictor(HeadPredictor, "play-head", model=self.host(),
-                                   **{"base_sha256": "b" * 64, "adapter_sha256": out["adapter_sha256"], **attrs})
+            other = self.predictor(
+                HeadPredictor,
+                "play-head",
+                model=self.host(),
+                **{"base_sha256": "b" * 64, "adapter_sha256": out["adapter_sha256"], **attrs},
+            )
             with self.assertRaises(ValueError):
                 other.attach_head(out["head_dir"])
         plain = self.dir / "plain"  # a head saved without a manifest still loads
         from model.policy_head.head import save_head
+
         save_head(plain, head)
-        self.predictor(HeadPredictor, "play-head", model=self.host(), base_sha256="b" * 64,
-                       adapter_sha256="1" * 64).attach_head(plain)
+        self.predictor(
+            HeadPredictor, "play-head", model=self.host(), base_sha256="b" * 64, adapter_sha256="1" * 64
+        ).attach_head(plain)
 
     def test_head_only_outputs_have_no_adapter(self):
         host = self.host()
@@ -225,22 +265,39 @@ class JointTests(T.HostCase):
         out = joint.write_outputs(self.dir / "probe", host, head, mode="head-only", base_sha256="b" * 64)
         self.assertIsNone(out["adapter_dir"])
         self.assertEqual(manifest.read(self.dir / "probe/head")["adapter_sha256"], "none")
-        worst = joint.reload_equivalence(self.host(), None, out["head_dir"], host, head,
-                                         [r["packet"] for r in rows(2)], Processor(), base_sha256="b" * 64)
+        worst = joint.reload_equivalence(
+            self.host(),
+            None,
+            out["head_dir"],
+            host,
+            head,
+            [r["packet"] for r in rows(2)],
+            Processor(),
+            base_sha256="b" * 64,
+        )
         self.assertLess(worst, 1e-6)
 
     def test_too_long_rows_are_dropped_and_counted_never_truncated(self):
         model = self.peft_host()
         from model.policy_head.head import MoveHead
+
         with self.assertRaisesRegex(RuntimeError, "no optimizer step"):  # nothing fits in 10 tokens
-            joint.train_loop(model, MoveHead(self.HIDDEN), Processor(), DATA, [self.shard],
-                             dict(CFG, seq_len=10, epochs=1), lambda _e: None)
+            joint.train_loop(
+                model,
+                MoveHead(self.HIDDEN),
+                Processor(),
+                DATA,
+                [self.shard],
+                dict(CFG, seq_len=10, epochs=1),
+                lambda _e: None,
+            )
 
     # --- resume (model/train/resume.py) ---------------------------------------------------------
 
     def go(self, ckpt, mode="joint", interrupt_at=None, resume=False, **over):
         """A full run with checkpoints every 4 steps; `interrupt_at` kills it from the step log, like a crashed job."""
         from model.policy_head.head import MoveHead
+
         model = self.peft_host() if mode == "joint" else self.host()
         torch.manual_seed(0)
         head = MoveHead(self.HIDDEN)
@@ -270,8 +327,10 @@ class JointTests(T.HostCase):
         self.assertEqual(resume_module.load(self.dir / "cut")["step"], 4)
         resumed, summary, events = self.go(self.dir / "cut", resume=True)
         self.assertEqual(events[0], {"kind": "resumed", "step": 4, "rows_consumed": 8})
-        self.assertEqual((summary["steps"], summary["resumed_at_step"], summary["rows_consumed"]),
-                         (12, 4, whole_summary["rows_consumed"]))
+        self.assertEqual(
+            (summary["steps"], summary["resumed_at_step"], summary["rows_consumed"]),
+            (12, 4, whole_summary["rows_consumed"]),
+        )
         self.assertTrue(any(weights.numel() for weights in whole["host"].values()))  # the adapter is in the comparison
         self.assert_same(whole, resumed)  # bit-identical on CPU: atol 0
         self.assertEqual(summary["last"]["head_loss"], whole_summary["last"]["head_loss"])
@@ -306,11 +365,16 @@ class JointTests(T.HostCase):
         out = []
         for row in rows(4):
             move = row["target"]
-            reads = ('<tool_call>{"name":"gives_check","arguments":{"move":"' + move + '"}}</tool_call>\n',
-                     '<tool_result>{"call":1,"ok":true,"result":{"gives_check":false}}</tool_result>\n')
+            reads = (
+                '<tool_call>{"name":"gives_check","arguments":{"move":"' + move + '"}}</tool_call>\n',
+                '<tool_result>{"call":1,"ok":true,"result":{"gives_check":false}}</tool_result>\n',
+            )
             final = prompt.format_play_completion(row["reasoning"], move)
-            segments = [{"text": reads[0], "loss": True}, {"text": reads[1], "loss": False},
-                        {"text": final, "loss": True}]
+            segments = [
+                {"text": reads[0], "loss": True},
+                {"text": reads[1], "loss": False},
+                {"text": final, "loss": True},
+            ]
             out.append(dict(row, segments=segments, completion="".join(s["text"] for s in segments)))
         return out
 
@@ -321,7 +385,7 @@ class JointTests(T.HostCase):
         plain_prompt, plain_ids = DATA.encode(v["cond_prompt"], row["completion"], Processor())
         self.assertEqual((prompt_ids, ids), (plain_prompt, plain_ids))  # the same ids as the trainer's encode
         result = row["segments"][1]["text"]
-        want = ids[len(prompt_ids):]
+        want = ids[len(prompt_ids) :]
         first = len(row["segments"][0]["text"])
         masked = [i for i, x in enumerate(labels) if x == -100 and i >= len(prompt_ids)]
         self.assertEqual(len(masked), len(result))  # char-level fake tokenizer: one token per character
@@ -333,22 +397,36 @@ class JointTests(T.HostCase):
 
     def test_a_joint_run_on_segment_rows_trains_on_fewer_tokens_than_the_same_rows_whole(self):
         from model.policy_head.head import MoveHead
+
         cut = self.dir / "seg.jsonl"
         cut.write_text("".join(json.dumps(r) + "\n" for r in self.segment_rows()))
         whole = self.dir / "whole.jsonl"
-        whole.write_text("".join(json.dumps(dict(r, segments=[{"text": r["completion"], "loss": True}])) + "\n"
-                                 for r in self.segment_rows()))
+        whole.write_text(
+            "".join(
+                json.dumps(dict(r, segments=[{"text": r["completion"], "loss": True}])) + "\n"
+                for r in self.segment_rows()
+            )
+        )
         counts = []
         for shard in (cut, whole):
             stub = joint.serve_stub(Processor())
-            batch = joint.make_batch([json.loads(l) for l in shard.read_text().splitlines()[:2]], Processor(), DATA,
-                                     stub, "joint", 100000, "cpu", T.PAD)
+            batch = joint.make_batch(
+                [json.loads(l) for l in shard.read_text().splitlines()[:2]],
+                Processor(),
+                DATA,
+                stub,
+                "joint",
+                100000,
+                "cpu",
+                T.PAD,
+            )
             counts.append(batch["lm_tokens"])
         self.assertLess(counts[0], counts[1])
         model = self.peft_host()
         torch.manual_seed(0)
-        summary = joint.train_loop(model, MoveHead(self.HIDDEN), Processor(), DATA, [cut], dict(CFG, epochs=3),
-                                   lambda _e: None)
+        summary = joint.train_loop(
+            model, MoveHead(self.HIDDEN), Processor(), DATA, [cut], dict(CFG, epochs=3), lambda _e: None
+        )
         self.assertEqual(summary["steps"], 6)
         self.assertLess(summary["last"]["lm_loss"], summary["first"]["lm_loss"])
 
@@ -358,10 +436,12 @@ class JointTests(T.HostCase):
         with self.assertRaises(joint.Refused):
             joint.views(bad)
         with self.assertRaises(segments_module.SegmentError):  # a boundary inside a token cannot carry a mask
+
             class Merge(Tokenizer):
                 def encode(self, text, add_special_tokens=False):
                     ids = super().encode(text)
                     return ids[:-1] + [999] if text.endswith("</tool_call>\n") else ids  # a token that straddles it
+
             proc = Processor()
             proc.tokenizer = Merge()
             segments_module.encode(joint.views(row)["cond_prompt"], row["segments"], proc, DATA)

@@ -27,14 +27,28 @@ class PipelineTests(unittest.TestCase):
 
     def go(self, *extra, source=None):
         calls = []
+
         def launcher(argv):
             calls.append(argv)
             return 0
+
         err = io.StringIO()
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
-            code = pipeline.main(["--source", str(source or self.source), "--work", str(self.work),
-                                  "--train-games", "15", "--holdout-games", "3", "--skip-model", *extra],
-                                 launcher=launcher)
+            code = pipeline.main(
+                [
+                    "--source",
+                    str(source or self.source),
+                    "--work",
+                    str(self.work),
+                    "--train-games",
+                    "15",
+                    "--holdout-games",
+                    "3",
+                    "--skip-model",
+                    *extra,
+                ],
+                launcher=launcher,
+            )
         return code, calls, err.getvalue()
 
     def test_first_input_makes_a_verified_snapshot_and_plans_without_training(self):
@@ -66,8 +80,20 @@ class PipelineTests(unittest.TestCase):
         before = tree_digest(self.work / "snapshots")
         calls = []
         with contextlib.redirect_stdout(io.StringIO()):
-            pipeline.main(["--source", str(self.source), "--work", str(self.work), "--train-games", "25",
-                           "--holdout-games", "5", "--skip-model"], launcher=lambda a: calls.append(a) or 0)
+            pipeline.main(
+                [
+                    "--source",
+                    str(self.source),
+                    "--work",
+                    str(self.work),
+                    "--train-games",
+                    "25",
+                    "--holdout-games",
+                    "5",
+                    "--skip-model",
+                ],
+                launcher=lambda a: calls.append(a) or 0,
+            )
         after = tree_digest(self.work / "snapshots")
         self.assertEqual(len({k.split("/")[0] for k in after}), 2)
         self.assertTrue(set(before.items()) <= set(after.items()))

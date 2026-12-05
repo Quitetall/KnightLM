@@ -30,13 +30,23 @@ def b_rows(n=6, kind="play-reads"):
     out = []
     for i, row in enumerate(fixture_rows()[:n]):
         move = row["target"]
-        reads = ('<tool_call>{"name":"gives_check","arguments":{"move":"' + move + '"}}</tool_call>\n',
-                 '<tool_result>{"call":1,"ok":true,"result":{"gives_check":false}}</tool_result>\n')
+        reads = (
+            '<tool_call>{"name":"gives_check","arguments":{"move":"' + move + '"}}</tool_call>\n',
+            '<tool_result>{"call":1,"ok":true,"result":{"gives_check":false}}</tool_result>\n',
+        )
         final = prompt.format_play_completion(f"White to move. I choose {move}.", move)
         segments = [{"text": reads[0], "loss": True}, {"text": reads[1], "loss": False}, {"text": final, "loss": True}]
-        out.append({"id": f"r2b-train-{i:06d}", "variant": "b", "packet": row["packet"], "prompt_kind": kind,
-                    "prompt": prompt.play_prompt(kind, row["packet"]), "segments": segments,
-                    "completion": "".join(s["text"] for s in segments)})
+        out.append(
+            {
+                "id": f"r2b-train-{i:06d}",
+                "variant": "b",
+                "packet": row["packet"],
+                "prompt_kind": kind,
+                "prompt": prompt.play_prompt(kind, row["packet"]),
+                "segments": segments,
+                "completion": "".join(s["text"] for s in segments),
+            }
+        )
     return out
 
 
@@ -51,6 +61,7 @@ class PromptKindTests(unittest.TestCase):
 
     def test_the_python_server_refuses_a_kind_that_needs_read_tools_between_turns(self):
         from model.serve.inference import Predictor
+
         predictor = object.__new__(Predictor)
         predictor.prompt_kind, predictor._board = "play-reads", None
         with self.assertRaisesRegex(ValueError, "training and scoring kind"):
@@ -61,8 +72,11 @@ class SpacedProcessor(Processor):
     """The SmolVLM template writes `Assistant: <reply>`: one space between the generation prompt and the reply."""
 
     def apply_chat_template(self, chat, tokenize=False, add_generation_prompt=False):
-        return super().apply_chat_template(chat, tokenize, add_generation_prompt).replace("<a>", "<a> ") \
-            if not add_generation_prompt else super().apply_chat_template(chat, tokenize, True)
+        return (
+            super().apply_chat_template(chat, tokenize, add_generation_prompt).replace("<a>", "<a> ")
+            if not add_generation_prompt
+            else super().apply_chat_template(chat, tokenize, True)
+        )
 
 
 class SegmentTemplateTests(unittest.TestCase):
@@ -80,9 +94,23 @@ class SegmentTemplateTests(unittest.TestCase):
 
 @unittest.skipIf(torch is None, "torch or peft not installed")
 class MaskedTests(T.HostCase):
-    CFG = dict(mode="joint", epochs=4, batch_size=2, grad_accum=1, seq_len=100000, lr=2e-3, projector_lr_mult=1.0,
-               warmup_ratio=0.0, lr_scheduler="constant", max_grad_norm=1.0, seed=0, shuffle_buffer=1, max_steps=None,
-               save_steps=0, logging_steps=1)
+    CFG = dict(
+        mode="joint",
+        epochs=4,
+        batch_size=2,
+        grad_accum=1,
+        seq_len=100000,
+        lr=2e-3,
+        projector_lr_mult=1.0,
+        warmup_ratio=0.0,
+        lr_scheduler="constant",
+        max_grad_norm=1.0,
+        seed=0,
+        shuffle_buffer=1,
+        max_steps=None,
+        save_steps=0,
+        logging_steps=1,
+    )
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -92,8 +120,10 @@ class MaskedTests(T.HostCase):
         self.shard = rows_module.write_jsonl(self.dir / "train-00000.jsonl", self.rows)
 
     def peft_host(self):
-        return peft.get_peft_model(self.host(0), peft.LoraConfig(
-            r=4, lora_alpha=8, target_modules=r".*text_model.*\.(q_proj|v_proj)", bias="none"))
+        return peft.get_peft_model(
+            self.host(0),
+            peft.LoraConfig(r=4, lora_alpha=8, target_modules=r".*text_model.*\.(q_proj|v_proj)", bias="none"),
+        )
 
     def train(self, ckpt=None, resume=False, interrupt_at=None, **over):
         model = self.peft_host()
@@ -103,6 +133,7 @@ class MaskedTests(T.HostCase):
             events.append(event)
             if interrupt_at and event.get("kind") == "step" and event["step"] == interrupt_at:
                 raise Interrupted
+
         cfg = dict(self.CFG, checkpoint_dir=ckpt, resume=resume, **over)
         summary = task.train_loop(model, None, None, Processor(), DATA, [self.shard], cfg, emit)
         return model, summary, events
@@ -124,8 +155,11 @@ class MaskedTests(T.HostCase):
         self.assertLess(summary["last"]["lm_loss"], summary["first"]["lm_loss"])
         self.assertTrue(all(torch.equal(p, before[n]) for n, p in model.named_parameters() if n in before))
         batch = task.make_batch(self.rows[:2], Processor(), DATA, T.IMAGE, 0, 100000, "cpu", T.PAD)
-        total = sum(len(DATA.encode(r["prompt"], r["completion"], Processor())[1])
-                    - len(DATA.encode(r["prompt"], r["completion"], Processor())[0]) for r in self.rows[:2])
+        total = sum(
+            len(DATA.encode(r["prompt"], r["completion"], Processor())[1])
+            - len(DATA.encode(r["prompt"], r["completion"], Processor())[0])
+            for r in self.rows[:2]
+        )
         self.assertEqual(total - batch["lm_tokens"], sum(len(r["segments"][1]["text"]) for r in self.rows[:2]))
 
     def test_an_interrupted_run_resumes_to_the_same_adapter(self):

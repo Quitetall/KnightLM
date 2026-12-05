@@ -78,8 +78,8 @@ def encode(prompt, completion, processor):
     answer_text = templater.apply_chat_template(chat, tokenize=False)
     prompt_ids = tokenizer.encode(prompt_text, add_special_tokens=False)
     ids = tokenizer.encode(answer_text, add_special_tokens=False)
-    if ids[:len(prompt_ids)] != prompt_ids:
+    if ids[: len(prompt_ids)] != prompt_ids:
         raise ValueError("prompt and completion tokenize to different prefixes")
     ends = _end_ids(tokenizer)
     cut = [i for i in range(len(prompt_ids), len(ids)) if ids[i] in ends]
-    return prompt_ids, ids[:cut[0] + 1 if cut else len(ids)]
+    return prompt_ids, ids[: cut[0] + 1 if cut else len(ids)]

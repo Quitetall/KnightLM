@@ -6,6 +6,7 @@ the HTTP contract, the packet format, `knightlm-uci`, and the match driver.
 
     python3 -m model.serve.fake_server --port 8123
 """
+
 import argparse
 import tempfile
 from pathlib import Path
@@ -21,8 +22,13 @@ class FirstLegalPredictor:
     adapter_sha256 = None
 
     def manifest(self):
-        return {"base_sha256": self.base_sha256, "adapter_sha256": "none", "prompt_sha256": "fake",
-                "tokenizer_sha256": "fake", "chat_template_sha256": "fake"}
+        return {
+            "base_sha256": self.base_sha256,
+            "adapter_sha256": "none",
+            "prompt_sha256": "fake",
+            "tokenizer_sha256": "fake",
+            "chat_template_sha256": "fake",
+        }
 
     def __init__(self, illegal=False):
         self.illegal = illegal  # for the gate's refusal check: answer a move that is never legal
@@ -35,7 +41,6 @@ class FirstLegalPredictor:
         move = packet["legal_moves"][0]
         return Prediction(move, move, True, 1, 1, 0.0)
 
-
     def predict_play(self, packet, mode):
         """Play mode (what /v1/chat/completions and /v1/play call): a well-formed call for the first legal move."""
         move = "a1a1" if self.illegal else packet["legal_moves"][0]
@@ -43,19 +48,21 @@ class FirstLegalPredictor:
         fields, extra = play.resolve(reply, packet["legal_moves"], mode, lambda prefix, suffix: (move, 1))
         return PlayPrediction(raw_reply=reply, input_tokens=1, output_tokens=1 + extra, latency_ms=0.0, **fields)
 
-
     def predict_coach(self, prompt_text):
         """Coach mode (chat on): a `Provisional:` line for the first legal move, a reply and one board mark.
         The coach prompt never shows the legal list, so build_app hands it over through `self.legal`."""
         self.prompts.append(prompt_text)
         move = "a1a1" if self.illegal else self.legal[0]
-        text = (f"Provisional: {move}\nFake coach: the first legal move is {move}.\n"
-                '<tool_call>{"name": "mark_square", "arguments": {"square": "e4", "color": "blue"}}</tool_call>')
+        text = (
+            f"Provisional: {move}\nFake coach: the first legal move is {move}.\n"
+            '<tool_call>{"name": "mark_square", "arguments": {"square": "e4", "color": "blue"}}</tool_call>'
+        )
         return CoachGeneration(text, 1, 1)
 
 
 def build_app(workdir, illegal=False):
     import model.serve.server as server
+
     (Path(workdir) / "tokenizer.json").write_text("{}")
     (Path(workdir) / "chat_template.json").write_text("{}")
     predictor = FirstLegalPredictor(illegal)
@@ -74,6 +81,7 @@ def build_app(workdir, illegal=False):
 
 def main():
     import uvicorn
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--illegal", action="store_true", help="always answer an illegal move")

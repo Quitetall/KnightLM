@@ -21,8 +21,11 @@ from knightlm_blut import materialize as mat
 ROOT = Path(__file__).resolve().parents[2]
 BINARY = next((p for p in (ROOT / "target/debug/knightlm", ROOT / "target/release/knightlm") if p.exists()), None)
 START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
-BANNED = re.compile(r"\b(best|strong|strongest|good|great|winning|wins|brilliant|blunder|mistake|should|"
-                    r"must|threat\w*|forced|excellent|better|weak)\b", re.I)
+BANNED = re.compile(
+    r"\b(best|strong|strongest|good|great|winning|wins|brilliant|blunder|mistake|should|"
+    r"must|threat\w*|forced|excellent|better|weak)\b",
+    re.I,
+)
 
 
 FIXTURES = [  # (fen, move): castling, en passant, promotion, check, a hanging piece, a pinned defender
@@ -44,15 +47,21 @@ def walk(games=120, plies=70, seed=20261120):
     """Positions from seeded random legal playouts plus FIXTURES: (fen, facts) via the notation binary."""
     rng = random.Random(seed)
     fens = [START] * games
-    seen = [(f, x, m) for (f, m), x in zip(
-        FIXTURES, reasoning.compute_facts(BINARY, [{"fen": f, "move": m} for f, m in FIXTURES]), strict=True)]
+    seen = [
+        (f, x, m)
+        for (f, m), x in zip(
+            FIXTURES, reasoning.compute_facts(BINARY, [{"fen": f, "move": m} for f, m in FIXTURES]), strict=True
+        )
+    ]
     for _ in range(plies):
         live = [(i, f) for i, f in enumerate(fens) if f]
         if not live:
             break
         info = reasoning.compute_facts(BINARY, [{"fen": f, "move": None} for _, f in live])
-        picks = [(i, {"fen": f, "move": rng.choice(x["legal_moves"]) if x["legal_moves"] else None})
-                 for (i, f), x in zip(live, info, strict=True)]
+        picks = [
+            (i, {"fen": f, "move": rng.choice(x["legal_moves"]) if x["legal_moves"] else None})
+            for (i, f), x in zip(live, info, strict=True)
+        ]
         for i, p in picks:
             if p["move"] is None:
                 fens[i] = None
@@ -76,8 +85,20 @@ class ScorecardOverGeneratedReasoning(unittest.TestCase):
     def test_many_positions_and_features(self):
         self.assertGreaterEqual(len(self.texts), 3000)
         text = " ".join(t[3] for t in self.texts)
-        for needle in ("in check", "capturing the", "giving check", "castling", "en passant", "promoting", "developing", "pushing",
-                       "undefended", "attacked and", "is up", "Material"):
+        for needle in (
+            "in check",
+            "capturing the",
+            "giving check",
+            "castling",
+            "en passant",
+            "promoting",
+            "developing",
+            "pushing",
+            "undefended",
+            "attacked and",
+            "is up",
+            "Material",
+        ):
             self.assertIn(needle, text, needle)
 
     def test_scorecard_finds_zero_failed_claims(self):
@@ -117,8 +138,13 @@ class ScorecardOverGeneratedReasoning(unittest.TestCase):
             self.assertEqual(facts["legal_check_count"], sum(board.gives_check(m) for m in legal))
             totals = board.material()
             self.assertEqual((facts["points"]["white"], facts["points"]["black"]), (totals["w"], totals["b"]))
-            self.assertEqual(facts["in_check"], board.attacked(
-                next(s for s, p in board.pieces.items() if p == (board.turn, "K")), "b" if board.turn == "w" else "w"))
+            self.assertEqual(
+                facts["in_check"],
+                board.attacked(
+                    next(s for s, p in board.pieces.items() if p == (board.turn, "K")),
+                    "b" if board.turn == "w" else "w",
+                ),
+            )
             us, them = board.turn, "b" if board.turn == "w" else "w"
             for c in facts["captures"]:
                 self.assertEqual(c["defended"], board.attacked(c["square"], them))
@@ -137,7 +163,9 @@ class ScorecardOverGeneratedReasoning(unittest.TestCase):
                 wrong = "queen" if m.group(1) != "queen" else "rook"
                 lie = text.replace(m.group(0), f"capture the {wrong} on {m.group(2)}")
             elif re.search(r"is (up|ahead by) (\d+) point", text):
-                lie = re.sub(r"(is (?:up|ahead by)) (\d+)", lambda g: f"{g.group(1)} {int(g.group(2)) + 5}", text, count=1)
+                lie = re.sub(
+                    r"(is (?:up|ahead by)) (\d+)", lambda g: f"{g.group(1)} {int(g.group(2)) + 5}", text, count=1
+                )
             if lie is None:
                 continue
             planted += 1
@@ -147,7 +175,11 @@ class ScorecardOverGeneratedReasoning(unittest.TestCase):
                 break
         self.assertGreaterEqual(planted, 100)
         fen, facts, uci, text = self.texts[0]
-        for lie in (text.replace(uci, "a1a8"), text + " Black has nine queens.", text + " e4 is empty and the king on a1."):
+        for lie in (
+            text.replace(uci, "a1a8"),
+            text + " Black has nine queens.",
+            text + " e4 is empty and the king on a1.",
+        ):
             self.assertGreater(explain.check_explanation(fen, facts["legal_moves"], lie, uci)["failed_total"], 0, lie)
 
 
@@ -197,8 +229,10 @@ class ReasoningCorpusFormat(unittest.TestCase):
         for record, row in zip(records, train, strict=True):
             self.assertEqual(sorted(record), ["completion", "prompt"])
             self.assertEqual(record, render_play(row["packet"], row["reasoning"], row["target"]))
-            self.assertEqual(prompt.parse_play_completion(record["completion"]),
-                             {"reasoning": row["reasoning"], "move": row["target"]})
+            self.assertEqual(
+                prompt.parse_play_completion(record["completion"]),
+                {"reasoning": row["reasoning"], "move": row["target"]},
+            )
             self.assertTrue(record["prompt"].endswith(prompt.packet_json(row["packet"])))
             self.assertNotIn(row["reasoning"], record["prompt"])  # loss-masked side never carries the answer
         self.assertTrue(mat.materialize(root, out, _payload.ROOT)["reused"])
@@ -227,8 +261,13 @@ class ReasoningCorpusFormat(unittest.TestCase):
                     mat.materialize(root, self.tmp / f"out-{kind}", _payload.ROOT)
 
     def test_bad_reasoning_is_refused_at_write_and_read(self):
-        for name, bad in (("missing", None), ("empty", " "), ("long", "x " * 300),
-                          ("wrong move", "My move is a1a2."), ("newline", "a\nMy move is e2e4")):
+        for name, bad in (
+            ("missing", None),
+            ("empty", " "),
+            ("long", "x " * 300),
+            ("wrong move", "My move is a1a2."),
+            ("newline", "a\nMy move is e2e4"),
+        ):
             with self.subTest(name):
                 rows = [dict(r) for r in self.train]
                 if bad is None:

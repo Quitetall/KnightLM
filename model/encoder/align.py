@@ -59,8 +59,9 @@ def align_projector(host, encoder, projector, tokenizer, rows, steps, batch, lr,
         ids = torch.tensor([i + [pad] * (width - len(i)) for i, _ in enc], device=device)
         lab = torch.tensor([x + [-100] * (width - len(x)) for _, x in enc], device=device)
         mask = torch.tensor([[1] * len(i) + [0] * (width - len(i)) for i, _ in enc], device=device)
-        planes = torch.tensor([build_planes(r["fen"], r.get("repetition")) for r in chunk],
-                              dtype=torch.float32, device=device).reshape(len(chunk), -1, 8, 8)
+        planes = torch.tensor(
+            [build_planes(r["fen"], r.get("repetition")) for r in chunk], dtype=torch.float32, device=device
+        ).reshape(len(chunk), -1, 8, 8)
         loss = alignment_step(host, encoder, projector, planes, ids, lab, mask)
         opt.zero_grad()
         loss.backward()
@@ -70,15 +71,25 @@ def align_projector(host, encoder, projector, tokenizer, rows, steps, batch, lr,
     return None if loss is None else loss.item()
 
 
-def write_projector_dir(out, projector, encoder_dir, *, host_base_sha256, final_loss, steps, rows_sha256=None, train=None):
+def write_projector_dir(
+    out, projector, encoder_dir, *, host_base_sha256, final_loss, steps, rows_sha256=None, train=None
+):
     """The projector layout the server loads (`projector.pt`, `projector.json`) plus its manifest."""
     save_projector(out, projector)
-    write_projector_manifest(out, encoder_dir, host_base_sha256=host_base_sha256, final_loss=final_loss, steps=steps,
-                             rows_sha256=rows_sha256, train=train)
+    write_projector_manifest(
+        out,
+        encoder_dir,
+        host_base_sha256=host_base_sha256,
+        final_loss=final_loss,
+        steps=steps,
+        rows_sha256=rows_sha256,
+        train=train,
+    )
 
 
 def main(argv=None):
     from transformers import AutoModelForImageTextToText, AutoTokenizer
+
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--host", required=True, help="host model directory (SmolVLM-500M-Instruct snapshot)")
     ap.add_argument("--encoder", type=Path, required=True)
@@ -94,14 +105,32 @@ def main(argv=None):
     encoder = freeze(load_encoder(args.encoder)).to(args.device)
     projector = Projector(encoder.cfg.d_model, host.config.text_config.hidden_size).to(args.device)
     rows = [json.loads(line) for line in open(args.rows, encoding="utf-8") if line.strip()]
-    final = align_projector(host, encoder, projector, tok, rows, args.steps, args.batch, args.lr, args.device,
-                            log=lambda record: print(json.dumps(record), flush=True))
+    final = align_projector(
+        host,
+        encoder,
+        projector,
+        tok,
+        rows,
+        args.steps,
+        args.batch,
+        args.lr,
+        args.device,
+        log=lambda record: print(json.dumps(record), flush=True),
+    )
     weights = Path(args.host) / "model.safetensors"
-    write_projector_dir(args.out, projector.cpu(), args.encoder,
-                        host_base_sha256=sha256_file(weights) if weights.is_file() else None,
-                        final_loss=final, steps=args.steps, rows_sha256=sha256_file(args.rows),
-                        train={"batch": args.batch, "lr": args.lr, "device": args.device})
-    print(json.dumps({"status": "ok", "steps": args.steps, "final_loss": round(final, 5) if final is not None else None}))
+    write_projector_dir(
+        args.out,
+        projector.cpu(),
+        args.encoder,
+        host_base_sha256=sha256_file(weights) if weights.is_file() else None,
+        final_loss=final,
+        steps=args.steps,
+        rows_sha256=sha256_file(args.rows),
+        train={"batch": args.batch, "lr": args.lr, "device": args.device},
+    )
+    print(
+        json.dumps({"status": "ok", "steps": args.steps, "final_loss": round(final, 5) if final is not None else None})
+    )
 
 
 if __name__ == "__main__":

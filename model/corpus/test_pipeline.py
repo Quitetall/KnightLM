@@ -21,11 +21,23 @@ SOURCE = "fixture.pgn"
 
 def game(number, family, minute):
     key = f"position{number} w - -"
-    return {"game_id": str(number), "source": SOURCE, "family": family, "ply": 24,
-            "utc_date": "2026.09.01", "utc_time": f"{minute // 60:02}:{minute % 60:02}:00",
-            "position_key": key, "target": "e2e4",
-            "packet": {"schema_version": 1, "ruleset": "standard-untimed-v1",
-                       "history_complete": True, "fen": f"{key} 0 1", "legal_moves": ["e2e4"]}}
+    return {
+        "game_id": str(number),
+        "source": SOURCE,
+        "family": family,
+        "ply": 24,
+        "utc_date": "2026.09.01",
+        "utc_time": f"{minute // 60:02}:{minute % 60:02}:00",
+        "position_key": key,
+        "target": "e2e4",
+        "packet": {
+            "schema_version": 1,
+            "ruleset": "standard-untimed-v1",
+            "history_complete": True,
+            "fen": f"{key} 0 1",
+            "legal_moves": ["e2e4"],
+        },
+    }
 
 
 def provenance():

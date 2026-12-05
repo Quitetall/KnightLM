@@ -17,7 +17,7 @@ EP = "rnbqkbnr/ppp1pppp/8/8/3pP3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 3"
 
 
 def plane(flat, k):
-    return flat[k * 64:(k + 1) * 64]
+    return flat[k * 64 : (k + 1) * 64]
 
 
 class PlaneTests(unittest.TestCase):
@@ -25,14 +25,14 @@ class PlaneTests(unittest.TestCase):
         flat = P.build_planes(START)
         self.assertEqual(len(flat), P.PLANES * 64)
         self.assertEqual(sum(sum(plane(flat, k)) for k in range(12)), 32)
-        self.assertEqual(plane(flat, 0)[8:16], [1.0] * 8)           # white pawns on rank 2
-        self.assertEqual(plane(flat, 5)[4], 1.0)                    # white king on e1
-        self.assertEqual(plane(flat, 11)[60], 1.0)                  # black king on e8
+        self.assertEqual(plane(flat, 0)[8:16], [1.0] * 8)  # white pawns on rank 2
+        self.assertEqual(plane(flat, 5)[4], 1.0)  # white king on e1
+        self.assertEqual(plane(flat, 11)[60], 1.0)  # black king on e8
         self.assertEqual(plane(flat, P.SIDE), [1.0] * 64)
         for k in range(4):
             self.assertEqual(plane(flat, P.CASTLE0 + k), [1.0] * 64)
         self.assertEqual(sum(plane(flat, P.EP)), 0)
-        self.assertEqual(plane(flat, P.REP_KNOWN), [0.0] * 64)      # unknown stays unknown
+        self.assertEqual(plane(flat, P.REP_KNOWN), [0.0] * 64)  # unknown stays unknown
 
     def test_state_planes(self):
         flat = P.build_planes(EP, repetition=2)
@@ -83,7 +83,6 @@ class LabelTests(unittest.TestCase):
         for old, new in zip(self.rows, fresh):
             self.assertEqual({k: old[k] for k in new}, new)
 
-
     def test_walk_rows_come_from_the_compiler(self):
         exe = L.find_binary()
         if exe is None:
@@ -101,17 +100,20 @@ class ModelTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from model.encoder import pretrain
+
         cls.pretrain = pretrain
         cls.rows = L.read_labels(L.FIXTURE)
 
     def cfg(self, **kw):
         from model.encoder.encoder import EncoderConfig
+
         cfg = EncoderConfig.tiny()
         cfg.__dict__.update(kw)
         return cfg
 
     def test_token_counts(self):
         from model.encoder.encoder import BoardEncoder
+
         for n_global, want in ((0, 64), (16, 80)):
             enc = BoardEncoder(self.cfg(n_global=n_global)).eval()
             planes, _ = self.pretrain.make_batch(self.rows[:2])
@@ -135,6 +137,7 @@ class ModelTests(unittest.TestCase):
 
     def test_eval_axis_has_no_composite(self):
         from model.encoder.encoder import BoardEncoder, RulesHeads
+
         enc, heads = BoardEncoder(self.cfg()), RulesHeads(32)
         axis = self.pretrain.evaluate_heads(enc, heads, self.rows[160:])
         self.assertEqual(axis["axis"], "board-encoder-rules-qa")
@@ -146,13 +149,30 @@ class ModelTests(unittest.TestCase):
 
     def host(self, hidden=24, image_id=99, seed=0):
         from transformers import SmolVLMConfig, SmolVLMForConditionalGeneration
+
         torch.manual_seed(seed)
         cfg = SmolVLMConfig(
-            vision_config=dict(hidden_size=16, intermediate_size=32, num_hidden_layers=1, num_attention_heads=2,
-                               image_size=32, patch_size=8),
-            text_config=dict(hidden_size=hidden, intermediate_size=48, num_hidden_layers=2, num_attention_heads=4,
-                             num_key_value_heads=2, vocab_size=100, max_position_embeddings=256),
-            image_token_id=image_id, scale_factor=2, vocab_size=100)
+            vision_config=dict(
+                hidden_size=16,
+                intermediate_size=32,
+                num_hidden_layers=1,
+                num_attention_heads=2,
+                image_size=32,
+                patch_size=8,
+            ),
+            text_config=dict(
+                hidden_size=hidden,
+                intermediate_size=48,
+                num_hidden_layers=2,
+                num_attention_heads=4,
+                num_key_value_heads=2,
+                vocab_size=100,
+                max_position_embeddings=256,
+            ),
+            image_token_id=image_id,
+            scale_factor=2,
+            vocab_size=100,
+        )
         return SmolVLMForConditionalGeneration(cfg).eval()
 
     def inputs(self, n_tokens):
@@ -163,11 +183,13 @@ class ModelTests(unittest.TestCase):
     def test_soft_tokens_reach_host_input_embeddings(self):
         from model.encoder.encoder import BoardEncoder, Projector
         from model.encoder.inject import host_forward, soft_tokens
+
         host = self.host()
         enc = BoardEncoder(self.cfg()).eval()
         proj = Projector(32, 24)
         ids, planes = self.inputs(64)
         seen = {}
+
         def capture(mod, args, kwargs):
             seen["embeds"] = kwargs["inputs_embeds"].detach().clone()
 
@@ -178,9 +200,9 @@ class ModelTests(unittest.TestCase):
         hook.remove()
         embeds, mask = seen["embeds"], ids == 99
         for b in range(2):
-            torch.testing.assert_close(embeds[b][mask[b]], soft[b])             # soft tokens, in order
+            torch.testing.assert_close(embeds[b][mask[b]], soft[b])  # soft tokens, in order
         text = host.model.get_input_embeddings()(ids)
-        torch.testing.assert_close(embeds[~mask], text[~mask])                  # text positions untouched
+        torch.testing.assert_close(embeds[~mask], text[~mask])  # text positions untouched
         # And they matter: another board gives other logits.
         other, _ = self.pretrain.make_batch(self.rows[2:4])
         with torch.no_grad():
@@ -189,6 +211,7 @@ class ModelTests(unittest.TestCase):
 
     def test_slot_count_mismatch_is_refused(self):
         from model.encoder.inject import host_forward
+
         host = self.host()
         ids, _ = self.inputs(60)
         with self.assertRaises(ValueError):
@@ -197,6 +220,7 @@ class ModelTests(unittest.TestCase):
     def test_eighty_tokens_also_fit(self):
         from model.encoder.encoder import BoardEncoder, Projector
         from model.encoder.inject import host_forward, soft_tokens
+
         host, enc = self.host(), BoardEncoder(self.cfg(n_global=16)).eval()
         ids, planes = self.inputs(80)
         with torch.no_grad():
@@ -204,9 +228,16 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(out.logits.shape[:2], ids.shape)
 
     def test_reload_is_equivalent(self):
-        from model.encoder.encoder import (BoardEncoder, Projector, load_encoder, load_projector, save_encoder,
-                                           save_projector)
+        from model.encoder.encoder import (
+            BoardEncoder,
+            Projector,
+            load_encoder,
+            load_projector,
+            save_encoder,
+            save_projector,
+        )
         from model.encoder.inject import host_forward, soft_tokens
+
         host = self.host()
         enc, proj = BoardEncoder(self.cfg(n_global=4)).eval(), Projector(32, 24).eval()
         ids, planes = self.inputs(68)
@@ -222,6 +253,7 @@ class ModelTests(unittest.TestCase):
     def test_alignment_gradients_reach_only_the_projector(self):
         from model.encoder.align import alignment_step, freeze
         from model.encoder.encoder import BoardEncoder, Projector
+
         host, enc, proj = freeze(self.host()), freeze(BoardEncoder(self.cfg())), Projector(32, 24)
         ids, planes = self.inputs(64)
         labels = ids.clone()
