@@ -1,5 +1,6 @@
 [package]
 name = "knightlm-model"
+description = "CPU smoke tests and admission contracts for model backends (Burn); no pretrained backend is admitted yet."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

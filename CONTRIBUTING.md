@@ -24,6 +24,7 @@ let `just doctor` list what else is missing. Then:
 
 ```sh
 git clone https://github.com/Quitetall/KnightLM && cd KnightLM
+just brief           # a tour: what each part is, recent work, open tickets; `just brief data` for one area
 just doctor          # what this machine has, and the command that fixes each gap
 just sample-corpus   # a real, audited training corpus from bundled Lichess games
 just check           # the fast checks CI runs

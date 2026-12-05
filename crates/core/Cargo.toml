@@ -1,5 +1,6 @@
 [package]
 name = "knightlm-core"
+description = "Deterministic game state and research contracts: the position packet, repetition ledger and rule facts. No neural inference or engine access."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
