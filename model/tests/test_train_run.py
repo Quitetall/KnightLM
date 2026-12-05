@@ -4,12 +4,12 @@ import contextlib
 import io
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import stat
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from model.corpus.pipeline import MANIFEST
@@ -53,8 +53,9 @@ class EntryPointTests(unittest.TestCase):
         self.assertEqual(plan["command"][1:4], ["recipe", "run", "knightlm_lora"])
         args = json.loads(plan["command"][-1])
         self.assertEqual((args["base"], args["batch_size"], args["run"]), ("smolvlm-500m", 5, "r1"))
-        self.assertEqual(set(plan["skipped_checks"]), {"base_weights", "tokenisation",
-                                                      "trainer_vs_harness_tokens", "cpu_steps"})
+        self.assertEqual(
+            set(plan["skipped_checks"]), {"base_weights", "tokenisation", "trainer_vs_harness_tokens", "cpu_steps"}
+        )
 
     def test_tampered_shard_is_refused(self):
         shard = self.corpus / json.loads((self.corpus / MANIFEST).read_text())["shards"]["train"]["files"][0]["file"]
@@ -81,12 +82,16 @@ class EntryPointTests(unittest.TestCase):
 
     def test_prompt_divergence_from_model_prompt_is_caught(self):
         from knightlm_blut import materialize
+
         real = materialize._prompt_module
+
         class Drifted:
             INSTRUCTION = "x"
+
             @staticmethod
             def user_text(packet):
                 return "Pick a move.\n" + json.dumps(packet)
+
         materialize._prompt_module = lambda root: Drifted
         try:
             code, _, err = call([*self.base, "--run", "r1"])
@@ -108,27 +113,40 @@ class EntryPointTests(unittest.TestCase):
         self.assertIn("need --tokenizer ctok1", err)
 
     def test_tokenizer_kind_guard(self):
-        rows = {"reasoning": [{"reasoning": "x", "game_id": "g"}], "s0": [{"qa": {}, "prompt_kind": "play-t3", "game_id": "g"}]}
+        rows = {
+            "reasoning": [{"reasoning": "x", "game_id": "g"}],
+            "s0": [{"qa": {}, "prompt_kind": "play-t3", "game_id": "g"}],
+        }
         run.check_tokenizer_kinds(rows["reasoning"], "play-t1", "ctok1")
         run.check_tokenizer_kinds(rows["reasoning"], "play-cgt", "stock")
         run.check_tokenizer_kinds(rows["s0"], "play", "ctok1")
-        for rows_, kind, tokenizer in ((rows["reasoning"], "play-t1", "stock"), (rows["reasoning"], "play", "ctok1"),
-                                       (rows["s0"], "play", "stock")):
+        for rows_, kind, tokenizer in (
+            (rows["reasoning"], "play-t1", "stock"),
+            (rows["reasoning"], "play", "ctok1"),
+            (rows["s0"], "play", "stock"),
+        ):
             with self.assertRaises(run.Refused):
                 run.check_tokenizer_kinds(rows_, kind, tokenizer)
 
     def test_ctok1_without_an_extended_base_plans_the_recipe_and_refuses_gpu(self):
-        with mock.patch.object(run, "CTOK_BASE_DIR", self.tmp / "no-such-base"), \
-                mock.patch.object(run, "check_tokenizer_kinds"), mock.patch.object(run, "check_prompt_parity", return_value={"status": "ok"}):
+        with (
+            mock.patch.object(run, "CTOK_BASE_DIR", self.tmp / "no-such-base"),
+            mock.patch.object(run, "check_tokenizer_kinds"),
+            mock.patch.object(run, "check_prompt_parity", return_value={"status": "ok"}),
+        ):
             code, out, _ = call([*self.base, "--run", "r1", "--tokenizer", "ctok1", "--json"])
             self.assertEqual(code, 0, out)
             plan = json.loads(out)
             args = json.loads(plan["command"][-1])
-            self.assertEqual((args["base"], args["ctok_rows"], args["base_dir"]),
-                             ("smolvlm-500m-ctok1", "embed+head", str(self.tmp / "no-such-base")))
+            self.assertEqual(
+                (args["base"], args["ctok_rows"], args["base_dir"]),
+                ("smolvlm-500m-ctok1", "embed+head", str(self.tmp / "no-such-base")),
+            )
             self.assertIn("ctok build-base", plan["launch_blocked"])
             self.assertFalse(plan["tokenizer"]["extended_base_built"])
-            code, _, err = call([*self.base, "--run", "r1", "--tokenizer", "ctok1", "--gpu", "--blut-bin", str(self.stub("exit 0\n"))])
+            code, _, err = call(
+                [*self.base, "--run", "r1", "--tokenizer", "ctok1", "--gpu", "--blut-bin", str(self.stub("exit 0\n"))]
+            )
             self.assertEqual(code, 2)
             self.assertIn("no extended base", err)
             self.assertFalse((self.runs / "r1").exists())
@@ -137,29 +155,62 @@ class EntryPointTests(unittest.TestCase):
         ext = self.tmp / "ext-base"
         ext.mkdir()
         (ext / "ctok-extension.json").write_text("{}")
-        with mock.patch.object(run, "check_tokenizer_kinds"), mock.patch.object(run, "check_prompt_parity", return_value={"status": "ok"}), \
-                mock.patch.object(run, "resolve_venv", return_value=(self.tmp, "test")):
-            code, out, _ = call([*self.base, "--run", "r1", "--tokenizer", "ctok1", "--base-dir", str(ext), "--ctok-rows", "embed",
-                                 "--gpu", "--blut-bin", str(self.stub("mkdir -p x\nexit 0\n"))])
+        with (
+            mock.patch.object(run, "check_tokenizer_kinds"),
+            mock.patch.object(run, "check_prompt_parity", return_value={"status": "ok"}),
+            mock.patch.object(run, "resolve_venv", return_value=(self.tmp, "test")),
+        ):
+            code, out, _ = call(
+                [
+                    *self.base,
+                    "--run",
+                    "r1",
+                    "--tokenizer",
+                    "ctok1",
+                    "--base-dir",
+                    str(ext),
+                    "--ctok-rows",
+                    "embed",
+                    "--gpu",
+                    "--blut-bin",
+                    str(self.stub("mkdir -p x\nexit 0\n")),
+                ]
+            )
             self.assertIn("Launching (--gpu).", out)
             entry = json.loads((self.runs / "r1" / "entry.json").read_text())
             args = json.loads(entry["command"][-1])
-            self.assertEqual((args["base"], args["ctok_rows"], args["base_dir"]), ("smolvlm-500m-ctok1", "embed", str(ext)))
+            self.assertEqual(
+                (args["base"], args["ctok_rows"], args["base_dir"]), ("smolvlm-500m-ctok1", "embed", str(ext))
+            )
 
     def test_extended_base_check_refuses_other_weights_a_tampered_file_and_a_stock_file(self):
         from model.tokenizer import vocab
+
         ext = self.tmp / "ext-base2"
         ext.mkdir()
         weights = ext / "model.safetensors"
         weights.write_bytes(b"extended")
         profile = {**bases.BASES["smolvlm-500m"], "weights_sha256": "a" * 64}
-        record = {"format": run.EXTENSION_FORMAT, "spec_version": vocab.SPEC_VERSION, "vocab_sha256": vocab.vocab_sha256(),
-                  "vocab_size": vocab.SIZE, "base": 49280, "seed": 0, "head_untied": True, "stock_weights_sha256": "a" * 64,
-                  "extended_weights_sha256": run.sha256_file(weights)}
+        record = {
+            "format": run.EXTENSION_FORMAT,
+            "spec_version": vocab.SPEC_VERSION,
+            "vocab_sha256": vocab.vocab_sha256(),
+            "vocab_size": vocab.SIZE,
+            "base": 49280,
+            "seed": 0,
+            "head_untied": True,
+            "stock_weights_sha256": "a" * 64,
+            "extended_weights_sha256": run.sha256_file(weights),
+        }
         (ext / "ctok-extension.json").write_text(json.dumps(record))
         self.assertEqual(run.check_extended_base(profile, ext)[1]["status"], "ok")
-        for edit in ({"stock_weights_sha256": "b" * 64}, {"head_untied": False}, {"extended_weights_sha256": "0" * 64},
-                     {"vocab_sha256": "0" * 64}, {"spec_version": "ctok/2"}):
+        for edit in (
+            {"stock_weights_sha256": "b" * 64},
+            {"head_untied": False},
+            {"extended_weights_sha256": "0" * 64},
+            {"vocab_sha256": "0" * 64},
+            {"spec_version": "ctok/2"},
+        ):
             (ext / "ctok-extension.json").write_text(json.dumps({**record, **edit}))
             with self.assertRaises(run.Refused, msg=str(edit)):
                 run.check_extended_base(profile, ext)
@@ -187,9 +238,11 @@ class EntryPointTests(unittest.TestCase):
 
     def test_successful_launch_records_the_entry_manifest(self):
         # The recipe writes run-manifest.json; the stub does it from the args JSON.
-        body = (f'python3 - "$5" <<\'PY\'\nimport json,sys\na=json.loads(sys.argv[1])\n'
-                f'from pathlib import Path\nd=Path(a["run_root"])/a["run"]\nd.mkdir(parents=True,exist_ok=True)\n'
-                f'(d/"run-manifest.json").write_text(json.dumps({{"adapter_sha256":"ab","corpus_manifest_sha256":"cd"}}))\nPY\n')
+        body = (
+            "python3 - \"$5\" <<'PY'\nimport json,sys\na=json.loads(sys.argv[1])\n"
+            'from pathlib import Path\nd=Path(a["run_root"])/a["run"]\nd.mkdir(parents=True,exist_ok=True)\n'
+            '(d/"run-manifest.json").write_text(json.dumps({"adapter_sha256":"ab","corpus_manifest_sha256":"cd"}))\nPY\n'
+        )
         code, out, _ = self.launch(body, "ok1")
         self.assertEqual(code, 0, out)
         entry = json.loads((self.runs / "ok1" / "entry.json").read_text())
@@ -213,8 +266,14 @@ class EntryPointTests(unittest.TestCase):
 class LossSegmentTests(unittest.TestCase):
     """The recipe puts loss on every completion token, so rows with tool-result spans are refused there."""
 
-    ROW = {"id": "r2b-train-000000", "segments": [{"text": "call", "loss": True}, {"text": "result", "loss": False},
-                                                   {"text": "final", "loss": True}]}
+    ROW = {
+        "id": "r2b-train-000000",
+        "segments": [
+            {"text": "call", "loss": True},
+            {"text": "result", "loss": False},
+            {"text": "final", "loss": True},
+        ],
+    }
 
     def test_a_row_with_a_result_span_is_refused_unless_the_flag_accepts_it(self):
         with self.assertRaisesRegex(run.Refused, "r2b-train-000000.*without loss.*--allow-unmasked-results"):
@@ -222,23 +281,37 @@ class LossSegmentTests(unittest.TestCase):
         self.assertEqual(run.check_loss_segments([{"id": "plain"}, self.ROW], allow=True)["status"], "warning")
 
     def test_rows_without_segments_or_with_only_loss_spans_pass(self):
-        self.assertIsNone(run.check_loss_segments([{"id": "plain"}, {"id": "a", "segments": [{"text": "x", "loss": True}]}]))
+        self.assertIsNone(
+            run.check_loss_segments([{"id": "plain"}, {"id": "a", "segments": [{"text": "x", "loss": True}]}])
+        )
 
 
 class BaseTableTests(unittest.TestCase):
     def test_python_bases_match_the_rust_profiles(self):
         source = (ROOT / "apps/blut-knightlm/src/profile.rs").read_text()
         for key, base in bases.BASES.items():
-            block = source[source.index(f'key: "{key}"'):]
-            block = block[:block.index("BaseProfile {") if "BaseProfile {" in block else len(block)]
-            for field, name in (("revision", "revision"), ("weights_sha256", "weights_sha256"),
-                                ("weights_file", "weights_file"), ("dir", "dir"), ("repository", "repository")):
+            block = source[source.index(f'key: "{key}"') :]
+            block = block[: block.index("BaseProfile {") if "BaseProfile {" in block else len(block)]
+            for field, name in (
+                ("revision", "revision"),
+                ("weights_sha256", "weights_sha256"),
+                ("weights_file", "weights_file"),
+                ("dir", "dir"),
+                ("repository", "repository"),
+            ):
                 self.assertIn(f'{name}: "{base[field]}"', block, f"{key}.{field}")
 
     def test_recommended_defaults_match_the_recipe(self):
         source = (ROOT / "apps/blut-knightlm/src/recipes/knightlm_lora.rs").read_text()
-        for name, key in (("rank", "rank"), ("alpha", "alpha"), ("batch", "batch_size"), ("accum", "grad_accum"),
-                          ("save_steps", "save_steps"), ("keep", "keep_checkpoints"), ("seq_len", "seq_len")):
+        for name, key in (
+            ("rank", "rank"),
+            ("alpha", "alpha"),
+            ("batch", "batch_size"),
+            ("accum", "grad_accum"),
+            ("save_steps", "save_steps"),
+            ("keep", "keep_checkpoints"),
+            ("seq_len", "seq_len"),
+        ):
             match = re.search(rf"fn default_{name}\(\) -> \w+ \{{\s*(\d+)\s*\}}", source)
             self.assertEqual(int(match.group(1)), bases.RECOMMENDED[key], name)
 

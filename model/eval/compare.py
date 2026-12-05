@@ -27,9 +27,17 @@ KNOWN_KINDS = ("move", *PLAY_KINDS)
 
 # (axis path suffix) -> "up" or "down" is better. Unlisted numeric leaves get no arrow.
 LOWER_IS_BETTER = ("centipawn_loss", "latency_ms", "token_cost", "failures", "rows_unscored")
-LOWER_IS_BETTER_LEAVES = ("failed", "failed_total", "explanations_missing", "explanations_with_a_failed_claim",
-                          "claim_failure_rate", "parse_failures",
-                          "ece", "illegal_mass_mean", "nll_mean_over_scored_rows")
+LOWER_IS_BETTER_LEAVES = (
+    "failed",
+    "failed_total",
+    "explanations_missing",
+    "explanations_with_a_failed_claim",
+    "claim_failure_rate",
+    "parse_failures",
+    "ece",
+    "illegal_mass_mean",
+    "nll_mean_over_scored_rows",
+)
 SKIP = ("gate", "set", "engine", "protocol", "tokenizer_recount", "rating", "status", "source")
 
 
@@ -91,13 +99,19 @@ def comparability(a, b):
     matched = matched_key(a) is not None and matched_key(a) == matched_key(b)
     if prompt_kind(a) != prompt_kind(b):
         if matched:
-            notes.append(f"{ARMS_NOTE} ({prompt_kind(a)} vs {prompt_kind(b)}): same ids, questions and answers; only the prompt rendering differs")
+            notes.append(
+                f"{ARMS_NOTE} ({prompt_kind(a)} vs {prompt_kind(b)}): same ids, questions and answers; only the prompt rendering differs"
+            )
         else:
-            notes.append(f"{PROMPT_MISMATCH} ({prompt_kind(a)} vs {prompt_kind(b)}): the two scorecards measure different tasks")
+            notes.append(
+                f"{PROMPT_MISMATCH} ({prompt_kind(a)} vs {prompt_kind(b)}): the two scorecards measure different tasks"
+            )
     checks = {
         "play prompt": lambda i: i.get("settings", {}).get("play_prompt_sha256"),
         "play max new tokens": lambda i: i.get("settings", {}).get("play_max_new_tokens"),
-        "corpus manifest": lambda i: i.get("corpus", {}).get("matched_sha256") or i.get("corpus", {}).get("corpus_manifest_sha256"),
+        "corpus manifest": lambda i: (
+            i.get("corpus", {}).get("matched_sha256") or i.get("corpus", {}).get("corpus_manifest_sha256")
+        ),
         "rows": lambda i: i.get("corpus", {}).get("rows_used"),
         "stockfish depth": lambda i: (i.get("stockfish") or {}).get("depth"),
         "stockfish binary": lambda i: (i.get("stockfish") or {}).get("stockfish_sha256"),

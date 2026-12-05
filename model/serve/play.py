@@ -12,23 +12,30 @@ Every refusal has a stable `code`; there is no repair and no fallback move. The 
 below the parser's are spelled as `model.prompt.PlayCompletionError.code`.
 """
 
-from dataclasses import dataclass
 import json
 import re
+from dataclasses import dataclass
 
-from model.prompt import (MAX_REASONING_CHARS, PlayCompletionError, format_play_completion,
-                          parse_play_completion)
+from model.prompt import MAX_REASONING_CHARS, PlayCompletionError, format_play_completion, parse_play_completion
 
-PARSE_CODES = ("not_one_call", "extra_text", "malformed", "wrong_tool", "key_order",
-               "reasoning_missing", "reasoning_too_long", "bad_move")
+PARSE_CODES = (
+    "not_one_call",
+    "extra_text",
+    "malformed",
+    "wrong_tool",
+    "key_order",
+    "reasoning_missing",
+    "reasoning_too_long",
+    "bad_move",
+)
 CHECK_CODES = ("illegal_move", "stated_move_mismatch")
 # Constrained decoding found no usable reasoning to condition the move on.
 NO_PREFIX = "constrained_no_reasoning"
 PLAY_CODES = ("ok",) + PARSE_CODES + CHECK_CODES + (NO_PREFIX,)
 
-PATH_MODEL = "model"                    # the model's own completion passed every check
-PATH_CONSTRAINED = "constrained_move"   # the move field was chosen from the legal list
-PATH_NONE = "none"                      # no move is returned
+PATH_MODEL = "model"  # the model's own completion passed every check
+PATH_CONSTRAINED = "constrained_move"  # the move field was chosen from the legal list
+PATH_NONE = "none"  # no move is returned
 PATH_FORCED = "constrained_forced_reasoning"  # the call head was supplied, the model wrote the reasoning
 PATHS = (PATH_MODEL, PATH_CONSTRAINED, PATH_FORCED, PATH_NONE)
 
@@ -67,7 +74,7 @@ def interpret(text, legal_moves):
 def call_head():
     """The canonical start of a play completion, through the opening quote of the reasoning string."""
     head = format_play_completion("", _MARK)
-    return head[:head.index('"reasoning":') + len('"reasoning":')] + '"'
+    return head[: head.index('"reasoning":') + len('"reasoning":')] + '"'
 
 
 def prefix_for(reasoning):
@@ -79,7 +86,7 @@ def prefix_for(reasoning):
         return None
     canonical = format_play_completion(reasoning, _MARK)
     at = canonical.index(json.dumps(_MARK))
-    return canonical[:at + 1], canonical[at + len(json.dumps(_MARK)) - 1:]
+    return canonical[: at + 1], canonical[at + len(json.dumps(_MARK)) - 1 :]
 
 
 def reasoning_from_forced(text):
@@ -111,7 +118,7 @@ def move_prefix(text):
     if cut < 0:
         return None
     try:
-        reasoning = json.loads(text[len(head):cut])
+        reasoning = json.loads(text[len(head) : cut])
     except ValueError:
         return None
     around = prefix_for(reasoning)
@@ -131,9 +138,15 @@ def resolve(text, legal_moves, mode, constrain, force=None):
     constrained answer is never an illegal move: a chosen move outside `legal_moves` is an error.
     """
     result = interpret(text, legal_moves)
-    fields = dict(move=result.move, reasoning=result.reasoning, legal=result.code == "ok", code=result.code,
-                  path=PATH_MODEL if result.code == "ok" else PATH_NONE, raw_code=result.code,
-                  stated_move=result.stated_move)
+    fields = dict(
+        move=result.move,
+        reasoning=result.reasoning,
+        legal=result.code == "ok",
+        code=result.code,
+        path=PATH_MODEL if result.code == "ok" else PATH_NONE,
+        raw_code=result.code,
+        stated_move=result.stated_move,
+    )
     if mode != "constrained" or result.code == "ok":
         return fields, 0
     found, path, spent = move_prefix(text), PATH_CONSTRAINED, 0
@@ -148,5 +161,6 @@ def resolve(text, legal_moves, mode, constrain, force=None):
     move, extra = constrain(prefix, suffix)
     if move not in legal_moves:
         raise ValueError(f"constrained decoding produced {move!r}, which is not a legal move")
-    return dict(fields, move=move, reasoning=reasoning, legal=True, code="ok", path=path,
-                stated_move=stated_move(reasoning)), spent + extra
+    return dict(
+        fields, move=move, reasoning=reasoning, legal=True, code="ok", path=path, stated_move=stated_move(reasoning)
+    ), spent + extra

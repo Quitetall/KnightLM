@@ -17,14 +17,14 @@ Modes
   simplicity. The app's GBNF grammar (crates/ai/src/play.rs) restricts the same way.
 """
 
-from dataclasses import dataclass
-from pathlib import Path
 import json
 import threading
 import time
+from dataclasses import dataclass
+from pathlib import Path
 
-from model.corpus.pipeline import sha256_file
 from model import prompt as prompt_module
+from model.corpus.pipeline import sha256_file
 from model.prompt import mode_chat, packet_json, play_prompt, user_chat
 from model.serve import play as play_module
 
@@ -50,6 +50,7 @@ class Prediction:
 @dataclass
 class CoachGeneration:
     """One free coach completion: the raw text (`Provisional:` lines, reply, tool calls)."""
+
     text: str
     input_tokens: int
     output_tokens: int
@@ -58,6 +59,7 @@ class CoachGeneration:
 @dataclass
 class PlayPrediction:
     """One play-mode answer. `legal` is true only when `code` is "ok"; `path` says who chose the move."""
+
     move: str | None
     reasoning: str | None
     raw_reply: str
@@ -95,11 +97,12 @@ def allowed_next(trie, generated):
 class Predictor:
     n_board_tokens = prompt_module.BOARD_TOKENS
     _board = None  # (encoder, projector) when serving the board-encoder arms (play-enc, play-enc-cgt)
-    _soft = None   # the current request's soft tokens, set only inside predict_play
+    _soft = None  # the current request's soft tokens, set only inside predict_play
     _play_lock = threading.RLock()
 
-    def __init__(self, base_dir, adapter_dir=None, device="cuda", prompt_kind="play",
-                 encoder_dir=None, projector_dir=None):
+    def __init__(
+        self, base_dir, adapter_dir=None, device="cuda", prompt_kind="play", encoder_dir=None, projector_dir=None
+    ):
         import torch
         from transformers import AutoModelForImageTextToText, AutoProcessor
 
@@ -115,11 +118,14 @@ class Predictor:
         self.processor = AutoProcessor.from_pretrained(self.base_dir, local_files_only=True)
         self.tokenizer = self.processor.tokenizer
         model = AutoModelForImageTextToText.from_pretrained(
-            self.base_dir, local_files_only=True, dtype=torch.bfloat16,
+            self.base_dir,
+            local_files_only=True,
+            dtype=torch.bfloat16,
         ).to(device)
         self.adapter_sha256 = None
         if self.adapter_dir is not None:
             import peft
+
             self.adapter_sha256 = sha256_file(self.adapter_dir / "adapter_model.safetensors")
             model = peft.PeftModel.from_pretrained(model, self.adapter_dir)
         self.model = model.eval()
@@ -134,6 +140,7 @@ class Predictor:
     def _load_board(self):
         """Load the frozen encoder and the host's projector (model/encoder), checked against this host."""
         from model.encoder.encoder import load_encoder, load_projector
+
         encoder = load_encoder(self.encoder_dir).to(self.device).eval()
         projector = load_projector(self.projector_dir).to(self.device).eval()
         for module in (encoder, projector):
@@ -141,13 +148,16 @@ class Predictor:
                 p.requires_grad_(False)
         hidden = self.model.config.text_config.hidden_size
         if projector.host_hidden != hidden or projector.d_encoder != encoder.cfg.d_model:
-            raise ValueError(f"projector maps {projector.d_encoder}->{projector.host_hidden}; the encoder emits "
-                             f"{encoder.cfg.d_model} and this host reads {hidden}")
+            raise ValueError(
+                f"projector maps {projector.d_encoder}->{projector.host_hidden}; the encoder emits "
+                f"{encoder.cfg.d_model} and this host reads {hidden}"
+            )
         self._board = (encoder, projector)
         self.n_board_tokens = encoder.cfg.n_tokens
         self.encoder_sha256 = sha256_file(self.encoder_dir / "encoder.pt")
         self.projector_sha256 = sha256_file(self.projector_dir / "projector.pt")
         from model.encoder import manifest as manifest_module
+
         check_pair = manifest_module.check_pair  # manifests are optional; a present one must match
         problems = check_pair(self.encoder_dir, self.projector_dir, getattr(self, "base_sha256", None))
         if problems:
@@ -156,9 +166,13 @@ class Predictor:
         task = adapter_dir is not None and manifest_module.read_task(Path(adapter_dir).parent)
         if task:  # an adapter written by model.encoder.task names the projector it was trained with
             problems = manifest_module.check_task(
-                task, base_sha256=getattr(self, "base_sha256", None), adapter_sha256=getattr(self, "adapter_sha256", None),
-                encoder_sha256=self.encoder_sha256, projector_sha256=self.projector_sha256,
-                prompt_kind=getattr(self, "prompt_kind", None))
+                task,
+                base_sha256=getattr(self, "base_sha256", None),
+                adapter_sha256=getattr(self, "adapter_sha256", None),
+                encoder_sha256=self.encoder_sha256,
+                projector_sha256=self.projector_sha256,
+                prompt_kind=getattr(self, "prompt_kind", None),
+            )
             if problems:
                 raise ValueError("adapter and board encoder do not match: " + "; ".join(problems))
 
@@ -166,6 +180,7 @@ class Predictor:
         """(1, n_board_tokens, host_hidden) soft tokens for one packet's position."""
         from model.encoder.inject import soft_tokens
         from model.encoder.planes import packet_planes
+
         torch = self._torch
         planes = torch.tensor(packet_planes(packet), dtype=torch.float32, device=self.device).reshape(1, -1, 8, 8)
         with torch.inference_mode():
@@ -174,14 +189,18 @@ class Predictor:
     def _check_play_kind(self):
         kind = self.prompt_kind
         if kind in prompt_module.READS_KINDS:
-            raise ValueError(f"prompt kind {kind!r} lets the model call read tools between turns; the Python "
-                             "predictor serves one call, so it is a training and scoring kind only")
+            raise ValueError(
+                f"prompt kind {kind!r} lets the model call read tools between turns; the Python "
+                "predictor serves one call, so it is a training and scoring kind only"
+            )
         if kind in prompt_module.HEAD_KINDS:
             raise ValueError(f"prompt kind {kind!r} needs model.serve.head.HeadPredictor (a move head)")
         if kind in prompt_module.ENC_KINDS and self._board is None:
             raise ValueError(f"prompt kind {kind!r} needs a board encoder and projector (encoder_dir, projector_dir)")
         if self._board is not None and kind not in prompt_module.ENC_KINDS:
-            raise ValueError(f"an encoder is loaded but the prompt kind is {kind!r}; use one of {prompt_module.ENC_KINDS}")
+            raise ValueError(
+                f"an encoder is loaded but the prompt kind is {kind!r}; use one of {prompt_module.ENC_KINDS}"
+            )
 
     def manifest(self):
         """Hashes identifying exactly what answers: base, adapter, prompt, tokenizer, chat template."""
@@ -197,13 +216,15 @@ class Predictor:
             if self.prompt_kind not in ("play-head", "play-enc", "play-reads"):  # these never call the compiler
                 manifest["compiler_sha256"] = sha256_file(prompt_module.knightlm_binary())
         if self._board is not None:
-            manifest.update(encoder_sha256=self.encoder_sha256, projector_sha256=self.projector_sha256,
-                            board_tokens=self.n_board_tokens)
+            manifest.update(
+                encoder_sha256=self.encoder_sha256,
+                projector_sha256=self.projector_sha256,
+                board_tokens=self.n_board_tokens,
+            )
         return manifest
 
     def _prompt_ids(self, packet):
-        text = self.processor.apply_chat_template(
-            user_chat(packet), tokenize=False, add_generation_prompt=True)
+        text = self.processor.apply_chat_template(user_chat(packet), tokenize=False, add_generation_prompt=True)
         return text, self.tokenizer.encode(text, add_special_tokens=False)
 
     def _candidate_ids(self, packet, prompt_text, prompt_ids, move):
@@ -211,10 +232,10 @@ class Predictor:
         chat = user_chat(packet) + [{"role": "assistant", "content": [{"type": "text", "text": move}]}]
         answer = self.processor.apply_chat_template(chat, tokenize=False)
         ids = self.tokenizer.encode(answer, add_special_tokens=False)
-        if ids[:len(prompt_ids)] != prompt_ids:
+        if ids[: len(prompt_ids)] != prompt_ids:
             raise ValueError("prompt and completion tokenize to different prefixes")
         end = ids.index(self.tokenizer.eos_token_id, len(prompt_ids)) + 1
-        return ids[len(prompt_ids):end]
+        return ids[len(prompt_ids) : end]
 
     def predict(self, packet, mode):
         if mode not in MODES:
@@ -225,20 +246,20 @@ class Predictor:
         torch = self._torch
         started = time.perf_counter()
         prompt_text, prompt_ids = self._prompt_ids(packet)
-        kwargs = dict(do_sample=False, max_new_tokens=MAX_NEW_TOKENS,
-                      eos_token_id=self.tokenizer.eos_token_id,
-                      pad_token_id=self.tokenizer.pad_token_id)
+        kwargs = dict(
+            do_sample=False,
+            max_new_tokens=MAX_NEW_TOKENS,
+            eos_token_id=self.tokenizer.eos_token_id,
+            pad_token_id=self.tokenizer.pad_token_id,
+        )
         if mode == "constrained":
-            trie = build_trie(self._candidate_ids(packet, prompt_text, prompt_ids, m)
-                              for m in legal_moves)
+            trie = build_trie(self._candidate_ids(packet, prompt_text, prompt_ids, m) for m in legal_moves)
             width = len(prompt_ids)
-            kwargs["prefix_allowed_tokens_fn"] = (
-                lambda _batch, ids: allowed_next(trie, ids[width:].tolist()))
+            kwargs["prefix_allowed_tokens_fn"] = lambda _batch, ids: allowed_next(trie, ids[width:].tolist())
         input_ids = torch.tensor([prompt_ids], device=self.device)
         with torch.inference_mode():
-            out = self.model.generate(
-                input_ids=input_ids, attention_mask=torch.ones_like(input_ids), **kwargs)
-        new = out[0, len(prompt_ids):].tolist()
+            out = self.model.generate(input_ids=input_ids, attention_mask=torch.ones_like(input_ids), **kwargs)
+        new = out[0, len(prompt_ids) :].tolist()
         # Count through the first EOS (inclusive); anything after is padding.
         eos = self.tokenizer.eos_token_id
         output_tokens = new.index(eos) + 1 if eos in new else len(new)
@@ -246,16 +267,22 @@ class Predictor:
         move = reply.strip()
         latency_ms = (time.perf_counter() - started) * 1000
         return Prediction(
-            move=move, raw_reply=reply,
+            move=move,
+            raw_reply=reply,
             legal=bool(legal_moves) and move in legal_moves,
-            input_tokens=len(prompt_ids), output_tokens=output_tokens, latency_ms=latency_ms)
+            input_tokens=len(prompt_ids),
+            output_tokens=output_tokens,
+            latency_ms=latency_ms,
+        )
 
     # --- Play mode (docs/model/modes-and-tools.md): play prompt, one submit_move call ---
 
     def _play_prompt_ids(self, packet, **prompt_kwargs):
         text = self.processor.apply_chat_template(
             mode_chat(play_prompt(self.prompt_kind, packet, n_board_tokens=self.n_board_tokens, **prompt_kwargs)),
-            tokenize=False, add_generation_prompt=True)
+            tokenize=False,
+            add_generation_prompt=True,
+        )
         return text, self.tokenizer.encode(text, add_special_tokens=False)
 
     def _generate(self, prompt_ids, max_new_tokens, **extra):
@@ -266,6 +293,7 @@ class Predictor:
             # then the host decodes from embeddings. `generate` returns only the new tokens, and a
             # prefix_allowed_tokens_fn is shown the prompt ids again so it sees what it sees without soft tokens.
             from model.encoder.inject import check_slots, injected_embeds
+
             check_slots(input_ids, self._image_token_id(), self._soft)
             fn = extra.pop("prefix_allowed_tokens_fn", None)
             if fn is not None:
@@ -273,20 +301,30 @@ class Predictor:
             with torch.inference_mode():
                 embeds = injected_embeds(self.model, input_ids, self._soft)
                 out = self.model.generate(
-                    inputs_embeds=embeds, attention_mask=torch.ones_like(input_ids), do_sample=False,
-                    max_new_tokens=max_new_tokens, eos_token_id=self.tokenizer.eos_token_id,
-                    pad_token_id=self.tokenizer.pad_token_id, **extra)
+                    inputs_embeds=embeds,
+                    attention_mask=torch.ones_like(input_ids),
+                    do_sample=False,
+                    max_new_tokens=max_new_tokens,
+                    eos_token_id=self.tokenizer.eos_token_id,
+                    pad_token_id=self.tokenizer.pad_token_id,
+                    **extra,
+                )
             new = out[0].tolist()
             eos = self.tokenizer.eos_token_id
-            return new[:new.index(eos) + 1] if eos in new else new
+            return new[: new.index(eos) + 1] if eos in new else new
         with torch.inference_mode():
             out = self.model.generate(
-                input_ids=input_ids, attention_mask=torch.ones_like(input_ids), do_sample=False,
-                max_new_tokens=max_new_tokens, eos_token_id=self.tokenizer.eos_token_id,
-                pad_token_id=self.tokenizer.pad_token_id, **extra)
-        new = out[0, len(prompt_ids):].tolist()
+                input_ids=input_ids,
+                attention_mask=torch.ones_like(input_ids),
+                do_sample=False,
+                max_new_tokens=max_new_tokens,
+                eos_token_id=self.tokenizer.eos_token_id,
+                pad_token_id=self.tokenizer.pad_token_id,
+                **extra,
+            )
+        new = out[0, len(prompt_ids) :].tolist()
         eos = self.tokenizer.eos_token_id
-        return new[:new.index(eos) + 1] if eos in new else new
+        return new[: new.index(eos) + 1] if eos in new else new
 
     def _image_token_id(self):
         return self.model.config.image_token_id
@@ -298,6 +336,7 @@ class Predictor:
         norm, at the last position of the chat-templated prompt. Soft tokens, when given, go through the
         documented `image_hidden_states` path (model/encoder/inject.py)."""
         from model.policy_head.head import last_hidden
+
         torch = self._torch
         if soft is None and self._image_token_id() in prompt_ids:
             raise ValueError("the prompt has <image> slots but no soft tokens were given")
@@ -308,6 +347,7 @@ class Predictor:
                 out = self.model(input_ids=input_ids, attention_mask=mask, output_hidden_states=True)
             else:
                 from model.encoder.inject import host_forward
+
                 out = host_forward(self.model, input_ids, soft, attention_mask=mask, output_hidden_states=True)
         return last_hidden(out.hidden_states[-1], mask).float()
 
@@ -334,18 +374,19 @@ class Predictor:
         return value
 
     def _play_answer_ids(self, prompt_ids, packet, answer):
-        chat = mode_chat(play_prompt(self.prompt_kind, packet)) + [{"role": "assistant", "content": [{"type": "text", "text": answer}]}]
-        ids = self.tokenizer.encode(self.processor.apply_chat_template(chat, tokenize=False),
-                                    add_special_tokens=False)
-        if ids[:len(prompt_ids)] != prompt_ids:
+        chat = mode_chat(play_prompt(self.prompt_kind, packet)) + [
+            {"role": "assistant", "content": [{"type": "text", "text": answer}]}
+        ]
+        ids = self.tokenizer.encode(self.processor.apply_chat_template(chat, tokenize=False), add_special_tokens=False)
+        if ids[: len(prompt_ids)] != prompt_ids:
             raise ValueError("prompt and completion tokenize to different prefixes")
         end = ids.index(self.tokenizer.eos_token_id, len(prompt_ids)) + 1
-        return ids[len(prompt_ids):end]
+        return ids[len(prompt_ids) : end]
 
     def _force_reasoning(self, packet, prompt_text, prompt_ids):
         """Supply the call head and let the model write the reasoning (greedy, stops at its closing quote)."""
         ids = self.tokenizer.encode(prompt_text + play_module.call_head(), add_special_tokens=False)
-        if ids[:len(prompt_ids)] != prompt_ids:
+        if ids[: len(prompt_ids)] != prompt_ids:
             raise ValueError("prompt and call head tokenize to different prefixes")
         new = self._generate(ids, PLAY_FORCED_TOKENS, stop_strings=['"'], tokenizer=self.tokenizer)
         text = self.tokenizer.decode(new, skip_special_tokens=True)
@@ -370,8 +411,10 @@ class Predictor:
         trie = build_trie(table)
         width = len(prompt_ids) + shared
         new = self._generate(
-            prompt_ids + first[:shared], max(len(k) for k in table),
-            prefix_allowed_tokens_fn=lambda _batch, ids: allowed_next(trie, ids[width:].tolist()))
+            prompt_ids + first[:shared],
+            max(len(k) for k in table),
+            prefix_allowed_tokens_fn=lambda _batch, ids: allowed_next(trie, ids[width:].tolist()),
+        )
         return table[tuple(new)], len(new)
 
     def predict_play(self, packet, mode):
@@ -396,9 +439,12 @@ class Predictor:
             try:
                 prompt_ids, new, text = self._free_play(packet)
                 fields, extra = play_module.resolve(
-                    text, legal_moves or [], mode,
+                    text,
+                    legal_moves or [],
+                    mode,
                     lambda prefix, suffix: self._constrain_move(packet, prompt_ids, prefix, suffix),
-                    lambda: self._force_reasoning(packet, self._play_prompt_ids(packet)[0], prompt_ids))
+                    lambda: self._force_reasoning(packet, self._play_prompt_ids(packet)[0], prompt_ids),
+                )
             finally:
                 self._soft = None
             out = dict(fields, raw_reply=text, input_tokens=len(prompt_ids), output_tokens=len(new) + extra)
@@ -406,8 +452,7 @@ class Predictor:
 
     def predict_coach(self, prompt_text):
         """Free greedy decode of a coach turn (model/serve/coach.py reads the commit rule off it)."""
-        text = self.processor.apply_chat_template(
-            mode_chat(prompt_text), tokenize=False, add_generation_prompt=True)
+        text = self.processor.apply_chat_template(mode_chat(prompt_text), tokenize=False, add_generation_prompt=True)
         ids = self.tokenizer.encode(text, add_special_tokens=False)
         new = self._generate(ids, COACH_MAX_NEW_TOKENS)
         return CoachGeneration(self.tokenizer.decode(new, skip_special_tokens=True), len(ids), len(new))

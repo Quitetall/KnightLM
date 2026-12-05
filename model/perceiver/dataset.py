@@ -1,4 +1,5 @@
 """Positions from the corpus, rendered boards, and the 64-square dataset."""
+
 import hashlib
 import json
 import random
@@ -8,8 +9,8 @@ import numpy as np
 
 from . import pieces as P
 from .fen import placement_to_labels
-from .render import render_board, board_to_cells
-from .styles import ALL_STYLES, Style
+from .render import board_to_cells, render_board
+from .styles import Style
 
 CORPUS_DEFAULT = Path("/mnt/4tb/artifacts/KnightLM/expire/corpus/run1-reasoning-2026-09-a")
 

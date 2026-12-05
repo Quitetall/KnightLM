@@ -24,10 +24,14 @@ def play_card():
 class ScorecardTests(unittest.TestCase):
     def test_raw_status_per_scripted_failure(self):
         _, records, card = play_card()
-        self.assertEqual([r["raw"]["status"] for r in records],
-                         ["ok", "unparseable", "illegal", "unparseable", "inconsistent", "unparseable"])
-        self.assertEqual([r["raw"]["play_code"] for r in records],
-                         ["ok", "extra_text", "illegal_move", "not_one_call", "stated_move_mismatch", "key_order"])
+        self.assertEqual(
+            [r["raw"]["status"] for r in records],
+            ["ok", "unparseable", "illegal", "unparseable", "inconsistent", "unparseable"],
+        )
+        self.assertEqual(
+            [r["raw"]["play_code"] for r in records],
+            ["ok", "extra_text", "illegal_move", "not_one_call", "stated_move_mismatch", "key_order"],
+        )
         self.assertEqual(card["prompt_kind"], "play")
         self.assertEqual(card["axes"]["play_raw_legality"]["legal"], 1)
         self.assertEqual(card["axes"]["play_raw_legality"]["n"], 6)
@@ -42,12 +46,18 @@ class ScorecardTests(unittest.TestCase):
 
     def test_constrained_repairs_only_where_reasoning_is_recoverable(self):
         _, records, card = play_card()
-        self.assertEqual([r["constrained"]["play_path"] for r in records],
-                         ["model", "none", "constrained_move", "none", "constrained_move", "none"])
-        self.assertEqual([r["constrained"]["status"] for r in records],
-                         ["ok", "unparseable", "ok", "unparseable", "ok", "unparseable"])
+        self.assertEqual(
+            [r["constrained"]["play_path"] for r in records],
+            ["model", "none", "constrained_move", "none", "constrained_move", "none"],
+        )
+        self.assertEqual(
+            [r["constrained"]["status"] for r in records],
+            ["ok", "unparseable", "ok", "unparseable", "ok", "unparseable"],
+        )
         block = card["axes"]["play_completion"]["constrained"]
-        self.assertEqual(block["by_path"], {"model": 1, "constrained_move": 2, "constrained_forced_reasoning": 0, "none": 3})
+        self.assertEqual(
+            block["by_path"], {"model": 1, "constrained_move": 2, "constrained_forced_reasoning": 0, "none": 3}
+        )
         self.assertEqual(block["by_code"]["constrained_no_reasoning"], 3)
         self.assertEqual(block["model_completion_valid"]["valid"], 1)
         self.assertEqual(block["completion_valid"]["valid"], 3)
@@ -78,8 +88,23 @@ class ScorecardTests(unittest.TestCase):
 
 class RunTests(unittest.TestCase):
     def run_cli(self, tmp, label, spec, *extra):
-        argv = ["--predictor", spec, "--label", label, "--rows", "6", "--corpus", str(make_corpus(Path(tmp) / "c")),
-                "--out-root", str(Path(tmp) / "out"), "--no-stockfish", "--no-tactics", "--timeout-s", "1", *extra]
+        argv = [
+            "--predictor",
+            spec,
+            "--label",
+            label,
+            "--rows",
+            "6",
+            "--corpus",
+            str(make_corpus(Path(tmp) / "c")),
+            "--out-root",
+            str(Path(tmp) / "out"),
+            "--no-stockfish",
+            "--no-tactics",
+            "--timeout-s",
+            "1",
+            *extra,
+        ]
         with contextlib.redirect_stdout(io.StringIO()):
             return run.main(argv)
 

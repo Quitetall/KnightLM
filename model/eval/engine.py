@@ -19,13 +19,13 @@ STOCKFISH_DEFAULT = Path.home() / ".local/bin/stockfish"
 
 
 def find_binary(explicit=None):
-    candidates = [explicit, os.environ.get("KNIGHTLM_BIN"), REPO / "target/release/knightlm",
-                  shutil.which("knightlm")]
+    candidates = [explicit, os.environ.get("KNIGHTLM_BIN"), REPO / "target/release/knightlm", shutil.which("knightlm")]
     for candidate in candidates:
         if candidate and Path(candidate).is_file():
             return Path(candidate).resolve()
-    raise FileNotFoundError("knightlm binary not found; build with `cargo build --release -p knightlm-cli`"
-                            " or set KNIGHTLM_BIN")
+    raise FileNotFoundError(
+        "knightlm binary not found; build with `cargo build --release -p knightlm-cli` or set KNIGHTLM_BIN"
+    )
 
 
 def find_stockfish(explicit=None):
@@ -53,8 +53,14 @@ class StockfishScorer:
     def _run(self, command, rows):
         payload = "".join(json.dumps(row, separators=(",", ":")) + "\n" for row in rows)
         env = dict(os.environ, STOCKFISH_PATH=str(self.stockfish))
-        done = subprocess.run([str(self.binary), *command, *self.extra_args()], input=payload, capture_output=True,
-                              text=True, timeout=self.timeout_s, env=env)
+        done = subprocess.run(
+            [str(self.binary), *command, *self.extra_args()],
+            input=payload,
+            capture_output=True,
+            text=True,
+            timeout=self.timeout_s,
+            env=env,
+        )
         if done.returncode != 0:
             raise RuntimeError(f"{command[0]} failed: {done.stderr.strip()[:500]}")
         out = [json.loads(line) for line in done.stdout.splitlines() if line.strip()]
@@ -70,7 +76,7 @@ class StockfishScorer:
         if not rows:
             return []
         size = max(1, -(-len(rows) // self.workers))
-        shards = [rows[i:i + size] for i in range(0, len(rows), size)]
+        shards = [rows[i : i + size] for i in range(0, len(rows), size)]
         with ThreadPoolExecutor(max_workers=len(shards)) as pool:
             parts = list(pool.map(lambda shard: self._run(command, shard), shards))
         merged = [record for part in parts for record in part]
@@ -96,8 +102,13 @@ class StockfishScorer:
 
     def info(self):
         return {
-            "engine": self.engine_name, "depth": self.depth, "threads": 1, "hash_mb": 64,
-            "fresh_hash_per_search": True, "cpl_clip_cp": 1000,
-            "stockfish_path": str(self.stockfish), "stockfish_sha256": sha256_path(self.stockfish),
+            "engine": self.engine_name,
+            "depth": self.depth,
+            "threads": 1,
+            "hash_mb": 64,
+            "fresh_hash_per_search": True,
+            "cpl_clip_cp": 1000,
+            "stockfish_path": str(self.stockfish),
+            "stockfish_sha256": sha256_path(self.stockfish),
             "knightlm_bin_sha256": sha256_path(self.binary),
         }

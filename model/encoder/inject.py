@@ -9,8 +9,6 @@ are bypassed and nothing in the host is patched. The count of `<image>` ids per 
 must equal the number of soft tokens (64, or 64 + n_global). SmolVLM-500M uses 64.
 """
 
-import torch
-
 
 def board_block(input_ids, image_token_id, n_tokens):
     """Placeholder ids for one board: `n_tokens` copies of the host's `<image>` id."""
@@ -22,8 +20,10 @@ def check_slots(input_ids, image_token_id, soft):
     per_sample = (input_ids == image_token_id).sum(dim=1)
     expected = soft.shape[0] // input_ids.shape[0] * soft.shape[1]
     if soft.shape[0] != input_ids.shape[0] or not bool((per_sample == expected).all()):
-        raise ValueError(f"<image> slots per sample {per_sample.tolist()} do not match "
-                         f"{soft.shape[1]} soft tokens per board x {soft.shape[0] // input_ids.shape[0]} boards")
+        raise ValueError(
+            f"<image> slots per sample {per_sample.tolist()} do not match "
+            f"{soft.shape[1]} soft tokens per board x {soft.shape[0] // input_ids.shape[0]} boards"
+        )
 
 
 def soft_tokens(encoder, projector, planes):
@@ -34,8 +34,13 @@ def soft_tokens(encoder, projector, planes):
 def host_forward(host, input_ids, soft, attention_mask=None, labels=None, **kwargs):
     """Run the host with board tokens in the image slot (no pixel_values)."""
     check_slots(input_ids, host.config.image_token_id, soft)
-    return host(input_ids=input_ids, attention_mask=attention_mask, labels=labels,
-                image_hidden_states=soft.to(host.dtype), **kwargs)
+    return host(
+        input_ids=input_ids,
+        attention_mask=attention_mask,
+        labels=labels,
+        image_hidden_states=soft.to(host.dtype),
+        **kwargs,
+    )
 
 
 def injected_embeds(host, input_ids, soft):

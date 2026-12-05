@@ -1,6 +1,9 @@
 """Parity check: verify knightlm SAN output against python-chess (independent oracle)."""
 
-import chess, json, sys
+import json
+import sys
+
+import chess
 
 
 def verify(path: str) -> int:

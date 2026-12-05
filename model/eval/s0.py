@@ -16,9 +16,9 @@ other type); `overall` still counts all rows. Compare arms on a group with the e
 """
 
 from model import prompt as prompt_module
+from model.corpus.s0 import EDGE_TYPES, TYPES
 from model.eval import explain as explain_module
 from model.eval.scorecard import call_with_timeout, rate
-from model.corpus.s0 import EDGE_TYPES, TYPES
 
 
 class _Complete:
@@ -33,7 +33,9 @@ class _Complete:
 
 def predict_rows(rows, predictor, kind, timeout_s=300.0):
     if not callable(getattr(predictor, "complete", None)):
-        raise ValueError("an S0 evaluation needs a predictor with complete(prompt_text) (model.serve.inference.Predictor)")
+        raise ValueError(
+            "an S0 evaluation needs a predictor with complete(prompt_text) (model.serve.inference.Predictor)"
+        )
     records = []
     adapter = _Complete(predictor)
     for index, row in enumerate(rows):
@@ -42,13 +44,27 @@ def predict_rows(rows, predictor, kind, timeout_s=300.0):
         if served != row["prompt"]:
             raise ValueError(f"row {row['id']}: stored prompt differs from model.prompt ({kind})")
         value, err_kind, err, wall = call_with_timeout(adapter, served, None, timeout_s)
-        record = {"idx": index, "id": row["id"], "type": qa["type"], "fen": packet["fen"], "answer": qa["answer"],
-                  "raw_reply": None, "reasoning": None, "code": None, "exact": False, "explain": None,
-                  "input_tokens": None, "output_tokens": None, "latency_ms": round(wall, 3), "error": err}
+        record = {
+            "idx": index,
+            "id": row["id"],
+            "type": qa["type"],
+            "fen": packet["fen"],
+            "answer": qa["answer"],
+            "raw_reply": None,
+            "reasoning": None,
+            "code": None,
+            "exact": False,
+            "explain": None,
+            "input_tokens": None,
+            "output_tokens": None,
+            "latency_ms": round(wall, 3),
+            "error": err,
+        }
         if value is not None:
             reply, input_tokens, output_tokens, latency = value
-            record.update(raw_reply=reply, input_tokens=input_tokens, output_tokens=output_tokens,
-                          latency_ms=round(latency, 3))
+            record.update(
+                raw_reply=reply, input_tokens=input_tokens, output_tokens=output_tokens, latency_ms=round(latency, 3)
+            )
             try:
                 parsed = prompt_module.parse_play_completion(reply)
             except prompt_module.PlayCompletionError as error:
@@ -58,7 +74,8 @@ def predict_rows(rows, predictor, kind, timeout_s=300.0):
                 record["reasoning"] = parsed["reasoning"]
                 record["exact"] = parsed["reasoning"].strip() == qa["answer"]
                 record["explain"] = explain_module.check_explanation(
-                    packet["fen"], packet["legal_moves"], parsed["reasoning"], None)
+                    packet["fen"], packet["legal_moves"], parsed["reasoning"], None
+                )
         else:
             record["code"] = err_kind
         records.append(record)
@@ -69,26 +86,45 @@ def block(records):
     n = len(records)
     exact = sum(r["exact"] for r in records)
     parsed = sum(r["code"] == "ok" for r in records)
-    return {"n": n, "exact": exact, "rate": rate(exact, n), "claim_failure_rate": rate(n - exact, n),
-            "parse_failures": n - parsed}
+    return {
+        "n": n,
+        "exact": exact,
+        "rate": rate(exact, n),
+        "claim_failure_rate": rate(n - exact, n),
+        "parse_failures": n - parsed,
+    }
 
 
 def axis(records):
-    by_type = {t: block([r for r in records if r["type"] == t]) for t in TYPES
-               if any(r["type"] == t for r in records)}
+    by_type = {t: block([r for r in records if r["type"] == t]) for t in TYPES if any(r["type"] == t for r in records)}
     explained = [r["explain"] for r in records]
-    groups = {"node": block([r for r in records if r["type"] not in EDGE_TYPES]),
-              "edge": block([r for r in records if r["type"] in EDGE_TYPES])}
-    return {"overall": block(records), "groups": groups, "edge_types": list(EDGE_TYPES), "by_type": by_type,
-            "explain_checks": explain_module.aggregate(explained) | {"source": "answer text, where explain.py claim types apply"}}
+    groups = {
+        "node": block([r for r in records if r["type"] not in EDGE_TYPES]),
+        "edge": block([r for r in records if r["type"] in EDGE_TYPES]),
+    }
+    return {
+        "overall": block(records),
+        "groups": groups,
+        "edge_types": list(EDGE_TYPES),
+        "by_type": by_type,
+        "explain_checks": explain_module.aggregate(explained)
+        | {"source": "answer text, where explain.py claim types apply"},
+    }
 
 
 def scorecard(records, kind, n_rows):
     if len(records) < n_rows:
         raise ValueError(f"{n_rows - len(records)} requested rows have no record")
     tokens = [r["input_tokens"] for r in records if r["input_tokens"] is not None]
-    return {"schema": "knightlm.scorecard/s0", "composite_score": None,
-            "composite_note": "none by design: the S0 axis is reported per question type",
-            "prompt_kind": kind, "modes": ["raw"],
-            "axes": {"rows": len(records), "s0_rules_qa": axis(records),
-                     "prompt_tokens": {"mean": round(sum(tokens) / len(tokens), 1) if tokens else None, "n": len(tokens)}}}
+    return {
+        "schema": "knightlm.scorecard/s0",
+        "composite_score": None,
+        "composite_note": "none by design: the S0 axis is reported per question type",
+        "prompt_kind": kind,
+        "modes": ["raw"],
+        "axes": {
+            "rows": len(records),
+            "s0_rules_qa": axis(records),
+            "prompt_tokens": {"mean": round(sum(tokens) / len(tokens), 1) if tokens else None, "n": len(tokens)},
+        },
+    }

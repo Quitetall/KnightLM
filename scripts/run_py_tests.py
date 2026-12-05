@@ -9,12 +9,13 @@ the job that installs torch, so a missing dependency there is an error, not a sk
     python3 scripts/run_py_tests.py model.eval.test_oracles ...
     python3 scripts/run_py_tests.py --forbid-skip 'torch|Pillow|peft' model.perceiver.test_perceiver
 """
+
 import argparse
 import re
 import sys
 import unittest
-from pathlib import Path
 from collections import defaultdict
+from pathlib import Path
 
 
 class Result(unittest.TextTestResult):

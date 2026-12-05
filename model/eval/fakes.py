@@ -28,8 +28,9 @@ class Fake:
         i = self.index.get(packet["fen"], -1)
         out = self.reply(i, packet, mode)
         move, reply, tokens, latency = out
-        return Prediction(move=move, raw_reply=reply, legal=True, input_tokens=100 + i,
-                          output_tokens=tokens, latency_ms=latency)
+        return Prediction(
+            move=move, raw_reply=reply, legal=True, input_tokens=100 + i, output_tokens=tokens, latency_ms=latency
+        )
 
     def target(self, i):
         return self.rows[i]["target"]
@@ -165,6 +166,7 @@ class PlayScripted(Fake):
 
     def texts(self, i, packet):
         from model.prompt import format_play_completion
+
         target, other = self.target(i), self.other_legal(i)
         say = f"White to move. I choose {target}."
         return [
@@ -173,17 +175,20 @@ class PlayScripted(Fake):
             format_play_completion("White to move. I choose a1a1.", "a1a1"),
             f"I think {target} is best.",
             format_play_completion(say, other),
-            '<tool_call>{"name":"submit_move","arguments":{"move":"%s","reasoning":"%s"}}</tool_call>' % (target, say),
+            '<tool_call>{"name":"submit_move","arguments":{"move":"%s","reasoning":"%s"}}</tool_call>'  # noqa: UP031 (JSON braces)
+            % (target, say),
         ][i]
 
     def predict(self, packet, mode):
         from model.serve import play
         from model.serve.inference import PlayPrediction
+
         i = self.index.get(packet["fen"], -1)
         text = self.texts(i, packet)
         fields, extra = play.resolve(text, packet["legal_moves"], mode, lambda p, s: (packet["legal_moves"][0], 2))
-        return PlayPrediction(raw_reply=text, input_tokens=300 + i, output_tokens=40 + extra, latency_ms=15.0 + i,
-                              **fields)
+        return PlayPrediction(
+            raw_reply=text, input_tokens=300 + i, output_tokens=40 + extra, latency_ms=15.0 + i, **fields
+        )
 
 
 def play_scripted():

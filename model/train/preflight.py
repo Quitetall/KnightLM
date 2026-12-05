@@ -10,9 +10,9 @@ so what is checked is what the GPU run will execute.
 import glob
 import importlib
 import os
-from pathlib import Path
 import re
 import sys
+from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -23,8 +23,9 @@ def locate_backend_python():
     env = os.environ.get("BLUT_HF_PYTHON_DIR")
     if env:
         return Path(env) if (Path(env) / "hf_image_text_data.py").is_file() else None
-    rev = re.search(r'blut-cookbooks\.git", rev = "([0-9a-f]{40})"',
-                    (REPO / "apps/blut-knightlm/Cargo.toml").read_text())
+    rev = re.search(
+        r'blut-cookbooks\.git", rev = "([0-9a-f]{40})"', (REPO / "apps/blut-knightlm/Cargo.toml").read_text()
+    )
     pattern = str(Path.home() / ".cargo/git/checkouts/blut-cookbooks-*/*/src/backends/hf_trainer/python")
     found = sorted(glob.glob(pattern))
     preferred = [p for p in found if rev and Path(p).parts[-5].startswith(rev.group(1)[:7])]
@@ -45,6 +46,7 @@ def load_backend(path):
 
 def load_processor(base_dir):
     from transformers import AutoProcessor
+
     return AutoProcessor.from_pretrained(base_dir, local_files_only=True)
 
 
@@ -53,13 +55,27 @@ def percentile(values, q):
     return ordered[min(len(ordered) - 1, int(q * len(ordered)))]
 
 
-def cpu_steps(base_dir, regex, examples, data, train, rank, alpha, lr, steps=2, batch=2, seq_len=2048, extension=None,
-              already_extended=False):
+def cpu_steps(
+    base_dir,
+    regex,
+    examples,
+    data,
+    train,
+    rank,
+    alpha,
+    lr,
+    steps=2,
+    batch=2,
+    seq_len=2048,
+    extension=None,
+    already_extended=False,
+):
     """Two optimiser steps on CPU in float32 with the trainer's encode/collate.
 
     `extension` = (tokenizer, base, mode) for a ctok1 run: the model is extended in memory and the new rows train
     through `trainable_token_indices` (model/train/ctok.py)."""
     import time
+
     import peft
     import torch
     from transformers import AutoModelForImageTextToText
@@ -68,10 +84,12 @@ def cpu_steps(base_dir, regex, examples, data, train, rank, alpha, lr, steps=2, 
     torch.manual_seed(0)
     torch.set_num_threads(min(8, os.cpu_count() or 1))
     model = AutoModelForImageTextToText.from_pretrained(base_dir, local_files_only=True, dtype=torch.float32)
-    resolved = train.resolve_lora_regex({"lora_target_regex": regex}, model.config.model_type,
-                                        [n for n, _ in model.named_modules()])
+    resolved = train.resolve_lora_regex(
+        {"lora_target_regex": regex}, model.config.model_type, [n for n, _ in model.named_modules()]
+    )
     if extension:
         from model.train import ctok
+
         tokenizer, ext_base, mode = extension
         if not already_extended:  # a built snapshot has its rows initialised and its matrices resized
             ctok.extend_model(model, tokenizer, ext_base)
@@ -88,7 +106,7 @@ def cpu_steps(base_dir, regex, examples, data, train, rank, alpha, lr, steps=2, 
     losses, norms = [], []
     model.train()
     for i in range(steps):
-        cols = data.collate(usable[i * batch:(i + 1) * batch], 0)
+        cols = data.collate(usable[i * batch : (i + 1) * batch], 0)
         inputs = {k: torch.tensor(v) for k, v in cols.items()}
         optimizer.zero_grad(set_to_none=True)
         loss = model(**inputs, use_cache=False).loss
@@ -105,7 +123,16 @@ def cpu_steps(base_dir, regex, examples, data, train, rank, alpha, lr, steps=2, 
     extra = {}
     if extension:
         from model.train import ctok
+
         extra = {"ctok_parameters": ctok.parameter_report(model), "ctok_mode": extension[2]}
-    return {**extra, "steps": steps, "batch": batch, "losses": losses, "grad_norms": norms,
-            "trainable_parameters": sum(p.numel() for p in params), "lora_target_regex": resolved,
-            "model_type": model.config.model_type, "seconds": round(time.monotonic() - started, 1)}
+    return {
+        **extra,
+        "steps": steps,
+        "batch": batch,
+        "losses": losses,
+        "grad_norms": norms,
+        "trainable_parameters": sum(p.numel() for p in params),
+        "lora_target_regex": resolved,
+        "model_type": model.config.model_type,
+        "seconds": round(time.monotonic() - started, 1),
+    }

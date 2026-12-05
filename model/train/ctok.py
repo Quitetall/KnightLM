@@ -76,8 +76,13 @@ def trainable_token_indices(model, base, mode="embed+head"):
 
 
 def lora_config(peft, model, regex, rank, alpha, base, mode="embed+head"):
-    return peft.LoraConfig(r=rank, lora_alpha=alpha, target_modules=regex, bias="none",
-                           trainable_token_indices=trainable_token_indices(model, base, mode))
+    return peft.LoraConfig(
+        r=rank,
+        lora_alpha=alpha,
+        target_modules=regex,
+        bias="none",
+        trainable_token_indices=trainable_token_indices(model, base, mode),
+    )
 
 
 def parameter_report(model):
@@ -97,9 +102,15 @@ def parameter_report(model):
     config = model.config
     tied = bool(getattr(getattr(config, "text_config", config), "tie_word_embeddings", False))
     untied = not tied
-    return {"lora": lora, "new_token_rows": rows, "other": other, "trainable": lora + rows + other,
-            "new_rows_per_matrix": vocab.SIZE * hidden, "head_untied": untied,
-            "modules_to_save_alternative": total_rows * hidden * (2 if untied else 1)}
+    return {
+        "lora": lora,
+        "new_token_rows": rows,
+        "other": other,
+        "trainable": lora + rows + other,
+        "new_rows_per_matrix": vocab.SIZE * hidden,
+        "head_untied": untied,
+        "modules_to_save_alternative": total_rows * hidden * (2 if untied else 1),
+    }
 
 
 def sha256_file(path):
@@ -126,12 +137,21 @@ def build_base(base_dir, out_dir, seed=0):
     model.save_pretrained(out_dir)
     processor.save_pretrained(out_dir)
     weights = out_dir / "model.safetensors"
-    record = {"format": "knightlm-ctok-extension/1", "spec_version": vocab.SPEC_VERSION,
-              "vocab_sha256": vocab.vocab_sha256(), "vocab_size": vocab.SIZE, "base": base, "seed": seed,
-              "head_untied": untied, "stock_base_dir": str(base_dir),
-              "stock_weights_sha256": sha256_file(base_dir / "model.safetensors") if (base_dir / "model.safetensors").is_file() else None,
-              "extended_weights_sha256": sha256_file(weights) if weights.is_file() else None,
-              "init": "model/tokenizer/hf.py init_new_rows"}
+    record = {
+        "format": "knightlm-ctok-extension/1",
+        "spec_version": vocab.SPEC_VERSION,
+        "vocab_sha256": vocab.vocab_sha256(),
+        "vocab_size": vocab.SIZE,
+        "base": base,
+        "seed": seed,
+        "head_untied": untied,
+        "stock_base_dir": str(base_dir),
+        "stock_weights_sha256": sha256_file(base_dir / "model.safetensors")
+        if (base_dir / "model.safetensors").is_file()
+        else None,
+        "extended_weights_sha256": sha256_file(weights) if weights.is_file() else None,
+        "init": "model/tokenizer/hf.py init_new_rows",
+    }
     (out_dir / EXTENSION).write_text(json.dumps(record, indent=2) + "\n")
     return record
 

@@ -1,6 +1,7 @@
 """The knightlm-uci game gate (scripts/knightlm_uci_game_gate.sh): a short Stockfish match through
 the real serving app over a fake predictor. Skipped, with a reason, without the built binaries,
 Stockfish, or fastapi; CI's `model-torch` job has all three and forbids the skip."""
+
 import os
 import shutil
 import subprocess
@@ -21,7 +22,10 @@ def bin_dir():
 
 def have_server_deps():
     try:
-        import fastapi, httpx, uvicorn  # noqa: F401
+        import fastapi  # noqa: F401
+        import httpx  # noqa: F401
+        import uvicorn  # noqa: F401
+
         return True
     except ImportError:
         return False

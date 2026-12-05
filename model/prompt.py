@@ -33,16 +33,14 @@ MAX_SUMMARY_CHARS = 1200
 MAX_RECENT_MESSAGES = 6
 MAX_MESSAGE_CHARS = 800
 
-PLAY_INSTRUCTION = 'You are playing chess in competition mode. Reply with exactly one tool call: call submit_move with a short reasoning field first, then a legal UCI move. Use only the tools listed.\n'
+PLAY_INSTRUCTION = "You are playing chess in competition mode. Reply with exactly one tool call: call submit_move with a short reasoning field first, then a legal UCI move. Use only the tools listed.\n"
 # `play-reads` (reasoning v2 variant b, docs/model/reasoning-v2.md): the same prompt except that the read tools may be
 # called before submit_move, so the "exactly one tool call" wording is replaced for that kind only.
-PLAY_READS_INSTRUCTION = 'You are playing chess in competition mode. You may first call read tools to check facts, one tool call per turn, each answered by a tool result; then finish with a tool call to submit_move with a short reasoning field first, then a legal UCI move. Use only the tools listed.\n'
-COACH_INSTRUCTION = 'You are a chess coach playing a game. Your first line must be `Provisional: <legal UCI move>`. You may think aloud and later write another `Provisional: <legal UCI move>` line to change it; the last legal one is your move when you stop. Then reply to the user. Use only the tools listed.\n'
+PLAY_READS_INSTRUCTION = "You are playing chess in competition mode. You may first call read tools to check facts, one tool call per turn, each answered by a tool result; then finish with a tool call to submit_move with a short reasoning field first, then a legal UCI move. Use only the tools listed.\n"
+COACH_INSTRUCTION = "You are a chess coach playing a game. Your first line must be `Provisional: <legal UCI move>`. You may think aloud and later write another `Provisional: <legal UCI move>` line to change it; the last legal one is your move when you stop. Then reply to the user. Use only the tools listed.\n"
 COMBINED_INSTRUCTION = "You are a chess coach that also plays competitively. The line `Mode: play` or `Mode: coach` after the tool lists names this turn's mode; call only that mode's tools. In play mode reply with exactly one submit_move call, reasoning field first, then a legal UCI move. In coach mode your first line must be `Provisional: <legal UCI move>`, which a later `Provisional:` line may revise (the last legal one is your move), then reply to the user.\n"
 _INSTRUCTIONS = {"play": PLAY_INSTRUCTION, "coach": COACH_INSTRUCTION}
-TOOL_CALL_FORMAT = (
-    '<tool_call>{"name": "<tool>", "arguments": {...}}</tool_call>\n'
-)
+TOOL_CALL_FORMAT = '<tool_call>{"name": "<tool>", "arguments": {...}}</tool_call>\n'
 MAX_REASONING_CHARS = 400
 EXCERPT_CHARS = 120
 
@@ -106,12 +104,7 @@ def play_text(packet, schemas=None, instruction=None):
 
 def coach_text(packet, summary=None, recent=(), schemas=None):
     """Coach mode: fixed prefix, bounded chat context, then the packet last."""
-    return (
-        prefix("coach", schemas)
-        + chat_context(summary, recent)
-        + "Position packet:\n"
-        + packet_json(packet)
-    )
+    return prefix("coach", schemas) + chat_context(summary, recent) + "Position packet:\n" + packet_json(packet)
 
 
 def mode_chat(text):
@@ -202,11 +195,11 @@ def parse_play_completion(text):
     start, end = text.index(TOOL_CALL_OPEN), text.index(TOOL_CALL_CLOSE)
     if end < start:
         raise err("not_one_call")
-    if text[:start].strip() or text[end + len(TOOL_CALL_CLOSE):].strip():
+    if text[:start].strip() or text[end + len(TOOL_CALL_CLOSE) :].strip():
         raise err("extra_text")
     try:
         top = json.loads(
-            text[start + len(TOOL_CALL_OPEN):end].strip(),
+            text[start + len(TOOL_CALL_OPEN) : end].strip(),
             object_pairs_hook=_Obj,
             parse_constant=_no_constant,
         )
@@ -257,10 +250,10 @@ def summarize_chat(previous, dropped):
     joined = " | ".join(parts)
     if len(joined) <= MAX_SUMMARY_CHARS:
         return joined
-    tail = joined[-(MAX_SUMMARY_CHARS - 1):]
+    tail = joined[-(MAX_SUMMARY_CHARS - 1) :]
     cut = tail.find(" | ")
     if cut >= 0:
-        tail = tail[cut + 3:]
+        tail = tail[cut + 3 :]
     return "\u2026" + tail
 
 
@@ -302,11 +295,18 @@ _REPO = Path(__file__).resolve().parent.parent
 
 def knightlm_binary(explicit=None):
     """The compiler binary: explicit path, KNIGHTLM_BIN, then target/release and target/debug."""
-    candidates = [explicit, os.environ.get("KNIGHTLM_BIN"), _REPO / "target/release/knightlm", _REPO / "target/debug/knightlm"]
+    candidates = [
+        explicit,
+        os.environ.get("KNIGHTLM_BIN"),
+        _REPO / "target/release/knightlm",
+        _REPO / "target/debug/knightlm",
+    ]
     for candidate in candidates:
         if candidate and Path(candidate).is_file():
             return Path(candidate).resolve()
-    raise FileNotFoundError("knightlm binary not found: build it (cargo build --release -p knightlm-cli) or set KNIGHTLM_BIN")
+    raise FileNotFoundError(
+        "knightlm binary not found: build it (cargo build --release -p knightlm-cli) or set KNIGHTLM_BIN"
+    )
 
 
 @functools.lru_cache(maxsize=65536)

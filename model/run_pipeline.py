@@ -23,9 +23,9 @@ a real ETL step would produce the same kind of directory. `ingest()` is the seam
 import argparse
 import json
 import os
-from pathlib import Path
 import shutil
 import sys
+from pathlib import Path
 
 from model.corpus.pipeline import MANIFEST, read_corpus, sha256_file
 from model.tests.fixtures import slice_corpus
@@ -64,10 +64,28 @@ def ingest(source, work, train_games, holdout_games, shard_games=64):
 
 
 def entry_argv(snapshot, work, args, gpu):
-    argv = ["--corpus", str(snapshot), "--run", args.run, "--run-root", str(Path(work) / "runs"),
-            "--base", args.base, "--batch-size", str(args.batch_size), "--grad-accum", str(args.grad_accum),
-            "--max-steps", str(args.steps), "--save-steps", str(args.save_steps),
-            "--eval-rows", str(args.eval_rows), "--eval-out-root", str(Path(work) / "eval")]
+    argv = [
+        "--corpus",
+        str(snapshot),
+        "--run",
+        args.run,
+        "--run-root",
+        str(Path(work) / "runs"),
+        "--base",
+        args.base,
+        "--batch-size",
+        str(args.batch_size),
+        "--grad-accum",
+        str(args.grad_accum),
+        "--max-steps",
+        str(args.steps),
+        "--save-steps",
+        str(args.save_steps),
+        "--eval-rows",
+        str(args.eval_rows),
+        "--eval-out-root",
+        str(Path(work) / "eval"),
+    ]
     for flag in ("base_dir", "blut_bin", "eval_repo"):
         if getattr(args, flag):
             argv += [f"--{flag.replace('_', '-')}", str(getattr(args, flag))]
@@ -87,12 +105,16 @@ def link_report(snapshot, work, run):
     run_dir = Path(work) / "runs" / run
     digest = sha256_file(snapshot / MANIFEST)
     found = {"snapshot": digest}
-    for name, path, key in (("entry", run_dir / "entry.json", None), ("run", run_dir / "run-manifest.json", None)):
+    for name, path, _key in (("entry", run_dir / "entry.json", None), ("run", run_dir / "run-manifest.json", None)):
         if path.is_file():
             body = json.loads(path.read_text())
             found[name] = body["corpus_manifest_sha256"] if name == "run" else body["corpus"]["manifest_sha256"]
-    return {"digests": found, "same": len(set(found.values())) == 1 and len(found) == 3,
-            "entry_manifest": str(run_dir / "entry.json"), "run_manifest": str(run_dir / "run-manifest.json")}
+    return {
+        "digests": found,
+        "same": len(set(found.values())) == 1 and len(found) == 3,
+        "entry_manifest": str(run_dir / "entry.json"),
+        "run_manifest": str(run_dir / "run-manifest.json"),
+    }
 
 
 def main(argv=None, launcher=None):

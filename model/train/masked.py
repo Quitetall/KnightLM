@@ -20,15 +20,16 @@ final call parses), cpu_steps (two optimiser steps on the real base on CPU, the 
 
 import argparse
 import json
-from pathlib import Path
 import shutil
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 from model import prompt as prompt_module
-from model.corpus.pipeline import MANIFEST, sha256_file
-from model.encoder import rows as rows_module, task
+from model.corpus.pipeline import sha256_file
+from model.encoder import rows as rows_module
+from model.encoder import task
 from model.policy_head import joint
 from model.train import segments as segments_module
 from model.train.bases import BASES, DEFAULT_RUN_ROOT, RECOMMENDED
@@ -48,6 +49,7 @@ def kinds_of(rows):
 
 def serve_stub(processor, kind):
     from model.serve.inference import Predictor
+
     stub = object.__new__(Predictor)
     stub.processor, stub.tokenizer = processor, processor.tokenizer
     stub.prompt_kind, stub.n_board_tokens = kind, prompt_module.BOARD_TOKENS
@@ -75,21 +77,28 @@ def check_serve_parity(rows, processor, data):
         total = len(ids) - len(prompt_ids)
         kept = sum(1 for x in labels if x != segments_module.IGNORE)
         removed, trained = removed + total - kept, trained + kept
-    return {"status": "ok", "rows": len(rows), "kinds": kinds_of(rows), "completion_tokens_trained": trained,
-            "completion_tokens_masked": removed,
-            "contract": "trainer prompt ids == Predictor._play_prompt_ids for the row's kind; labels -100 over results"}
+    return {
+        "status": "ok",
+        "rows": len(rows),
+        "kinds": kinds_of(rows),
+        "completion_tokens_trained": trained,
+        "completion_tokens_masked": removed,
+        "contract": "trainer prompt ids == Predictor._play_prompt_ids for the row's kind; labels -100 over results",
+    }
 
 
 def reload_equivalence(fresh_host, adapter_dir, trained_model, rows, processor, device="cpu"):
     """Largest absolute difference of the next-token logits at the end of each row's prompt, trained vs reloaded."""
     import peft
     import torch
+
     served = peft.PeftModel.from_pretrained(fresh_host, adapter_dir).eval()
     trained_model.eval()
     worst = 0.0
     for row in rows:
-        text = processor.apply_chat_template(prompt_module.mode_chat(row["prompt"]), tokenize=False,
-                                             add_generation_prompt=True)
+        text = processor.apply_chat_template(
+            prompt_module.mode_chat(row["prompt"]), tokenize=False, add_generation_prompt=True
+        )
         ids = torch.tensor([processor.tokenizer.encode(text, add_special_tokens=False)], device=device)
         with torch.no_grad():
             want = trained_model(input_ids=ids).logits[0, -1].float()
@@ -99,19 +108,44 @@ def reload_equivalence(fresh_host, adapter_dir, trained_model, rows, processor, 
 
 
 def config_of(args):
-    return {"mode": "joint", "epochs": args.epochs, "batch_size": args.batch_size, "grad_accum": args.grad_accum,
-            "seq_len": args.seq_len, "lr": args.lr, "projector_lr_mult": 1.0, "rank": args.rank, "alpha": args.alpha,
-            "seed": args.seed, "warmup_ratio": args.warmup_ratio, "lr_scheduler": args.lr_scheduler,
-            "max_grad_norm": args.max_grad_norm, "save_steps": args.save_steps, "shuffle_buffer": args.shuffle_buffer,
-            "max_steps": args.max_steps, "logging_steps": args.logging_steps}
+    return {
+        "mode": "joint",
+        "epochs": args.epochs,
+        "batch_size": args.batch_size,
+        "grad_accum": args.grad_accum,
+        "seq_len": args.seq_len,
+        "lr": args.lr,
+        "projector_lr_mult": 1.0,
+        "rank": args.rank,
+        "alpha": args.alpha,
+        "seed": args.seed,
+        "warmup_ratio": args.warmup_ratio,
+        "lr_scheduler": args.lr_scheduler,
+        "max_grad_norm": args.max_grad_norm,
+        "save_steps": args.save_steps,
+        "shuffle_buffer": args.shuffle_buffer,
+        "max_steps": args.max_steps,
+        "logging_steps": args.logging_steps,
+    }
 
 
-def execute(args, rows_file, run_dir, device, dtype_name, max_steps=None, reload_atol=1e-3, emit=print,
-            corpus_manifest_sha256=None):
+def execute(
+    args,
+    rows_file,
+    run_dir,
+    device,
+    dtype_name,
+    max_steps=None,
+    reload_atol=1e-3,
+    emit=print,
+    corpus_manifest_sha256=None,
+):
     import peft
     import torch
     from transformers import AutoModelForImageTextToText
+
     from model.policy_head.train import load_stack
+
     data, train_mod, processor, base_dir, base, _ = load_stack(args)
     dtype = getattr(torch, dtype_name)
 
@@ -120,10 +154,12 @@ def execute(args, rows_file, run_dir, device, dtype_name, max_steps=None, reload
 
     torch.manual_seed(args.seed)
     model = load_host()
-    regex = train_mod.resolve_lora_regex({"lora_target_regex": args.lora_target_regex}, model.config.model_type,
-                                         [n for n, _ in model.named_modules()])
-    model = peft.get_peft_model(model, peft.LoraConfig(r=args.rank, lora_alpha=args.alpha, target_modules=regex,
-                                                       bias="none"))
+    regex = train_mod.resolve_lora_regex(
+        {"lora_target_regex": args.lora_target_regex}, model.config.model_type, [n for n, _ in model.named_modules()]
+    )
+    model = peft.get_peft_model(
+        model, peft.LoraConfig(r=args.rank, lora_alpha=args.alpha, target_modules=regex, bias="none")
+    )
     cfg = config_of(args)
     if max_steps:
         cfg["max_steps"] = max_steps
@@ -133,35 +169,56 @@ def execute(args, rows_file, run_dir, device, dtype_name, max_steps=None, reload
     def snapshot(step):
         model.save_pretrained(run_dir / "snapshots" / f"step-{step:06d}")
         emit({"kind": "saved", "step": step})
+
     cfg.update(snapshot=snapshot, checkpoint_dir=run_dir / "resume", resume=bool(getattr(args, "resume", False)))
     summary = task.train_loop(model, None, None, processor, data, [Path(rows_file)], cfg, emit, device=device)
     model.save_pretrained(run_dir / "adapter")
     adapter_sha = sha256_file(run_dir / "adapter" / "adapter_model.safetensors")
     rows = [json.loads(line) for line in Path(rows_file).read_text().splitlines()]
-    manifest = {"schema": "knightlm.masked-train/v1", "base_sha256": base["weights_sha256"], "adapter_sha256": adapter_sha,
-                "rows_sha256": sha256_file(rows_file), "corpus_manifest_sha256": corpus_manifest_sha256,
-                "prompt_kinds": kinds_of(rows), "train": dict(meta, steps=summary["steps"])}
+    manifest = {
+        "schema": "knightlm.masked-train/v1",
+        "base_sha256": base["weights_sha256"],
+        "adapter_sha256": adapter_sha,
+        "rows_sha256": sha256_file(rows_file),
+        "corpus_manifest_sha256": corpus_manifest_sha256,
+        "prompt_kinds": kinds_of(rows),
+        "train": dict(meta, steps=summary["steps"]),
+    }
     (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     worst = reload_equivalence(load_host(), run_dir / "adapter", model, rows[:3], processor, device)
     if worst > reload_atol:
         raise RuntimeError(f"the reloaded adapter differs from the trained one: max logit error {worst}")
-    summary.update(outputs={"adapter_dir": str(run_dir / "adapter"), "adapter_sha256": adapter_sha},
-                   reload_max_logit_error=worst, device=device, dtype=dtype_name, adapter_target_regex=regex)
+    summary.update(
+        outputs={"adapter_dir": str(run_dir / "adapter"), "adapter_sha256": adapter_sha},
+        reload_max_logit_error=worst,
+        device=device,
+        dtype=dtype_name,
+        adapter_target_regex=regex,
+    )
     (run_dir / "train_summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     return summary
 
 
 def plan_for(args):
     from model.policy_head.train import load_stack, resources
-    from model.train.run import Refused as RunRefused, check_corpus, corpus_path
+    from model.train.run import Refused as RunRefused
+    from model.train.run import check_corpus, corpus_path
+
     corpus = corpus_path(args.corpus)
     args.corpus = corpus
     run_dir = Path(args.run_root) / (args.run or "<run>")
-    plan = {"entry_point": "model.train.masked", "run": args.run, "run_dir": str(run_dir), "checks": {},
-            "config": config_of(args)}
+    plan = {
+        "entry_point": "model.train.masked",
+        "run": args.run,
+        "run_dir": str(run_dir),
+        "checks": {},
+        "config": config_of(args),
+    }
     if args.run and run_dir.exists() and not args.resume:
-        raise Refused(f"run directory {run_dir} exists; choose a new --run, or pass --resume to continue a crashed "
-                      "run from its last checkpoint (a finished run is never extended)")
+        raise Refused(
+            f"run directory {run_dir} exists; choose a new --run, or pass --resume to continue a crashed "
+            "run from its last checkpoint (a finished run is never extended)"
+        )
     if args.resume and not (run_dir / "resume" / "state.pt").is_file():
         raise Refused(f"--resume needs a checkpoint at {run_dir / 'resume' / 'state.pt'}")
     try:
@@ -169,7 +226,7 @@ def plan_for(args):
     except RunRefused as error:
         raise Refused(str(error)) from error
     plan["checks"]["corpus_audit"] = audit
-    rows = train[:args.rows]
+    rows = train[: args.rows]
     masked = sum(1 for r in rows if r.get("segments") and segments_module.masked_spans(r["segments"]))
     plan["checks"]["rows"] = task.check("ok", rows=len(rows), kinds=kinds_of(rows), rows_with_a_mask=masked)
     if any(r.get("variant") == "b" for r in rows) and masked != len(rows):
@@ -183,8 +240,10 @@ def plan_for(args):
             data, _, processor, _, base, _ = load_stack(args)
         except ImportError as error:
             for name in names:
-                plan["checks"][name] = task.check("skipped", reason=f"training stack unavailable here: {error} "
-                                                                    "(run with the image-text venv's python)")
+                plan["checks"][name] = task.check(
+                    "skipped",
+                    reason=f"training stack unavailable here: {error} (run with the image-text venv's python)",
+                )
         else:
             plan["checks"]["base_weights"] = base
             plan["checks"]["prompt_parity"] = check_serve_parity(rows[:SAMPLE_ROWS], processor, data)
@@ -194,33 +253,61 @@ def plan_for(args):
                 scratch = Path(tempfile.mkdtemp(prefix="masked-preflight-", dir=args.scratch))
                 try:
                     shard = rows_module.write_jsonl(scratch / "train-00000.jsonl", rows[:CPU_STEP_ROWS])
-                    cpu_args = argparse.Namespace(**{**vars(args), "batch_size": 2, "grad_accum": 1, "epochs": 1,
-                                                     "shuffle_buffer": 1, "save_steps": 0, "logging_steps": 1,
-                                                     "resume": False})
+                    cpu_args = argparse.Namespace(
+                        **{
+                            **vars(args),
+                            "batch_size": 2,
+                            "grad_accum": 1,
+                            "epochs": 1,
+                            "shuffle_buffer": 1,
+                            "save_steps": 0,
+                            "logging_steps": 1,
+                            "resume": False,
+                        }
+                    )
                     started = time.monotonic()
-                    summary = execute(cpu_args, shard, scratch / "run", "cpu", "float32", max_steps=2,
-                                      reload_atol=1e-4, emit=lambda _e: None)
+                    summary = execute(
+                        cpu_args,
+                        shard,
+                        scratch / "run",
+                        "cpu",
+                        "float32",
+                        max_steps=2,
+                        reload_atol=1e-4,
+                        emit=lambda _e: None,
+                    )
                     plan["checks"]["cpu_steps"] = task.check(
-                        "ok", steps=summary["steps"], first=summary["first"], last=summary["last"],
+                        "ok",
+                        steps=summary["steps"],
+                        first=summary["first"],
+                        last=summary["last"],
                         reload_max_logit_error=summary["reload_max_logit_error"],
                         trainable_adapter_parameters=summary["trainable_adapter_parameters"],
                         seconds=round(time.monotonic() - started, 1),
-                        note="the --gpu code path (execute) on CPU float32 with 2 steps; adapter reloaded")
+                        note="the --gpu code path (execute) on CPU float32 with 2 steps; adapter reloaded",
+                    )
                 finally:
                     shutil.rmtree(scratch, ignore_errors=True)
     per_step = args.batch_size * args.grad_accum
-    plan["estimate"] = {"rows": len(rows), "epochs": args.epochs,
-                        "optimizer_steps": args.max_steps or (len(rows) * args.epochs) // per_step,
-                        "minutes": [round(len(rows) * args.epochs * ms / 60000, 1) for ms in MS_PER_ROW],
-                        "note": "UNMEASURED: planned from Run 1 short (75 ms/row); re-measure on the first 200 steps"}
+    plan["estimate"] = {
+        "rows": len(rows),
+        "epochs": args.epochs,
+        "optimizer_steps": args.max_steps or (len(rows) * args.epochs) // per_step,
+        "minutes": [round(len(rows) * args.epochs * ms / 60000, 1) for ms in MS_PER_ROW],
+        "note": "UNMEASURED: planned from Run 1 short (75 ms/row); re-measure on the first 200 steps",
+    }
     res = resources(args.run_root)
     res["refusals"] = [r for r in res["refusals"] if "GPU memory" not in r] + (
         [f"{res['gpu']['free_gb']} GB GPU memory free; the plan assumes {MIN_FREE_VRAM_GB}"]
-        if res["gpu"] and res["gpu"]["free_gb"] < MIN_FREE_VRAM_GB else [])
+        if res["gpu"] and res["gpu"]["free_gb"] < MIN_FREE_VRAM_GB
+        else []
+    )
     res["vram_estimate_gb"] = VRAM_GB_ESTIMATE
     plan["resources"] = res
-    plan["serve"] = (f"python -m model.eval.run --prompt-kind {kinds_of(rows)[0]} ... (scoring) ; the Python server "
-                     "does not run read tools between turns (play-reads is a training and scoring kind)")
+    plan["serve"] = (
+        f"python -m model.eval.run --prompt-kind {kinds_of(rows)[0]} ... (scoring) ; the Python server "
+        "does not run read tools between turns (play-reads is a training and scoring kind)"
+    )
     plan["skipped_checks"] = [n for n, c in plan["checks"].items() if c["status"] == "skipped"]
     plan["_rows"] = rows
     return plan
@@ -232,6 +319,7 @@ def launch(args, plan):
     if plan["resources"]["refusals"]:
         raise Refused("; ".join(plan["resources"]["refusals"]))
     import torch
+
     if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported():
         raise Refused("training needs CUDA with bfloat16 support")
     run_dir = Path(plan["run_dir"])
@@ -239,21 +327,35 @@ def launch(args, plan):
     rows_file = run_dir / "rows" / "train-00000.jsonl"
     if not args.resume:
         rows_module.write_jsonl(rows_file, plan["_rows"])
-    entry = {"schema": "knightlm.masked-train-entry/v1", "status": "resumed" if args.resume else "started",
-             "started_utc": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()), "config": plan["config"],
-             "corpus": str(args.corpus), "base": args.base, "rows_sha256": sha256_file(rows_file)}
+    entry = {
+        "schema": "knightlm.masked-train-entry/v1",
+        "status": "resumed" if args.resume else "started",
+        "started_utc": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()),
+        "config": plan["config"],
+        "corpus": str(args.corpus),
+        "base": args.base,
+        "rows_sha256": sha256_file(rows_file),
+    }
     entry_path = run_dir / "entry.json"
     entry_path.write_text(json.dumps(entry, indent=2) + "\n")
     try:
         with (run_dir / "train.log").open("a") as log:
-            summary = execute(args, rows_file, run_dir, "cuda", "bfloat16",
-                              emit=lambda e: (log.write(json.dumps(e) + "\n"), log.flush()),
-                              corpus_manifest_sha256=plan["checks"]["corpus_audit"]["manifest_sha256"])
+            summary = execute(
+                args,
+                rows_file,
+                run_dir,
+                "cuda",
+                "bfloat16",
+                emit=lambda e: (log.write(json.dumps(e) + "\n"), log.flush()),
+                corpus_manifest_sha256=plan["checks"]["corpus_audit"]["manifest_sha256"],
+            )
     except Exception as error:
         entry.update(status="failed", error=f"{type(error).__name__}: {error}")
         entry_path.write_text(json.dumps(entry, indent=2) + "\n")
         raise
-    entry.update(status="succeeded", outputs=summary["outputs"], reload_max_logit_error=summary["reload_max_logit_error"])
+    entry.update(
+        status="succeeded", outputs=summary["outputs"], reload_max_logit_error=summary["reload_max_logit_error"]
+    )
     entry_path.write_text(json.dumps(entry, indent=2) + "\n")
     return entry
 
@@ -264,8 +366,10 @@ def print_plan(plan):
         print(f"  [{c['status']:7}] {name}" + (f" - {c['reason']}" if c.get("reason") else ""))
     e, r = plan["estimate"], plan["resources"]
     print(f"  {e['optimizer_steps']} optimizer steps, {e['minutes'][0]}-{e['minutes'][1]} min (UNMEASURED)")
-    print(f"  disk free {r['out_dir_free_gb']} GB, GPU {r['gpu']}, RAM available {r['ram_available_gb']} GB, "
-          f"VRAM estimate {r['vram_estimate_gb']} GB")
+    print(
+        f"  disk free {r['out_dir_free_gb']} GB, GPU {r['gpu']}, RAM available {r['ram_available_gb']} GB, "
+        f"VRAM estimate {r['vram_estimate_gb']} GB"
+    )
     for line in r["refusals"]:
         print(f"  --gpu would refuse: {line}")
 
@@ -273,7 +377,9 @@ def print_plan(plan):
 def build_parser():
     d = RECOMMENDED
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    p.add_argument("--corpus", type=Path, required=True, help="an audited corpus whose rows carry prompt, completion, segments")
+    p.add_argument(
+        "--corpus", type=Path, required=True, help="an audited corpus whose rows carry prompt, completion, segments"
+    )
     p.add_argument("--rows", type=int, default=20000)
     p.add_argument("--epochs", type=int, default=d["epochs"])
     p.add_argument("--base", choices=sorted(BASES), default="smolvlm-500m")

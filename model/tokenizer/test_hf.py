@@ -12,7 +12,7 @@ from model.tokenizer import hf, vocab
 
 try:
     import torch
-    from tokenizers import Tokenizer, models, pre_tokenizers, trainers, decoders
+    from tokenizers import Tokenizer, decoders, models, pre_tokenizers, trainers
     from transformers import Idefics3Config, Idefics3ForConditionalGeneration, PreTrainedTokenizerFast
 except ImportError:  # pragma: no cover
     torch = None
@@ -22,8 +22,10 @@ try:
 except ImportError:  # pragma: no cover
     peft = None
 
-CORPUS = ["e4 knight white king queen rook bishop pawn black empty position board moves 0123456789 - unknown",
-          "white to move black to move castles kingside queenside en passant check checkmate promotes to"] * 20
+CORPUS = [
+    "e4 knight white king queen rook bishop pawn black empty position board moves 0123456789 - unknown",
+    "white to move black to move castles kingside queenside en passant check checkmate promotes to",
+] * 20
 # Scratch on the 4 TB drive when it exists (the owner's machine); the system default elsewhere (CI).
 SCRATCH = "/mnt/4tb/tmp" if Path("/mnt/4tb/tmp").is_dir() else None
 REAL_TOKENIZER = Path("/mnt/4tb/artifacts/KnightLM/expire/models/smolvlm-500m-a7da5b98")
@@ -33,26 +35,56 @@ def host_tokenizer():
     tok = Tokenizer(models.BPE(unk_token=None))
     tok.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
     tok.decoder = decoders.ByteLevel()
-    tok.train_from_iterator(CORPUS, trainers.BpeTrainer(vocab_size=300, special_tokens=["<|im_end|>"],
-                                                        initial_alphabet=pre_tokenizers.ByteLevel.alphabet()))
+    tok.train_from_iterator(
+        CORPUS,
+        trainers.BpeTrainer(
+            vocab_size=300, special_tokens=["<|im_end|>"], initial_alphabet=pre_tokenizers.ByteLevel.alphabet()
+        ),
+    )
     return PreTrainedTokenizerFast(tokenizer_object=tok, eos_token="<|im_end|>", pad_token="<|im_end|>")
 
 
 def tiny_model(vocab_size, seed=0):
     torch.manual_seed(seed)
     cfg = Idefics3Config(
-        vocab_size=vocab_size, tie_word_embeddings=False, scale_factor=1,
-        text_config=dict(model_type="llama", vocab_size=vocab_size, hidden_size=32, intermediate_size=64,
-                         num_hidden_layers=2, num_attention_heads=4, num_key_value_heads=2,
-                         tie_word_embeddings=False, max_position_embeddings=128),
-        vision_config=dict(model_type="idefics3_vision", hidden_size=32, intermediate_size=64, num_hidden_layers=1,
-                           num_attention_heads=2, image_size=32, patch_size=16))
+        vocab_size=vocab_size,
+        tie_word_embeddings=False,
+        scale_factor=1,
+        text_config=dict(
+            model_type="llama",
+            vocab_size=vocab_size,
+            hidden_size=32,
+            intermediate_size=64,
+            num_hidden_layers=2,
+            num_attention_heads=4,
+            num_key_value_heads=2,
+            tie_word_embeddings=False,
+            max_position_embeddings=128,
+        ),
+        vision_config=dict(
+            model_type="idefics3_vision",
+            hidden_size=32,
+            intermediate_size=64,
+            num_hidden_layers=1,
+            num_attention_heads=2,
+            image_size=32,
+            patch_size=16,
+        ),
+    )
     return Idefics3ForConditionalGeneration(cfg).eval()
 
 
 def sample_ids(base):
-    ids = [3, 4, 5, base + vocab.ID["<pos>"], base + vocab.ID["<sq:e4>"], base + vocab.ID["<m:e2e4>"],
-           base + vocab.ID["<reserved:000>"], base + vocab.SIZE - 1]
+    ids = [
+        3,
+        4,
+        5,
+        base + vocab.ID["<pos>"],
+        base + vocab.ID["<sq:e4>"],
+        base + vocab.ID["<m:e2e4>"],
+        base + vocab.ID["<reserved:000>"],
+        base + vocab.SIZE - 1,
+    ]
     return torch.tensor([ids])
 
 
@@ -80,7 +112,9 @@ class Extension(unittest.TestCase):
         ids = self.tok.encode(text, add_special_tokens=False)
         self.assertEqual(ids, [base + vocab.ID[t] for t in ("<pos>", "<side:w>", "<sq:e4>", "<m:e2e4>", "<nl>")])
         self.assertEqual(self.tok.decode(ids), text)
-        self.assertEqual(self.tok.encode("e4", add_special_tokens=False), self.tok.encode("e4", add_special_tokens=False))
+        self.assertEqual(
+            self.tok.encode("e4", add_special_tokens=False), self.tok.encode("e4", add_special_tokens=False)
+        )
         with self.assertRaises(ValueError):
             hf.extend_tokenizer(self.tok)
 
@@ -97,8 +131,9 @@ class Extension(unittest.TestCase):
         self.assertTrue(torch.allclose(embed[sq], self.old_embed[ids].mean(0), atol=1e-6))
         self.assertTrue(torch.allclose(head[sq], self.old_head[ids].mean(0), atol=1e-6))
         move = base + vocab.ID["<m:e2e4>"]
-        want = 0.6 * self.old_embed[self.tok.encode("e2", add_special_tokens=False)].mean(0) \
-            + 0.4 * self.old_embed[self.tok.encode("e4", add_special_tokens=False)].mean(0)
+        want = 0.6 * self.old_embed[self.tok.encode("e2", add_special_tokens=False)].mean(0) + 0.4 * self.old_embed[
+            self.tok.encode("e4", add_special_tokens=False)
+        ].mean(0)
         self.assertTrue(torch.allclose(embed[move], want, atol=1e-6))
         reverse = base + vocab.ID["<m:e4e2>"]
         self.assertFalse(torch.allclose(embed[move], embed[reverse]))
@@ -139,9 +174,13 @@ class Extension(unittest.TestCase):
     def test_lora_with_modules_to_save_reloads_on_a_resized_base(self):
         base = self.extend()
         ids = sample_ids(base)
-        cfg = peft.LoraConfig(r=4, lora_alpha=8, bias="none",
-                              target_modules=r".*text_model.*\.(q_proj|k_proj|v_proj|o_proj)",
-                              modules_to_save=["embed_tokens", "lm_head"])
+        cfg = peft.LoraConfig(
+            r=4,
+            lora_alpha=8,
+            bias="none",
+            target_modules=r".*text_model.*\.(q_proj|k_proj|v_proj|o_proj)",
+            modules_to_save=["embed_tokens", "lm_head"],
+        )
         wrapped = peft.get_peft_model(self.model, cfg)
         trainable = {n for n, p in wrapped.named_parameters() if p.requires_grad}
         self.assertTrue(any("embed_tokens" in n for n in trainable))

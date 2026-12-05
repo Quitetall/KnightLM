@@ -14,7 +14,7 @@ PACKET = {
 }
 # Frozen from the pre-modes prompt: existing corpora and evals depend on these bytes.
 LEGACY_TEXT = (
-    'Choose a legal chess move. Reply with just the UCI move.\n'
+    "Choose a legal chess move. Reply with just the UCI move.\n"
     '{"facts":{"fifty_move_claim_now":false,"repetition_count":1},'
     '"fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","schema_version":1}'
 )
@@ -101,7 +101,7 @@ class RustParity(unittest.TestCase):
         schemas = load_tool_schemas()
         self.assertEqual(schemas["schema_version"], "1.0.0")
         self.assertEqual(sorted(schemas["modes"]), ["coach", "play"])
-        for mode, tools in schemas["modes"].items():
+        for _mode, tools in schemas["modes"].items():
             for tool in tools:
                 self.assertEqual(sorted(tool), ["description", "name", "parameters"])
                 params = tool["parameters"]
@@ -214,7 +214,7 @@ class ChatSummaryParity(unittest.TestCase):
         msgs = [{"role": "user" if i % 2 == 0 else "assistant", "text": f"{i} " + "word " * 100} for i in range(40)]
         summary, recent = prompt.roll_chat(None, msgs)
         self.assertEqual((summary, recent), prompt.roll_chat(None, msgs))
-        self.assertEqual(recent, msgs[-prompt.MAX_RECENT_MESSAGES:])
+        self.assertEqual(recent, msgs[-prompt.MAX_RECENT_MESSAGES :])
         self.assertTrue(summary.startswith("\u2026"))
         self.assertIn("A: 33 ", summary)
         self.assertNotIn("U: 0 ", summary)
@@ -231,8 +231,10 @@ class ExistingKindsPinned(unittest.TestCase):
         self.assertEqual(sha(user_text(PACKET)), "01c56b4dbcb7f790da7497a4f941e985f6a0cfc05e880430642f9919ed210d59")
         self.assertEqual(sha(play_text(PACKET)), "ff82f8acc16df35f7544b1d243d8e72dbaa5942848d873be05e09a562665d3bb")
         self.assertEqual(sha(coach_text(PACKET)), "ba08c3e4545022dafcd3aa1cbaf37e644c2d221f226be70ff76fb6a237018f79")
-        self.assertEqual(sha(prompt.combined_text(PACKET, "play")),
-                         "cac29031204ae65def028a99c76d975ee2f941e9c4980172d779771363c998e5")
+        self.assertEqual(
+            sha(prompt.combined_text(PACKET, "play")),
+            "cac29031204ae65def028a99c76d975ee2f941e9c4980172d779771363c998e5",
+        )
 
     def test_play_kind_is_play_text(self):
         self.assertEqual(prompt.play_prompt("play", PACKET), play_text(PACKET))
@@ -245,7 +247,7 @@ class CgtPlayKinds(unittest.TestCase):
             text = prompt.play_prompt(kind, PACKET)
             self.assertTrue(text.startswith(pre))
             self.assertTrue(text.endswith(prompt.cgt_text(PACKET, variant)))
-            self.assertTrue(text[len(pre):].startswith(prompt.CGT_LABEL + f"cgt/1 {variant}\n"))
+            self.assertTrue(text[len(pre) :].startswith(prompt.CGT_LABEL + f"cgt/1 {variant}\n"))
             self.assertNotIn(PACKET["fen"], text)
             self.assertNotIn("Position packet:", text)
             for name in tool_names("coach"):
@@ -253,8 +255,13 @@ class CgtPlayKinds(unittest.TestCase):
 
     def test_cgt_text_is_the_compilers_output(self):
         import subprocess
-        out = subprocess.run([str(prompt.knightlm_binary()), "cgt", "--fen", PACKET["fen"], "--variant", "full", "--rep", "1"],
-                             check=True, capture_output=True, text=True).stdout.rstrip("\n")
+
+        out = subprocess.run(
+            [str(prompt.knightlm_binary()), "cgt", "--fen", PACKET["fen"], "--variant", "full", "--rep", "1"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.rstrip("\n")
         self.assertEqual(prompt.cgt_text(PACKET, "full"), out)
         self.assertTrue(out.startswith("cgt/1 full\nturn w\ncastle KQkq\n"))
         self.assertIn("rep 1\n", out)
@@ -293,8 +300,11 @@ class CgtPlayKinds(unittest.TestCase):
 
 
 HEAD_PACKET = {
-    "schema_version": 1, "ruleset": "standard-untimed-v1", "fen": "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1",
-    "legal_moves": ["e1d1", "e2e3"], "repetition_ledger": {"4k3/8/8/8/8/8/4P3/4K3 w - -": 1},
+    "schema_version": 1,
+    "ruleset": "standard-untimed-v1",
+    "fen": "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1",
+    "legal_moves": ["e1d1", "e2e3"],
+    "repetition_ledger": {"4k3/8/8/8/8/8/4P3/4K3 w - -": 1},
     "facts": {"in_check": False, "repetition_count": 1},
 }
 
@@ -331,9 +341,14 @@ class HeadAndEncoderKinds(unittest.TestCase):
 
     def test_play_enc_has_slots_and_rules_but_no_board(self):
         text = prompt.play_prompt("play-enc", HEAD_PACKET)
-        want = (prompt.prefix("play") + "Board tokens:\n" + "<image>" * 64 + "\nRules:\n"
-                + '{"facts":{"in_check":false,"repetition_count":1},"legal_moves":["e1d1","e2e3"],'
-                  '"ruleset":"standard-untimed-v1","schema_version":1}')
+        want = (
+            prompt.prefix("play")
+            + "Board tokens:\n"
+            + "<image>" * 64
+            + "\nRules:\n"
+            + '{"facts":{"in_check":false,"repetition_count":1},"legal_moves":["e1d1","e2e3"],'
+            '"ruleset":"standard-untimed-v1","schema_version":1}'
+        )
         self.assertEqual(text, want)
         self.assertNotIn(HEAD_PACKET["fen"], text)
         self.assertNotIn("4k3/8", text)  # nor the ledger, whose keys spell the placement

@@ -112,7 +112,9 @@ class FakeUciOracleTests(unittest.TestCase):
             weights = self.tmp / "maia-1500.pb.gz"
             weights.write_bytes(b"maia")
             records = predict_rows(ROWS, fakes.worked_example(), MODES, 1)
-            axis = oracles.maia_axis(records, MODES, oracles.Lc0Oracle("maia-1500", FAKE, weights, 1, binary=BINARY), 1500)
+            axis = oracles.maia_axis(
+                records, MODES, oracles.Lc0Oracle("maia-1500", FAKE, weights, 1, binary=BINARY), 1500
+            )
             self.assertEqual(axis["raw"], {"matches": 1, "n": 6, "rate": 0.1667})  # 4 failed rows are misses
 
     def test_unusable_engine_is_an_error_not_a_zero(self):
@@ -123,14 +125,38 @@ class FakeUciOracleTests(unittest.TestCase):
 
     def test_scorecard_wiring_and_compare(self):
         def go(label, predictor, extra_env=None):
-            env = {"LC0_PATH": str(FAKE), "LC0_WEIGHTS": str(self.weights), "KNIGHTLM_BIN": str(BINARY),
-                   "MAIA_WEIGHTS_DIR": str(self.tmp)}
+            env = {
+                "LC0_PATH": str(FAKE),
+                "LC0_WEIGHTS": str(self.weights),
+                "KNIGHTLM_BIN": str(BINARY),
+                "MAIA_WEIGHTS_DIR": str(self.tmp),
+            }
             (self.tmp / "maia-1500.pb.gz").write_bytes(b"maia")
             with mock.patch.dict(os.environ, env | (extra_env or {})), contextlib.redirect_stdout(io.StringIO()):
-                return run.main(["--predictor", predictor, "--label", label, "--rows", "6", "--no-stockfish",
-                                 "--no-tactics", "--timeout-s", "1", "--corpus", str(make_corpus(self.tmp / "c")),
-                                 "--out-root", str(self.tmp / "out"), "--oracles", "lc0", "maia",
-                                 "--lc0-nodes", "400", "--explain"])
+                return run.main(
+                    [
+                        "--predictor",
+                        predictor,
+                        "--label",
+                        label,
+                        "--rows",
+                        "6",
+                        "--no-stockfish",
+                        "--no-tactics",
+                        "--timeout-s",
+                        "1",
+                        "--corpus",
+                        str(make_corpus(self.tmp / "c")),
+                        "--out-root",
+                        str(self.tmp / "out"),
+                        "--oracles",
+                        "lc0",
+                        "maia",
+                        "--lc0-nodes",
+                        "400",
+                        "--explain",
+                    ]
+                )
 
         good = go("good", "model.eval.fakes:explaining")
         bad = go("bad", "model.eval.fakes:always_illegal")
@@ -168,9 +194,11 @@ class SkipTests(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
         env = {k: v for k, v in os.environ.items() if k not in ("LC0_PATH", "LC0_WEIGHTS", "MAIA_WEIGHTS_DIR")}
-        for patcher in (mock.patch.dict(os.environ, env, clear=True),
-                        mock.patch.object(oracles, "LC0_DEFAULT", self.tmp / "absent-lc0"),
-                        mock.patch.object(oracles.shutil, "which", return_value=None)):
+        for patcher in (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(oracles, "LC0_DEFAULT", self.tmp / "absent-lc0"),
+            mock.patch.object(oracles.shutil, "which", return_value=None),
+        ):
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -181,7 +209,9 @@ class SkipTests(unittest.TestCase):
         (flat / "maia-1500.pb.gz").write_bytes(b"f")
         (stored / "1500" / "maia-1500.pb.gz").write_bytes(b"s")
         self.assertEqual(oracles.find_maia_weights(1500, directory=flat), (flat / "maia-1500.pb.gz").resolve())
-        self.assertEqual(oracles.find_maia_weights(1500, directory=stored), (stored / "1500" / "maia-1500.pb.gz").resolve())
+        self.assertEqual(
+            oracles.find_maia_weights(1500, directory=stored), (stored / "1500" / "maia-1500.pb.gz").resolve()
+        )
         with mock.patch.dict(os.environ, {"MAIA_WEIGHTS_DIR": str(stored)}):
             self.assertEqual(oracles.find_maia_weights(1500).name, "maia-1500.pb.gz")
         with self.assertRaises(OracleUnavailable):
@@ -202,13 +232,32 @@ class SkipTests(unittest.TestCase):
         self.assertEqual(oracles.find_maia_weights(1500, directory=self.tmp).name, "maia-1500.pb.gz")
 
     def test_run_skips_cleanly_with_a_reason(self):
-        argv = ["--predictor", "model.eval.fakes:perfect", "--label", "s", "--rows", "6", "--no-stockfish",
-                "--no-tactics", "--timeout-s", "1", "--corpus", str(make_corpus(self.tmp / "c")),
-                "--out-root", str(self.tmp / "out"), "--oracles", "lc0", "maia", "--explain"]
+        argv = [
+            "--predictor",
+            "model.eval.fakes:perfect",
+            "--label",
+            "s",
+            "--rows",
+            "6",
+            "--no-stockfish",
+            "--no-tactics",
+            "--timeout-s",
+            "1",
+            "--corpus",
+            str(make_corpus(self.tmp / "c")),
+            "--out-root",
+            str(self.tmp / "out"),
+            "--oracles",
+            "lc0",
+            "maia",
+            "--explain",
+        ]
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
             out = run.main(argv)
         axes = json.loads((out / "scorecard.json").read_text())["axes"]
-        self.assertEqual(axes["lc0_strength"], {"status": "skipped", "reason": "lc0 binary not found (set LC0_PATH or --lc0-path)"})
+        self.assertEqual(
+            axes["lc0_strength"], {"status": "skipped", "reason": "lc0 binary not found (set LC0_PATH or --lc0-path)"}
+        )
         self.assertEqual(axes["maia_human_likeness"]["status"], "skipped")
         self.assertIn("lc0 binary not found", axes["maia_human_likeness"]["reason"])
         self.assertEqual(axes["explanation"]["status"], "skipped")  # fakes:perfect has no explain()
@@ -221,11 +270,27 @@ class SkipTests(unittest.TestCase):
 
     def test_explanations_file_is_scored_without_a_predictor_method(self):
         explanations = self.tmp / "e.jsonl"
-        explanations.write_text("".join(json.dumps({"fen": r["packet"]["fen"], "text": "The queen on d4."}) + "\n"
-                                        for r in ROWS[:5]))  # row 5 deliberately missing
-        argv = ["--predictor", "model.eval.fakes:perfect", "--label", "f", "--rows", "6", "--no-stockfish",
-                "--no-tactics", "--timeout-s", "1", "--corpus", str(make_corpus(self.tmp / "c")),
-                "--out-root", str(self.tmp / "out"), "--explanations", str(explanations)]
+        explanations.write_text(
+            "".join(json.dumps({"fen": r["packet"]["fen"], "text": "The queen on d4."}) + "\n" for r in ROWS[:5])
+        )  # row 5 deliberately missing
+        argv = [
+            "--predictor",
+            "model.eval.fakes:perfect",
+            "--label",
+            "f",
+            "--rows",
+            "6",
+            "--no-stockfish",
+            "--no-tactics",
+            "--timeout-s",
+            "1",
+            "--corpus",
+            str(make_corpus(self.tmp / "c")),
+            "--out-root",
+            str(self.tmp / "out"),
+            "--explanations",
+            str(explanations),
+        ]
         with contextlib.redirect_stdout(io.StringIO()):
             out = run.main(argv)
         expl = json.loads((out / "scorecard.json").read_text())["axes"]["explanation"]
@@ -294,8 +359,13 @@ class EngineZeroTests(unittest.TestCase):
 
     def test_the_scan_catches_a_planted_import(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for line in ("import model.eval.oracles", "from model.eval import oracles", "from model.eval.oracles import x",
-                         "import chess.engine", "from chess import engine"):
+            for line in (
+                "import model.eval.oracles",
+                "from model.eval import oracles",
+                "from model.eval.oracles import x",
+                "import chess.engine",
+                "from chess import engine",
+            ):
                 file = Path(tmp) / "planted.py"
                 file.write_text(line + "\n")
                 self.assertTrue(forbidden_python_imports(file), line)

@@ -1,4 +1,5 @@
 """Tests for scripts/check_doc_links.py and scripts/sync_issues.py (stdlib only)."""
+
 import json
 import sys
 import tempfile
@@ -33,8 +34,18 @@ class LinkTests(unittest.TestCase):
         self.assertEqual(self.check({"a.md": text}), [])
 
 
-TICKET = {"id": "t-1234", "title": "Role — Do a thing", "state": "open", "level": "ticket",
-          "done": 0, "total": 2, "priority": 2, "labels": ["docs"], "claims": [], "dir": "docs/work/t-nonexistent"}
+TICKET = {
+    "id": "t-1234",
+    "title": "Role — Do a thing",
+    "state": "open",
+    "level": "ticket",
+    "done": 0,
+    "total": 2,
+    "priority": 2,
+    "labels": ["docs"],
+    "claims": [],
+    "dir": "docs/work/t-nonexistent",
+}
 
 
 class SyncTests(unittest.TestCase):

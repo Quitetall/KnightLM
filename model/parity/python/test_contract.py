@@ -1,4 +1,5 @@
 import unittest
+
 from knightlm_contract import square_map
 
 

@@ -1,13 +1,23 @@
 """Experimental packet boundary. No model inference or chess engine."""
+
 import argparse
 import json
 from pathlib import Path
 
 REQUIRED = {"schema_version", "ruleset", "fen", "history_complete", "repetition_ledger", "facts"}
 OPTIONAL = {"legal_moves", "features"}
-FACTS = {"in_check", "checkmate", "stalemate", "repetition_count", "threefold_claim_now",
-         "fifty_move_claim_now", "fivefold_automatic", "seventy_five_move_automatic",
-         "dead_position", "terminal_reason"}
+FACTS = {
+    "in_check",
+    "checkmate",
+    "stalemate",
+    "repetition_count",
+    "threefold_claim_now",
+    "fifty_move_claim_now",
+    "fivefold_automatic",
+    "seventy_five_move_automatic",
+    "dead_position",
+    "terminal_reason",
+}
 
 
 def load_packet(path):
@@ -47,8 +57,9 @@ def load_packet(path):
         raise ValueError("invalid repetition count")
     if facts["terminal_reason"] is not None and not isinstance(facts["terminal_reason"], str):
         raise ValueError("invalid terminal reason")
-    if "legal_moves" in packet and (not isinstance(packet["legal_moves"], list) or
-                                    not all(isinstance(m, str) for m in packet["legal_moves"])):
+    if "legal_moves" in packet and (
+        not isinstance(packet["legal_moves"], list) or not all(isinstance(m, str) for m in packet["legal_moves"])
+    ):
         raise ValueError("invalid legal moves")
     if "features" in packet:
         features = packet["features"]
