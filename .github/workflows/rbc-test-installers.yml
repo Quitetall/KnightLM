@@ -33,7 +33,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -48,7 +48,7 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
 
@@ -90,7 +90,7 @@ jobs:
             sha256sum index.html pkg/rbc-frontend.js pkg/rbc-frontend_bg.wasm
           } > "$GITHUB_WORKSPACE/rbc-build-receipt.txt"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: rbc-test-${{ matrix.platform }}-${{ github.sha }}
           path: |
