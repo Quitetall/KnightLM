@@ -3,14 +3,14 @@
 import contextlib
 import io
 import json
-from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from pathlib import Path
 
+from model import run_pipeline as pipeline
 from model.corpus.pipeline import MANIFEST, sha256_file
 from model.corpus.test_pipeline import plant_leak, write_fixture
-from model import run_pipeline as pipeline
 
 
 def tree_digest(root):

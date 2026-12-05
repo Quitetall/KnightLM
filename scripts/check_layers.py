@@ -16,9 +16,9 @@ Usage: check_layers.py [--root DIR]
 """
 
 import argparse
-from pathlib import Path
 import sys
 import tomllib
+from pathlib import Path
 
 RULES = ("crates/core", "crates/notation")
 FORBIDDEN_DIRS = ("crates/ai", "crates/play", "crates/player", "crates/model", "crates/cli", "crates/contract")

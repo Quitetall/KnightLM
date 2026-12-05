@@ -21,9 +21,9 @@ rebuilt from the audited corpus and replaced atomically.
 import argparse
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 from knightlm_blut.common import repo_root, sha256_bytes, sha256_file
 

@@ -101,7 +101,7 @@ class RustParity(unittest.TestCase):
         schemas = load_tool_schemas()
         self.assertEqual(schemas["schema_version"], "1.0.0")
         self.assertEqual(sorted(schemas["modes"]), ["coach", "play"])
-        for mode, tools in schemas["modes"].items():
+        for _mode, tools in schemas["modes"].items():
             for tool in tools:
                 self.assertEqual(sorted(tool), ["description", "name", "parameters"])
                 params = tool["parameters"]

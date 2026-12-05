@@ -73,7 +73,10 @@ def aggregate(stats):
     n = len(stats)
     if not n:
         return {"n": 0}
-    mean = lambda key: round(sum(float(s[key]) for s in stats) / n, 4)
+
+    def mean(key):
+        return round(sum(float(s[key]) for s in stats) / n, 4)
+
     return {
         "n": n,
         "masked_top1": mean("masked_top1_hit"),

@@ -13,8 +13,8 @@ import torch
 
 from model.corpus.pipeline import sha256_file
 from model.encoder.encoder import Projector, load_encoder, save_projector
-from model.encoder.manifest import write_projector_manifest
 from model.encoder.inject import host_forward, soft_tokens
+from model.encoder.manifest import write_projector_manifest
 from model.encoder.planes import build_planes
 
 

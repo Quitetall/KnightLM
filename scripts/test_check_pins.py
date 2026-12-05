@@ -1,9 +1,9 @@
 """Planted-mismatch tests for check_pins.py: it must refuse what it should and pass what it should."""
 
 import importlib.util
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
 SPEC = importlib.util.spec_from_file_location("check_pins", Path(__file__).with_name("check_pins.py"))
 check_pins = importlib.util.module_from_spec(SPEC)

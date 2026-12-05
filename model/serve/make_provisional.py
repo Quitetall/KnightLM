@@ -8,13 +8,12 @@ untrained base and trained checkpoints load through one path (base + adapter).
 """
 
 import argparse
-from datetime import datetime, timezone
 import json
-from pathlib import Path
 import sys
+from datetime import UTC, datetime
+from pathlib import Path
 
-from model.corpus.pipeline import sha256_file
-from model.corpus.pipeline import read_corpus
+from model.corpus.pipeline import read_corpus, sha256_file
 from model.prompt import user_chat
 from model.train.harness import PROFILE, WEIGHTS_SHA256, lora_config
 
@@ -76,7 +75,7 @@ def main():
 
     manifest = {
         "evidence": "provisional_untrained_base_checkpoint",
-        "created_utc": datetime.now(timezone.utc).isoformat(),
+        "created_utc": datetime.now(UTC).isoformat(),
         "note": "Freshly initialised LoRA adapter (lora_B == 0): functionally the untrained base.",
         "base": {"repository": profile["repository"], "revision": profile["revision"], "sha256": WEIGHTS_SHA256},
         "adapter_sha256": sha256_file(adapter / "adapter_model.safetensors"),

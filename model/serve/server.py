@@ -25,16 +25,14 @@ prompt (same {move, manifest_hash, legal, raw_reply} body), so knightlm-uci can 
 import argparse
 import hashlib
 import json
-from pathlib import Path
-
 import time
 import uuid
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict
 
-from model.corpus.pipeline import sha256_file
 from model.prompt import PLAY_KINDS, play_text, tool_names
 from model.serve import coach as coach_mode
 from model.serve.inference import MODES, Predictor

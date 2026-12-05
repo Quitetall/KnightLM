@@ -150,7 +150,7 @@ request. A few governed work orders need a person's signature; see the
 
 | Change touches | Run |
 | --- | --- |
-| Rust workspace, contract, Python model code | `just check` |
+| Rust workspace, contract, Python model code | `just check` (`just fix` formats Rust and Python and applies ruff's safe fixes) |
 | Torch-dependent model code | `just check-torch <venv python>` |
 | RBC server or wasm frontend | `just check-apps` |
 | Desktop shell | `just check-desktop` (Linux, Tauri libraries, a virtual display) |

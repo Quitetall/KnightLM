@@ -1,9 +1,9 @@
 """scripts/doctor.py: version parsing and the report's shape."""
 
-from pathlib import Path
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import doctor  # noqa: E402

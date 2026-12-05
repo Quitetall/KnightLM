@@ -15,9 +15,9 @@ Usage: check_pins.py [--root DIR]. Reads files only; writes nothing.
 """
 
 import argparse
-from pathlib import Path
 import sys
 import tomllib
+from pathlib import Path
 
 SKIP_DIRS = {"target", "node_modules", ".git", "dist"}
 DEP_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")

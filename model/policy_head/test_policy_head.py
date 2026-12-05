@@ -7,6 +7,7 @@ from model.prompt import format_play_completion
 
 try:
     import torch
+
     from model.policy_head import head as head_module
     from model.policy_head.toy import ToyHost
 
@@ -76,6 +77,7 @@ class Preflight(unittest.TestCase):
     def test_counts_and_refuses_illegal_target(self):
         import tempfile
         from pathlib import Path
+
         from model.policy_head import train
 
         rows = [dict(r) for r in fixture_rows()[:3]]

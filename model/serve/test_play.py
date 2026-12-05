@@ -9,7 +9,7 @@ from pathlib import Path
 
 from model.prompt import format_play_completion, play_text
 from model.serve import play
-from model.serve.inference import MODES, PlayPrediction, Prediction
+from model.serve.inference import MODES, PlayPrediction
 from model.serve.test_serve import PACKET, FakePredictor
 
 LEGAL = PACKET["legal_moves"]
@@ -34,7 +34,8 @@ class InterpretTests(unittest.TestCase):
             "text before the call": ("Sure! " + call, "extra_text"),
             "text after the call": (call + " Good luck.", "extra_text"),
             "reasoning after move": (
-                '<tool_call>{"name":"submit_move","arguments":{"move":"e2e4","reasoning":"%s"}}</tool_call>' % SAY,
+                '<tool_call>{"name":"submit_move","arguments":{"move":"e2e4","reasoning":"%s"}}</tool_call>'  # noqa: UP031 (JSON braces)
+                % SAY,
                 "key_order",
             ),
             "not json": ("<tool_call>submit_move e2e4</tool_call>", "malformed"),

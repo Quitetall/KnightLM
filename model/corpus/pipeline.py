@@ -1,13 +1,13 @@
 """Build and audit the sharded, text-only Lichess corpus."""
 
 import argparse
-from collections import Counter
-from datetime import datetime
 import hashlib
 import json
-from pathlib import Path
 import signal
 import subprocess
+from collections import Counter
+from datetime import datetime
+from pathlib import Path
 
 CORPUS_FORMAT = "knightlm-lichess-v2"
 # v2 rows plus a `reasoning` string on every row (model/corpus/reasoning.py). Same split,

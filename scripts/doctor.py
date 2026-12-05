@@ -8,11 +8,11 @@ missing; optional tools are reported, never required.
 """
 
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -58,6 +58,12 @@ def checks():
             "just (runs every task: `just` lists them)",
             bool(shutil.which("just")),
             "cargo install just (or your package manager; https://just.systems)",
+        ),
+        (
+            "Everyone",
+            "ruff (Python format and lint in `just check`)",
+            bool(shutil.which("ruff")),
+            "uv tool install ruff (or your package manager)",
         ),
         (
             "Everyone",

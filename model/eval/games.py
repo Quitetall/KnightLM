@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from model.eval.engine import REPO, find_binary, find_stockfish, sha256_path
+from model.eval.engine import find_binary, find_stockfish, sha256_path
 
 OPENINGS = Path(__file__).with_name("openings.txt")
 DEFAULTS = {"opponent_depth": 1, "max_plies": 200, "model_timeout_s": 120}

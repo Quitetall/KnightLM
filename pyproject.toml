@@ -64,3 +64,9 @@ ignore = [
     "E741",  # `l` and `O` are ordinary names in chess code
     "B905",  # zip(strict=True) would change behaviour; add it where lengths must match
 ]
+
+[tool.ruff.lint.per-file-ignores]
+# Imports placed by section on purpose (prompt kinds, vendored assets, constants first).
+"model/prompt.py" = ["E402"]
+"model/perceiver/pieces.py" = ["E402"]
+"model/eval/scorecard.py" = ["E402"]

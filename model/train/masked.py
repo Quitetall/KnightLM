@@ -20,15 +20,16 @@ final call parses), cpu_steps (two optimiser steps on the real base on CPU, the 
 
 import argparse
 import json
-from pathlib import Path
 import shutil
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 from model import prompt as prompt_module
-from model.corpus.pipeline import MANIFEST, sha256_file
-from model.encoder import rows as rows_module, task
+from model.corpus.pipeline import sha256_file
+from model.encoder import rows as rows_module
+from model.encoder import task
 from model.policy_head import joint
 from model.train import segments as segments_module
 from model.train.bases import BASES, DEFAULT_RUN_ROOT, RECOMMENDED
@@ -142,6 +143,7 @@ def execute(
     import peft
     import torch
     from transformers import AutoModelForImageTextToText
+
     from model.policy_head.train import load_stack
 
     data, train_mod, processor, base_dir, base, _ = load_stack(args)
@@ -199,7 +201,8 @@ def execute(
 
 def plan_for(args):
     from model.policy_head.train import load_stack, resources
-    from model.train.run import Refused as RunRefused, check_corpus, corpus_path
+    from model.train.run import Refused as RunRefused
+    from model.train.run import check_corpus, corpus_path
 
     corpus = corpus_path(args.corpus)
     args.corpus = corpus

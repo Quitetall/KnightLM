@@ -1,5 +1,5 @@
-import io
 import contextlib
+import io
 import sys
 import tempfile
 import textwrap

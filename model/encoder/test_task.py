@@ -11,16 +11,17 @@ import unittest
 from pathlib import Path
 
 from model import prompt
-from model.encoder import manifest, rows as rows_module
-from model.encoder.planes import packet_planes, packet_inputs
+from model.encoder import manifest
+from model.encoder import rows as rows_module
+from model.encoder.planes import packet_inputs
 from model.eval.fakes import fixture_rows
 from model.serve import test_head as T
 from model.tests import fake_backend
 from model.train import resume as resume_module
 
 try:
-    import torch
     import peft  # noqa: F401
+    import torch
 except ImportError:
     torch = None
 

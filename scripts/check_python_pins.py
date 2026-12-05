@@ -5,10 +5,10 @@ The app pip-installs the shipped file on users' machines; CI tests the `ci` depe
 A package pinned in both must have one version, or CI would test something users never get.
 """
 
-from pathlib import Path
 import re
 import sys
 import tomllib
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PIN = re.compile(r"^\s*([A-Za-z0-9_.-]+)\s*==\s*([^\s;#]+)")

@@ -2,19 +2,19 @@
 """Run RBC browser suites with a fresh database, owned processes, and build receipts."""
 
 import argparse
-from contextlib import ExitStack
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import signal
 import socket
 import sqlite3
 import subprocess
-from tempfile import TemporaryDirectory
 import time
+from contextlib import ExitStack
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.error import URLError
 from urllib.request import urlopen
 

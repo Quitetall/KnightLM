@@ -175,7 +175,8 @@ class PlayScripted(Fake):
             format_play_completion("White to move. I choose a1a1.", "a1a1"),
             f"I think {target} is best.",
             format_play_completion(say, other),
-            '<tool_call>{"name":"submit_move","arguments":{"move":"%s","reasoning":"%s"}}</tool_call>' % (target, say),
+            '<tool_call>{"name":"submit_move","arguments":{"move":"%s","reasoning":"%s"}}</tool_call>'  # noqa: UP031 (JSON braces)
+            % (target, say),
         ][i]
 
     def predict(self, packet, mode):

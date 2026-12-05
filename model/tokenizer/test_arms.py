@@ -12,6 +12,7 @@ from model.tokenizer.errors import TokenizerError
 
 try:
     import torch  # noqa: F401
+
     from model.tokenizer.test_hf import REAL_TOKENIZER, host_tokenizer
 except ImportError:  # pragma: no cover
     host_tokenizer = None
@@ -74,6 +75,7 @@ class Strings(unittest.TestCase):
 
         sys.path.insert(0, str(Path(__file__).parents[2] / "apps/blut-knightlm/python"))
         from knightlm_blut import materialize
+
         from model.corpus import render
 
         row = {"packet": PACKETS[0], "reasoning": "White to move.", "target": PACKETS[0]["legal_moves"][0]}
@@ -130,8 +132,9 @@ class Tokenisation(unittest.TestCase):
     def test_trainer_and_server_tokenise_an_arm_prompt_identically(self):
         """The BLUT trainer's `encode` and the Predictor's chat-template path give one set of prompt ids, and the
         ctok ids in them are the id-level encoding. Uses the cookbook's data module when it is on disk."""
-        from model.train import preflight, ctok
         from transformers import AutoProcessor
+
+        from model.train import ctok, preflight
 
         backend = preflight.locate_backend_python()
         if backend is None:

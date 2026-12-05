@@ -13,8 +13,8 @@ import torch
 from torch import nn
 
 from . import dataset
-from .model import SquareCNN, to_tensor, predict
-from .styles import TRAIN_STYLES, HELDOUT_STYLES
+from .model import SquareCNN, to_tensor
+from .styles import TRAIN_STYLES
 
 
 def fit(cells, labels, epochs: int, seed: int = 0, lr: float = 3e-3, batch: int = 256, device: str = "cpu", log=None):

@@ -3,7 +3,6 @@
 and a bad adapter or tag is refused."""
 
 import hashlib
-import io
 import json
 import sys
 import tarfile

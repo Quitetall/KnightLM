@@ -101,6 +101,7 @@ class ServerContractTests(unittest.TestCase):
         except ImportError:
             self.skipTest("fastapi/httpx not installed")
         from pathlib import Path
+
         import model.serve.server as server
 
         (Path(tmp) / "tokenizer.json").write_text("{}")
@@ -129,8 +130,6 @@ class ServerContractTests(unittest.TestCase):
 
     def test_per_request_mode_and_explicit_raw_illegal_is_a_200_record(self):
         import tempfile
-        from pathlib import Path
-        import model.serve.server as server
 
         with tempfile.TemporaryDirectory() as tmp:
             client = self.client("zzzz", tmp)  # server default mode raw

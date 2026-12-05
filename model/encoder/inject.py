@@ -9,8 +9,6 @@ are bypassed and nothing in the host is patched. The count of `<image>` ids per 
 must equal the number of soft tokens (64, or 64 + n_global). SmolVLM-500M uses 64.
 """
 
-import torch
-
 
 def board_block(input_ids, image_token_id, n_tokens):
     """Placeholder ids for one board: `n_tokens` copies of the host's `<image>` id."""

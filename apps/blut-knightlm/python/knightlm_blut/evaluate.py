@@ -15,9 +15,9 @@ composite score) in compare.txt beside the new scorecard.
 import argparse
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 from knightlm_blut.common import repo_root, sha256_file
 

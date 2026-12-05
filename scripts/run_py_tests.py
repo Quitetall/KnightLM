@@ -14,8 +14,8 @@ import argparse
 import re
 import sys
 import unittest
-from pathlib import Path
 from collections import defaultdict
+from pathlib import Path
 
 
 class Result(unittest.TextTestResult):

@@ -10,9 +10,9 @@ from pathlib import Path
 import numpy as np
 
 from . import dataset
+from .fen import NUM_CLASSES
 from .model import predict
 from .styles import ALL_STYLES
-from .fen import NUM_CLASSES
 
 
 def scorecard(model, placements, styles, seed: int, boards_per_style: int) -> dict:

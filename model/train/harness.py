@@ -1,12 +1,12 @@
 """Fine-tune the pinned SmolVLM with decoder-only LoRA on the Lichess pilot."""
 
 import argparse
-from datetime import datetime, timezone
 import json
 import math
-from pathlib import Path
 import random
 import time
+from datetime import UTC, datetime
+from pathlib import Path
 
 from model.corpus.pipeline import read_corpus, sha256_file
 from model.prompt import user_chat
@@ -42,7 +42,7 @@ def train(args, train_rows, holdout_rows):
     import transformers
     from transformers import AutoModelForImageTextToText, AutoProcessor
 
-    started = datetime.now(timezone.utc).isoformat()
+    started = datetime.now(UTC).isoformat()
     clock = time.monotonic()
     if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported():
         raise RuntimeError("this pilot requires CUDA with bfloat16 support")

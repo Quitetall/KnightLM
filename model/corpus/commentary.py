@@ -6,11 +6,11 @@ before it replayed. Games that fail to replay are quarantined.
 """
 
 import argparse
-from collections import Counter
 import json
-from pathlib import Path
 import re
 import subprocess
+from collections import Counter
+from pathlib import Path
 
 from model.corpus.records import make_record, write_records
 
@@ -129,7 +129,10 @@ def extract(rows, source_id, licence, source_sha256):
 def length_summary(lengths):
     if not lengths:
         return {}
-    pick = lambda q: lengths[min(len(lengths) - 1, int(q * len(lengths)))]
+
+    def pick(q):
+        return lengths[min(len(lengths) - 1, int(q * len(lengths)))]
+
     bins = Counter()
     for n in lengths:
         bins["4-9" if n < 10 else "10-24" if n < 25 else "25-49" if n < 50 else "50-99" if n < 100 else "100+"] += 1

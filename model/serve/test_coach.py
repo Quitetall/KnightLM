@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from model.prompt import combined_text, load_tool_schemas, play_text, tool_names
+from model.prompt import combined_text, play_text, tool_names
 from model.serve import coach
 from model.serve.inference import CoachGeneration, Prediction
 from model.serve.test_serve import PACKET, FakePredictor

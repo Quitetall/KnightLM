@@ -1,13 +1,12 @@
 """Deterministic board rendering from a FEN placement and a Style."""
 
-import random
-
-import numpy as np
-from PIL import Image, ImageFilter, ImageDraw
 import io
 
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter
+
 from . import pieces as P
-from .fen import placement_to_labels, flip_labels
+from .fen import flip_labels, placement_to_labels
 from .styles import Style
 
 CELL = 32  # model input cell size

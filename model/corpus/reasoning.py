@@ -14,8 +14,8 @@ markers, and `test_reasoning.py` requires zero failed claims over many positions
 
 import hashlib
 import json
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 GENERATOR_VERSION = "reasoning-v1"
 MAX_CHARS = 400  # the submit_move `reasoning` bound (crates/contract/schemas/model_tools.json)

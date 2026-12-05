@@ -245,6 +245,7 @@ class MaterializeAndTrain(unittest.TestCase):
 
         sys.path.insert(0, str(Path(__file__).parents[2] / "apps/blut-knightlm/python"))
         from knightlm_blut import materialize
+
         from model.train import run as train_run
 
         with tempfile.TemporaryDirectory() as tmp:

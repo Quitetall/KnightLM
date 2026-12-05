@@ -7,11 +7,11 @@ Written for English descriptive notation (Capablanca, Chess Fundamentals, 1921).
 """
 
 import argparse
-from collections import Counter
 import json
-from pathlib import Path
 import re
 import subprocess
+from collections import Counter
+from pathlib import Path
 
 from model.corpus.records import make_record, write_records
 

@@ -1,8 +1,8 @@
 """scripts/check_python_pins.py accepts the repository and refuses a planted drift."""
 
-from pathlib import Path
 import sys
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_python_pins as cpp  # noqa: E402

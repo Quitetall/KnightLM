@@ -20,7 +20,7 @@ FULL = MID + " w - - 0 13"
 
 class FenTests(unittest.TestCase):
     def test_roundtrip_and_refusals(self):
-        from model.perceiver.fen import placement_to_labels, labels_to_placement, flip_labels
+        from model.perceiver.fen import flip_labels, labels_to_placement, placement_to_labels
 
         for p in (START, MID, "8/8/8/8/8/8/8/8"):
             self.assertEqual(labels_to_placement(placement_to_labels(p)), p)
@@ -47,9 +47,10 @@ class DataTests(unittest.TestCase):
         self.assertNotEqual(np.asarray(render_board(MID, a, 7)).shape, x1.shape)  # styles differ
 
     def test_flip_gives_same_labels(self):
-        from model.perceiver.render import render_board, board_to_cells
-        from model.perceiver.styles import Style, VECTOR_ONLY
         from dataclasses import replace
+
+        from model.perceiver.render import board_to_cells, render_board
+        from model.perceiver.styles import VECTOR_ONLY
 
         base = replace(VECTOR_ONLY[0], noise=0.0, jpeg=0, blur=0.0)
         flipped = replace(base, flip=True)
@@ -70,7 +71,7 @@ class DataTests(unittest.TestCase):
             pieces.svg_sprites("cburnett")
 
     def test_no_train_style_in_heldout(self):
-        from model.perceiver.styles import TRAIN_STYLES, HELDOUT_STYLES
+        from model.perceiver.styles import HELDOUT_STYLES, TRAIN_STYLES
 
         self.assertFalse({s.name for s in TRAIN_STYLES} & {s.name for s in HELDOUT_STYLES})
         train_art = {(s.pieces, s.light, s.dark) for s in TRAIN_STYLES}
@@ -81,10 +82,10 @@ class DataTests(unittest.TestCase):
 class SmokeTrainTests(unittest.TestCase):
     def test_overfits_and_scorecard(self):
         from model.perceiver import dataset
-        from model.perceiver.train import fit
         from model.perceiver.evaluate import scorecard
         from model.perceiver.model import SquareCNN, predict
-        from model.perceiver.styles import VECTOR_ONLY, TRAIN_STYLES, HELDOUT_STYLES
+        from model.perceiver.styles import TRAIN_STYLES, VECTOR_ONLY
+        from model.perceiver.train import fit
 
         torch.set_num_threads(2)
         positions = [
