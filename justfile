@@ -7,6 +7,11 @@ default:
 
 # --- Start here ------------------------------------------------------------------------------
 
+# A tour built from the repository: the map, recent work, open work, your machine. Or one area:
+# data, training, serving, rules, app.
+brief area="":
+    @python3 scripts/brief.py {{area}}
+
 # What this machine can do already, and the command that fixes each gap. Changes nothing.
 doctor:
     python3 scripts/doctor.py
@@ -67,6 +72,7 @@ check:
     python3 scripts/test_check_release.py
     python3 scripts/test_docs_tools.py
     python3 scripts/test_doctor.py
+    python3 scripts/test_brief.py
     python3 scripts/test_check_python_pins.py
     python3 scripts/check_doc_links.py
     typos
