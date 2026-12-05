@@ -254,6 +254,10 @@ pub fn router(state: api::AppState) -> Router {
             post(domain_api::play_match_move),
         )
         .route(
+            "/api/ai/matches/{id}/engine-move",
+            post(domain_api::engine_match_move),
+        )
+        .route(
             "/api/ai/matches/{id}/model-move",
             post(domain_api::model_match_move),
         )

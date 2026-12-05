@@ -111,6 +111,41 @@ pub async fn play_match_move(
     Ok(Json(match_payload(&id, &game)))
 }
 
+/// `POST /api/ai/matches/{id}/engine-move`
+///
+/// Plays one move for the engine seat whose turn it is. Refused when the side
+/// to move is not an engine or the game is over.
+pub async fn engine_match_move(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let row = interactive_match(&state, &id)?;
+    let snapshot: MatchSnapshot = serde_json::from_str(&row.state_json)?;
+    let mut game = Match::from_snapshot(snapshot)?;
+    if game.result().is_some() {
+        return Err(ApiError::BadRequest("the game is over".into()));
+    }
+    let seat = if game.turn() == shakmaty::Color::White {
+        &game.config().white
+    } else {
+        &game.config().black
+    };
+    let Player::Engine { engine, elo } = seat.clone() else {
+        return Err(ApiError::BadRequest(
+            "the side to move is not an engine".into(),
+        ));
+    };
+    let mv = crate::api::engine_seat_move(&state, &game.fen(), &engine, elo).await?;
+    if game.clock().is_some() {
+        game.apply_at(&mv, now_ms())
+    } else {
+        game.apply(&mv)
+    }
+    .map_err(|error| ApiError::Internal(anyhow::anyhow!("engine move {mv}: {error}")))?;
+    save_match_after(&state, &id, &game)?;
+    Ok(Json(match_payload(&id, &game)))
+}
+
 #[derive(Deserialize)]
 pub struct ResignBody {
     pub color: String,
@@ -154,9 +189,6 @@ pub async fn match_pgn(
     let row = state.db.ai_match(&id)?.ok_or(ApiError::NotFound)?;
     Ok(row.pgn)
 }
-
-#[allow(dead_code)]
-fn _players_are_serde(_p: &Player) {}
 
 // --- playing a match -------------------------------------------------------
 
