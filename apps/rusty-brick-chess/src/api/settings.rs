@@ -1,11 +1,16 @@
 use super::*;
 
+/// The looks the frontend ships (`styles/tokens.css`).
+pub const UI_LOOKS: [&str; 4] = ["deep", "hall", "hall-dark", "informator"];
+
 #[derive(Serialize, Clone)]
 pub struct SettingsResponse {
     pub engine_path: Option<String>,
     pub model_url: Option<String>,
     pub depth: u32,
     pub theme: String,
+    /// The app's look: deep (default), hall, hall-dark or informator.
+    pub ui_look: String,
     pub pieces: String,
     pub board_light: String,
     pub board_dark: String,
@@ -37,7 +42,10 @@ pub(crate) fn effective(state: &AppState) -> SettingsResponse {
         depth: get("depth")
             .and_then(|d| d.parse().ok())
             .unwrap_or(state.default_depth),
-        theme: get("theme").unwrap_or_else(|| "green".into()),
+        theme: get("theme").unwrap_or_else(|| "look".into()),
+        ui_look: get("ui_look")
+            .filter(|v| UI_LOOKS.contains(&v.as_str()))
+            .unwrap_or_else(|| "deep".into()),
         pieces: get("pieces").unwrap_or_else(|| "cburnett".into()),
         board_light: get("board_light").unwrap_or_else(|| "#eeeed2".into()),
         board_dark: get("board_dark").unwrap_or_else(|| "#769656".into()),
@@ -115,6 +123,8 @@ pub struct SettingsInput {
     #[serde(default)]
     pub theme: Option<String>,
     #[serde(default)]
+    pub ui_look: Option<String>,
+    #[serde(default)]
     pub pieces: Option<String>,
     #[serde(default)]
     pub board_light: Option<String>,
@@ -166,6 +176,13 @@ pub async fn put_settings(
     }
     if let Some(d) = body.depth {
         state.db.set_setting("depth", &d.to_string())?;
+    }
+    if let Some(v) = body.ui_look {
+        let v = v.trim();
+        if !UI_LOOKS.contains(&v) {
+            return Err(ApiError::BadRequest(format!("unknown look: {v}")));
+        }
+        state.db.set_setting("ui_look", v)?;
     }
     if let Some(v) = body.theme {
         state.db.set_setting("theme", v.trim())?;

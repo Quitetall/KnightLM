@@ -25,6 +25,8 @@ pub enum Theme {
     Green,
     /// Board colours supplied by the UI as CSS variables.
     Custom,
+    /// Board colours follow the app's look (its CSS tokens).
+    Look,
 }
 
 fn normalize_variant_name(name: &str) -> String {
@@ -351,6 +353,7 @@ impl Widget {
                     "brown" => Theme::Brown,
                     "green" => Theme::Green,
                     "custom" => Theme::Custom,
+                    "look" => Theme::Look,
                     other => return err("bad_theme", format!("unknown theme: {other}")),
                 };
                 vec![]

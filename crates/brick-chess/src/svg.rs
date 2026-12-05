@@ -17,6 +17,8 @@ fn palette(theme: Theme) -> [&'static str; 2] {
         Theme::Blue => ["#e8eef7", "#6387ae"],
         Theme::Green => ["#eeeed2", "#769656"],
         Theme::Custom => ["#eeeed2", "#769656"],
+        // The default look (Deep water); a static SVG has no CSS tokens.
+        Theme::Look => ["#d3e3da", "#5d8c82"],
     }
 }
 

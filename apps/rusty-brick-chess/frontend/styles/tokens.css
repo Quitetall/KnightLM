@@ -1,0 +1,103 @@
+/* RustyBrickChess looks. One token set; each look fills it. The look is
+   <html data-look="...">: deep (default), hall, hall-dark, informator.
+   Every colour in app.css comes from these names; add a token here before
+   adding a colour there. Chosen in the v2 prototype (2026-12-05). */
+
+/* ---------- B Deep water: the default. Night analysis room, dark only. ---------- */
+:root, :root[data-look=deep] {
+  color-scheme: dark;
+  --bg: #0d2627; --sunk: #0a1f20; --surface: #123234; --raised: #1a4143; --line: #295355; --line-strong: #3a6a6c;
+  --ink: #e9f2ed; --ink-2: #c8dcd5; --muted: #a3c0b8;
+  --rail: #0a1f20; --rail-ink: #cfe2dc; --rail-on: #1a4143; --rail-on-ink: #ffffff;
+  --act: #ff7d5e; --act-ink: #200b05; --act-hi: #ff9679;
+  --live: #d4f28a; --live-ink: #102200;
+  --low: #ff7d5e; --low-ink: #200b05;
+  --good: #b9e87a; --bad: #ffaa98; --bad-bg: #4a2420;
+  --sq-l: #d3e3da; --sq-d: #5d8c82; --sq-hatch: none; --board-edge: 0 solid transparent;
+  --hl-last: rgba(212, 242, 138, .5); --hl-sel: rgba(255, 255, 255, .3); --hl-pre: rgba(255, 125, 94, .5); --hl-check: rgba(255, 90, 60, .78);
+  --dot: rgba(10, 31, 32, .42); --coord-l: #5d8c82; --coord-d: #d3e3da;
+  --b-blunder: #ff6b6b; --b-mistake: #ffa94d; --b-inacc: #ffe066; --b-great: #74c0fc; --b-best: #8ce99a; --b-book: #d2b48c; --b-good: #a3c0b8; --b-ink: #0d1620;
+  --display: "Instrument Sans", system-ui, sans-serif; --display-wdth: 100; --display-wt: 700;
+  --body: "Instrument Sans", system-ui, sans-serif;
+  --prose: "Instrument Sans", system-ui, sans-serif;
+  --num: "IBM Plex Mono", ui-monospace, monospace;
+  --radius: 14px; --radius-s: 8px;
+  --shadow: 0 18px 50px rgba(0, 0, 0, .4); --board-shadow: 0 18px 50px rgba(0, 0, 0, .5); --rail-hover: rgba(255, 255, 255, .07);
+}
+
+/* ---------- C Hall: tournament hall, light ---------- */
+:root[data-look=hall] {
+  color-scheme: light;
+  --bg: #ffffff; --sunk: #f7f9fb; --surface: #f1f4f8; --raised: #e3e9f0; --line: #d2d9e3; --line-strong: #b5c0ce;
+  --ink: #0d1620; --ink-2: #2b3746; --muted: #4f5b6b;
+  --rail: #0d1620; --rail-ink: #c9d3df; --rail-on: #1f4fd1; --rail-on-ink: #ffffff;
+  --act: #1f4fd1; --act-ink: #ffffff; --act-hi: #3463e6;
+  --live: #1f4fd1; --live-ink: #ffffff;
+  --low: #d6401b; --low-ink: #ffffff;
+  --good: #22803a; --bad: #b42318; --bad-bg: #fde8e4;
+  --sq-l: #e9edf2; --sq-d: #8195ad; --sq-hatch: none; --board-edge: 0 solid transparent;
+  --hl-last: rgba(31, 79, 209, .3); --hl-sel: rgba(13, 22, 32, .22); --hl-pre: rgba(214, 64, 27, .4); --hl-check: rgba(214, 64, 27, .72);
+  --dot: rgba(13, 22, 32, .3); --coord-l: #8195ad; --coord-d: #e9edf2;
+  --b-blunder: #c92a2a; --b-mistake: #d9480f; --b-inacc: #a07400; --b-great: #1f4fd1; --b-best: #2b8a3e; --b-book: #7a5c3e; --b-good: #4f5b6b; --b-ink: #ffffff;
+  --display: "Schibsted Grotesk", system-ui, sans-serif; --display-wdth: 100; --display-wt: 800;
+  --body: "Schibsted Grotesk", system-ui, sans-serif;
+  --prose: "Schibsted Grotesk", system-ui, sans-serif;
+  --num: "IBM Plex Mono", ui-monospace, monospace;
+  --radius: 6px; --radius-s: 4px;
+  --shadow: 0 1px 2px rgba(13, 22, 32, .06), 0 4px 14px rgba(13, 22, 32, .05); --board-shadow: 0 2px 10px rgba(13, 22, 32, .14); --rail-hover: rgba(255, 255, 255, .08);
+}
+
+/* ---------- C Hall, night ---------- */
+:root[data-look=hall-dark] {
+  color-scheme: dark;
+  --bg: #0e141b; --sunk: #0a0f15; --surface: #151d27; --raised: #1e2834; --line: #2c3846; --line-strong: #3d4b5c;
+  --ink: #e8eef5; --ink-2: #c5d0dc; --muted: #9eabbb;
+  --rail: #080c11; --rail-ink: #b7c3d1; --rail-on: #4f7bff; --rail-on-ink: #ffffff;
+  --act: #4f7bff; --act-ink: #ffffff; --act-hi: #6b90ff;
+  --live: #4f7bff; --live-ink: #ffffff;
+  --low: #ff7a4d; --low-ink: #1b0800;
+  --good: #69db7c; --bad: #ffa8a8; --bad-bg: #44201f;
+  --sq-l: #cfd7e1; --sq-d: #627891; --sq-hatch: none; --board-edge: 0 solid transparent;
+  --hl-last: rgba(120, 160, 255, .42); --hl-sel: rgba(255, 255, 255, .25); --hl-pre: rgba(255, 122, 77, .45); --hl-check: rgba(255, 90, 60, .75);
+  --dot: rgba(8, 12, 17, .35); --coord-l: #627891; --coord-d: #cfd7e1;
+  --b-blunder: #ff6b6b; --b-mistake: #ffa94d; --b-inacc: #ffd43b; --b-great: #74a7ff; --b-best: #69db7c; --b-book: #d2b48c; --b-good: #9eabbb; --b-ink: #0d1620;
+  --display: "Schibsted Grotesk", system-ui, sans-serif; --display-wdth: 100; --display-wt: 800;
+  --body: "Schibsted Grotesk", system-ui, sans-serif;
+  --prose: "Schibsted Grotesk", system-ui, sans-serif;
+  --num: "IBM Plex Mono", ui-monospace, monospace;
+  --radius: 6px; --radius-s: 4px;
+  --shadow: 0 12px 34px rgba(0, 0, 0, .35); --board-shadow: 0 12px 34px rgba(0, 0, 0, .45); --rail-hover: rgba(255, 255, 255, .07);
+}
+
+/* ---------- A Informator: the printed annual, light only ---------- */
+:root[data-look=informator] {
+  color-scheme: light;
+  --bg: #ffffff; --sunk: #fafaf7; --surface: #f2f2ee; --raised: #e6e6e0; --line: #cfcfc7; --line-strong: #000000;
+  --ink: #000000; --ink-2: #222222; --muted: #4d4d48;
+  --rail: #f5c400; --rail-ink: #000000; --rail-on: #000000; --rail-on-ink: #f5c400;
+  --act: #000000; --act-ink: #ffffff; --act-hi: #2b2b2b;
+  --live: #f5c400; --live-ink: #000000;
+  --low: #c4161c; --low-ink: #ffffff;
+  --good: #1f7a35; --bad: #b0141b; --bad-bg: #fde4e4;
+  --sq-l: #ffffff; --sq-d: #ffffff; --sq-hatch: repeating-linear-gradient(135deg, rgba(0, 0, 0, .2) 0 1.5px, transparent 1.5px 5px); --board-edge: 2px solid #000;
+  --hl-last: rgba(245, 196, 0, .62); --hl-sel: rgba(0, 0, 0, .22); --hl-pre: rgba(196, 22, 28, .38); --hl-check: rgba(196, 22, 28, .7);
+  --dot: rgba(0, 0, 0, .32); --coord-l: #000000; --coord-d: #000000;
+  --b-blunder: #b0141b; --b-mistake: #d9480f; --b-inacc: #9a7400; --b-great: #1856c9; --b-best: #1f7a35; --b-book: #6b5640; --b-good: #4d4d48; --b-ink: #ffffff;
+  --display: "Archivo", "Helvetica Neue", Arial, sans-serif; --display-wdth: 118; --display-wt: 800;
+  --body: "Archivo", "Helvetica Neue", Arial, sans-serif;
+  --prose: "Source Serif 4", Georgia, serif;
+  --num: "Archivo", "Helvetica Neue", Arial, sans-serif;
+  --radius: 0px; --radius-s: 0px;
+  --shadow: none; --board-shadow: none; --rail-hover: rgba(0, 0, 0, .1);
+}
+
+/* Names the pre-v2 rules still use, so they follow the look too. */
+:root {
+  --panel: var(--surface);
+  --panel-2: var(--raised);
+  --text: var(--ink);
+  --accent: var(--act);
+  --pl-slate: var(--bg); --pl-panel: var(--surface); --pl-raised: var(--raised); --pl-line: var(--line);
+  --pl-chalk: var(--ink); --pl-muted: var(--muted); --pl-rust: var(--act); --pl-rust-hi: var(--act-hi); --pl-brass: var(--live);
+  --pl-display: var(--display); --pl-ui: var(--body); --pl-mono: var(--num);
+}
