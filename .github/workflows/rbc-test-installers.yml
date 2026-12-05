@@ -33,7 +33,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
@@ -44,15 +44,15 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: wasm32-unknown-unknown
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
 
-      - uses: taiki-e/install-action@cargo-binstall
+      - uses: taiki-e/install-action@30ee8b493d5884068ba48641294278e854ddbf2a # cargo-binstall
 
       - name: Install frontend tools
         env:
@@ -90,7 +90,7 @@ jobs:
             sha256sum index.html pkg/rbc-frontend.js pkg/rbc-frontend_bg.wasm
           } > "$GITHUB_WORKSPACE/rbc-build-receipt.txt"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rbc-test-${{ matrix.platform }}-${{ github.sha }}
           path: |

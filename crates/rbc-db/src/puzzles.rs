@@ -45,6 +45,11 @@ impl Db {
     /// Import a Lichess puzzle CSV (`PuzzleId,FEN,Moves,Rating,...`).
     pub fn import_puzzles_csv(&self, csv: &str) -> Result<usize> {
         let conn = self.conn.lock().expect("db lock");
+        // One transaction for the whole file: row by row, every insert is its own commit and
+        // disk sync, which makes the 200-row seed on each new database slow on a busy disk and a
+        // full Lichess export (millions of rows) take hours. Short rows are still skipped; an SQL
+        // error now rolls the whole import back instead of keeping the rows before it.
+        let tx = conn.unchecked_transaction()?;
         let mut imported = 0usize;
         // Accept both the Lichess CSV with its header and a headerless paste.
         let mut lines = csv.lines().filter(|l| !l.trim().is_empty());
@@ -59,7 +64,7 @@ impl Db {
             if cols.len() < 7 {
                 continue;
             }
-            conn.execute(
+            tx.execute(
                 "INSERT OR IGNORE INTO puzzles
                  (id, fen, moves, rating, rating_deviation, popularity, nb_plays,
                   themes, game_url, opening_tags)
@@ -77,8 +82,9 @@ impl Db {
                     cols.get(9).map(|s| s.to_string()),
                 ],
             )?;
-            imported += conn.changes() as usize;
+            imported += tx.changes() as usize;
         }
+        tx.commit()?;
         Ok(imported)
     }
 
