@@ -51,6 +51,8 @@ def checks():
          "install rustup (https://rustup.rs); it fetches the pinned Rust on the first cargo command"),
         ("Everyone", "just (runs every task: `just` lists them)", bool(shutil.which("just")),
          "cargo install just (or your package manager; https://just.systems)"),
+        ("Everyone", "typos (spell-check in `just check`)", bool(shutil.which("typos")),
+         "cargo install typos-cli (or your package manager)"),
         ("Everyone", f"Python {python[0]}.{python[1]} (needs 3.11+)", python >= (3, 11), "install Python 3.11 or newer"),
         ("Model and data", "zstd (reads Lichess .pgn.zst files)", bool(shutil.which("zstd")),
          "install zstd with your package manager"),
