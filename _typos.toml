@@ -1,0 +1,38 @@
+# Spell-check for code and docs: `typos` (CI runs it; `typos -w` fixes what it can).
+[files]
+extend-exclude = [
+    "fixtures/",           # recorded games and positions
+    "docs/generated/",     # rebuilt by `war admin compile`
+    "docs/receipts/",
+    "*.jsonl",
+    "*.pgn",
+    "*.lock",
+    "LICENSE",
+    "**/COPYING*",
+    "*.sig",
+    "docs/work/*/checks/",                          # captured tool output
+    "docs/authority/responses/",                    # signed records
+    "crates/rbc-db/assets/openings/",               # opening and player names
+    "apps/rusty-brick-chess/frontend/src/i18n.rs",  # Spanish translations
+]
+
+[default]
+extend-ignore-re = [
+    # FEN boards and their fragments: r1bqkbnr/pp1ppppp/2n5/...
+    "[pnbrqkPNBRQK1-8]+(/[pnbrqkPNBRQK1-8]+)+",
+    # SAN and UCI moves: Nd7, Bxa4+, exd5, e2e4, O-O
+    "\\b[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](=[QRBN])?[+#]?\\b",
+    "\\b[a-h][1-8][a-h][1-8][qrbn]?\\b",
+    # ticket and item ids (t-0ba4, i-7ba0) and hashes
+    "\\b[ti]-[0-9a-f]{4}\\b",
+    "\\b[0-9a-f]{7,}\\b",
+]
+
+[default.extend-identifiers]
+NdArray = "NdArray"   # burn's CPU backend
+
+[default.extend-words]
+unparseable = "unparseable"   # an accepted spelling
+tak = "tak"                   # regex stem in model/eval/explain.py (tak(e|es|ing))
+iy = "iy"                     # a y-coordinate
+abd = "abd"                   # a test token

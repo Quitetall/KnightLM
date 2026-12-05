@@ -59,6 +59,7 @@ check:
     python3 scripts/test_doctor.py
     python3 scripts/test_check_python_pins.py
     python3 scripts/check_doc_links.py
+    typos
 
 # python: one with the `ci` group installed (uv sync --group ci). CI also forbids "not built|not installed".
 # The two GPU tests (KNIGHTLM_BASE_DIR, CUDA) skip by design and name themselves.
