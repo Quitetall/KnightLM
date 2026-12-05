@@ -8,5 +8,3 @@ publish.workspace = true
 vampirc-uci.workspace = true
 anyhow.workspace = true
 serde.workspace = true
-serde_json.workspace = true
-knightlm-core = { path = "../core" }
