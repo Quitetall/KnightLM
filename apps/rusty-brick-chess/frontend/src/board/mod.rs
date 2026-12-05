@@ -1140,13 +1140,19 @@ pub fn Board(
                 }
                 Shape::Highlight { squares, color } => {
                     let stroke = shape_color(&color);
+                    // "last" and "premove" take the look's own highlight colours.
+                    let token = match color.as_str() {
+                        "last" => "fill: var(--hl-last); opacity: 1",
+                        "premove" => "fill: var(--hl-pre); opacity: 1",
+                        _ => "",
+                    };
                     let cells = squares
                         .into_iter()
                         .filter_map(|sq| {
                             let (x, y) = display_xy(&sq, orientation)?;
                             Some(
                                 view! {
-                                    <rect x=x y=y width="1" height="1" fill=stroke opacity="0.22"></rect>
+                                    <rect x=x y=y width="1" height="1" fill=stroke opacity="0.22" style=token></rect>
                                 }
                                 .into_any(),
                             )

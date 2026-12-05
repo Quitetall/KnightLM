@@ -338,6 +338,8 @@ struct Play {
     chat_input: RwSignal<String>,
     coach_marks: RwSignal<Vec<brick_chess::Shape>>,
     coach_ply: RwSignal<Option<(usize, String)>>,
+    /// A move queued (UCI) while the machine thinks; played on your turn if legal.
+    premove: RwSignal<Option<String>>,
     saved: RwSignal<bool>,
     /// Wall-clock time, refreshed while a timed game runs.
     now: RwSignal<i64>,
@@ -376,6 +378,7 @@ impl Play {
 
     fn clear_game_state(self) {
         self.replay_ply.set(None);
+        self.premove.set(None);
         self.vote.set(None);
         self.chat_log.set(Vec::new());
         self.chat_ctx.set((None, Vec::new()));
@@ -768,12 +771,42 @@ pub fn play(ctx: AppCtx) -> impl IntoView {
         chat_input: RwSignal::new(String::new()),
         coach_marks: RwSignal::new(Vec::new()),
         coach_ply: RwSignal::new(None),
+        premove: RwSignal::new(None),
         saved: RwSignal::new(false),
         now: RwSignal::new(now_ms()),
         flagged: RwSignal::new(None),
     };
     play.models.load();
     play.reload_list();
+    // A queued premove plays as soon as it is your turn, if it is still legal there.
+    Effect::new(move |_| {
+        let Some(uci) = play.premove.get() else {
+            return;
+        };
+        if play.busy.get() {
+            return;
+        }
+        let Some(payload) = play.detail.get() else {
+            return;
+        };
+        let Some(you) = your_color(&payload) else {
+            play.premove.set(None);
+            return;
+        };
+        if !payload["result"].is_null() {
+            play.premove.set(None);
+            return;
+        }
+        if payload["turn"] != you {
+            return;
+        }
+        play.premove.set(None);
+        let fen = payload["fen"].as_str().unwrap_or(START_FEN).to_owned();
+        if premove_legal(&fen, &uci) {
+            play.play_move(uci);
+        }
+    });
+    play_keys(play);
     // A game left on the board when the screen was last open comes back.
     if let Some(id) = play.id() {
         play.load_detail(id);
@@ -897,6 +930,91 @@ fn player_bar(play: Play, top: bool) -> impl IntoView {
     }
 }
 
+/// Whether `uci` is a legal move in `fen`.
+fn premove_legal(fen: &str, uci: &str) -> bool {
+    let mut board = brick_chess::Widget::new();
+    board.apply(brick_chess::Command::LoadFen {
+        fen: fen.to_owned(),
+    });
+    board
+        .apply(brick_chess::Command::Play {
+            san: None,
+            uci: Some(uci.to_owned()),
+        })
+        .iter()
+        .any(|event| matches!(event, brick_chess::Event::Move { .. }))
+}
+
+/// The position with `color` to move, for picking a premove while the other side
+/// thinks; `None` when that position is not one a board can hold (the side
+/// that would not be moving is in check).
+fn premove_fen(fen: &str, color: &str) -> Option<String> {
+    let mut fields: Vec<&str> = fen.split_whitespace().collect();
+    if fields.len() < 4 {
+        return None;
+    }
+    fields[1] = if color == "black" { "b" } else { "w" };
+    fields[3] = "-";
+    let flipped = fields.join(" ");
+    let mut board = brick_chess::Widget::new();
+    board.apply(brick_chess::Command::LoadFen {
+        fen: flipped.clone(),
+    });
+    // A refused FEN leaves the start position behind.
+    let loaded = board.fen();
+    (loaded.split_whitespace().next() == flipped.split_whitespace().next()).then_some(flipped)
+}
+
+/// ← → step through the game, Home and End jump to its ends (your keybinds),
+/// Esc drops a queued premove. Keys typed into a field are text.
+fn play_keys(play: Play) {
+    use wasm_bindgen::JsCast;
+    let keybinds = play.ctx.state.keybinds;
+    let handle = window_event_listener(leptos::ev::keydown, move |ev| {
+        if ev.default_prevented() || ev.ctrl_key() || ev.meta_key() || ev.alt_key() {
+            return;
+        }
+        let typing = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+            .is_some_and(|el| {
+                matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT")
+                    || el.closest("[contenteditable]").ok().flatten().is_some()
+            });
+        if typing {
+            return;
+        }
+        let key = ev.key();
+        if key == "Escape" && play.premove.get_untracked().is_some() {
+            ev.prevent_default();
+            play.premove.set(None);
+            return;
+        }
+        let Some(total) = play
+            .detail
+            .with_untracked(|d| d.as_ref().and_then(|p| p["moves"].as_array().map(Vec::len)))
+        else {
+            return;
+        };
+        let bound = keybinds.get_untracked();
+        let current = play.replay_ply.get_untracked().unwrap_or(total);
+        let next = if key == bound.previous {
+            current.saturating_sub(1)
+        } else if key == bound.next {
+            (current + 1).min(total)
+        } else if key == bound.start {
+            0
+        } else if key == bound.end {
+            total
+        } else {
+            return;
+        };
+        ev.prevent_default();
+        play.replay_ply.set((next < total).then_some(next));
+    });
+    on_cleanup(move || handle.remove());
+}
+
 fn board(play: Play) -> impl IntoView {
     let language = play.language;
     let Some(payload) = play.detail.get() else {
@@ -941,7 +1059,7 @@ fn board(play: Play) -> impl IntoView {
         .filter(|uci| uci.len() >= 4)
         .map(|uci| brick_chess::Shape::Highlight {
             squares: vec![uci[0..2].to_string(), uci[2..4].to_string()],
-            color: "yellow".into(),
+            color: "last".into(),
         });
     let turn = payload["turn"].as_str().unwrap_or("white");
     let your_turn = payload[turn]["kind"] == "human";
@@ -950,22 +1068,53 @@ fn board(play: Play) -> impl IntoView {
         || replay.is_some()
         || payload["tournament"] == true;
     let facing = orientation(&payload, play.setup.turn_board.get_untracked());
+    // While a machine thinks, your pieces can still be moved: that queues a premove.
+    let premove_side = your_color(&payload).filter(|_| {
+        machine_route(&payload).is_some() && replay.is_none() && payload["tournament"] != true
+    });
+    let premove_board = premove_side.and_then(|you| premove_fen(&fen, you));
+    let queued = play.premove.get();
+    let premoving = premove_board.is_some();
+    let fen = premove_board.unwrap_or(fen);
+    let premove_mark =
+        queued
+            .filter(|uci| uci.len() >= 4)
+            .map(|uci| brick_chess::Shape::Highlight {
+                squares: vec![uci[0..2].to_string(), uci[2..4].to_string()],
+                color: "premove".into(),
+            });
     view! {
-        <div class="play-board">
+        <div
+            class="play-board"
+            class:premoving=premoving
+            on:contextmenu=move |ev| {
+                if play.premove.get_untracked().is_some() {
+                    ev.prevent_default();
+                    play.premove.set(None);
+                }
+            }
+        >
             <Board
                 pgn=Signal::derive(String::new)
                 load_fen=Signal::derive(move || Some((0, fen.clone(), "standard".into())))
                 orientation=Signal::derive(move || facing.to_string())
                 board_only=true
-                read_only=read_only
-                interaction_disabled=play.busy.into()
+                read_only=read_only && !premoving
+                interaction_disabled=Signal::derive(move || !premoving && play.busy.get())
                 shapes=Signal::derive(move || {
                     let mut shapes: Vec<brick_chess::Shape> = last_move.clone().into_iter().collect();
+                    shapes.extend(premove_mark.clone());
                     shapes.extend(play.coach_marks.get());
                     shapes
                 })
                 lang=language.into()
-                on_move=Callback::new(move |(uci, _, _): (String, String, String)| play.play_move(uci))
+                on_move=Callback::new(move |(uci, _, _): (String, String, String)| {
+                    if premoving {
+                        play.premove.set(Some(uci));
+                    } else {
+                        play.play_move(uci);
+                    }
+                })
             />
         </div>
     }
@@ -1497,5 +1646,36 @@ fn result_panel(play: Play, payload: Value) -> impl IntoView {
             <p class="match-error" role="alert">{move || play.message.get()}</p>
             {scoresheet(play, &payload)}
         </div>
+    }
+}
+
+#[cfg(test)]
+mod premove_tests {
+    use super::{premove_fen, premove_legal};
+
+    const AFTER_E4: &str = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1";
+
+    #[test]
+    fn white_picks_a_premove_while_black_thinks() {
+        let fen = premove_fen(AFTER_E4, "white").expect("white can premove here");
+        assert!(fen.contains(" w KQkq - "), "{fen}");
+        assert!(premove_legal(&fen, "g1f3"));
+    }
+
+    #[test]
+    fn a_premove_is_checked_against_the_position_it_meets() {
+        // Black answered ...e5: d2d4 is still legal, e4e5 no longer is.
+        let after = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2";
+        assert!(premove_legal(after, "d2d4"));
+        assert!(!premove_legal(after, "e4e5"));
+        assert!(!premove_legal(after, "zz99"));
+    }
+
+    #[test]
+    fn no_premove_board_when_the_waiting_side_would_be_in_check() {
+        // Black to move and in check from the e-file rook: white cannot be "to move" here.
+        let check = "4k3/8/8/8/8/8/8/4R1K1 b - - 0 1";
+        assert_eq!(premove_fen(check, "white"), None);
+        assert_eq!(premove_fen("garbage", "white"), None);
     }
 }
