@@ -16,8 +16,16 @@ from pathlib import Path
 from model.corpus import cgt_token_cost as base
 from model.tokenizer import cgt, position, vocab
 
-FORMS = ("stock_fen", "stock_fen_packet", "stock_cgt_lite", "stock_cgt_full",
-         "t1_board", "t1_board_moves", "t3_cgt_lite", "t3_cgt_full")
+FORMS = (
+    "stock_fen",
+    "stock_fen_packet",
+    "stock_cgt_lite",
+    "stock_cgt_full",
+    "t1_board",
+    "t1_board_moves",
+    "t3_cgt_lite",
+    "t3_cgt_full",
+)
 
 
 def measure_one(binary, packet, count_stock):
@@ -70,8 +78,8 @@ def main(argv=None):
         "tokenizer": args.tokenizer.name,
         "positions": len(packets),
         "note": "stock_* use the SmolVLM tokenizer on the packet JSON (without the fixed instruction line), the bare FEN, "
-                "and the compiler's cgt-lite/full text; t1_* and t3_* count ctok ids. t1_board_moves lists every legal move "
-                "as one token, t1_board omits the move list; every counted sequence round-trips.",
+        "and the compiler's cgt-lite/full text; t1_* and t3_* count ctok ids. t1_board_moves lists every legal move "
+        "as one token, t1_board omits the move list; every counted sequence round-trips.",
         "tokens": summary,
         "ratio_to_stock_fen_packet": {f: round(summary[f]["mean"] / summary[reference]["mean"], 2) for f in FORMS},
     }

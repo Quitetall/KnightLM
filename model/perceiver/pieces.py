@@ -3,6 +3,7 @@
 Each silhouette is original geometry written for this repo (released with the
 repository), drawn with Pillow at 4x and downsampled. See `piece_manifest`.
 """
+
 from PIL import Image, ImageDraw
 
 SS = 4  # supersampling factor
@@ -48,6 +49,7 @@ def glyph(kind: str, white: bool, cell: int, fill, outline, scale: float, line: 
     w = max(1, int(round(line * f)))
     paint = (0, 0, 0, 0) if hollow else fill
     polys, ells, rects = _shapes(kind)
+
     # draw outline first (thick) then fill, so the outline sits outside the fill
     def poly(pts, col, width=0):
         if width:
@@ -58,10 +60,10 @@ def glyph(kind: str, white: bool, cell: int, fill, outline, scale: float, line: 
     for p in polys:
         poly(p, paint)
         poly(p, outline, w)
-    for (cx, cy, rx, ry) in ells:
+    for cx, cy, rx, ry in ells:
         a, b = tx(cx - rx, cy - ry), tx(cx + rx, cy + ry)
         d.ellipse([a, b], fill=paint, outline=outline, width=w)
-    for (x0, y0, x1, y1) in rects:
+    for x0, y0, x1, y1 in rects:
         a, b = tx(x0, y0), tx(x1, y1)
         d.rectangle([a, b], fill=paint, outline=outline, width=w)
     if kind == "B":  # slit distinguishes the bishop from a pawn at small sizes
@@ -116,9 +118,19 @@ def svg_sprites(name: str) -> list:
         out = []
         for code in SVG_CODES:
             png = subprocess.run(
-                ["rsvg-convert", "-w", str(SPRITE_PX), "-h", str(SPRITE_PX), "-f", "png",
-                 str(ASSET_ROOT / name / f"{code}.svg")],
-                check=True, capture_output=True, timeout=60,
+                [
+                    "rsvg-convert",
+                    "-w",
+                    str(SPRITE_PX),
+                    "-h",
+                    str(SPRITE_PX),
+                    "-f",
+                    "png",
+                    str(ASSET_ROOT / name / f"{code}.svg"),
+                ],
+                check=True,
+                capture_output=True,
+                timeout=60,
             ).stdout
             out.append(Image.open(io.BytesIO(png)).convert("RGBA"))
         _svg_cache[name] = out

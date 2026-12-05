@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from model.prompt import combined_text, load_tool_schemas, play_text, tool_names
+from model.prompt import combined_text, play_text, tool_names
 from model.serve import coach
 from model.serve.inference import CoachGeneration, Prediction
 from model.serve.test_serve import PACKET, FakePredictor
@@ -26,11 +26,30 @@ class GoldenCases(unittest.TestCase):
             with self.subTest(case["text"]):
                 got = coach.parse_provisional(case["text"], case["legal"], case["max_attempts"], case["finished"])
                 self.assertEqual(
-                    {"committed": got.committed, "fallback": got.fallback, "attempts": got.attempts,
-                     "accepted": got.accepted, "rejected": got.rejected, "exhausted": got.exhausted,
-                     "feedback": got.feedback, "reply": got.reply},
-                    {k: case[k] for k in ("committed", "fallback", "attempts", "accepted", "rejected",
-                                          "exhausted", "feedback", "reply")})
+                    {
+                        "committed": got.committed,
+                        "fallback": got.fallback,
+                        "attempts": got.attempts,
+                        "accepted": got.accepted,
+                        "rejected": got.rejected,
+                        "exhausted": got.exhausted,
+                        "feedback": got.feedback,
+                        "reply": got.reply,
+                    },
+                    {
+                        k: case[k]
+                        for k in (
+                            "committed",
+                            "fallback",
+                            "attempts",
+                            "accepted",
+                            "rejected",
+                            "exhausted",
+                            "feedback",
+                            "reply",
+                        )
+                    },
+                )
 
     def test_the_cases_cover_the_commit_rule(self):
         cases = json.loads((SCHEMAS / "provisional_cases.json").read_text())
@@ -53,8 +72,9 @@ class ParserTests(unittest.TestCase):
         self.assertEqual((r.committed, r.fallback, r.reply), (None, True, None))
 
     def test_a_cut_stream_ignores_the_unterminated_line(self):
-        self.assertEqual(coach.parse_provisional("Provisional: e2e4\nProvisional: g1f", self.LEGAL, 5, False).committed,
-                         "e2e4")
+        self.assertEqual(
+            coach.parse_provisional("Provisional: e2e4\nProvisional: g1f", self.LEGAL, 5, False).committed, "e2e4"
+        )
 
     def test_only_whole_lines_with_one_token_count(self):
         for text in ("Provisional: I think e4", "My Provisional: e2e4", "Provisional:", "Provisional: e2e4 g1f3"):
@@ -67,8 +87,9 @@ class ToolCallTests(unittest.TestCase):
         app = '<tool_call>{"name":"analyze","arguments":{}}</tool_call>'
         bad_square = '<tool_call>{"name":"mark_square","arguments":{"square":"e4","color":"pink"}}</tool_call>'
         extra = '<tool_call>{"name":"clear_marks","arguments":{"x":1}}</tool_call>'
-        ok, refused = coach.forward_tool_calls("\n".join([MARK, sneaky, app, bad_square, extra, "<tool_call>{nope</tool_call>",
-                                                          STEP, "<tool_call>{"]))
+        ok, refused = coach.forward_tool_calls(
+            "\n".join([MARK, sneaky, app, bad_square, extra, "<tool_call>{nope</tool_call>", STEP, "<tool_call>{"])
+        )
         self.assertEqual([c["name"] for c in ok], ["mark_arrow", "scratch_step"])
         self.assertEqual(len(refused), 6)
         self.assertIn("submit_move: not a coach tool", refused)
@@ -76,8 +97,9 @@ class ToolCallTests(unittest.TestCase):
 
     def test_forwarding_follows_the_shared_schema(self):
         names = set(tool_names("coach"))
-        self.assertEqual(names, {"scratch_set", "scratch_step", "show_game_move", "mark_arrow", "mark_square",
-                                 "clear_marks"})
+        self.assertEqual(
+            names, {"scratch_set", "scratch_step", "show_game_move", "mark_arrow", "mark_square", "clear_marks"}
+        )
         ok, _ = coach.forward_tool_calls('<tool_call>{"name":"show_game_move","arguments":{"ply":0}}</tool_call>')
         self.assertEqual(len(ok), 1)
         _, refused = coach.forward_tool_calls('<tool_call>{"name":"show_game_move","arguments":{"ply":-1}}</tool_call>')
@@ -103,8 +125,7 @@ class FakeCoach(FakePredictor):
 
 COACH_TEXT = f"Provisional: e2e4\nProvisional: g1f3\nThe knight comes out before the pawn push.\n{MARK}\n{STEP}"
 PACKET_TEXT = json.dumps(PACKET)
-BODY = {"model": "knightlm", "knightlm": {"turn": "coach"},
-        "messages": [{"role": "user", "content": PACKET_TEXT}]}
+BODY = {"model": "knightlm", "knightlm": {"turn": "coach"}, "messages": [{"role": "user", "content": PACKET_TEXT}]}
 
 
 class ChatTurnTests(unittest.TestCase):
@@ -132,12 +153,15 @@ class ChatTurnTests(unittest.TestCase):
         choice = body["choices"][0]
         self.assertEqual(choice["finish_reason"], "tool_calls")
         self.assertEqual(choice["message"]["content"], "The knight comes out before the pawn push.")
-        self.assertEqual([c["function"]["name"] for c in choice["message"]["tool_calls"]],
-                         ["mark_arrow", "scratch_step"])
+        self.assertEqual(
+            [c["function"]["name"] for c in choice["message"]["tool_calls"]], ["mark_arrow", "scratch_step"]
+        )
         ext = body["knightlm"]
         self.assertEqual((ext["path"], ext["code"], ext["legal"]), ("model", "ok", True))
-        self.assertEqual(ext["coach"], {"move": "g1f3", "provisional": ["e2e4", "g1f3"], "rejected": 0,
-                                        "fallback": False, "refused_calls": []})
+        self.assertEqual(
+            ext["coach"],
+            {"move": "g1f3", "provisional": ["e2e4", "g1f3"], "rejected": 0, "fallback": False, "refused_calls": []},
+        )
         self.assertEqual(body["usage"], {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18})
         # The move is not a tool call: coach has no submit_move.
         self.assertNotIn("submit_move", [c["function"]["name"] for c in choice["message"]["tool_calls"]])
@@ -146,23 +170,34 @@ class ChatTurnTests(unittest.TestCase):
         example = json.loads((SCHEMAS / "chat_completion_coach_example.json").read_text())
         body = self.client().post("/v1/chat/completions", json=BODY).json()
         self.assertEqual(body["choices"][0]["message"]["content"], example["choices"][0]["message"]["content"])
-        for got, want in zip(body["choices"][0]["message"]["tool_calls"], example["choices"][0]["message"]["tool_calls"]):
-            self.assertEqual((got["function"]["name"], got["function"]["arguments"]),
-                             (want["function"]["name"], want["function"]["arguments"]))
+        for got, want in zip(
+            body["choices"][0]["message"]["tool_calls"], example["choices"][0]["message"]["tool_calls"]
+        ):
+            self.assertEqual(
+                (got["function"]["name"], got["function"]["arguments"]),
+                (want["function"]["name"], want["function"]["arguments"]),
+            )
         self.assertEqual(body["knightlm"]["coach"], example["knightlm"]["coach"])
         self.assertEqual(set(body["knightlm"]), set(example["knightlm"]))
 
     def test_prompt_is_summary_recent_and_the_fresh_packet_with_both_schemas(self):
         client = self.client()
         earlier = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"line {i}"} for i in range(10)]
-        body = dict(BODY, knightlm={"turn": "coach", "summary": "U: opening talk"},
-                    messages=earlier + [{"role": "system", "content": "ignored"},
-                                        {"role": "user", "content": "What now?\n" + play_text(PACKET)}])
+        body = dict(
+            BODY,
+            knightlm={"turn": "coach", "summary": "U: opening talk"},
+            messages=earlier
+            + [
+                {"role": "system", "content": "ignored"},
+                {"role": "user", "content": "What now?\n" + play_text(PACKET)},
+            ],
+        )
         self.assertEqual(client.post("/v1/chat/completions", json=body).status_code, 200)
         prompt = self.predictor.prompts[0]
         shown = {k: v for k, v in PACKET.items() if k != "legal_moves"}
         history = [{"role": m["role"], "text": m["content"]} for m in earlier] + [{"role": "user", "text": "What now?"}]
         from model.prompt import roll_chat
+
         summary, recent = roll_chat("U: opening talk", history)
         self.assertEqual(prompt, combined_text(shown, "coach", summary, recent))
         self.assertIn("Play tools:", prompt)
@@ -176,9 +211,12 @@ class ChatTurnTests(unittest.TestCase):
     def test_no_legal_provisional_is_a_labelled_constrained_fallback_without_reply_or_marks(self):
         body = self.client("Provisional: e2e9\nLooks fine.\n" + MARK).post("/v1/chat/completions", json=BODY).json()
         message = body["choices"][0]["message"]
-        self.assertEqual((message["content"], "tool_calls" in message, body["choices"][0]["finish_reason"]),
-                         (None, False, "stop"))
-        self.assertEqual((body["knightlm"]["path"], body["knightlm"]["raw_code"]), ("constrained_move", "no_provisional"))
+        self.assertEqual(
+            (message["content"], "tool_calls" in message, body["choices"][0]["finish_reason"]), (None, False, "stop")
+        )
+        self.assertEqual(
+            (body["knightlm"]["path"], body["knightlm"]["raw_code"]), ("constrained_move", "no_provisional")
+        )
         self.assertEqual((body["knightlm"]["coach"]["move"], body["knightlm"]["coach"]["fallback"]), ("g1f3", True))
 
     def test_raw_mode_returns_no_move_instead_of_a_fallback(self):
@@ -192,8 +230,12 @@ class ChatTurnTests(unittest.TestCase):
             tool = {"type": "function", "function": {"name": name}}
             r = client.post("/v1/chat/completions", json=dict(play_body, tools=[tool]))
             self.assertEqual((r.status_code, r.json()["error"]["code"]), (400, "tool_not_allowed"), name)
-        r = client.post("/v1/chat/completions", json=dict(play_body, knightlm={"turn": "play"},
-                                                           tools=[{"type": "function", "function": {"name": "mark_arrow"}}]))
+        r = client.post(
+            "/v1/chat/completions",
+            json=dict(
+                play_body, knightlm={"turn": "play"}, tools=[{"type": "function", "function": {"name": "mark_arrow"}}]
+            ),
+        )
         self.assertEqual(r.status_code, 400)
 
     def test_a_coach_turn_shows_both_schemas_but_never_app_tools(self):
@@ -221,10 +263,9 @@ class ChatTurnTests(unittest.TestCase):
         r = self.client().post("/v1/chat/completions", json=dict(BODY, stream=True))
         lines = [l for l in r.text.split("\n\n") if l]
         self.assertEqual(lines[-1], "data: [DONE]")
-        chunks = [json.loads(l[len("data: "):]) for l in lines[:-1]]
+        chunks = [json.loads(l[len("data: ") :]) for l in lines[:-1]]
         deltas = [c["choices"][0]["delta"] for c in chunks if c["choices"]]
-        self.assertEqual("".join(d.get("content") or "" for d in deltas),
-                         "The knight comes out before the pawn push.")
+        self.assertEqual("".join(d.get("content") or "" for d in deltas), "The knight comes out before the pawn push.")
         heads = [d["tool_calls"][0] for d in deltas if "tool_calls" in d and "id" in d["tool_calls"][0]]
         self.assertEqual([h["function"]["name"] for h in heads], ["mark_arrow", "scratch_step"])
         args = {}

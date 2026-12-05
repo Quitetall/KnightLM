@@ -56,15 +56,15 @@ def build_planes(fen, repetition=None):
         const[CASTLE0 + k] = letter in castle
     for plane, on in const.items():
         if on:
-            out[plane * 64:(plane + 1) * 64] = [1.0] * 64
+            out[plane * 64 : (plane + 1) * 64] = [1.0] * 64
     if board.ep:
         put(EP, square_index(board.ep))
     half, full = int(fields[4]), int(fields[5])
-    out[HALF * 64:(HALF + 1) * 64] = [min(half / 100.0, 1.0)] * 64
-    out[FULL * 64:(FULL + 1) * 64] = [min(full / 200.0, 1.0)] * 64
+    out[HALF * 64 : (HALF + 1) * 64] = [min(half / 100.0, 1.0)] * 64
+    out[FULL * 64 : (FULL + 1) * 64] = [min(full / 200.0, 1.0)] * 64
     if repetition is not None:
-        out[REP_KNOWN * 64:(REP_KNOWN + 1) * 64] = [1.0] * 64
-        out[REP * 64:(REP + 1) * 64] = [min(repetition / 3.0, 1.0)] * 64
+        out[REP_KNOWN * 64 : (REP_KNOWN + 1) * 64] = [1.0] * 64
+        out[REP * 64 : (REP + 1) * 64] = [min(repetition / 3.0, 1.0)] * 64
     return out
 
 

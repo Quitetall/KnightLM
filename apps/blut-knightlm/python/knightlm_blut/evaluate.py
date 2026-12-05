@@ -15,9 +15,9 @@ composite score) in compare.txt beside the new scorecard.
 import argparse
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 from knightlm_blut.common import repo_root, sha256_file
 
@@ -40,12 +40,26 @@ def _env(eval_repo, base_dir, adapter, payload):
 def evaluate(args, extra):
     eval_repo = (args.eval_repo or repo_root()).resolve()
     if not harness_present(eval_repo):
-        return {"status": "skipped",
-                "reason": f"model.eval.run not found under {eval_repo} (KnightLM PR #18 not merged)"}
+        return {
+            "status": "skipped",
+            "reason": f"model.eval.run not found under {eval_repo} (KnightLM PR #18 not merged)",
+        }
     payload = Path(__file__).resolve().parents[1]
     env = _env(eval_repo, args.base_dir, args.adapter, payload)
-    command = [sys.executable, "-m", "model.eval.run", "--predictor", "knightlm_blut.predictor:factory",
-               "--label", args.label, "--rows", str(args.rows), "--corpus", str(args.corpus), *extra]
+    command = [
+        sys.executable,
+        "-m",
+        "model.eval.run",
+        "--predictor",
+        "knightlm_blut.predictor:factory",
+        "--label",
+        args.label,
+        "--rows",
+        str(args.rows),
+        "--corpus",
+        str(args.corpus),
+        *extra,
+    ]
     if args.out_root:
         command += ["--out-root", str(args.out_root)]
     done = subprocess.run(command, cwd=eval_repo, env=env, capture_output=True, text=True)
@@ -56,12 +70,21 @@ def evaluate(args, extra):
     scorecard = scorecard_dir / "scorecard.json"
     if not scorecard.is_file():
         raise RuntimeError(f"model.eval.run did not write {scorecard}")
-    result = {"status": "ok", "scorecard_dir": str(scorecard_dir), "scorecard": str(scorecard),
-              "harness_sha256": sha256_file(eval_repo / "model" / "eval" / "run.py"),
-              "harness_repo": str(eval_repo)}
+    result = {
+        "status": "ok",
+        "scorecard_dir": str(scorecard_dir),
+        "scorecard": str(scorecard),
+        "harness_sha256": sha256_file(eval_repo / "model" / "eval" / "run.py"),
+        "harness_repo": str(eval_repo),
+    }
     if args.compare:
-        cmp = subprocess.run([sys.executable, "-m", "model.eval.compare", str(args.compare), str(scorecard_dir)],
-                             cwd=eval_repo, env=env, capture_output=True, text=True)
+        cmp = subprocess.run(
+            [sys.executable, "-m", "model.eval.compare", str(args.compare), str(scorecard_dir)],
+            cwd=eval_repo,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
         if cmp.returncode != 0:
             raise RuntimeError(f"model.eval.compare failed: {cmp.stderr.strip()[-2000:]}")
         (scorecard_dir / "compare.txt").write_text(cmp.stdout)

@@ -8,6 +8,7 @@ The server needs MODEL_URL pointing at a provider (scripts/mock_provider.py is
 enough for the streaming half; the tournament plays real games, so a model that
 answers with legal moves makes it meaningful).
 """
+
 import argparse
 import json
 import statistics
@@ -21,7 +22,9 @@ from concurrent.futures import ThreadPoolExecutor
 def call(base, method, path, body=None, timeout=120):
     data = json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(
-        base + path, data=data, method=method,
+        base + path,
+        data=data,
+        method=method,
         headers={"content-type": "application/json"} if data else {},
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -31,13 +34,18 @@ def call(base, method, path, body=None, timeout=120):
 def tournament(base, models=16, rounds=1):
     """A 16-model event: how long a round takes, and how many pairing batches."""
     names = [f"bench-model-{index}" for index in range(models)]
-    created = call(base, "POST", "/api/ai/tournaments", {
-        "name": "bench",
-        "format": "swiss",
-        "rounds": rounds,
-        "competitors": names,
-        "concurrency": 4,
-    })
+    created = call(
+        base,
+        "POST",
+        "/api/ai/tournaments",
+        {
+            "name": "bench",
+            "format": "swiss",
+            "rounds": rounds,
+            "competitors": names,
+            "concurrency": 4,
+        },
+    )
     identifier = created.get("id")
     started = time.time()
     batches = 0
@@ -70,9 +78,15 @@ def one_stream(base, index):
     listens to - so the interesting number is how long after sending the first
     event reaches a reader that was already waiting.
     """
-    session = call(base, "POST", "/api/ai/sessions", {
-        "title": f"load-{index}", "mode": "chat",
-    })
+    session = call(
+        base,
+        "POST",
+        "/api/ai/sessions",
+        {
+            "title": f"load-{index}",
+            "mode": "chat",
+        },
+    )
     identifier = session.get("id")
     first = [None]
     events = [0]
@@ -84,9 +98,7 @@ def one_stream(base, index):
         # which never ends on a stream. The subscription also needs a moment to
         # register before the turn starts broadcasting.
         try:
-            with urllib.request.urlopen(
-                base + f"/api/ai/sessions/{identifier}/stream", timeout=180
-            ) as response:
+            with urllib.request.urlopen(base + f"/api/ai/sessions/{identifier}/stream", timeout=180) as response:
                 while True:
                     if stop[0] is not None and time.time() > stop[0]:
                         break
@@ -106,8 +118,7 @@ def one_stream(base, index):
     listener.start()
     time.sleep(0.5)
     sent[0] = time.time()
-    call(base, "POST", f"/api/ai/sessions/{identifier}/send",
-         {"message": "hello", "fen": None}, timeout=180)
+    call(base, "POST", f"/api/ai/sessions/{identifier}/send", {"message": "hello", "fen": None}, timeout=180)
     total = time.time() - sent[0]
     # Give the reader a moment to drain what the turn already broadcast.
     stop[0] = time.time() + 1.0

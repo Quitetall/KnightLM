@@ -23,11 +23,11 @@ deviation. The report carries all the numbers.
 import argparse
 import json
 import os
-from pathlib import Path
 import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 from model.corpus.pipeline import sha256_file
 from model.run_pipeline import DEFAULT_SOURCE, ingest
@@ -36,9 +36,19 @@ CRATE = Path(__file__).resolve().parents[2] / "apps" / "blut-knightlm"
 
 
 def recipe_args(args, snapshot, run):
-    cfg = {"run": run, "run_root": str(args.work / "runs"), "corpus_dir": str(snapshot),
-           "batch_size": 2, "grad_accum": 2, "max_steps": args.steps, "save_steps": args.save_steps,
-           "logging_steps": 1, "evaluate": False, "heartbeat_secs": 1, "keep_checkpoints": 50}
+    cfg = {
+        "run": run,
+        "run_root": str(args.work / "runs"),
+        "corpus_dir": str(snapshot),
+        "batch_size": 2,
+        "grad_accum": 2,
+        "max_steps": args.steps,
+        "save_steps": args.save_steps,
+        "logging_steps": 1,
+        "evaluate": False,
+        "heartbeat_secs": 1,
+        "keep_checkpoints": 50,
+    }
     return json.dumps(cfg, separators=(",", ":"))
 
 
@@ -71,6 +81,7 @@ def job_losses(jobs_dir, run):
 def adapter_diff(a_dir, b_dir):
     """Largest absolute difference between two adapters' tensors."""
     from safetensors.torch import load_file
+
     a, b = (load_file(d / "adapter" / "adapter_model.safetensors") for d in (a_dir, b_dir))
     return max(float((a[k].float() - b[k].float()).abs().max()) for k in a)
 
@@ -130,24 +141,34 @@ def main(argv=None):
     mean = lambda v: sum(v) / len(v) if v else float("nan")  # noqa: E731
     ledger = [json.loads(line) for line in (res_dir / "ledger.jsonl").read_text().splitlines()]
     report = {
-        "steps": args.steps, "save_steps": args.save_steps, "newest_checkpoint_when_killed": killed_at,
-        "state_after_kill": state["status"], "resumed_from_step": resumed["resumed_from_step"],
+        "steps": args.steps,
+        "save_steps": args.save_steps,
+        "newest_checkpoint_when_killed": killed_at,
+        "state_after_kill": state["status"],
+        "resumed_from_step": resumed["resumed_from_step"],
         "claim_decisions": [r["status"] for r in ledger if r["stage"] == "claim_run"],
         "steps_run_after_resume": sorted(after) == list(range(killed_at + 1, args.steps + 1)),
         "final_state": json.loads((res_dir / "state.json").read_text())["status"],
         "mean_rel_loss_dev_resumed_vs_uninterrupted": mean(resume_dev),
         "mean_rel_loss_dev_control_vs_uninterrupted": mean(noise_dev),
-        "max_rel_loss_dev_resumed": max(resume_dev), "max_rel_loss_dev_control": max(noise_dev),
+        "max_rel_loss_dev_resumed": max(resume_dev),
+        "max_rel_loss_dev_control": max(noise_dev),
         "adapter_max_abs_diff_resumed_vs_uninterrupted": adapter_diff(ref_dir, res_dir),
         "adapter_max_abs_diff_control_vs_uninterrupted": adapter_diff(ref_dir, ctl_dir),
         "adapter_sha256": {"uninterrupted": sha(ref_dir), "control": sha(ctl_dir), "resumed": sha(res_dir)},
         "bitwise_identical_adapters": len({sha(ref_dir), sha(ctl_dir), sha(res_dir)}) == 1,
     }
-    report["mechanics_ok"] = (report["state_after_kill"] == "running" and report["claim_decisions"] == ["fresh", "resume"]
-                              and report["resumed_from_step"] == killed_at and report["steps_run_after_resume"]
-                              and report["final_state"] == "finished")
-    report["within_run_to_run_noise"] = (report["mean_rel_loss_dev_resumed_vs_uninterrupted"]
-                                         <= 2 * report["mean_rel_loss_dev_control_vs_uninterrupted"] + 1e-6)
+    report["mechanics_ok"] = (
+        report["state_after_kill"] == "running"
+        and report["claim_decisions"] == ["fresh", "resume"]
+        and report["resumed_from_step"] == killed_at
+        and report["steps_run_after_resume"]
+        and report["final_state"] == "finished"
+    )
+    report["within_run_to_run_noise"] = (
+        report["mean_rel_loss_dev_resumed_vs_uninterrupted"]
+        <= 2 * report["mean_rel_loss_dev_control_vs_uninterrupted"] + 1e-6
+    )
     (args.work / "crash-resume-report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))
     return 0 if report["mechanics_ok"] and report["within_run_to_run_noise"] else 1

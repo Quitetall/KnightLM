@@ -47,13 +47,17 @@ class Checks(unittest.TestCase):
         self.assertEqual(rows[-1][0], "WARN")
 
     def test_jobs(self):
-        ok = [{"name": "bundle (ubuntu-22.04)", "conclusion": "success"},
-              {"name": "bundle (macos-14)", "conclusion": "cancelled"}]
+        ok = [
+            {"name": "bundle (ubuntu-22.04)", "conclusion": "success"},
+            {"name": "bundle (macos-14)", "conclusion": "cancelled"},
+        ]
         self.assertEqual(statuses(cr.check_jobs(ok)), ["PASS", "WARN"])
         bad = [{"name": "bundle (windows-latest)", "conclusion": "failure"}]
         self.assertEqual(statuses(cr.check_jobs(bad)), ["FAIL"])
         # A cancelled job that is not macOS is a failure, not a known gap.
-        self.assertEqual(statuses(cr.check_jobs([{"name": "web server (linux-x64)", "conclusion": "cancelled"}])), ["FAIL"])
+        self.assertEqual(
+            statuses(cr.check_jobs([{"name": "web server (linux-x64)", "conclusion": "cancelled"}])), ["FAIL"]
+        )
         self.assertEqual(statuses(cr.check_jobs([{"name": "bundle (ubuntu-22.04)", "conclusion": None}])), ["UNKNOWN"])
         self.assertEqual(statuses(cr.check_jobs([])), ["UNKNOWN"])
 

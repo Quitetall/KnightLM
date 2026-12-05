@@ -31,6 +31,7 @@ except ImportError:  # until it lands, an interface-identical stand-in
         def predict(self, packet: dict, mode: str) -> "Prediction":
             raise NotImplementedError
 
+
 MODES = ("raw", "constrained")
 
 
@@ -44,18 +45,19 @@ class HttpPredictor:
         self.timeout_s = timeout_s
 
     def predict(self, packet, mode):
-        body = json.dumps({"packet": packet, "packet_format_version": packet["schema_version"],
-                           "mode": mode}).encode()
-        request = urllib.request.Request(self.move_url, data=body,
-                                         headers={"Content-Type": "application/json"})
+        body = json.dumps({"packet": packet, "packet_format_version": packet["schema_version"], "mode": mode}).encode()
+        request = urllib.request.Request(self.move_url, data=body, headers={"Content-Type": "application/json"})
         started = time.monotonic()
         with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
             data = json.loads(response.read())
         wall = (time.monotonic() - started) * 1000
         move = data.get("move")
         return Prediction(
-            move=move, raw_reply=data.get("raw_reply", move), legal=bool(data.get("legal", False)),
-            input_tokens=data.get("input_tokens"), output_tokens=data.get("output_tokens"),
+            move=move,
+            raw_reply=data.get("raw_reply", move),
+            legal=bool(data.get("legal", False)),
+            input_tokens=data.get("input_tokens"),
+            output_tokens=data.get("output_tokens"),
             latency_ms=data.get("latency_ms", wall),
         )
 
@@ -71,6 +73,7 @@ def load_predictor(spec, prompt_kind="move"):
     """Return (predictor, description). A play kind (play, play-cgt, play-cgt-full) speaks that play prompt
     (model.eval.playmode); a python predictor is told which one through its `prompt_kind` attribute."""
     from model.prompt import PLAY_KINDS
+
     play = prompt_kind in PLAY_KINDS
     if play:
         from model.eval.playmode import HttpPlayPredictor, PlayAdapter

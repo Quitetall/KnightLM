@@ -21,8 +21,13 @@ from model.corpus import pipeline
 def summarize(counts):
     ordered = sorted(counts)
     pick = lambda q: ordered[max(0, math.ceil(q / 100 * len(ordered)) - 1)]  # noqa: E731
-    return {"n": len(ordered), "mean": round(sum(ordered) / len(ordered), 1), "p50": pick(50), "p95": pick(95),
-            "max": ordered[-1]}
+    return {
+        "n": len(ordered),
+        "mean": round(sum(ordered) / len(ordered), 1),
+        "p50": pick(50),
+        "p95": pick(95),
+        "max": ordered[-1],
+    }
 
 
 def count_rows(rows, count):
@@ -48,26 +53,37 @@ def main(argv=None):
     tok = Tokenizer.from_file(str(args.tokenizer / "tokenizer.json"))
     if args.ctok1:
         from tokenizers import AddedToken
+
         from model.tokenizer import vocab
 
-        tok.add_tokens([AddedToken(t, special=False, normalized=False, lstrip=False, rstrip=False) for t in vocab.TOKENS])
+        tok.add_tokens(
+            [AddedToken(t, special=False, normalized=False, lstrip=False, rstrip=False) for t in vocab.TOKENS]
+        )
     count = lambda text: len(tok.encode(text, add_special_tokens=False).ids)  # noqa: E731
-    result = {"format": "knightlm-s0-token-cost-v1", "tokenizer": args.tokenizer.name + ("+ctok1" if args.ctok1 else ""), "arms": {}}
+    result = {
+        "format": "knightlm-s0-token-cost-v1",
+        "tokenizer": args.tokenizer.name + ("+ctok1" if args.ctok1 else ""),
+        "arms": {},
+    }
     for item in args.arm:
         name, _, path = item.partition("=")
         train, holdout = pipeline.read_corpus(Path(path), allow_rules_drift=True)
         arm = {}
         for split, rows in (("train", train), ("holdout", holdout)):
             counted = count_rows(rows, count)
-            arm[split] = {"prompt": summarize(counted["prompt"]), "completion": summarize(counted["completion"]),
-                          "total": summarize(counted["total"]),
-                          "total_by_question_type": {t: summarize(v) for t, v in sorted(counted["by_type"].items())}}
+            arm[split] = {
+                "prompt": summarize(counted["prompt"]),
+                "completion": summarize(counted["completion"]),
+                "total": summarize(counted["total"]),
+                "total_by_question_type": {t: summarize(v) for t, v in sorted(counted["by_type"].items())},
+            }
         result["arms"][name] = arm
     names = list(result["arms"])
     if len(names) >= 2:
         ref = result["arms"][names[0]]["train"]["total"]["mean"]
-        result["train_total_mean_ratio"] = {f"{n}/{names[0]}": round(result["arms"][n]["train"]["total"]["mean"] / ref, 3)
-                                            for n in names[1:]}
+        result["train_total_mean_ratio"] = {
+            f"{n}/{names[0]}": round(result["arms"][n]["train"]["total"]["mean"] / ref, 3) for n in names[1:]
+        }
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "s0-token-cost.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
     print(json.dumps({n: {s: a[s]["total"] for s in a} for n, a in result["arms"].items()}, indent=1))

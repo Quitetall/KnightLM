@@ -1,4 +1,5 @@
 """Small CNN square classifier: one 32x32 RGB crop -> 13 class logits (about 60k parameters)."""
+
 import torch
 from torch import nn
 
@@ -10,12 +11,14 @@ class SquareCNN(nn.Module):
         super().__init__()
 
         def block(i, o):
-            return nn.Sequential(nn.Conv2d(i, o, 3, padding=1, bias=False), nn.BatchNorm2d(o), nn.ReLU(inplace=True),
-                                 nn.MaxPool2d(2))
+            return nn.Sequential(
+                nn.Conv2d(i, o, 3, padding=1, bias=False), nn.BatchNorm2d(o), nn.ReLU(inplace=True), nn.MaxPool2d(2)
+            )
 
         self.features = nn.Sequential(block(3, width), block(width, width * 2), block(width * 2, width * 2))
-        self.head = nn.Sequential(nn.Flatten(), nn.Linear(width * 2 * 16, 96), nn.ReLU(inplace=True),
-                                  nn.Linear(96, NUM_CLASSES))
+        self.head = nn.Sequential(
+            nn.Flatten(), nn.Linear(width * 2 * 16, 96), nn.ReLU(inplace=True), nn.Linear(96, NUM_CLASSES)
+        )
 
     def forward(self, x):  # x: (B, 3, 32, 32) float in 0..1
         return self.head(self.features(x))

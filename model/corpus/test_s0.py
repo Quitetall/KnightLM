@@ -19,8 +19,10 @@ SOURCE = {"file": fixture_rows()[0]["source"], "bytes": 1, "sha256": "0" * 64}
 def split_rows():
     rows = fixture_rows()
     holdout = [dict(r, utc_date="2026.09.02") for r in rows[:3]]
-    train = [dict(r, family="Z" + str(i), game_id=f"train{i}", utc_date="2026.09.01", utc_time="00:00:0" + str(i))
-             for i, r in enumerate(rows[3:])]
+    train = [
+        dict(r, family="Z" + str(i), game_id=f"train{i}", utc_date="2026.09.01", utc_time="00:00:0" + str(i))
+        for i, r in enumerate(rows[3:])
+    ]
     return train, holdout
 
 
@@ -58,8 +60,10 @@ class MatchedArms(unittest.TestCase):
                 corpora[arm] = (train, holdout)
         hashes = {arm: s0.matched_sha256(*rows) for arm, rows in corpora.items()}
         self.assertEqual(len(set(hashes.values())), 1, hashes)
-        self.assertEqual({"play", "play-cgt", "play-cgt-full", "play-t1", "play-t3", "play-t3-full"},
-                         {rows[0][0]["prompt_kind"] for rows in corpora.values()})
+        self.assertEqual(
+            {"play", "play-cgt", "play-cgt-full", "play-t1", "play-t3", "play-t3-full"},
+            {rows[0][0]["prompt_kind"] for rows in corpora.values()},
+        )
         full = corpora["t2-full"][0][0]["prompt"]
         self.assertIn("atk:", full)
         self.assertNotIn("atk:", corpora["t2"][0][0]["prompt"])
@@ -88,10 +92,18 @@ class MatchedArms(unittest.TestCase):
 
     def test_legacy_v1_corpus_still_reads_and_audits(self):
         train_src, holdout_src = split_rows()
-        train = [s0.make_row(i, "train", r, s0.build_rows(BINARY, [r], "train", "t0")[0]["qa"], "t0", BINARY, s0.LEGACY_FORMAT)
-                 for i, r in enumerate(train_src)]
-        holdout = [s0.make_row(i, "holdout", r, s0.build_rows(BINARY, [r], "holdout", "t0")[0]["qa"], "t0", BINARY, s0.LEGACY_FORMAT)
-                   for i, r in enumerate(holdout_src)]
+        train = [
+            s0.make_row(
+                i, "train", r, s0.build_rows(BINARY, [r], "train", "t0")[0]["qa"], "t0", BINARY, s0.LEGACY_FORMAT
+            )
+            for i, r in enumerate(train_src)
+        ]
+        holdout = [
+            s0.make_row(
+                i, "holdout", r, s0.build_rows(BINARY, [r], "holdout", "t0")[0]["qa"], "t0", BINARY, s0.LEGACY_FORMAT
+            )
+            for i, r in enumerate(holdout_src)
+        ]
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "legacy"
             s0.write_corpus(out, train, holdout, "t0", BINARY, CURRENT, SOURCE, {"corpus": "fixture"}, "fixture", 10)
@@ -100,8 +112,12 @@ class MatchedArms(unittest.TestCase):
             (out / pipeline.MANIFEST).write_text(json.dumps(manifest))
             read_train, read_holdout = s0.read_corpus(out, current=CURRENT)
             s0.verify_rows(read_train + read_holdout, BINARY, "t0", s0.LEGACY_FORMAT)
-        self.assertTrue(all("move" not in r and prompt.parse_play_completion(r["completion"])["move"] == r["target"]
-                            for r in read_train))
+        self.assertTrue(
+            all(
+                "move" not in r and prompt.parse_play_completion(r["completion"])["move"] == r["target"]
+                for r in read_train
+            )
+        )
 
     def test_prompts_are_the_shared_renderer(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -226,8 +242,10 @@ class Audit(unittest.TestCase):
 class MaterializeAndTrain(unittest.TestCase):
     def test_convert_row_and_preflight_parity_use_the_stored_prompt(self):
         import sys
+
         sys.path.insert(0, str(Path(__file__).parents[2] / "apps/blut-knightlm/python"))
         from knightlm_blut import materialize
+
         from model.train import run as train_run
 
         with tempfile.TemporaryDirectory() as tmp:

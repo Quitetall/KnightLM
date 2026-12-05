@@ -1,0 +1,4 @@
+# Formatting-only commits that `git blame` should look past. GitHub reads this file;
+# locally: git config blame.ignoreRevsFile .git-blame-ignore-revs
+# ruff format of all Python (no other change)
+5b3db421ce90801682c1bd596fd0b461256327b5

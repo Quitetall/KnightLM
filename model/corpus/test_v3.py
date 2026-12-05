@@ -1,9 +1,7 @@
 import json
-from pathlib import Path
-import shutil
 import subprocess
-import tempfile
 import unittest
+from pathlib import Path
 
 from model.corpus.book import compact, games, inline_sequences, paragraphs_and_rows
 from model.corpus.commentary import clean_comment, extract, reject_reason
@@ -19,9 +17,18 @@ def record(source, text, fen, kind="commentary"):
 
 
 def comment_row(text, ply=1):
-    return {"kind": "comment", "game_id": "https://lichess.org/study/a/b", "ply": ply, "san": "e4",
-            "uci": "e2e4", "nags": [], "start_fen": START, "fen_before": START, "fen_after": AFTER_E4,
-            "comment": text}
+    return {
+        "kind": "comment",
+        "game_id": "https://lichess.org/study/a/b",
+        "ply": ply,
+        "san": "e4",
+        "uci": "e2e4",
+        "nags": [],
+        "start_fen": START,
+        "fen_before": START,
+        "fen_after": AFTER_E4,
+        "comment": text,
+    }
 
 
 class CommentaryFilterTests(unittest.TestCase):
@@ -36,13 +43,26 @@ class CommentaryFilterTests(unittest.TestCase):
 
     def test_extract_counts_quarantine_and_duplicates(self):
         text = "White grabs the centre and opens the bishop."
-        rows = [comment_row(text), comment_row(text), comment_row("[%clk 0:01:00]"),
-                {"kind": "quarantine", "game_id": "g", "ply": 3, "stage": "replay", "san": "Ke7", "error": "illegal SAN"},
-                {"kind": "game", "game_id": "g", "plies": 3, "replayed": 2, "failed": True,
-                 "mainline_comments": 3, "all_comments": 3}]
+        rows = [
+            comment_row(text),
+            comment_row(text),
+            comment_row("[%clk 0:01:00]"),
+            {"kind": "quarantine", "game_id": "g", "ply": 3, "stage": "replay", "san": "Ke7", "error": "illegal SAN"},
+            {
+                "kind": "game",
+                "game_id": "g",
+                "plies": 3,
+                "replayed": 2,
+                "failed": True,
+                "mainline_comments": 3,
+                "all_comments": 3,
+            },
+        ]
         records, stats, quarantine, _ = extract(rows, "src", "CC0", "0" * 64)
         self.assertEqual(len(records), 1)
-        self.assertEqual((stats["rejected_duplicate"], stats["rejected_too_short"], stats["games_replay_failed"]), (1, 1, 1))
+        self.assertEqual(
+            (stats["rejected_duplicate"], stats["rejected_too_short"], stats["games_replay_failed"]), (1, 1, 1)
+        )
         self.assertEqual(quarantine[0]["san"], "Ke7")
         self.assertEqual([p["fen"] for p in records[0]["positions"]], [START, AFTER_E4])
 
@@ -50,19 +70,28 @@ class CommentaryFilterTests(unittest.TestCase):
 @unittest.skipUnless(BINARY.exists(), "release knightlm binary not built")
 class ReplayBinaryTests(unittest.TestCase):
     def run_pgn(self, pgn):
-        done = subprocess.run([str(BINARY), "corpus-commentary", "--source", "t.pgn"], input=pgn.encode(),
-                              capture_output=True, timeout=60, check=True)
+        done = subprocess.run(
+            [str(BINARY), "corpus-commentary", "--source", "t.pgn"],
+            input=pgn.encode(),
+            capture_output=True,
+            timeout=60,
+            check=True,
+        )
         return [json.loads(line) for line in done.stdout.splitlines()]
 
     def test_corrupted_move_is_quarantined_and_nothing_after_it_is_emitted(self):
-        rows = self.run_pgn('[Event "x"]\n\n1. e4 {A long enough comment here.} e5 2. Ke7 {Bad move comment text here.} Nc6 3. Nf3 {Never emitted at all.} *\n')
+        rows = self.run_pgn(
+            '[Event "x"]\n\n1. e4 {A long enough comment here.} e5 2. Ke7 {Bad move comment text here.} Nc6 3. Nf3 {Never emitted at all.} *\n'
+        )
         self.assertEqual([r["kind"] for r in rows], ["comment", "quarantine", "game"])
         self.assertEqual(rows[1]["san"], "Ke7")
         self.assertEqual(rows[2]["replayed"], 2)
 
     def test_descriptive_replay_refuses_illegal(self):
         request = json.dumps({"id": 1, "notation": "descriptive", "sans": ["P - K 4", "P - K 4", "Q - R 8"]})
-        done = subprocess.run([str(BINARY), "replay-lines"], input=request.encode(), capture_output=True, timeout=60, check=True)
+        done = subprocess.run(
+            [str(BINARY), "replay-lines"], input=request.encode(), capture_output=True, timeout=60, check=True
+        )
         reply = json.loads(done.stdout)
         self.assertEqual((reply["ok"], reply["played"], reply["failed_at"]), (False, 2, 2))
 

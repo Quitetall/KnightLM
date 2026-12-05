@@ -8,8 +8,7 @@ class ParityEvidenceTests(unittest.TestCase):
         self.plan = PLAN.read_text()
         self.ids = CHECK.findall(self.plan)
         self.rows = [
-            dict.fromkeys(FIELDS, "fixture") | {"id": item, "build": "candidate", "status": "PASS"}
-            for item in self.ids
+            dict.fromkeys(FIELDS, "fixture") | {"id": item, "build": "candidate", "status": "PASS"} for item in self.ids
         ]
 
     def test_complete_and_slice(self):
@@ -19,8 +18,11 @@ class ParityEvidenceTests(unittest.TestCase):
 
     def test_bad_evidence(self):
         for field, value in (
-            ("evidence", ""), ("status", "FAIL"), ("status", "UNKNOWN"),
-            ("build", "stale"), ("id", "RBCUI-NO-01"),
+            ("evidence", ""),
+            ("status", "FAIL"),
+            ("status", "UNKNOWN"),
+            ("build", "stale"),
+            ("id", "RBCUI-NO-01"),
         ):
             with self.subTest(field=field, value=value):
                 rows = self.rows[:-1] + [self.rows[-1] | {field: value}]

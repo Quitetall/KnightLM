@@ -50,9 +50,9 @@ def tokens_to_ids(text):
         if text[i] != "<":
             raise TokenizerError(f"not a ctok token string at offset {i}")
         j = text.find(">", i)
-        token = text[i:j + 1] if j >= 0 else ""
+        token = text[i : j + 1] if j >= 0 else ""
         if token not in vocab.ID:
-            raise TokenizerError(f"not a ctok token at offset {i}: {text[i:i + 24]!r}")
+            raise TokenizerError(f"not a ctok token at offset {i}: {text[i : i + 24]!r}")
         ids.append(vocab.ID[token])
         i = j + 1
     return ids

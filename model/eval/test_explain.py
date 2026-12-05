@@ -62,9 +62,13 @@ class AggregateTests(unittest.TestCase):
         axis = aggregate(per_row)
         self.assertEqual(axis["n"], len(FIXTURES) + 1)
         self.assertEqual(axis["explanations_missing"], 1)
-        self.assertEqual(axis["claim_types"]["move_legal"], {
-            "checkable": sum(i["expect"].get("move_legal", [0, 0])[0] for i in FIXTURES),
-            "failed": sum(i["expect"].get("move_legal", [0, 0])[1] for i in FIXTURES)})
+        self.assertEqual(
+            axis["claim_types"]["move_legal"],
+            {
+                "checkable": sum(i["expect"].get("move_legal", [0, 0])[0] for i in FIXTURES),
+                "failed": sum(i["expect"].get("move_legal", [0, 0])[1] for i in FIXTURES),
+            },
+        )
         self.assertEqual(axis["explanations_without_checkable_claims"], 3)
         self.assertEqual(set(axis["unchecked_claims"]), set(UNCHECKED_REASONS))
         flat = json.dumps(axis)
@@ -93,8 +97,9 @@ class BoardAgainstPythonChess(unittest.TestCase):
                 checked += 1
             totals = board.material()
             for color, key in ((chess.WHITE, "w"), (chess.BLACK, "b")):
-                self.assertEqual(totals[key], sum(values[p.piece_type] for p in reference.piece_map().values()
-                                                  if p.color == color))
+                self.assertEqual(
+                    totals[key], sum(values[p.piece_type] for p in reference.piece_map().values() if p.color == color)
+                )
         self.assertGreater(checked, 200)
 
 

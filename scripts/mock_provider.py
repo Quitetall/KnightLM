@@ -16,6 +16,7 @@ so a test can observe a turn mid-flight.
 
     python3 scripts/mock_provider.py --port 8100
 """
+
 import argparse
 import json
 import os
@@ -90,43 +91,63 @@ class Handler(BaseHTTPRequestHandler):
         # Tool calls: the approval and scope checks need the model to ask for a
         # board before it asks to write to one.
         tool_names = set()
-        for tool in (body.get("tools") or []):
+        for tool in body.get("tools") or []:
             name = (tool.get("function") or {}).get("name")
             if name:
                 tool_names.add(name)
         if os.environ.get("MOCK_ANALYSIS_TOOLS") == "1" and "draw_arrow" in tool_names:
             if any(message.get("role") == "tool" for message in messages):
-                return 200, {"choices":[{"message":{"content":"Position " + str(body.get("fen"))},
-                                          "finish_reason":"stop"}]}
-            calls = [("get_position", {}), ("legal_moves", {}),
-                     ("draw_arrow", {"from":"e2","to":"e4","color":"green"}),
-                     ("draw_circle", {"square":"f3","color":"blue"})]
+                return 200, {
+                    "choices": [{"message": {"content": "Position " + str(body.get("fen"))}, "finish_reason": "stop"}]
+                }
+            calls = [
+                ("get_position", {}),
+                ("legal_moves", {}),
+                ("draw_arrow", {"from": "e2", "to": "e4", "color": "green"}),
+                ("draw_circle", {"square": "f3", "color": "blue"}),
+            ]
             if "stale move" in user:
-                calls = [("play_move", {"move":"e4"})]
-            return 200, {"choices":[{"message":{"content":None,"tool_calls":[
-                {"id":str(index),"type":"function","function":{"name":name,"arguments":json.dumps(arguments)}}
-                for index, (name,arguments) in enumerate(calls)]}, "finish_reason":"tool_calls"}]}
+                calls = [("play_move", {"move": "e4"})]
+            return 200, {
+                "choices": [
+                    {
+                        "message": {
+                            "content": None,
+                            "tool_calls": [
+                                {
+                                    "id": str(index),
+                                    "type": "function",
+                                    "function": {"name": name, "arguments": json.dumps(arguments)},
+                                }
+                                for index, (name, arguments) in enumerate(calls)
+                            ],
+                        },
+                        "finish_reason": "tool_calls",
+                    }
+                ]
+            }
         wants_write = "play" in user.lower() and "play_move" in tool_names
         if wants_write:
-            already_listed = any(
-                (m.get("role") == "tool") and "board_id" in str(m.get("content"))
-                for m in messages
-            )
+            already_listed = any((m.get("role") == "tool") and "board_id" in str(m.get("content")) for m in messages)
             if not already_listed and "list_boards" in tool_names:
                 return 200, {
                     "id": "mock",
-                    "choices": [{
-                        "index": 0,
-                        "message": {
-                            "content": None,
-                            "tool_calls": [{
-                                "id": "call_1",
-                                "type": "function",
-                                "function": {"name": "list_boards", "arguments": "{}"},
-                            }],
-                        },
-                        "finish_reason": "tool_calls",
-                    }],
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {
+                                "content": None,
+                                "tool_calls": [
+                                    {
+                                        "id": "call_1",
+                                        "type": "function",
+                                        "function": {"name": "list_boards", "arguments": "{}"},
+                                    }
+                                ],
+                            },
+                            "finish_reason": "tool_calls",
+                        }
+                    ],
                     "usage": {"prompt_tokens": 40, "completion_tokens": 3},
                 }
             if already_listed:
@@ -141,7 +162,8 @@ class Handler(BaseHTTPRequestHandler):
                 target = None
                 if isinstance(boards, list):
                     named = [
-                        board for board in boards
+                        board
+                        for board in boards
                         if isinstance(board, dict) and "Approval" in str(board.get("title", ""))
                     ]
                     # Several runs leave several boards with that name; the one
@@ -160,25 +182,31 @@ class Handler(BaseHTTPRequestHandler):
                     revision = (target or {}).get("revision", 1)
                     return 200, {
                         "id": "mock",
-                        "choices": [{
-                            "index": 0,
-                            "message": {
-                                "content": None,
-                                "tool_calls": [{
-                                    "id": "call_2",
-                                    "type": "function",
-                                    "function": {
-                                        "name": "play_move",
-                                        "arguments": json.dumps({
-                                            "board_id": board_id,
-                                            "move": "e4",
-                                            "expected_revision": revision,
-                                        }),
-                                    },
-                                }],
-                            },
-                            "finish_reason": "tool_calls",
-                        }],
+                        "choices": [
+                            {
+                                "index": 0,
+                                "message": {
+                                    "content": None,
+                                    "tool_calls": [
+                                        {
+                                            "id": "call_2",
+                                            "type": "function",
+                                            "function": {
+                                                "name": "play_move",
+                                                "arguments": json.dumps(
+                                                    {
+                                                        "board_id": board_id,
+                                                        "move": "e4",
+                                                        "expected_revision": revision,
+                                                    }
+                                                ),
+                                            },
+                                        }
+                                    ],
+                                },
+                                "finish_reason": "tool_calls",
+                            }
+                        ],
                         "usage": {"prompt_tokens": 50, "completion_tokens": 4},
                     }
 

@@ -1,7 +1,8 @@
 """Per-style scorecard: per-square accuracy and whole-board exact match, split by train/held-out style.
 
-    python3 -m model.perceiver.evaluate --checkpoint DIR/perceiver.pt [--boards-per-style 200]
+python3 -m model.perceiver.evaluate --checkpoint DIR/perceiver.pt [--boards-per-style 200]
 """
+
 import argparse
 import json
 from pathlib import Path
@@ -9,9 +10,9 @@ from pathlib import Path
 import numpy as np
 
 from . import dataset
+from .fen import NUM_CLASSES
 from .model import predict
 from .styles import ALL_STYLES
-from .fen import NUM_CLASSES
 
 
 def scorecard(model, placements, styles, seed: int, boards_per_style: int) -> dict:
@@ -34,8 +35,10 @@ def scorecard(model, placements, styles, seed: int, boards_per_style: int) -> di
     for split in ("train", "heldout"):
         m = np.isin(sidx, [i for i, s in enumerate(styles) if s.split == split])
         if m.any():
-            out[split] = {"square_accuracy": float(ok[m].mean()),
-                          "board_exact_match": float(ok[m].reshape(-1, 64).all(axis=1).mean())}
+            out[split] = {
+                "square_accuracy": float(ok[m].mean()),
+                "board_exact_match": float(ok[m].reshape(-1, 64).all(axis=1).mean()),
+            }
     confusion = np.zeros((NUM_CLASSES, NUM_CLASSES), dtype=np.int64)
     np.add.at(confusion, (labels, pred), 1)
     out["confusion"] = confusion.tolist()

@@ -25,8 +25,24 @@ from pathlib import Path
 
 FILE = "state.pt"
 SCHEMA = "knightlm.train-resume/v1"
-CONFIG_KEYS = ("mode", "epochs", "batch_size", "grad_accum", "seq_len", "lr", "head_lr_mult", "head_weight",
-               "warmup_ratio", "lr_scheduler", "max_grad_norm", "seed", "shuffle_buffer", "max_steps", "rank", "alpha")
+CONFIG_KEYS = (
+    "mode",
+    "epochs",
+    "batch_size",
+    "grad_accum",
+    "seq_len",
+    "lr",
+    "head_lr_mult",
+    "head_weight",
+    "warmup_ratio",
+    "lr_scheduler",
+    "max_grad_norm",
+    "seed",
+    "shuffle_buffer",
+    "max_steps",
+    "rank",
+    "alpha",
+)
 
 
 class ResumeRefused(Exception):
@@ -61,12 +77,13 @@ def restore_state(state, model, **modules):
 
 def rng_state():
     import torch
-    return {"cpu": torch.get_rng_state(),
-            "cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None}
+
+    return {"cpu": torch.get_rng_state(), "cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None}
 
 
 def set_rng_state(state):
     import torch
+
     torch.set_rng_state(state["cpu"])
     if state.get("cuda") is not None and torch.cuda.is_available():
         torch.cuda.set_rng_state_all(state["cuda"])
@@ -74,11 +91,20 @@ def set_rng_state(state):
 
 def save(directory, *, step, weights, optimizer, scheduler, stream_consumed, counters, cfg):
     import torch
+
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    payload = {"schema": SCHEMA, "step": step, "weights": weights, "optimizer": optimizer.state_dict(),
-               "scheduler": scheduler.state_dict(), "stream_consumed": stream_consumed, "counters": counters,
-               "config": cfg, "rng": rng_state()}
+    payload = {
+        "schema": SCHEMA,
+        "step": step,
+        "weights": weights,
+        "optimizer": optimizer.state_dict(),
+        "scheduler": scheduler.state_dict(),
+        "stream_consumed": stream_consumed,
+        "counters": counters,
+        "config": cfg,
+        "rng": rng_state(),
+    }
     tmp = directory / (FILE + ".tmp")
     torch.save(payload, tmp)
     os.replace(tmp, directory / FILE)
@@ -88,6 +114,7 @@ def save(directory, *, step, weights, optimizer, scheduler, stream_consumed, cou
 def load(directory):
     """The checkpoint dict, or None when there is none."""
     import torch
+
     path = Path(directory) / FILE
     if not path.is_file():
         return None
@@ -102,8 +129,10 @@ def check_config(payload, cfg):
     saved = payload["config"]
     diff = {k: (saved.get(k), cfg.get(k)) for k in sorted(set(saved) | set(cfg)) if saved.get(k) != cfg.get(k)}
     if diff:
-        raise ResumeRefused("the checkpoint was written with other settings (saved, now): "
-                            + ", ".join(f"{k}={v}" for k, v in diff.items()))
+        raise ResumeRefused(
+            "the checkpoint was written with other settings (saved, now): "
+            + ", ".join(f"{k}={v}" for k, v in diff.items())
+        )
 
 
 def fast_forward(stream, rows):

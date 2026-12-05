@@ -13,6 +13,7 @@
 
 `--root DIR` checks another tree (the self-test plants violations in a copy).
 """
+
 import argparse
 import ast
 import json
@@ -58,8 +59,11 @@ def closure(root: Path):
 
 def check(root: Path):
     errors = []
-    listed = [line.strip() for line in (root / "packaging/model-runtime.files").read_text().splitlines()
-              if line.strip() and not line.startswith("#")]
+    listed = [
+        line.strip()
+        for line in (root / "packaging/model-runtime.files").read_text().splitlines()
+        if line.strip() and not line.startswith("#")
+    ]
     for path in listed:
         if not (root / path).is_file():
             errors.append(f"listed but missing: {path}")
@@ -68,7 +72,7 @@ def check(root: Path):
             errors.append(f"needed by the model server but not listed: {path}")
     conf = json.loads((root / "apps/rusty-brick-chess/src-tauri/tauri.conf.json").read_text())
     resources = conf["bundle"]["resources"]
-    shipped = {dest[len("model-runtime/"):] for dest in resources.values() if dest.startswith("model-runtime/")}
+    shipped = {dest[len("model-runtime/") :] for dest in resources.values() if dest.startswith("model-runtime/")}
     for path in listed:
         if path not in shipped:
             errors.append(f"not in the Tauri bundle resources: {path}")

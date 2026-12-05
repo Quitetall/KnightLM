@@ -1,7 +1,7 @@
 """Put the blut-knightlm Python payload (apps/blut-knightlm/python) on sys.path."""
 
-from pathlib import Path
 import sys
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PAYLOAD = ROOT / "apps" / "blut-knightlm" / "python"

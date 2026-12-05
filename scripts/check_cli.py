@@ -1,8 +1,9 @@
 """Black-box CLI acceptance checks. Outputs are temporary fixture artifacts."""
+
 import json
-from pathlib import Path
 import subprocess
 import tempfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / "target/debug/knightlm"

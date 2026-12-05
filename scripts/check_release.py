@@ -85,8 +85,13 @@ def check_assets(tag, names):
     elif versions == [version]:
         rows.append(("PASS", f"bundles are version {version}, as the tag says"))
     else:
-        rows.append(("WARN", f"bundles say {', '.join(versions)} but the tag says {version}: "
-                             "bump the version in src-tauri/tauri.conf.json if that is wrong"))
+        rows.append(
+            (
+                "WARN",
+                f"bundles say {', '.join(versions)} but the tag says {version}: "
+                "bump the version in src-tauri/tauri.conf.json if that is wrong",
+            )
+        )
     return rows
 
 
@@ -121,8 +126,12 @@ def check_notes(body):
 
 
 def download(tag, pattern, into):
-    subprocess.run(["gh", "release", "download", tag, "-R", REPO, "-p", pattern, "-D", str(into), "--clobber"],
-                   check=True, capture_output=True, timeout=1800)
+    subprocess.run(
+        ["gh", "release", "download", tag, "-R", REPO, "-p", pattern, "-D", str(into), "--clobber"],
+        check=True,
+        capture_output=True,
+        timeout=1800,
+    )
     hits = sorted(into.glob(pattern))
     if not hits:
         raise RuntimeError(f"downloaded nothing for {pattern}")
@@ -167,7 +176,9 @@ def deep_web(tag, scratch):
     if missing or not wasm:
         return "FAIL", f"web tarball is missing {missing or ['frontend/public/pkg/*.wasm']}"
     port = free_port()
-    env = dict(os.environ, RBC_ADDR=f"127.0.0.1:{port}", RBC_DB=str(scratch / "web.db"), RBC_DATA=str(scratch / "web-data"))
+    env = dict(
+        os.environ, RBC_ADDR=f"127.0.0.1:{port}", RBC_DB=str(scratch / "web.db"), RBC_DATA=str(scratch / "web-data")
+    )
     env.pop("RBC_STATIC", None)
     proc = subprocess.Popen([str(exe)], cwd=home, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
@@ -204,26 +215,49 @@ def main(argv=None):
     rows = []
 
     try:
-        rel = gh_json("release", "view", a.tag, "-R", REPO, "--json", "tagName,isDraft,isPrerelease,body,assets,targetCommitish")
+        rel = gh_json(
+            "release", "view", a.tag, "-R", REPO, "--json", "tagName,isDraft,isPrerelease,body,assets,targetCommitish"
+        )
     except RuntimeError as e:
         print(f"FAIL     no release for {a.tag}: {e}")
         return 1
-    rows.append(("WARN" if rel["isDraft"] else "PASS",
-                 "release is a draft (a person publishes it)" if rel["isDraft"] else "release is published"))
+    rows.append(
+        (
+            "WARN" if rel["isDraft"] else "PASS",
+            "release is a draft (a person publishes it)" if rel["isDraft"] else "release is published",
+        )
+    )
     rows.append(check_prerelease(a.tag, rel["isPrerelease"]))
 
     try:
         cmp = gh_json("api", f"repos/{REPO}/compare/main...{a.tag}")
         on_main = cmp["status"] in ("identical", "behind")
-        rows.append(("PASS" if on_main else "FAIL",
-                     f"tag is on main ({cmp['status']})" if on_main else f"tag is not on main ({cmp['status']}, "
-                     f"{cmp['ahead_by']} commit(s) ahead)"))
+        rows.append(
+            (
+                "PASS" if on_main else "FAIL",
+                f"tag is on main ({cmp['status']})"
+                if on_main
+                else f"tag is not on main ({cmp['status']}, {cmp['ahead_by']} commit(s) ahead)",
+            )
+        )
     except (RuntimeError, KeyError) as e:
         rows.append(("UNKNOWN", f"could not compare the tag with main: {e}"))
 
     try:
-        runs = gh_json("run", "list", "-R", REPO, "--workflow", WORKFLOW, "--branch", a.tag,
-                       "--json", "databaseId,status,conclusion", "-L", "5")
+        runs = gh_json(
+            "run",
+            "list",
+            "-R",
+            REPO,
+            "--workflow",
+            WORKFLOW,
+            "--branch",
+            a.tag,
+            "--json",
+            "databaseId,status,conclusion",
+            "-L",
+            "5",
+        )
         if runs:
             jobs = gh_json("run", "view", str(runs[0]["databaseId"]), "-R", REPO, "--json", "jobs")["jobs"]
             rows += check_jobs(jobs)
@@ -237,7 +271,11 @@ def main(argv=None):
     rows.append(check_notes(rel["body"]))
 
     if a.deep:
-        scratch = Path(tempfile.mkdtemp(prefix=f"knightlm-release-{a.tag}-", dir=os.environ.get("RELEASE_CHECK_TMP", "/mnt/4tb/tmp")))
+        scratch = Path(
+            tempfile.mkdtemp(
+                prefix=f"knightlm-release-{a.tag}-", dir=os.environ.get("RELEASE_CHECK_TMP", "/mnt/4tb/tmp")
+            )
+        )
         try:
             for label, fn, needs in (("deb", deep_deb, "RustyBrickChess_*_amd64.deb"), ("web", deep_web, WEB_ASSET)):
                 if not any(fnmatch.fnmatch(n, needs) for n in names):
@@ -258,8 +296,10 @@ def main(argv=None):
     for status, text in rows:
         print(f"{status:8} {text}")
     fails = sum(1 for s, _ in rows if s == "FAIL")
-    print(f"\n{a.tag}: {fails} FAIL, {sum(1 for s, _ in rows if s == 'WARN')} WARN, "
-          f"{sum(1 for s, _ in rows if s == 'UNKNOWN')} UNKNOWN, {sum(1 for s, _ in rows if s == 'PASS')} PASS")
+    print(
+        f"\n{a.tag}: {fails} FAIL, {sum(1 for s, _ in rows if s == 'WARN')} WARN, "
+        f"{sum(1 for s, _ in rows if s == 'UNKNOWN')} UNKNOWN, {sum(1 for s, _ in rows if s == 'PASS')} PASS"
+    )
     return 1 if fails else 0
 
 

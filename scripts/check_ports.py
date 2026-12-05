@@ -1,12 +1,13 @@
 """Exercise protocol parity against the built Rust CLI; writes only temp artifacts."""
+
 import argparse
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -43,7 +44,9 @@ def main():
                 expected = run([binary, "canonicalize", packet_path])
                 commands = [[sys.executable, ROOT / "model/parity/python/knightlm_contract.py", packet_path]]
                 if mojo:
-                    commands.append([mojo, ROOT / "model/parity/mojo/packet.mojo", ROOT / "model/parity/python", packet_path])
+                    commands.append(
+                        [mojo, ROOT / "model/parity/mojo/packet.mojo", ROOT / "model/parity/python", packet_path]
+                    )
                 for command in commands:
                     assert run(command, env=env) == expected, "packet parity mismatch"
                 original = json.loads(expected)
@@ -53,7 +56,16 @@ def main():
                     for command in commands:
                         run(command, success=False, env=env)
                 checked += 1
-        print(json.dumps({"packet_variants": checked, "python": "PASS", "mojo": "PASS" if mojo else "UNAVAILABLE", "evidence": "protocol_parity_only"}))
+        print(
+            json.dumps(
+                {
+                    "packet_variants": checked,
+                    "python": "PASS",
+                    "mojo": "PASS" if mojo else "UNAVAILABLE",
+                    "evidence": "protocol_parity_only",
+                }
+            )
+        )
 
 
 if __name__ == "__main__":

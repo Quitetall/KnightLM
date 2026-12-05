@@ -14,8 +14,8 @@ markers, and `test_reasoning.py` requires zero failed claims over many positions
 
 import hashlib
 import json
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 GENERATOR_VERSION = "reasoning-v1"
 MAX_CHARS = 400  # the submit_move `reasoning` bound (crates/contract/schemas/model_tools.json)
@@ -44,11 +44,24 @@ def opening(facts, key):
     side = facts["turn"].capitalize()
     n = facts["legal_count"]
     legal = plural(n, "legal move")
-    text = pick([f"{side} to move with {legal}.", f"{side} is to move; there {'is' if n == 1 else 'are'} {legal}.",
-                 f"It is {side}'s turn with {legal}."], key, "open")
+    text = pick(
+        [
+            f"{side} to move with {legal}.",
+            f"{side} is to move; there {'is' if n == 1 else 'are'} {legal}.",
+            f"It is {side}'s turn with {legal}.",
+        ],
+        key,
+        "open",
+    )
     if facts["in_check"]:
-        text += pick([f" {side} is in check, with the king on {facts['king_square']}.",
-                      f" The king on {facts['king_square']} is in check."], key, "check")
+        text += pick(
+            [
+                f" {side} is in check, with the king on {facts['king_square']}.",
+                f" The king on {facts['king_square']} is in check.",
+            ],
+            key,
+            "check",
+        )
     return text
 
 
@@ -58,16 +71,22 @@ def material(facts, key):
         return pick(["Material is equal.", "Material stays level.", "Material remains even."], key, "mat")
     leader, trailer = ("White", "Black") if diff > 0 else ("Black", "White")
     points = f"{abs(diff)} point" + ("" if abs(diff) == 1 else "s")
-    return pick([f"{leader} is up {points}.", f"{leader} is ahead by {points}.", f"{trailer} is down {points}."],
-                key, "mat")
+    return pick(
+        [f"{leader} is up {points}.", f"{leader} is ahead by {points}.", f"{trailer} is down {points}."], key, "mat"
+    )
 
 
 def counts_sentence(facts, key):
     caps, checks = facts["legal_capture_count"], facts["legal_check_count"]
-    return pick([f"{plural(caps, 'legal capture')} and {plural(checks, 'legal check')}.",
-                 f"The legal moves hold {plural(caps, 'capture')} and {plural(checks, 'checking move')}.",
-                 f"Legal captures number {caps}, and legal checks number {checks}."],
-                key, "counts")
+    return pick(
+        [
+            f"{plural(caps, 'legal capture')} and {plural(checks, 'legal check')}.",
+            f"The legal moves hold {plural(caps, 'capture')} and {plural(checks, 'checking move')}.",
+            f"Legal captures number {caps}, and legal checks number {checks}.",
+        ],
+        key,
+        "counts",
+    )
 
 
 def captures_sentence(facts, key):
@@ -91,8 +110,14 @@ def undefended_sentence(facts, key):
         return ""
     worth = {"queen": 9, "rook": 5, "bishop": 3, "knight": 3, "pawn": 1}
     target = max(loose, key=lambda c: (worth[c["piece"]], c["square"]))
-    return pick([f"{enemy}'s {target['piece']} on {target['square']} is undefended.",
-                 f"The {enemy.lower()} {target['piece']} on {target['square']} has no defender."], key, "loose")
+    return pick(
+        [
+            f"{enemy}'s {target['piece']} on {target['square']} is undefended.",
+            f"The {enemy.lower()} {target['piece']} on {target['square']} has no defender.",
+        ],
+        key,
+        "loose",
+    )
 
 
 def attacked_sentence(facts, key):
@@ -103,9 +128,14 @@ def attacked_sentence(facts, key):
     target = max(own, key=lambda c: (worth[c["piece"]], c["square"]))
     side = facts["turn"].capitalize()
     state = "defended" if target["defended"] else "undefended"
-    return pick([f"{side}'s {target['piece']} on {target['square']} is attacked and {state}.",
-                 f"The {facts['turn']} {target['piece']} on {target['square']} is attacked and {state}."],
-                key, "attacked")
+    return pick(
+        [
+            f"{side}'s {target['piece']} on {target['square']} is attacked and {state}.",
+            f"The {facts['turn']} {target['piece']} on {target['square']} is attacked and {state}.",
+        ],
+        key,
+        "attacked",
+    )
 
 
 def move_sentence(facts, uci, key):
@@ -155,8 +185,9 @@ def reasoning_text(facts, uci):
 def compute_facts(binary, items, timeout=3600):
     """Run `knightlm corpus-facts` on [{fen, move}] and return one reply per item, with the fen attached."""
     payload = "".join(json.dumps({"fen": i["fen"], "move": i["move"]}) + "\n" for i in items)
-    result = subprocess.run([str(Path(binary).resolve()), "corpus-facts"], input=payload.encode(),
-                            capture_output=True, timeout=timeout)
+    result = subprocess.run(
+        [str(Path(binary).resolve()), "corpus-facts"], input=payload.encode(), capture_output=True, timeout=timeout
+    )
     if result.returncode:
         raise ValueError(result.stderr.decode().strip())
     replies = [json.loads(line) for line in result.stdout.splitlines()]

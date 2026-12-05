@@ -11,22 +11,24 @@ import unittest
 from pathlib import Path
 
 from model import prompt
-from model.encoder import manifest, rows as rows_module
-from model.encoder.planes import packet_planes, packet_inputs
+from model.encoder import manifest
+from model.encoder import rows as rows_module
+from model.encoder.planes import packet_inputs
 from model.eval.fakes import fixture_rows
 from model.serve import test_head as T
 from model.tests import fake_backend
 from model.train import resume as resume_module
 
 try:
-    import torch
     import peft  # noqa: F401
+    import torch
 except ImportError:
     torch = None
 
 
 def backend():
     from model.train import preflight
+
     path = preflight.locate_backend_python()
     return None if path is None else preflight.load_backend(path)[0]
 
@@ -53,8 +55,17 @@ def s0_rows(n=4):
     for i, row in enumerate(fixture_rows()[:n]):
         answer = ("White to move.", "No.")[i % 2]
         qa = {"type": ("side_to_move", "check")[i % 2], "question": QUESTIONS[i % 2], "answer": answer}
-        out.append({"id": f"s0-train-{i:06d}", "game_id": row["game_id"], "packet": row["packet"], "target": row["target"],
-                    "qa": qa, "prompt_kind": "play", "completion": prompt.format_play_completion(answer, row["target"])})
+        out.append(
+            {
+                "id": f"s0-train-{i:06d}",
+                "game_id": row["game_id"],
+                "packet": row["packet"],
+                "target": row["target"],
+                "qa": qa,
+                "prompt_kind": "play",
+                "completion": prompt.format_play_completion(answer, row["target"]),
+            }
+        )
     return out
 
 
@@ -76,10 +87,14 @@ class ConverterTests(unittest.TestCase):
         plain = rows_module.convert_row(dict(src, reasoning="A quiet move."), "play-enc")
         self.assertEqual(plain["prompt"], prompt.play_prompt("play-enc", src["packet"]))
         self.assertEqual(plain["completion"], prompt.format_play_completion("A quiet move.", src["target"]))
-        reads = [{"text": '<tool_call>{"name":"gives_check","arguments":{"move":"e2e4"}}</tool_call>\n', "loss": True},
-                 {"text": "<tool_result>{}</tool_result>\n", "loss": False},
-                 {"text": plain["completion"], "loss": True}]
-        done = rows_module.convert_row(dict(src, completion="".join(s["text"] for s in reads), segments=reads), "play-enc")
+        reads = [
+            {"text": '<tool_call>{"name":"gives_check","arguments":{"move":"e2e4"}}</tool_call>\n', "loss": True},
+            {"text": "<tool_result>{}</tool_result>\n", "loss": False},
+            {"text": plain["completion"], "loss": True},
+        ]
+        done = rows_module.convert_row(
+            dict(src, completion="".join(s["text"] for s in reads), segments=reads), "play-enc"
+        )
         self.assertEqual(done["segments"], reads)
         with self.assertRaises(rows_module.RowError):
             rows_module.convert_row(dict(src, completion="other", segments=reads), "play-enc")
@@ -95,18 +110,34 @@ class ConverterTests(unittest.TestCase):
 
     def test_the_cli_writes_jsonl_from_an_audited_corpus_and_refuses_an_unaudited_one(self):
         from model.encoder.rows import main
+
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(main(["--corpus", tmp, "--out", str(Path(tmp) / "x.jsonl")]), 2)  # no manifest.json
 
 
 @unittest.skipIf(torch is None, "torch or peft not installed")
 class TaskTests(T.HostCase):
-    CFG = dict(mode="joint", epochs=4, batch_size=2, grad_accum=1, seq_len=100000, lr=2e-3, projector_lr_mult=5.0,
-               warmup_ratio=0.0, lr_scheduler="constant", max_grad_norm=1.0, seed=0, shuffle_buffer=1, max_steps=None,
-               save_steps=0, logging_steps=1)
+    CFG = dict(
+        mode="joint",
+        epochs=4,
+        batch_size=2,
+        grad_accum=1,
+        seq_len=100000,
+        lr=2e-3,
+        projector_lr_mult=5.0,
+        warmup_ratio=0.0,
+        lr_scheduler="constant",
+        max_grad_norm=1.0,
+        seed=0,
+        shuffle_buffer=1,
+        max_steps=None,
+        save_steps=0,
+        logging_steps=1,
+    )
 
     def setUp(self):
         from model.encoder.encoder import BoardEncoder, EncoderConfig, Projector, save_encoder
+
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
@@ -120,16 +151,19 @@ class TaskTests(T.HostCase):
 
     def parts(self, mode="joint", seed=0):
         from model.encoder.encoder import load_encoder
+
         host = self.host(seed)
         if mode == "joint":
-            host = peft.get_peft_model(host, peft.LoraConfig(
-                r=4, lora_alpha=8, target_modules=r".*text_model.*\.(q_proj|v_proj)", bias="none"))
+            host = peft.get_peft_model(
+                host, peft.LoraConfig(r=4, lora_alpha=8, target_modules=r".*text_model.*\.(q_proj|v_proj)", bias="none")
+            )
         encoder = load_encoder(self.dir / "encoder")
         torch.manual_seed(0)
         return host, encoder, self.Projector(self.cfg.d_model, self.HIDDEN)
 
     def train(self, mode="joint", ckpt=None, resume=False, interrupt_at=None, **over):
         from model.encoder import task
+
         host, encoder, projector = self.parts(mode)
         events = []
 
@@ -137,12 +171,14 @@ class TaskTests(T.HostCase):
             events.append(event)
             if interrupt_at and event.get("kind") == "step" and event["step"] == interrupt_at:
                 raise Interrupted
+
         cfg = dict(self.CFG, mode=mode, checkpoint_dir=ckpt, resume=resume, **over)
         summary = task.train_loop(host, encoder, projector, Processor(), DATA, [self.shard], cfg, emit)
         return host, encoder, projector, summary, events
 
     def test_prompt_parity_with_the_server_and_a_refusal(self):
         from model.encoder import task
+
         report = task.check_serve_parity(self.rows, Processor(), DATA, "play-enc")
         self.assertEqual((report["status"], report["rows"], report["board_tokens"]), ("ok", 4, 64))
         bad = dict(self.rows[0], prompt=self.rows[0]["prompt"].replace("Whose turn", "Whose move"))
@@ -159,9 +195,13 @@ class TaskTests(T.HostCase):
         self.assertLess(summary["last"]["lm_loss"], summary["first"]["lm_loss"])
         self.assertGreater(summary["trainable_adapter_parameters"], 0)
         self.assertGreater(summary["projector_parameters"], 0)
-        self.assertTrue(all(torch.equal(p, frozen[n]) for n, p in host.named_parameters() if n in frozen))  # base untouched
+        self.assertTrue(
+            all(torch.equal(p, frozen[n]) for n, p in host.named_parameters() if n in frozen)
+        )  # base untouched
         fresh = self.parts()[1]
-        self.assertTrue(all(torch.equal(a, b) for a, b in zip(encoder.parameters(), fresh.parameters())))  # encoder frozen
+        self.assertTrue(
+            all(torch.equal(a, b) for a, b in zip(encoder.parameters(), fresh.parameters()))
+        )  # encoder frozen
         self.assertFalse(any(p.requires_grad for p in encoder.parameters()))
         self.assertEqual(len(events), 8)
 
@@ -177,25 +217,70 @@ class TaskTests(T.HostCase):
 
     def test_written_artifacts_reload_to_the_same_logits_through_the_serve_loader(self):
         from model.encoder import task
+
         host, encoder, projector, _, _ = self.train(max_steps=3)
-        out = task.write_outputs(self.dir / "run", host, projector, self.dir / "encoder", mode="joint", kind="play-enc",
-                                 base_sha256="b" * 64, n_board_tokens=64, rows_sha256="r" * 64)
+        out = task.write_outputs(
+            self.dir / "run",
+            host,
+            projector,
+            self.dir / "encoder",
+            mode="joint",
+            kind="play-enc",
+            base_sha256="b" * 64,
+            n_board_tokens=64,
+            rows_sha256="r" * 64,
+        )
         projector.to("cpu")
-        for name in ("adapter/adapter_model.safetensors", "projector/projector.pt", "projector/manifest.json", "task.json"):
+        for name in (
+            "adapter/adapter_model.safetensors",
+            "projector/projector.pt",
+            "projector/manifest.json",
+            "task.json",
+        ):
             self.assertTrue((self.dir / "run" / name).is_file(), name)
         task_manifest = manifest.read_task(self.dir / "run")
-        self.assertEqual((task_manifest["adapter_sha256"], task_manifest["projector_sha256"], task_manifest["prompt_kind"]),
-                         (out["adapter_sha256"], out["projector_sha256"], "play-enc"))
-        worst = task.reload_equivalence(self.host(), self.dir / "run", self.dir / "encoder", host, encoder, projector,
-                                        self.rows[:3], Processor(), "b" * 64, "play-enc")
+        self.assertEqual(
+            (task_manifest["adapter_sha256"], task_manifest["projector_sha256"], task_manifest["prompt_kind"]),
+            (out["adapter_sha256"], out["projector_sha256"], "play-enc"),
+        )
+        worst = task.reload_equivalence(
+            self.host(),
+            self.dir / "run",
+            self.dir / "encoder",
+            host,
+            encoder,
+            projector,
+            self.rows[:3],
+            Processor(),
+            "b" * 64,
+            "play-enc",
+        )
         self.assertLess(worst, 1e-5)
 
     def test_the_server_loader_refuses_an_adapter_with_another_projector_base_or_kind(self):
         from model.encoder import task
+
         host, encoder, projector, _, _ = self.train(max_steps=2)
-        task.write_outputs(self.dir / "run", host, projector, self.dir / "encoder", mode="joint", kind="play-enc",
-                           base_sha256="b" * 64, n_board_tokens=64)
-        args = (self.host(), self.dir / "run", self.dir / "encoder", host, encoder, projector, self.rows[:1], Processor())
+        task.write_outputs(
+            self.dir / "run",
+            host,
+            projector,
+            self.dir / "encoder",
+            mode="joint",
+            kind="play-enc",
+            base_sha256="b" * 64,
+            n_board_tokens=64,
+        )
+        args = (
+            self.host(),
+            self.dir / "run",
+            self.dir / "encoder",
+            host,
+            encoder,
+            projector,
+            self.rows[:1],
+            Processor(),
+        )
         with self.assertRaisesRegex(ValueError, "aligned to host"):
             task.reload_equivalence(*args, "c" * 64, "play-enc")
         with self.assertRaisesRegex(ValueError, "prompt kind"):
@@ -215,21 +300,35 @@ class TaskTests(T.HostCase):
         resumed = self.train(ckpt=self.dir / "cut", save_steps=3, resume=True)
         self.assertEqual(resumed[4][0], {"kind": "resumed", "step": 3, "rows_consumed": 6})
         self.assertEqual((resumed[3]["steps"], resumed[3]["resumed_at_step"]), (8, 3))
-        self.assertTrue(all(torch.equal(a, b) for a, b in zip(whole[2].parameters(), resumed[2].parameters())))  # projector
-        self.assertTrue(all(torch.equal(a, b) for a, b in zip(
-            (p for p in whole[0].parameters() if p.requires_grad), (p for p in resumed[0].parameters() if p.requires_grad))))
+        self.assertTrue(
+            all(torch.equal(a, b) for a, b in zip(whole[2].parameters(), resumed[2].parameters()))
+        )  # projector
+        self.assertTrue(
+            all(
+                torch.equal(a, b)
+                for a, b in zip(
+                    (p for p in whole[0].parameters() if p.requires_grad),
+                    (p for p in resumed[0].parameters() if p.requires_grad),
+                )
+            )
+        )
         self.assertEqual(whole[3]["last"]["lm_loss"], resumed[3]["last"]["lm_loss"])
         with self.assertRaisesRegex(Exception, "other settings"):
             self.train(ckpt=self.dir / "cut", save_steps=3, resume=True, lr=1e-3)
 
     def test_result_spans_carry_no_loss_in_the_task_loop(self):
         from model.encoder import task
+
         src = fixture_rows()[0]
         final = prompt.format_play_completion("A quiet move.", src["target"])
-        reads = [{"text": '<tool_call>{"name":"gives_check","arguments":{"move":"e2e4"}}</tool_call>\n', "loss": True},
-                 {"text": '<tool_result>{"call":1,"ok":true}</tool_result>\n', "loss": False},
-                 {"text": final, "loss": True}]
-        row = rows_module.convert_row(dict(src, completion="".join(s["text"] for s in reads), segments=reads), "play-enc")
+        reads = [
+            {"text": '<tool_call>{"name":"gives_check","arguments":{"move":"e2e4"}}</tool_call>\n', "loss": True},
+            {"text": '<tool_result>{"call":1,"ok":true}</tool_result>\n', "loss": False},
+            {"text": final, "loss": True},
+        ]
+        row = rows_module.convert_row(
+            dict(src, completion="".join(s["text"] for s in reads), segments=reads), "play-enc"
+        )
         plain = dict(row, segments=[{"text": row["completion"], "loss": True}])
         counts = []
         for r in (row, plain):
@@ -240,7 +339,12 @@ class TaskTests(T.HostCase):
 
     def test_align_accepts_a_prompt_that_already_carries_its_image_slots(self):
         from model.encoder.align import encode_row
-        tok = type("Tok", (Tokenizer,), {"__call__": lambda self, text, add_special_tokens=False: {"input_ids": self.encode(text)}})()
+
+        tok = type(
+            "Tok",
+            (Tokenizer,),
+            {"__call__": lambda self, text, add_special_tokens=False: {"input_ids": self.encode(text)}},
+        )()
         slotted = encode_row(tok, T.IMAGE, 64, self.rows[0], max_len=100000)
         bare = encode_row(tok, T.IMAGE, 64, dict(self.rows[0], prompt="Whose turn is it?"), max_len=100000)
         self.assertEqual(slotted[0].count(T.IMAGE), 64)

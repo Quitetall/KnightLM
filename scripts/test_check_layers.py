@@ -1,8 +1,9 @@
 """Planted-violation tests for check_layers.py: it must refuse what it should and pass what it should."""
+
 import importlib.util
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
 SPEC = importlib.util.spec_from_file_location("check_layers", Path(__file__).with_name("check_layers.py"))
 check_layers = importlib.util.module_from_spec(SPEC)
@@ -26,9 +27,13 @@ def tree(core="", notation='knightlm-core = { path = "../core" }\n', extra=None)
     temp = tempfile.TemporaryDirectory()
     root = Path(temp.name)
     (root / "Cargo.toml").write_text(ROOT_TOML)
-    files = {"crates/core": manifest("knightlm-core", core), "crates/notation": manifest("knightlm-notation", notation),
-             "crates/model": manifest("knightlm-model"), "crates/ai": manifest("rbc-ai"),
-             "apps/rbc": manifest("rbc-app")}
+    files = {
+        "crates/core": manifest("knightlm-core", core),
+        "crates/notation": manifest("knightlm-notation", notation),
+        "crates/model": manifest("knightlm-model"),
+        "crates/ai": manifest("rbc-ai"),
+        "apps/rbc": manifest("rbc-app"),
+    }
     files.update(extra or {})
     for rel, text in files.items():
         (root / rel).mkdir(parents=True, exist_ok=True)

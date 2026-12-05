@@ -3,6 +3,7 @@
 The compiler is the only judge of agreement: this module never compares
 placements itself for the verdict and never repairs a disagreeing prediction.
 """
+
 import json
 import os
 import shutil
@@ -34,8 +35,14 @@ def cli_binary() -> str | None:
 
 
 def game_record(fen: str, game_id: str = "perceiver") -> dict:
-    return {"schema_version": SCHEMA_VERSION, "game_id": game_id, "source": "perceiver", "initial_fen": fen,
-            "history_complete": False, "moves": []}
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "game_id": game_id,
+        "source": "perceiver",
+        "initial_fen": fen,
+        "history_complete": False,
+        "moves": [],
+    }
 
 
 def verify(fen: str, observation: dict, binary: str | None = None) -> dict:

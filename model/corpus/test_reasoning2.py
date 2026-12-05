@@ -1,14 +1,15 @@
 """Reasoning v2 (text and tool-quoting variants) and the rejection-sampling loop, with fake predictors."""
 
 import json
-from pathlib import Path
 import re
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from model import prompt
-from model.corpus import pipeline, reasoning, reasoning2 as r2, rejection
+from model.corpus import pipeline, reasoning, rejection
+from model.corpus import reasoning2 as r2
 from model.corpus.test_reasoning import BANNED, FIXTURES, walk
 from model.corpus.test_s0 import CURRENT, SOURCE, split_rows
 from model.eval import explain
@@ -27,10 +28,24 @@ def fixture_corpus(root, variant):
 
 
 def pseudo_row(fen, facts, uci):
-    packet = {"schema_version": 1, "ruleset": "standard-untimed-v1", "history_complete": True, "fen": fen,
-              "legal_moves": facts["legal_moves"]}
-    return {"family": "A0", "game_id": "g", "packet": packet, "ply": 24, "position_key": " ".join(fen.split()[:4]),
-            "source": "s", "target": uci, "utc_date": "2026.09.01", "utc_time": "00:00:00"}
+    packet = {
+        "schema_version": 1,
+        "ruleset": "standard-untimed-v1",
+        "history_complete": True,
+        "fen": fen,
+        "legal_moves": facts["legal_moves"],
+    }
+    return {
+        "family": "A0",
+        "game_id": "g",
+        "packet": packet,
+        "ply": 24,
+        "position_key": " ".join(fen.split()[:4]),
+        "source": "s",
+        "target": uci,
+        "utc_date": "2026.09.01",
+        "utc_time": "00:00:00",
+    }
 
 
 class Generated(unittest.TestCase):
@@ -47,7 +62,9 @@ class Generated(unittest.TestCase):
         self.assertGreaterEqual(len(self.positions), 1500)
         for variant in "ab":
             results = []
-            for (fen, facts, uci), (plan, calls, rendered, text) in zip(self.positions, self.built[variant], strict=True):
+            for (fen, facts, uci), (_plan, _calls, _rendered, text) in zip(
+                self.positions, self.built[variant], strict=True
+            ):
                 result = explain.check_explanation(fen, facts["legal_moves"], text, uci)
                 self.assertEqual(result["failures"], [], (variant, fen, uci, text))
                 results.append(result)
@@ -61,7 +78,7 @@ class Generated(unittest.TestCase):
     def test_short_fixed_and_free_of_judgement(self):
         for variant in "ab":
             texts = [t for *_, t in self.built[variant]]
-            for (fen, facts, uci), text in zip(self.positions, texts, strict=True):
+            for (_fen, _facts, uci), text in zip(self.positions, texts, strict=True):
                 self.assertLessEqual(len(text), r2.LIMITS[variant]["chars"], text)
                 self.assertLessEqual(len(text.split()), r2.LIMITS[variant]["words"], text)
                 self.assertIsNone(BANNED.search(text), text)
@@ -82,7 +99,7 @@ class Generated(unittest.TestCase):
 
     def test_variant_b_uses_every_read_tool_and_results_are_the_compilers(self):
         used = set()
-        for (fen, facts, uci), (plan, calls, rendered, text) in zip(self.positions, self.built["b"], strict=True):
+        for (fen, _facts, _uci), (_plan, calls, rendered, _text) in zip(self.positions, self.built["b"], strict=True):
             used |= {n for n, _ in calls}
             self.assertLessEqual(len(calls), r2.MAX_READS)
             self.assertEqual(r2.compute_reads(BINARY, [{"fen": fen, "calls": calls}])[0], rendered)
@@ -91,7 +108,9 @@ class Generated(unittest.TestCase):
         self.assertEqual(used, set(r2.READ_TOOLS))
 
     def test_transcript_round_trips_and_masks_results(self):
-        for (fen, facts, uci), (plan, calls, rendered, text) in list(zip(self.positions, self.built["b"], strict=True))[:200]:
+        for (_fen, _facts, uci), (_plan, calls, rendered, text) in list(
+            zip(self.positions, self.built["b"], strict=True)
+        )[:200]:
             completion, segments = r2.transcript(calls, rendered, text, uci)
             reads, final = r2.parse_transcript(completion)
             self.assertEqual(final, {"reasoning": text, "move": uci})
@@ -105,7 +124,10 @@ class Generated(unittest.TestCase):
 
     def test_independent_oracle_catches_a_wrong_compiler_answer(self):
         fen, facts, uci = next(p for p in self.positions if r2.plan_facts(p[1]))
-        with mock.patch.object(r2, "attackers_py", return_value=["a1"]), mock.patch.object(r2, "defenders_py", return_value=["a1"]):
+        with (
+            mock.patch.object(r2, "attackers_py", return_value=["a1"]),
+            mock.patch.object(r2, "defenders_py", return_value=["a1"]),
+        ):
             with self.assertRaisesRegex(ValueError, "independent"):
                 r2.derive(BINARY, [facts], [uci], "a")
 
@@ -114,8 +136,17 @@ class Generated(unittest.TestCase):
         for fen, move in FIXTURES:
             self.assertIn(move, text[(fen, move)])
         joined = " ".join(text.values())
-        for needle in ("castling short", "en passant", "promoting to", "giving check", "is in check", "undefended", "defended by",
-                       "is attacked by", "is ahead by"):
+        for needle in (
+            "castling short",
+            "en passant",
+            "promoting to",
+            "giving check",
+            "is in check",
+            "undefended",
+            "defended by",
+            "is attacked by",
+            "is ahead by",
+        ):
             self.assertIn(needle, joined, needle)
 
     def test_a_row_with_a_failed_claim_is_refused(self):
@@ -189,14 +220,18 @@ class Corpus(unittest.TestCase):
 
     def test_trainer_readers_accept_the_format(self):
         from model.tests import _payload  # noqa: F401
-        from knightlm_blut import materialize
+
+        # isort: split
+        from knightlm_blut import materialize  # importable once _payload has set sys.path
 
         for variant in "ab":
             with tempfile.TemporaryDirectory() as tmp:
                 out, train, _ = fixture_corpus(tmp, variant)
                 self.assertEqual(pipeline.read_corpus(out, allow_rules_drift=True)[0], train)
                 for row in train:
-                    self.assertEqual(materialize.convert_row(row, prompt), {"prompt": row["prompt"], "completion": row["completion"]})
+                    self.assertEqual(
+                        materialize.convert_row(row, prompt), {"prompt": row["prompt"], "completion": row["completion"]}
+                    )
 
     def test_rules_drift_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -226,8 +261,9 @@ class FakePredictors(unittest.TestCase):
     def test_good_samples_are_kept_once_and_carry_claims(self):
         for variant in "ab":
             kept, stats = self.run_with(variant, lambda row: [row["completion"], row["completion"]])
-            self.assertEqual((stats["kept"], stats["duplicates"], stats["rows_with_a_kept_sample"]),
-                             (len(self.rows[variant]),) * 3)
+            self.assertEqual(
+                (stats["kept"], stats["duplicates"], stats["rows_with_a_kept_sample"]), (len(self.rows[variant]),) * 3
+            )
             self.assertEqual(sum(stats["rejected"].values()), 0)
             for row, source in zip(kept, self.rows[variant], strict=True):
                 self.assertEqual(row["origin"], "rejection_sampling")
@@ -273,11 +309,15 @@ class FakePredictors(unittest.TestCase):
         text = b["completion"]
         first_result = re.search(r"<tool_result>.*?</tool_result>", text).group(0)
         tampered = text.replace(first_result, first_result.replace('"ok":true', '"ok":true,"score":1'), 1)
-        wrong_square = re.sub(r"\((defenders_of|attackers_of) ([a-h][1-8]): ([^)]*)\)",
-                              lambda m: f"({m.group(1)} {m.group(2)}: a1)", b["reasoning"], count=1)
+        wrong_square = re.sub(
+            r"\((defenders_of|attackers_of) ([a-h][1-8]): ([^)]*)\)",
+            lambda m: f"({m.group(1)} {m.group(2)}: a1)",
+            b["reasoning"],
+            count=1,
+        )
         misquote = text.replace(b["reasoning"], wrong_square)
         engine = text.replace('"name":"' + b["reads"][0]["name"] + '"', '"name":"analyze"', 1)
-        two_finals = text + text[text.index("<tool_call>{\"name\":\"submit_move"):]
+        two_finals = text + text[text.index('<tool_call>{"name":"submit_move') :]
         no_reads = prompt.format_play_completion(b["reasoning"], b["target"])
         cases = {"results_differ": tampered, "misquote": misquote, "format": [engine, two_finals, no_reads]}
         for reason, bad in cases.items():
@@ -290,7 +330,11 @@ class FakePredictors(unittest.TestCase):
         play = prompt.format_play_completion
 
         def predictor(row, n):
-            return [row["completion"], play("The knight on a1 is undefended. " + row["reasoning"], row["target"]), "oops"][:n]
+            return [
+                row["completion"],
+                play("The knight on a1 is undefended. " + row["reasoning"], row["target"]),
+                "oops",
+            ][:n]
 
         kept, stats = rejection.run(rows, predictor, 3, "a", BINARY)
         self.assertEqual(stats["samples"], 3 * len(rows))
@@ -299,8 +343,12 @@ class FakePredictors(unittest.TestCase):
         self.assertEqual(stats["rejected"]["format"], len(rows))
         self.assertEqual(stats["kept_per_row"], {1: len(rows)})
         for row in kept:
-            self.assertEqual(explain.check_explanation(row["packet"]["fen"], row["packet"]["legal_moves"],
-                                                       row["reasoning"], row["move"])["failed_total"], 0)
+            self.assertEqual(
+                explain.check_explanation(
+                    row["packet"]["fen"], row["packet"]["legal_moves"], row["reasoning"], row["move"]
+                )["failed_total"],
+                0,
+            )
 
 
 class Cli(unittest.TestCase):
@@ -308,14 +356,42 @@ class Cli(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out, _, _ = fixture_corpus(tmp, "a")
             kept, stats = Path(tmp) / "kept.jsonl", Path(tmp) / "stats.json"
-            rejection.main(["run", "--corpus", str(out), "--predictor", "model.corpus.rejection:reference_predictor",
-                            "--allow-rules-drift", "--n", "2", "--out", str(kept), "--stats", str(stats), "--knightlm", str(BINARY)])
+            rejection.main(
+                [
+                    "run",
+                    "--corpus",
+                    str(out),
+                    "--predictor",
+                    "model.corpus.rejection:reference_predictor",
+                    "--allow-rules-drift",
+                    "--n",
+                    "2",
+                    "--out",
+                    str(kept),
+                    "--stats",
+                    str(stats),
+                    "--knightlm",
+                    str(BINARY),
+                ]
+            )
             lines = kept.read_text().splitlines()
             self.assertEqual(len(lines), json.loads(stats.read_text())["kept"])
             self.assertTrue(lines)
             with self.assertRaises(SystemExit):
-                rejection.main(["run", "--corpus", str(out), "--predictor", "model.corpus.rejection:reference_predictor",
-                                "--allow-rules-drift", "--split", "holdout", "--out", str(Path(tmp) / "x.jsonl")])
+                rejection.main(
+                    [
+                        "run",
+                        "--corpus",
+                        str(out),
+                        "--predictor",
+                        "model.corpus.rejection:reference_predictor",
+                        "--allow-rules-drift",
+                        "--split",
+                        "holdout",
+                        "--out",
+                        str(Path(tmp) / "x.jsonl"),
+                    ]
+                )
 
 
 if __name__ == "__main__":

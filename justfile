@@ -23,11 +23,19 @@ sample-corpus out="":
     python3 -m model.corpus.pipeline audit "$out" --knightlm target/release/knightlm
     echo "Corpus: $out (manifest.json, train-*.jsonl, holdout-*.jsonl). Delete it when you are done."
 
+# Format and lint-fix Python (ruff), then the Rust workspace (cargo fmt).
+fix:
+    ruff format .
+    ruff check --fix .
+    cargo fmt --all
+
 # --- Checks (CI runs check, check-torch, check-apps, check-desktop) ---------------------------
 
 # The fast tier: Rust workspace, Python model tests, contract, layering and doc-link checks.
 check:
     cargo fmt --all -- --check
+    ruff format --check .
+    ruff check .
     cargo clippy --workspace --all-targets --locked -j 2 -- -D warnings
     cargo test --workspace --locked -j 2
     cargo test --workspace --all-features --locked -j 2
