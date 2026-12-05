@@ -158,13 +158,14 @@ request. A few governed work orders need a person's signature; see the
 | RBC server or wasm frontend | `just check-apps` |
 | Desktop shell | `just check-desktop` (Linux, Tauri libraries, a virtual display) |
 | Docs | `python3 scripts/check_doc_links.py` and `typos` (`typos -w` fixes; chess notation is already ignored in `_typos.toml`) |
+| A shell script or a GitHub workflow | `just check-scripts` (shellcheck, and zizmor for workflow security) |
 | A release candidate | `just gate` (maintainers; needs Stockfish) |
 
 CI runs on every push and pull request; these jobs must pass:
 
 | Job | What it checks |
 | --- | --- |
-| `cpu` | `just check` with Stockfish, then `just check-apps` |
+| `cpu` | `just check` with Stockfish, `just check-scripts`, then `just check-apps` |
 | `model-torch` | `just check-torch` with CPU torch installed; a skip for a missing dependency or an unbuilt binary fails |
 | `desktop-shell` | lints and builds the Tauri shell, launches it under a virtual display |
 | `mojo-parity` | Mojo packet parity against Rust and Python |

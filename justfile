@@ -94,6 +94,12 @@ check-desktop:
 check-mojo: check
     python3 scripts/check_ports.py --require-mojo
 
+# Shell scripts (shellcheck, warnings and up) and GitHub workflows (zizmor: pinned actions,
+# token scope, template injection). Needs shellcheck and uv.
+check-scripts:
+    shellcheck -S warning $(git ls-files '*.sh')
+    uvx zizmor@1.33.1 --offline .github/workflows
+
 # Committed credentials anywhere in history; CI runs the same policy as `secret-scan`. Needs gitleaks.
 check-secrets:
     gitleaks detect --source . --config .gitleaks.toml --redact --no-banner --log-opts="--all"
