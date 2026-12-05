@@ -87,20 +87,31 @@ def main(argv=None):
     ap.add_argument("--knightlm", type=Path, help="compiler binary (play-enc-cgt only)")
     args = ap.parse_args(argv)
     from model.train.run import Refused, check_corpus, corpus_path
+
     try:
         train, holdout, audit = check_corpus(corpus_path(args.corpus))
     except Refused as error:
         print(f"REFUSED: {error}", file=sys.stderr)
         return 2
-    rows = (train if args.split == "train" else holdout)[:args.limit]
+    rows = (train if args.split == "train" else holdout)[: args.limit]
     try:
         converted = convert(rows, args.kind, args.knightlm)
     except RowError as error:
         print(f"REFUSED: {error}", file=sys.stderr)
         return 2
     write_jsonl(args.out, converted)
-    print(json.dumps({"format": FORMAT, "rows": len(converted), "kind": args.kind, "split": args.split,
-                      "corpus_manifest_sha256": audit["manifest_sha256"], "out": str(args.out)}))
+    print(
+        json.dumps(
+            {
+                "format": FORMAT,
+                "rows": len(converted),
+                "kind": args.kind,
+                "split": args.split,
+                "corpus_manifest_sha256": audit["manifest_sha256"],
+                "out": str(args.out),
+            }
+        )
+    )
     return 0
 
 

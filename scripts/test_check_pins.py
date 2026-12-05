@@ -1,4 +1,5 @@
 """Planted-mismatch tests for check_pins.py: it must refuse what it should and pass what it should."""
+
 import importlib.util
 from pathlib import Path
 import tempfile

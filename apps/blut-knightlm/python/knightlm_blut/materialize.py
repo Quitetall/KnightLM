@@ -81,11 +81,12 @@ def encode_row(record):
 def run_audit(corpus, root):
     result = subprocess.run(
         [sys.executable, "-m", "model.corpus.pipeline", "audit", str(corpus)],
-        cwd=root, capture_output=True, text=True,
+        cwd=root,
+        capture_output=True,
+        text=True,
     )
     if result.returncode != 0:
-        raise MaterializeError(
-            f"corpus audit failed for {corpus}: {(result.stderr or result.stdout).strip()}")
+        raise MaterializeError(f"corpus audit failed for {corpus}: {(result.stderr or result.stdout).strip()}")
     return result.stdout.strip()
 
 
@@ -147,8 +148,14 @@ def build(corpus, out, root, prompt_module, kind="play"):
             blob = b"".join(converted)
             sink.write(blob)
             total += rows
-            shards.append({"source_file": entry["file"], "source_sha256": entry["sha256"],
-                           "rows": rows, "converted_sha256": sha256_bytes(blob)})
+            shards.append(
+                {
+                    "source_file": entry["file"],
+                    "source_sha256": entry["sha256"],
+                    "rows": rows,
+                    "converted_sha256": sha256_bytes(blob),
+                }
+            )
         sink.flush()
         os.fsync(sink.fileno())
     if total != manifest["shards"]["train"]["games"]:
@@ -188,22 +195,32 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--corpus", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--prompt-kind", default="play",
-                        help="play prompt kind of a reasoning corpus (play, play-cgt, play-cgt-full, play-t1, play-t3, play-t3-full)")
+    parser.add_argument(
+        "--prompt-kind",
+        default="play",
+        help="play prompt kind of a reasoning corpus (play, play-cgt, play-cgt-full, play-t1, play-t3, play-t3-full)",
+    )
     parser.add_argument("--expect-manifest-sha256", help="refuse unless the corpus manifest has this sha256")
     args = parser.parse_args(argv)
     try:
         if args.expect_manifest_sha256:
             actual = sha256_file(args.corpus / "manifest.json")
             if actual != args.expect_manifest_sha256:
-                raise MaterializeError(
-                    f"corpus manifest sha256 {actual} != expected {args.expect_manifest_sha256}")
+                raise MaterializeError(f"corpus manifest sha256 {actual} != expected {args.expect_manifest_sha256}")
         receipt = materialize(args.corpus, args.out, kind=args.prompt_kind)
     except (MaterializeError, OSError, KeyError, ValueError) as error:
         print(f"materialize refused: {error}", file=sys.stderr)
         return 1
-    print(json.dumps({"rows": receipt["rows"], "dataset_sha256": receipt["dataset_sha256"],
-                      "reused": receipt["reused"], "receipt": str(args.out / RECEIPT)}))
+    print(
+        json.dumps(
+            {
+                "rows": receipt["rows"],
+                "dataset_sha256": receipt["dataset_sha256"],
+                "reused": receipt["reused"],
+                "receipt": str(args.out / RECEIPT),
+            }
+        )
+    )
     return 0
 
 

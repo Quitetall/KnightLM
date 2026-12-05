@@ -48,14 +48,21 @@ class Refused(Exception):
 
 # --- the two views of a row ------------------------------------------------------------------
 
+
 def views(row, need_completion=True):
     """The prompts, completion, mask row and target of one corpus row. Refuses what the head cannot train on."""
     packet, target = row["packet"], row["target"]
     legal = packet["legal_moves"]
     space.target_index(target, legal)  # MoveSpaceError: empty set, move outside ctok/1, illegal target
-    out = {"read_prompt": prompt_module.play_prompt(KIND, packet),
-           "cond_prompt": prompt_module.play_prompt(KIND, packet, head_move=target),
-           "packet": packet, "target": target, "legal": legal, "completion": None, "segments": None}
+    out = {
+        "read_prompt": prompt_module.play_prompt(KIND, packet),
+        "cond_prompt": prompt_module.play_prompt(KIND, packet, head_move=target),
+        "packet": packet,
+        "target": target,
+        "legal": legal,
+        "completion": None,
+        "segments": None,
+    }
     if need_completion:
         if "reasoning" not in row:
             raise Refused(f"game {row.get('game_id')}: a joint row needs a reasoning field (use --mode head-only)")
@@ -113,9 +120,12 @@ def check_serve_parity(rows, processor, data, need_completion=True):
             raise Refused(f"trainer prompt ids differ from the serve conditioned ids for {row.get('game_id')}")
         if len(ids) <= len(prompt_ids):
             raise Refused(f"no completion tokens for {row.get('game_id')}")
-    return {"status": "ok", "rows": len(rows),
-            "contract": "head-read ids == Predictor._play_prompt_ids; conditioned prompt ids == trainer prompt ids; "
-                        "completion agrees with the target"}
+    return {
+        "status": "ok",
+        "rows": len(rows),
+        "contract": "head-read ids == Predictor._play_prompt_ids; conditioned prompt ids == trainer prompt ids; "
+        "completion agrees with the target",
+    }
 
 
 def check_mask_legality(rows, hidden_size=16, seed=0):
@@ -123,6 +133,7 @@ def check_mask_legality(rows, hidden_size=16, seed=0):
     argmax is legal for every row while the unmasked one need not be (the mask is the product)."""
     import torch
     from model.policy_head import head as head_module
+
     legal_lists = [r["packet"]["legal_moves"] for r in rows]
     targets = [r["target"] for r in rows]
     mask = head_module.legal_mask(legal_lists)
@@ -140,15 +151,22 @@ def check_mask_legality(rows, hidden_size=16, seed=0):
     if not legal_pick or illegal_mass != 0.0:
         raise Refused("the masked argmax of a random head is illegal or puts mass on illegal moves")
     raw_legal = float(mask.gather(1, out["raw_argmax"][:, None]).float().mean())
-    return {"status": "ok", "rows": len(rows), "masked_argmax_legal": 1.0, "illegal_mass_after_mask": illegal_mass,
-            "raw_argmax_legal_for_random_head": round(raw_legal, 3)}
+    return {
+        "status": "ok",
+        "rows": len(rows),
+        "masked_argmax_legal": 1.0,
+        "illegal_mass_after_mask": illegal_mass,
+        "raw_argmax_legal_for_random_head": round(raw_legal, 3),
+    }
 
 
 # --- training --------------------------------------------------------------------------------
 
+
 def pad(seqs, pad_id):
     """Right-pad id lists: (ids, attention_mask) tensors, the last real token at attention_mask.sum() - 1."""
     import torch
+
     width = max(len(s) for s in seqs)
     ids = torch.tensor([s + [pad_id] * (width - len(s)) for s in seqs])
     attn = torch.tensor([[1] * len(s) + [0] * (width - len(s)) for s in seqs])
@@ -159,7 +177,8 @@ def head_forward(model, head, ids, attn, train_host):
     """Hidden state at the last prompt token (the serve contract: hidden_states[-1], final norm applied) -> head."""
     import torch
     from model.policy_head.head import last_hidden
-    with (nullcontext() if train_host else torch.no_grad()):
+
+    with nullcontext() if train_host else torch.no_grad():
         out = model(input_ids=ids, attention_mask=attn, output_hidden_states=True, use_cache=False)
     hidden = last_hidden(out.hidden_states[-1], attn)
     return head(hidden.float())
@@ -170,12 +189,16 @@ def make_batch(rows, processor, data, stub, mode, seq_len, device, pad_id):
     Returns None-able pieces; rows longer than seq_len are dropped by the caller via `fits`."""
     import torch
     from model.policy_head import head as head_module
+
     vs = [views(r, need_completion=(mode == "joint")) for r in rows]
     read = [read_ids(stub, v["packet"]) for v in vs]
     legal = [v["legal"] for v in vs]
-    batch = {"read": [torch.as_tensor(t, device=device) for t in pad(read, pad_id)],
-             "mask": head_module.legal_mask(legal, device=device),
-             "target": head_module.target_tensor([v["target"] for v in vs], legal, device=device), "rows": len(vs)}
+    batch = {
+        "read": [torch.as_tensor(t, device=device) for t in pad(read, pad_id)],
+        "mask": head_module.legal_mask(legal, device=device),
+        "target": head_module.target_tensor([v["target"] for v in vs], legal, device=device),
+        "rows": len(vs),
+    }
     if mode == "joint":
         examples = [segments_module.encode(v["cond_prompt"], loss_segments(v), processor, data) for v in vs]
         cols = segments_module.collate(examples, pad_id)
@@ -205,6 +228,7 @@ def train_loop(model, head, processor, data, shards, cfg, emit, device="cpu"):
     import torch.nn.functional as F
     from transformers import get_scheduler
     from model.policy_head.head import mask_logits
+
     mode = cfg["mode"]
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
@@ -230,8 +254,12 @@ def train_loop(model, head, processor, data, shards, cfg, emit, device="cpu"):
     total = plan_steps(n_rows, cfg["epochs"], cfg["batch_size"], cfg["grad_accum"], cfg.get("max_steps"))
     if total < 1:
         raise Refused(f"{n_rows} rows x {cfg['epochs']} epochs is less than one step of {per_step} rows")
-    scheduler = get_scheduler(cfg["lr_scheduler"], optimizer, num_warmup_steps=math.ceil(cfg["warmup_ratio"] * total),
-                              num_training_steps=total)
+    scheduler = get_scheduler(
+        cfg["lr_scheduler"],
+        optimizer,
+        num_warmup_steps=math.ceil(cfg["warmup_ratio"] * total),
+        num_training_steps=total,
+    )
     stream = data.RowStream(shards, cfg["seed"], cfg["shuffle_buffer"], cfg["epochs"])
     params = list(head.parameters()) + adapter
     dropped, step, last, start = 0, 0, {}, time.monotonic()
@@ -305,9 +333,16 @@ def train_loop(model, head, processor, data, shards, cfg, emit, device="cpu"):
         optimizer.step()
         scheduler.step()
         step += 1
-        last = {"step": step, "total": total, "head_loss": head_sum / n_row, "head_top1": hit / n_row,
-                "lm_loss": (lm_sum / n_tok) if joint else None, "grad_norm": norm,
-                "lr": scheduler.get_last_lr()[0], "seconds": round(time.monotonic() - start, 1)}
+        last = {
+            "step": step,
+            "total": total,
+            "head_loss": head_sum / n_row,
+            "head_top1": hit / n_row,
+            "lm_loss": (lm_sum / n_tok) if joint else None,
+            "grad_norm": norm,
+            "lr": scheduler.get_last_lr()[0],
+            "seconds": round(time.monotonic() - start, 1),
+        }
         history.append(last)
         first_record = first_record or last
         if step == 1 or step % cfg.get("logging_steps", 10) == 0 or step == total:
@@ -316,27 +351,44 @@ def train_loop(model, head, processor, data, shards, cfg, emit, device="cpu"):
             if cfg.get("snapshot"):
                 cfg["snapshot"](step)
             if ckpt_dir:
-                resume_module.save(ckpt_dir, step=step, weights=resume_module.trainable_state(model, head=head),
-                                   optimizer=optimizer, scheduler=scheduler, stream_consumed=stream.consumed,
-                                   counters={"dropped": dropped, "first": first_record, "last": last}, cfg=fingerprint)
+                resume_module.save(
+                    ckpt_dir,
+                    step=step,
+                    weights=resume_module.trainable_state(model, head=head),
+                    optimizer=optimizer,
+                    scheduler=scheduler,
+                    stream_consumed=stream.consumed,
+                    counters={"dropped": dropped, "first": first_record, "last": last},
+                    cfg=fingerprint,
+                )
     if step == 0:
         raise RuntimeError("no optimizer step ran")
     if step > (resumed_at or 0) and not any(not torch.equal(a, p.detach().cpu()) for a, p in zip(first, params)):
         raise RuntimeError("no trainable parameter changed")
     head.eval()
     model.eval()
-    return {"steps": step, "total_steps": total, "rows_consumed": stream.consumed, "dropped_long": dropped,
-            "resumed_at_step": resumed_at, "first": first_record, "last": last,
-            "trainable_adapter_parameters": sum(p.numel() for p in adapter),
-            "head_parameters": sum(p.numel() for p in head.parameters())}
+    return {
+        "steps": step,
+        "total_steps": total,
+        "rows_consumed": stream.consumed,
+        "dropped_long": dropped,
+        "resumed_at_step": resumed_at,
+        "first": first_record,
+        "last": last,
+        "trainable_adapter_parameters": sum(p.numel() for p in adapter),
+        "head_parameters": sum(p.numel() for p in head.parameters()),
+    }
 
 
 # --- writing the artifacts the server loads --------------------------------------------------
 
-def write_outputs(out_dir, model, head, *, mode, base_sha256, corpus_manifest_sha256=None, train=None,
-                  compiler_sha256=None):
+
+def write_outputs(
+    out_dir, model, head, *, mode, base_sha256, corpus_manifest_sha256=None, train=None, compiler_sha256=None
+):
     """`adapter/` (peft save_pretrained, joint only) and `head/` (save_head + manifest). Returns the paths and hashes."""
     from model.policy_head.head import save_head
+
     out_dir = Path(out_dir)
     adapter_dir, head_dir = out_dir / "adapter", out_dir / "head"
     adapter_sha = None
@@ -346,16 +398,26 @@ def write_outputs(out_dir, model, head, *, mode, base_sha256, corpus_manifest_sh
     save_head(head_dir, head)
     head_sha = sha256_file(head_dir / "head.pt")
     manifest = manifest_module.build(
-        head_sha256=head_sha, hidden_size=head.norm.normalized_shape[0], base_sha256=base_sha256,
-        adapter_sha256=adapter_sha, corpus_manifest_sha256=corpus_manifest_sha256, compiler_sha256=compiler_sha256,
-        train=dict(train or {}, mode=mode))
+        head_sha256=head_sha,
+        hidden_size=head.norm.normalized_shape[0],
+        base_sha256=base_sha256,
+        adapter_sha256=adapter_sha,
+        corpus_manifest_sha256=corpus_manifest_sha256,
+        compiler_sha256=compiler_sha256,
+        train=dict(train or {}, mode=mode),
+    )
     manifest_module.write(head_dir, manifest)
-    return {"adapter_dir": str(adapter_dir) if adapter_sha else None, "head_dir": str(head_dir),
-            "adapter_sha256": adapter_sha, "head_sha256": head_sha}
+    return {
+        "adapter_dir": str(adapter_dir) if adapter_sha else None,
+        "head_dir": str(head_dir),
+        "adapter_sha256": adapter_sha,
+        "head_sha256": head_sha,
+    }
 
 
-def reload_equivalence(fresh_host, adapter_dir, head_dir, trained_model, trained_head, packets, processor,
-                       base_sha256=None, device="cpu"):
+def reload_equivalence(
+    fresh_host, adapter_dir, head_dir, trained_model, trained_head, packets, processor, base_sha256=None, device="cpu"
+):
     """Serve what was written and compare with what was trained: the head's raw logits on each packet from the
     in-memory (adapter + head) against a fresh host + `PeftModel.from_pretrained(adapter_dir)` + `attach_head`
     (the HeadPredictor loader, manifest check included). Returns the largest absolute difference."""
@@ -379,6 +441,7 @@ def reload_equivalence(fresh_host, adapter_dir, head_dir, trained_model, trained
     host = fresh_host
     if adapter_dir:
         import peft
+
         host = peft.PeftModel.from_pretrained(host, adapter_dir)
     served = predictor(host, attach=head_dir)
     worst = 0.0

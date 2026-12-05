@@ -15,8 +15,15 @@ the real move; `submit_move` and every app tool are refused.
 from dataclasses import dataclass, field
 import json
 
-from model.prompt import (MAX_MESSAGE_CHARS, MAX_SUMMARY_CHARS, TOOL_CALL_CLOSE, TOOL_CALL_OPEN, combined_text,
-                          load_tool_schemas, roll_chat)
+from model.prompt import (
+    MAX_MESSAGE_CHARS,
+    MAX_SUMMARY_CHARS,
+    TOOL_CALL_CLOSE,
+    TOOL_CALL_OPEN,
+    combined_text,
+    load_tool_schemas,
+    roll_chat,
+)
 
 PROVISIONAL = "Provisional:"
 GATE_ERROR = "`{shown}` is not a legal move in this position. Call list_legal_moves or submit another UCI move."
@@ -26,7 +33,7 @@ def provisional_token(line):
     """The move named by a `Provisional: <token>` line, or None if `line` is not one."""
     if not line.startswith(PROVISIONAL):
         return None
-    parts = line[len(PROVISIONAL):].split()
+    parts = line[len(PROVISIONAL) :].split()
     return parts[0] if len(parts) == 1 else None
 
 
@@ -36,8 +43,7 @@ def _lines(text):
     if parts[-1] == "":
         parts.pop()
     last = len(parts) - 1
-    return [p[:-1] if (i < last or text.endswith("\n")) and p.endswith("\r") else p
-            for i, p in enumerate(parts)]
+    return [p[:-1] if (i < last or text.endswith("\n")) and p.endswith("\r") else p for i, p in enumerate(parts)]
 
 
 def strip_provisional_lines(text):
@@ -96,7 +102,7 @@ class ProvisionalTracker:
 @dataclass
 class ProvisionalResult:
     committed: str | None  # the last legal provisional move
-    fallback: bool         # none was legal: the constrained path must choose, and no reply is shown
+    fallback: bool  # none was legal: the constrained path must choose, and no reply is shown
     attempts: int
     accepted: int
     rejected: int
@@ -111,9 +117,16 @@ def parse_provisional(text, legal, max_attempts=3, finished=True):
     tracker = ProvisionalTracker(legal, max_attempts)
     feedback = tracker.feed(text, finished)
     return ProvisionalResult(
-        committed=tracker.committed, fallback=tracker.committed is None, attempts=tracker.attempts,
-        accepted=tracker.accepted, rejected=tracker.rejected, exhausted=tracker.exhausted, feedback=feedback,
-        reply=None if tracker.committed is None else strip_provisional_lines(text), moves=list(tracker.moves))
+        committed=tracker.committed,
+        fallback=tracker.committed is None,
+        attempts=tracker.attempts,
+        accepted=tracker.accepted,
+        rejected=tracker.rejected,
+        exhausted=tracker.exhausted,
+        feedback=feedback,
+        reply=None if tracker.committed is None else strip_provisional_lines(text),
+        moves=list(tracker.moves),
+    )
 
 
 # --- coach tool calls ---------------------------------------------------------------------
@@ -126,13 +139,13 @@ def extract_tool_blocks(text):
         start = rest.find(TOOL_CALL_OPEN)
         if start < 0:
             return out
-        after = rest[start + len(TOOL_CALL_OPEN):]
+        after = rest[start + len(TOOL_CALL_OPEN) :]
         end = after.find(TOOL_CALL_CLOSE)
         if end < 0:
             out.append(None)
             return out
         out.append(after[:end])
-        rest = after[end + len(TOOL_CALL_CLOSE):]
+        rest = after[end + len(TOOL_CALL_CLOSE) :]
 
 
 def strip_tool_calls(text):
@@ -145,7 +158,7 @@ def strip_tool_calls(text):
         end = rest.find(TOOL_CALL_CLOSE, start)
         if end < 0:
             return "".join(out)
-        rest = rest[end + len(TOOL_CALL_CLOSE):]
+        rest = rest[end + len(TOOL_CALL_CLOSE) :]
 
 
 def _type_ok(kind, value):
@@ -262,6 +275,7 @@ def coach_prompt(packet, summary, recent):
 @dataclass
 class CoachTurn:
     """One coach turn's outcome: the move, who chose it, what the person sees, what to run."""
+
     move: str | None
     provisional: list
     rejected: int
@@ -292,6 +306,15 @@ def play_coach_turn(predictor, packet, summary, recent, mode="constrained", max_
         reply, calls = None, []
     else:
         reply = strip_provisional_lines(strip_tool_calls(got.text))
-    return CoachTurn(move=move, provisional=result.moves, rejected=result.rejected, fallback=result.fallback,
-                     reply=reply, tool_calls=calls, refused_calls=refused, raw_reply=got.text,
-                     input_tokens=got.input_tokens + extra_in, output_tokens=got.output_tokens + extra_out)
+    return CoachTurn(
+        move=move,
+        provisional=result.moves,
+        rejected=result.rejected,
+        fallback=result.fallback,
+        reply=reply,
+        tool_calls=calls,
+        refused_calls=refused,
+        raw_reply=got.text,
+        input_tokens=got.input_tokens + extra_in,
+        output_tokens=got.output_tokens + extra_out,
+    )

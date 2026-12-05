@@ -33,8 +33,16 @@ from model import prompt as prompt_module
 from model.corpus import pipeline, reasoning2
 from model.eval import explain
 
-REASONS = ("format", "results_differ", "misquote", "illegal_move", "failed_claim", "no_checkable_claim",
-           "unchecked_claim", "move_disagrees")
+REASONS = (
+    "format",
+    "results_differ",
+    "misquote",
+    "illegal_move",
+    "failed_claim",
+    "no_checkable_claim",
+    "unchecked_claim",
+    "move_disagrees",
+)
 
 
 class Rejected(Exception):
@@ -49,7 +57,7 @@ def segments_of(completion):
     segments = []
     for index, block in enumerate(blocks):
         end = blocks[index + 1].start() if index + 1 < len(blocks) else len(completion)
-        segments.append({"text": completion[block.start():end], "loss": block.group(1) is not None})
+        segments.append({"text": completion[block.start() : end], "loss": block.group(1) is not None})
     return segments
 
 
@@ -65,7 +73,9 @@ def check_sample(row, completion, variant, binary, chosen=None, allow_unchecked=
         raise Rejected("format", getattr(error, "code", str(error))) from None
     if reads:
         try:
-            again = reasoning2.compute_reads(binary, [{"fen": packet["fen"], "calls": [(n, a) for n, a, _ in reads]}])[0]
+            again = reasoning2.compute_reads(binary, [{"fen": packet["fen"], "calls": [(n, a) for n, a, _ in reads]}])[
+                0
+            ]
         except ValueError as error:
             raise Rejected("results_differ", str(error)) from None
         if again != [result for _, _, result in reads]:
@@ -87,18 +97,48 @@ def check_sample(row, completion, variant, binary, chosen=None, allow_unchecked=
         raise Rejected("unchecked_claim", json.dumps(result["unchecked"]))
     if final["move"] != (chosen(row) if chosen else row["target"]):
         raise Rejected("move_disagrees", final["move"])
-    return {"checkable": result["checkable_total"], "failed": 0,
+    return (
+        {
+            "checkable": result["checkable_total"],
+            "failed": 0,
             "by_type": {k: v["checkable"] for k, v in result["claim_types"].items() if v["checkable"]},
-            "unchecked": sum(result["unchecked"].values())}, final, reads
+            "unchecked": sum(result["unchecked"].values()),
+        },
+        final,
+        reads,
+    )
 
 
 def kept_row(row, k, variant, completion, claims, final, reads):
-    out = {key: row[key] for key in ("family", "game_id", "packet", "ply", "position_key", "source", "target",
-                                     "utc_date", "utc_time", "prompt_kind", "prompt")}
-    out.update({"id": f"rs{variant}-{row['id'].split('-', 1)[1]}-{k}", "variant": variant, "reasoning": final["reasoning"],
-                "move": final["move"], "reads": [{"name": n, "arguments": a} for n, a, _ in reads],
-                "claims": claims, "completion": completion, "origin": "rejection_sampling",
-                "rewards": "rules only: format, results, legality, claims, agreement"})
+    out = {
+        key: row[key]
+        for key in (
+            "family",
+            "game_id",
+            "packet",
+            "ply",
+            "position_key",
+            "source",
+            "target",
+            "utc_date",
+            "utc_time",
+            "prompt_kind",
+            "prompt",
+        )
+    }
+    out.update(
+        {
+            "id": f"rs{variant}-{row['id'].split('-', 1)[1]}-{k}",
+            "variant": variant,
+            "reasoning": final["reasoning"],
+            "move": final["move"],
+            "reads": [{"name": n, "arguments": a} for n, a, _ in reads],
+            "claims": claims,
+            "completion": completion,
+            "origin": "rejection_sampling",
+            "rewards": "rules only: format, results, legality, claims, agreement",
+        }
+    )
     if variant == "b":
         out["segments"] = segments_of(completion)
     return out
@@ -126,11 +166,19 @@ def run(rows, predictor, n, variant, binary, chosen=None, allow_unchecked=False)
             claims["checkable"] += found["checkable"]
             count += 1
         per_row[count] = per_row.get(count, 0) + 1
-    stats = {"rows": len(rows), "samples": samples, "duplicates": duplicates, "kept": len(kept),
-             "rejected": rejected, "rows_with_a_kept_sample": sum(v for k, v in per_row.items() if k),
-             "kept_per_row": dict(sorted(per_row.items())), "kept_claims": claims,
-             "variant": variant, "n": n,
-             "rewards": "rules only (format, results, legality, claims, agreement); no engine"}
+    stats = {
+        "rows": len(rows),
+        "samples": samples,
+        "duplicates": duplicates,
+        "kept": len(kept),
+        "rejected": rejected,
+        "rows_with_a_kept_sample": sum(v for k, v in per_row.items() if k),
+        "kept_per_row": dict(sorted(per_row.items())),
+        "kept_claims": claims,
+        "variant": variant,
+        "n": n,
+        "rewards": "rules only (format, results, legality, claims, agreement); no engine",
+    }
     return kept, stats
 
 
@@ -148,7 +196,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
     go = commands.add_parser("run")
-    go.add_argument("--corpus", type=Path, required=True, help="a reasoning-v2 corpus (its rows supply prompt and packet)")
+    go.add_argument(
+        "--corpus", type=Path, required=True, help="a reasoning-v2 corpus (its rows supply prompt and packet)"
+    )
     go.add_argument("--predictor", required=True, help="pkg.module:callable taking (row, n) and returning completions")
     go.add_argument("--n", type=int, default=4)
     go.add_argument("--split", choices=pipeline.SPLITS, default="train")

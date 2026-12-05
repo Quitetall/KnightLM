@@ -74,10 +74,17 @@ def preflight(corpus, rows, epochs, mode="head-only"):
                 except space.MoveSpaceError:
                     refused += 1
     total = seen * epochs
-    return {"arm": "human-only move head", "corpus": str(corpus), "mode": mode, "rows_usable": seen,
-            "rows_refused": refused, "epochs": epochs, "steps": total // BATCH_ROWS,
-            "estimate_minutes": [round(total * ms / 60000, 1) for ms in MS_PER_ROW[mode]],
-            "estimate_note": "unmeasured; see docs/model/training-gate.md"}
+    return {
+        "arm": "human-only move head",
+        "corpus": str(corpus),
+        "mode": mode,
+        "rows_usable": seen,
+        "rows_refused": refused,
+        "epochs": epochs,
+        "steps": total // BATCH_ROWS,
+        "estimate_minutes": [round(total * ms / 60000, 1) for ms in MS_PER_ROW[mode]],
+        "estimate_note": "unmeasured; see docs/model/training-gate.md",
+    }
 
 
 def sample_rows(corpus, n):
@@ -100,8 +107,12 @@ def resources(out_root):
     root = Path(out_root)
     probe = root if root.exists() else next(p for p in root.parents if p.exists())
     free_gb = round(shutil.disk_usage(probe).free / 1e9, 1)
-    info = {"out_dir_free_gb": free_gb, "root_free_gb": round(shutil.disk_usage("/").free / 1e9, 1), "gpu": None,
-            "refusals": []}
+    info = {
+        "out_dir_free_gb": free_gb,
+        "root_free_gb": round(shutil.disk_usage("/").free / 1e9, 1),
+        "gpu": None,
+        "refusals": [],
+    }
     try:
         with open("/proc/meminfo") as stream:
             meminfo = {k: int(v.split()[0]) for k, v in (line.split(":", 1) for line in stream)}
@@ -109,8 +120,12 @@ def resources(out_root):
     except (OSError, KeyError, ValueError):
         info["ram_available_gb"] = None
     try:
-        out = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.free,memory.total",
-                              "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=20)
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name,memory.free,memory.total", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
         if out.returncode == 0 and out.stdout.strip():
             name, free, total = [x.strip() for x in out.stdout.strip().splitlines()[0].split(",")]
             info["gpu"] = {"name": name, "free_gb": round(int(free) / 1024, 1), "total_gb": round(int(total) / 1024, 1)}
@@ -123,23 +138,41 @@ def resources(out_root):
     if info["gpu"] is None:
         info["refusals"].append("no GPU answered nvidia-smi")
     elif info["gpu"]["free_gb"] < MIN_FREE_VRAM_GB:
-        info["refusals"].append(f"{info['gpu']['free_gb']} GB GPU memory free; the plan assumes {MIN_FREE_VRAM_GB} "
-                                "(the 4090 is shared: stop the other job or wait)")
+        info["refusals"].append(
+            f"{info['gpu']['free_gb']} GB GPU memory free; the plan assumes {MIN_FREE_VRAM_GB} "
+            "(the 4090 is shared: stop the other job or wait)"
+        )
     return info
 
 
 def config_of(args):
-    return {"mode": args.mode, "epochs": args.epochs, "batch_size": args.batch_size, "grad_accum": args.grad_accum,
-            "seq_len": args.seq_len, "lr": args.lr, "head_lr_mult": args.head_lr_mult, "head_weight": args.head_weight,
-            "rank": args.rank, "alpha": args.alpha, "seed": args.seed, "warmup_ratio": args.warmup_ratio,
-            "lr_scheduler": args.lr_scheduler, "max_grad_norm": args.max_grad_norm, "save_steps": args.save_steps,
-            "shuffle_buffer": args.shuffle_buffer, "max_steps": args.max_steps, "logging_steps": args.logging_steps}
+    return {
+        "mode": args.mode,
+        "epochs": args.epochs,
+        "batch_size": args.batch_size,
+        "grad_accum": args.grad_accum,
+        "seq_len": args.seq_len,
+        "lr": args.lr,
+        "head_lr_mult": args.head_lr_mult,
+        "head_weight": args.head_weight,
+        "rank": args.rank,
+        "alpha": args.alpha,
+        "seed": args.seed,
+        "warmup_ratio": args.warmup_ratio,
+        "lr_scheduler": args.lr_scheduler,
+        "max_grad_norm": args.max_grad_norm,
+        "save_steps": args.save_steps,
+        "shuffle_buffer": args.shuffle_buffer,
+        "max_steps": args.max_steps,
+        "logging_steps": args.logging_steps,
+    }
 
 
 def load_stack(args):
     """Backend data/train modules of the pinned BLUT trainer, the processor, and the checked base directory."""
     from model.train import preflight as stack
     from model.train.run import Refused, check_base
+
     profile = BASES[args.base]
     base_dir = Path(args.base_dir) if args.base_dir else Path(profile["dir"])
     try:
@@ -161,6 +194,7 @@ def execute(args, shards, run_dir, device, dtype_name, max_steps=None, reload_at
     import torch
     from transformers import AutoModelForImageTextToText
     from model.policy_head.head import MoveHead
+
     data, train_mod, processor, base_dir, base, _ = load_stack(args)
     dtype = getattr(torch, dtype_name)
 
@@ -171,10 +205,14 @@ def execute(args, shards, run_dir, device, dtype_name, max_steps=None, reload_at
     torch.manual_seed(args.seed)
     model, regex = load_host(), None
     if args.mode == "joint":
-        regex = train_mod.resolve_lora_regex({"lora_target_regex": args.lora_target_regex}, model.config.model_type,
-                                             [n for n, _ in model.named_modules()])
-        model = peft.get_peft_model(model, peft.LoraConfig(r=args.rank, lora_alpha=args.alpha, target_modules=regex,
-                                                           bias="none"))
+        regex = train_mod.resolve_lora_regex(
+            {"lora_target_regex": args.lora_target_regex},
+            model.config.model_type,
+            [n for n, _ in model.named_modules()],
+        )
+        model = peft.get_peft_model(
+            model, peft.LoraConfig(r=args.rank, lora_alpha=args.alpha, target_modules=regex, bias="none")
+        )
     head = MoveHead(model.config.text_config.hidden_size)
     cfg = config_of(args)
     if max_steps:
@@ -184,23 +222,47 @@ def execute(args, shards, run_dir, device, dtype_name, max_steps=None, reload_at
     meta = {"config": config_of(args), "device": device, "dtype": dtype_name}
 
     def snapshot(step):
-        joint.write_outputs(run_dir / "snapshots" / f"step-{step:06d}", model, head, mode=args.mode,
-                            base_sha256=base["weights_sha256"], corpus_manifest_sha256=manifest_sha,
-                            train=dict(meta, step=step))
+        joint.write_outputs(
+            run_dir / "snapshots" / f"step-{step:06d}",
+            model,
+            head,
+            mode=args.mode,
+            base_sha256=base["weights_sha256"],
+            corpus_manifest_sha256=manifest_sha,
+            train=dict(meta, step=step),
+        )
         emit({"kind": "saved", "step": step})
+
     cfg["snapshot"] = snapshot
     cfg["checkpoint_dir"] = run_dir / "resume"  # written every save_steps (model/train/resume.py)
     cfg["resume"] = bool(getattr(args, "resume", False))
     summary = joint.train_loop(model, head, processor, data, shards, cfg, emit, device=device)
-    outputs = joint.write_outputs(run_dir, model, head, mode=args.mode, base_sha256=base["weights_sha256"],
-                                  corpus_manifest_sha256=manifest_sha, train=dict(meta, steps=summary["steps"]))
+    outputs = joint.write_outputs(
+        run_dir,
+        model,
+        head,
+        mode=args.mode,
+        base_sha256=base["weights_sha256"],
+        corpus_manifest_sha256=manifest_sha,
+        train=dict(meta, steps=summary["steps"]),
+    )
     packets = [json.loads(line)["packet"] for line in Path(shards[0]).read_text().splitlines()[:3]]
-    worst = joint.reload_equivalence(load_host(), outputs["adapter_dir"], outputs["head_dir"], model, head, packets,
-                                     processor, base_sha256=base["weights_sha256"], device=device)
+    worst = joint.reload_equivalence(
+        load_host(),
+        outputs["adapter_dir"],
+        outputs["head_dir"],
+        model,
+        head,
+        packets,
+        processor,
+        base_sha256=base["weights_sha256"],
+        device=device,
+    )
     if worst > reload_atol:
         raise RuntimeError(f"reloaded adapter and head differ from the trained ones: max logit error {worst}")
-    summary.update(outputs=outputs, reload_max_logit_error=worst, device=device, dtype=dtype_name,
-                   adapter_target_regex=regex)
+    summary.update(
+        outputs=outputs, reload_max_logit_error=worst, device=device, dtype=dtype_name, adapter_target_regex=regex
+    )
     (run_dir / "train_summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     return summary
 
@@ -210,11 +272,20 @@ def plan_for(args):
     corpus = corpus.parent if corpus.name == MANIFEST else corpus
     args.corpus = corpus
     run_dir = Path(args.run_root) / (args.run or "<run>")
-    plan = {"entry_point": "model.policy_head.train", "arm": "human-only move head", "mode": args.mode,
-            "run": args.run, "run_dir": str(run_dir), "checks": {}, "config": config_of(args)}
+    plan = {
+        "entry_point": "model.policy_head.train",
+        "arm": "human-only move head",
+        "mode": args.mode,
+        "run": args.run,
+        "run_dir": str(run_dir),
+        "checks": {},
+        "config": config_of(args),
+    }
     if args.run and run_dir.exists() and not args.resume:
-        raise joint.Refused(f"run directory {run_dir} exists; choose a new --run, or pass --resume to continue a "
-                            "crashed run from its last checkpoint (a finished run is never extended)")
+        raise joint.Refused(
+            f"run directory {run_dir} exists; choose a new --run, or pass --resume to continue a "
+            "crashed run from its last checkpoint (a finished run is never extended)"
+        )
     if args.resume and not (run_dir / "resume" / "state.pt").is_file():
         raise joint.Refused(f"--resume needs a checkpoint at {run_dir / 'resume' / 'state.pt'}")
     rows = sample_rows(corpus, SAMPLE_ROWS)
@@ -223,11 +294,13 @@ def plan_for(args):
     counts = preflight(corpus, args.rows, args.epochs, args.mode)
     plan["checks"]["rows"] = check("ok", rows_usable=counts["rows_usable"], rows_refused=counts["rows_refused"])
     if counts["rows_refused"]:
-        raise joint.Refused(f"{counts['rows_refused']} of the first {args.rows} rows cannot train the head (target "
-                            "not legal, a move outside ctok/1, no legal moves"
-                            + (", or no reasoning)" if args.mode == "joint" else ")"))
+        raise joint.Refused(
+            f"{counts['rows_refused']} of the first {args.rows} rows cannot train the head (target "
+            "not legal, a move outside ctok/1, no legal moves" + (", or no reasoning)" if args.mode == "joint" else ")")
+        )
     if (corpus / MANIFEST).is_file():
         from model.train.run import Refused, check_corpus
+
         try:
             plan["checks"]["corpus_audit"] = check_corpus(corpus)[2]
         except Refused as error:
@@ -247,15 +320,20 @@ def plan_for(args):
             data, _, processor, _, base, _ = load_stack(args)
         except ImportError as error:
             for name in names:
-                plan["checks"][name] = check("skipped", reason=f"training stack unavailable here: {error} "
-                                                              "(run with the image-text venv's python)")
+                plan["checks"][name] = check(
+                    "skipped",
+                    reason=f"training stack unavailable here: {error} (run with the image-text venv's python)",
+                )
         else:
             plan["checks"]["base_weights"] = base
             plan["checks"]["prompt_parity"] = joint.check_serve_parity(rows, processor, data, args.mode == "joint")
             stub = joint.serve_stub(processor)
             lengths = [len(joint.read_ids(stub, r["packet"])) for r in rows]
             plan["checks"]["prompt_parity"]["head_read_tokens"] = {
-                "mean": round(sum(lengths) / len(lengths), 1), "max": max(lengths), "seq_len": args.seq_len}
+                "mean": round(sum(lengths) / len(lengths), 1),
+                "max": max(lengths),
+                "seq_len": args.seq_len,
+            }
             if max(lengths) > args.seq_len:
                 raise joint.Refused(f"a head-read prompt has {max(lengths)} tokens, over seq_len {args.seq_len}")
             if args.skip_cpu_steps:
@@ -265,30 +343,57 @@ def plan_for(args):
                 try:
                     shard = scratch / "train-00000.jsonl"
                     shard.write_text("".join(json.dumps(r) + "\n" for r in rows[:CPU_STEP_ROWS]))
-                    cpu_args = argparse.Namespace(**{**vars(args), "batch_size": 2, "grad_accum": 1, "epochs": 1,
-                                                     "shuffle_buffer": 1, "save_steps": 0, "logging_steps": 1,
-                                                     "resume": False})
+                    cpu_args = argparse.Namespace(
+                        **{
+                            **vars(args),
+                            "batch_size": 2,
+                            "grad_accum": 1,
+                            "epochs": 1,
+                            "shuffle_buffer": 1,
+                            "save_steps": 0,
+                            "logging_steps": 1,
+                            "resume": False,
+                        }
+                    )
                     started = time.monotonic()
-                    summary = execute(cpu_args, [shard], scratch / "run", "cpu", "float32", max_steps=2,
-                                      reload_atol=1e-4, emit=lambda _e: None)
+                    summary = execute(
+                        cpu_args,
+                        [shard],
+                        scratch / "run",
+                        "cpu",
+                        "float32",
+                        max_steps=2,
+                        reload_atol=1e-4,
+                        emit=lambda _e: None,
+                    )
                     plan["checks"]["cpu_steps"] = check(
-                        "ok", steps=summary["steps"], first=summary["first"], last=summary["last"],
+                        "ok",
+                        steps=summary["steps"],
+                        first=summary["first"],
+                        last=summary["last"],
                         reload_max_logit_error=summary["reload_max_logit_error"],
                         trainable_adapter_parameters=summary["trainable_adapter_parameters"],
-                        head_parameters=summary["head_parameters"], seconds=round(time.monotonic() - started, 1),
+                        head_parameters=summary["head_parameters"],
+                        seconds=round(time.monotonic() - started, 1),
                         note="the --gpu code path (execute) on CPU float32 with 2 steps; outputs reloaded through "
-                             "the serve loader")
+                        "the serve loader",
+                    )
                 finally:
                     shutil.rmtree(scratch, ignore_errors=True)
     per_step = args.batch_size * args.grad_accum
-    plan["estimate"] = {"rows": args.rows, "epochs": args.epochs,
-                        "optimizer_steps": args.max_steps or (args.rows * args.epochs) // per_step,
-                        "minutes": counts["estimate_minutes"],
-                        "note": "UNMEASURED: planned from Run 1 (75 ms/row); re-measure on the first 200 steps"}
+    plan["estimate"] = {
+        "rows": args.rows,
+        "epochs": args.epochs,
+        "optimizer_steps": args.max_steps or (args.rows * args.epochs) // per_step,
+        "minutes": counts["estimate_minutes"],
+        "note": "UNMEASURED: planned from Run 1 (75 ms/row); re-measure on the first 200 steps",
+    }
     plan["resources"] = resources(args.run_root)
-    plan["serve"] = (f"python -m model.serve.server --base-dir {BASES[args.base]['dir']} "
-                     + (f"--adapter-dir {run_dir}/adapter " if args.mode == "joint" else "")
-                     + f"--head-dir {run_dir}/head")
+    plan["serve"] = (
+        f"python -m model.serve.server --base-dir {BASES[args.base]['dir']} "
+        + (f"--adapter-dir {run_dir}/adapter " if args.mode == "joint" else "")
+        + f"--head-dir {run_dir}/head"
+    )
     plan["skipped_checks"] = [n for n, c in plan["checks"].items() if c["status"] == "skipped"]
     return plan
 
@@ -300,25 +405,39 @@ def launch(args, plan):
     if plan["resources"]["refusals"]:
         raise joint.Refused("; ".join(plan["resources"]["refusals"]))
     import torch
+
     if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported():
         raise joint.Refused("training needs CUDA with bfloat16 support")
     run_dir = Path(plan["run_dir"])
     run_dir.mkdir(parents=True, exist_ok=args.resume)
-    entry = {"schema": "knightlm.head-train-entry/v1", "status": "resumed" if args.resume else "started",
-             "started_utc": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()), "arm": "human-only move head",
-             "config": plan["config"], "corpus": str(args.corpus), "base": args.base}
+    entry = {
+        "schema": "knightlm.head-train-entry/v1",
+        "status": "resumed" if args.resume else "started",
+        "started_utc": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()),
+        "arm": "human-only move head",
+        "config": plan["config"],
+        "corpus": str(args.corpus),
+        "base": args.base,
+    }
     entry_path = run_dir / "entry.json"
     entry_path.write_text(json.dumps(entry, indent=2) + "\n")
     try:
         with (run_dir / "train.log").open("a") as log:
-            summary = execute(args, shards_of(args.corpus), run_dir, "cuda", "bfloat16",
-                              emit=lambda e: (log.write(json.dumps(e) + "\n"), log.flush()))
+            summary = execute(
+                args,
+                shards_of(args.corpus),
+                run_dir,
+                "cuda",
+                "bfloat16",
+                emit=lambda e: (log.write(json.dumps(e) + "\n"), log.flush()),
+            )
     except Exception as error:  # recorded, then reported by main
         entry.update(status="failed", error=f"{type(error).__name__}: {error}")
         entry_path.write_text(json.dumps(entry, indent=2) + "\n")
         raise
-    entry.update(status="succeeded", outputs=summary["outputs"],
-                 reload_max_logit_error=summary["reload_max_logit_error"])
+    entry.update(
+        status="succeeded", outputs=summary["outputs"], reload_max_logit_error=summary["reload_max_logit_error"]
+    )
     entry_path.write_text(json.dumps(entry, indent=2) + "\n")
     return entry
 
@@ -329,8 +448,10 @@ def print_plan(plan):
         print(f"  [{c['status']:7}] {name}" + (f" - {c['reason']}" if c.get("reason") else ""))
     e, r = plan["estimate"], plan["resources"]
     print(f"  {e['optimizer_steps']} optimizer steps, {e['minutes'][0]}-{e['minutes'][1]} min (UNMEASURED)")
-    print(f"  disk free {r['out_dir_free_gb']} GB, GPU {r['gpu']}, RAM available {r['ram_available_gb']} GB, "
-          f"VRAM estimate {r['vram_estimate_gb']} GB (unmeasured)")
+    print(
+        f"  disk free {r['out_dir_free_gb']} GB, GPU {r['gpu']}, RAM available {r['ram_available_gb']} GB, "
+        f"VRAM estimate {r['vram_estimate_gb']} GB (unmeasured)"
+    )
     for line in r["refusals"]:
         print(f"  --gpu would refuse: {line}")
     print("  serve:", plan["serve"])
@@ -348,8 +469,12 @@ def build_parser():
     p.add_argument("--run", help="new run name (directory under --run-root); required to launch")
     p.add_argument("--run-root", type=Path, default=DEFAULT_RUN_ROOT)
     p.add_argument("--gpu", action="store_true", help="launch the training run (default: preflight only)")
-    p.add_argument("--resume", action="store_true", help="continue the existing --run from its last checkpoint "
-                   "(<run>/resume/state.pt, written every --save-steps steps); every setting must match the run's")
+    p.add_argument(
+        "--resume",
+        action="store_true",
+        help="continue the existing --run from its last checkpoint "
+        "(<run>/resume/state.pt, written every --save-steps steps); every setting must match the run's",
+    )
     p.add_argument("--batch-size", type=int, default=d["batch_size"])
     p.add_argument("--grad-accum", type=int, default=d["grad_accum"])
     p.add_argument("--seq-len", type=int, default=d["seq_len"])
@@ -369,8 +494,9 @@ def build_parser():
     p.add_argument("--lora-target-regex")
     p.add_argument("--skip-model", action="store_true", help="skip every check that needs the base weights")
     p.add_argument("--skip-cpu-steps", action="store_true")
-    p.add_argument("--scratch", type=Path, default=Path("/mnt/4tb/tmp"),
-                   help="where the CPU preflight writes (removed after)")
+    p.add_argument(
+        "--scratch", type=Path, default=Path("/mnt/4tb/tmp"), help="where the CPU preflight writes (removed after)"
+    )
     p.add_argument("--json", action="store_true")
     return p
 

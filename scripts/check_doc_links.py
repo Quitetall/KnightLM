@@ -6,6 +6,7 @@ apps/*/ *.md and .github/. Absolute URLs are not fetched. Exit 1 on a broken lin
 
     python3 scripts/check_doc_links.py [--root DIR] [FILE ...]
 """
+
 import argparse
 import re
 import sys
@@ -13,8 +14,17 @@ from pathlib import Path
 from urllib.parse import unquote
 
 # Machine-written records: their links point at ticket files, journals and run artifacts.
-SKIP_PREFIXES = ("docs/work/", "docs/tickets/", "docs/warrants/", "docs/generated/", "docs/receipts/",
-                 "docs/gates/", "docs/authority/", "docs/sas/", "docs/adr/")
+SKIP_PREFIXES = (
+    "docs/work/",
+    "docs/tickets/",
+    "docs/warrants/",
+    "docs/generated/",
+    "docs/receipts/",
+    "docs/gates/",
+    "docs/authority/",
+    "docs/sas/",
+    "docs/adr/",
+)
 SKIP_DIRS = {"target", "node_modules", ".git", ".venv", "venv"}
 LINK = re.compile(r"(?<!\!)\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)|!\[[^\]]*\]\(([^)\s]+)\)")
 FENCE = re.compile(r"^\s*(```|~~~)")
@@ -65,8 +75,11 @@ def check(root, targets):
                 if re.match(r"[a-z][a-z0-9+.-]*:", url, re.I) or url.startswith(("//", "<")):
                     continue
                 path, _, frag = url.partition("#")
-                dest = p if not path else (root / unquote(path).lstrip("/") if path.startswith("/")
-                                           else (p.parent / unquote(path)))
+                dest = (
+                    p
+                    if not path
+                    else (root / unquote(path).lstrip("/") if path.startswith("/") else (p.parent / unquote(path)))
+                )
                 if not dest.exists():
                     bad.append(f"{p.relative_to(root)}:{no}: missing file {url}")
                 elif frag and dest.suffix == ".md" and dest.is_file() and unquote(frag).lower() not in anchors(dest):

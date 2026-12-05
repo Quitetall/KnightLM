@@ -33,12 +33,16 @@ class InterpretTests(unittest.TestCase):
             "two calls": (call + call, "not_one_call"),
             "text before the call": ("Sure! " + call, "extra_text"),
             "text after the call": (call + " Good luck.", "extra_text"),
-            "reasoning after move": ('<tool_call>{"name":"submit_move","arguments":{"move":"e2e4","reasoning":"%s"}}'
-                                     "</tool_call>" % SAY, "key_order"),
+            "reasoning after move": (
+                '<tool_call>{"name":"submit_move","arguments":{"move":"e2e4","reasoning":"%s"}}</tool_call>' % SAY,
+                "key_order",
+            ),
             "not json": ("<tool_call>submit_move e2e4</tool_call>", "malformed"),
             "wrong tool": (call.replace("submit_move", "resign"), "wrong_tool"),
-            "no reasoning": ('<tool_call>{"name":"submit_move","arguments":{"move":"e2e4"}}</tool_call>',
-                             "reasoning_missing"),
+            "no reasoning": (
+                '<tool_call>{"name":"submit_move","arguments":{"move":"e2e4"}}</tool_call>',
+                "reasoning_missing",
+            ),
             "blank reasoning": (good(reasoning="  "), "reasoning_missing"),
             "reasoning too long": (good(reasoning="x" * 401), "reasoning_too_long"),
             "move not uci": (good(move="Nf3"), "bad_move"),
@@ -64,6 +68,7 @@ class ResolveTests(unittest.TestCase):
         def choose(prefix, suffix):
             calls.append((prefix, suffix))
             return "g1f3", 3
+
         return choose
 
     def test_raw_never_repairs(self):
@@ -84,35 +89,48 @@ class ResolveTests(unittest.TestCase):
         calls = []
         text = good(move="e2e5", reasoning="Advance the king pawn. It is wide open.")
         fields, extra = play.resolve(text, LEGAL, "constrained", self.constrain(calls))
-        self.assertEqual((fields["move"], fields["path"], fields["code"], fields["raw_code"], fields["legal"]),
-                         ("g1f3", "constrained_move", "ok", "illegal_move", True))
+        self.assertEqual(
+            (fields["move"], fields["path"], fields["code"], fields["raw_code"], fields["legal"]),
+            ("g1f3", "constrained_move", "ok", "illegal_move", True),
+        )
         self.assertEqual(fields["reasoning"], "Advance the king pawn. It is wide open.")
-        (prefix, suffix), = calls
+        ((prefix, suffix),) = calls
         self.assertEqual(prefix + "e2e5" + suffix, text)  # the model's own reasoning, byte for byte
         self.assertTrue(prefix.endswith('"move":"'))
 
     def test_constrained_repairs_a_mismatch_but_keeps_the_stated_move_visible(self):
         fields, _ = play.resolve(good(move="g1f3"), LEGAL, "constrained", self.constrain([]))
-        self.assertEqual((fields["raw_code"], fields["path"], fields["stated_move"]),
-                         ("stated_move_mismatch", "constrained_move", "e2e4"))
+        self.assertEqual(
+            (fields["raw_code"], fields["path"], fields["stated_move"]),
+            ("stated_move_mismatch", "constrained_move", "e2e4"),
+        )
 
     def test_constrained_without_recoverable_reasoning_returns_no_move(self):
         calls = []
-        unusable = ["nonsense", "Sure! " + good(), good(reasoning=""),
-                    '<tool_call>{"name":"submit_move","arguments":{"move":"e2e4","reasoning":"r"}}</tool_call>']
+        unusable = [
+            "nonsense",
+            "Sure! " + good(),
+            good(reasoning=""),
+            '<tool_call>{"name":"submit_move","arguments":{"move":"e2e4","reasoning":"r"}}</tool_call>',
+        ]
         for text in unusable:
             fields, _ = play.resolve(text, LEGAL, "constrained", self.constrain(calls))
-            self.assertEqual((fields["move"], fields["code"], fields["path"], fields["legal"]),
-                             (None, "constrained_no_reasoning", "none", False))
+            self.assertEqual(
+                (fields["move"], fields["code"], fields["path"], fields["legal"]),
+                (None, "constrained_no_reasoning", "none", False),
+            )
         self.assertEqual(calls, [])
 
     def test_forced_reasoning_when_the_model_wrote_no_usable_call(self):
         calls = []
-        fields, extra = play.resolve("garbage", LEGAL, "constrained", self.constrain(calls),
-                                     lambda: ("White to move.", 7))
-        self.assertEqual((fields["move"], fields["path"], fields["code"], fields["raw_code"], extra),
-                         ("g1f3", "constrained_forced_reasoning", "ok", "not_one_call", 10))
-        (prefix, suffix), = calls
+        fields, extra = play.resolve(
+            "garbage", LEGAL, "constrained", self.constrain(calls), lambda: ("White to move.", 7)
+        )
+        self.assertEqual(
+            (fields["move"], fields["path"], fields["code"], fields["raw_code"], extra),
+            ("g1f3", "constrained_forced_reasoning", "ok", "not_one_call", 10),
+        )
+        ((prefix, suffix),) = calls
         self.assertEqual(prefix + "e2e4" + suffix, good(reasoning="White to move."))
         for bad in (None, "", "  ", "x" * 401):  # an unusable forced reasoning is still no move
             fields, _ = play.resolve("garbage", LEGAL, "constrained", self.constrain([]), lambda b=bad: (b, 3))
@@ -122,7 +140,7 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual(play.reasoning_from_forced('A \\"q\\" b","move":"e'), 'A "q" b')
         self.assertIsNone(play.reasoning_from_forced("never closes"))
         self.assertIsNone(play.reasoning_from_forced('bad \\x escape"'))
-        self.assertEqual(play.call_head() + 'r"', good(reasoning="r")[:len(play.call_head()) + 2])
+        self.assertEqual(play.call_head() + 'r"', good(reasoning="r")[: len(play.call_head()) + 2])
 
     def test_constrained_never_returns_an_illegal_move(self):
         with self.assertRaises(ValueError):
@@ -139,6 +157,7 @@ class MoveOnlyUnchangedTests(unittest.TestCase):
     def test_move_only_records_are_byte_identical_to_before_play_mode(self):
         from model.eval import fakes
         from model.eval.scorecard import predict_rows
+
         records = predict_rows(fakes.fixture_rows(), fakes.perfect(), ("raw", "constrained"), 1.0)
         digest = hashlib.sha256(json.dumps(records, sort_keys=True).encode()).hexdigest()
         # Computed on main at 428623c, before any play-mode change.
@@ -163,8 +182,9 @@ class ServerTests(unittest.TestCase):
         class Fake(FakePredictor):
             def predict_play(self, packet, mode):
                 fields, extra = play.resolve(self.reply, packet["legal_moves"], mode, lambda p, s: ("g1f3", 2))
-                return PlayPrediction(raw_reply=self.reply, input_tokens=9, output_tokens=5 + extra,
-                                      latency_ms=1.0, **fields)
+                return PlayPrediction(
+                    raw_reply=self.reply, input_tokens=9, output_tokens=5 + extra, latency_ms=1.0, **fields
+                )
 
         predictor = Fake(text)
         predictor.base_dir = Path(tmp)
@@ -177,13 +197,18 @@ class ServerTests(unittest.TestCase):
             client, server = self.client("e2e4", tmp)
             manifest = client.get("/v1/manifest").json()
             self.assertNotIn("default_prompt", manifest)
-            legacy = {"packet_format_version": 1, "default_mode": "raw", "engine_access": False,
-                      **FakePredictor("e2e4").manifest()}
+            legacy = {
+                "packet_format_version": 1,
+                "default_mode": "raw",
+                "engine_access": False,
+                **FakePredictor("e2e4").manifest(),
+            }
             canonical = json.dumps(legacy, sort_keys=True, separators=(",", ":"))
             self.assertEqual(manifest["manifest_hash"], hashlib.sha256(canonical.encode()).hexdigest())
-            self.assertEqual(client.post("/v1/move", json=self.BODY).json(),
-                             {"move": "e2e4", "manifest_hash": manifest["manifest_hash"], "legal": True,
-                              "raw_reply": "e2e4"})
+            self.assertEqual(
+                client.post("/v1/move", json=self.BODY).json(),
+                {"move": "e2e4", "manifest_hash": manifest["manifest_hash"], "legal": True, "raw_reply": "e2e4"},
+            )
 
     def test_play_endpoint_reports_move_reasoning_code_and_path(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -191,13 +216,18 @@ class ServerTests(unittest.TestCase):
             r = client.post("/v1/play", json=self.BODY)
             self.assertEqual(r.status_code, 200)
             body = r.json()
-            self.assertEqual((body["move"], body["reasoning"], body["code"], body["path"], body["legal"]),
-                             ("e2e4", SAY, "ok", "model", True))
+            self.assertEqual(
+                (body["move"], body["reasoning"], body["code"], body["path"], body["legal"]),
+                ("e2e4", SAY, "ok", "model", True),
+            )
 
     def test_play_refusals_are_502_by_default_and_a_200_record_when_raw_is_asked_for(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for text, code in (("nonsense", "not_one_call"), (good(move="e2e5", reasoning="x"), "illegal_move"),
-                               (good(move="g1f3"), "stated_move_mismatch")):
+            for text, code in (
+                ("nonsense", "not_one_call"),
+                (good(move="e2e5", reasoning="x"), "illegal_move"),
+                (good(move="g1f3"), "stated_move_mismatch"),
+            ):
                 client, _ = self.client(text, tmp, mode="constrained")
                 self.assertEqual(client.post("/v1/play?mode=raw", json=self.BODY).json()["code"], code)
                 self.assertFalse(client.post("/v1/play?mode=raw", json=self.BODY).json()["legal"])
@@ -209,8 +239,10 @@ class ServerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             client, _ = self.client(good(move="e2e5", reasoning="Advance."), tmp, mode="constrained")
             body = client.post("/v1/play", json=self.BODY).json()
-            self.assertEqual((body["move"], body["path"], body["code"], body["raw_code"]),
-                             ("g1f3", "constrained_move", "ok", "illegal_move"))
+            self.assertEqual(
+                (body["move"], body["path"], body["code"], body["raw_code"]),
+                ("g1f3", "constrained_move", "ok", "illegal_move"),
+            )
 
     def test_prompt_play_routes_move_through_the_play_prompt(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -227,8 +259,10 @@ class ServerTests(unittest.TestCase):
             plain = FakePredictor("e2e4")
             plain.base_dir = Path(tmp)
             from fastapi.testclient import TestClient
-            self.assertEqual(TestClient(server.create_app(plain, "raw")).post("/v1/play", json=self.BODY).status_code,
-                             501)
+
+            self.assertEqual(
+                TestClient(server.create_app(plain, "raw")).post("/v1/play", json=self.BODY).status_code, 501
+            )
 
 
 @unittest.skipUnless(os.environ.get("KNIGHTLM_BASE_DIR"), "GPU test: set KNIGHTLM_BASE_DIR to the pinned snapshot")
@@ -237,9 +271,11 @@ class GpuPlayTests(unittest.TestCase):
 
     def test_raw_is_checked_and_constrained_is_always_legal(self):
         import torch
+
         if not torch.cuda.is_available():
             self.skipTest("no CUDA")
         from model.serve.inference import Predictor
+
         predictor = Predictor(os.environ["KNIGHTLM_BASE_DIR"])
         raw = predictor.predict_play(PACKET, "raw")
         self.assertIn(raw.code, play.PLAY_CODES)

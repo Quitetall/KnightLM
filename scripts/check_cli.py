@@ -1,4 +1,5 @@
 """Black-box CLI acceptance checks. Outputs are temporary fixture artifacts."""
+
 import json
 from pathlib import Path
 import subprocess

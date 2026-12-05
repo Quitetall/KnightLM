@@ -47,25 +47,66 @@ def checks():
     stockfish = os.environ.get("STOCKFISH_PATH") or shutil.which("stockfish")
     return [
         ("Everyone", "git", bool(shutil.which("git")), "install git"),
-        ("Everyone", f"Rust {pinned} through rustup (rust-toolchain.toml)", ".".join(map(str, rust)) == pinned,
-         "install rustup (https://rustup.rs); it fetches the pinned Rust on the first cargo command"),
-        ("Everyone", "just (runs every task: `just` lists them)", bool(shutil.which("just")),
-         "cargo install just (or your package manager; https://just.systems)"),
-        ("Everyone", f"Python {python[0]}.{python[1]} (needs 3.11+)", python >= (3, 11), "install Python 3.11 or newer"),
-        ("Model and data", "zstd (reads Lichess .pgn.zst files)", bool(shutil.which("zstd")),
-         "install zstd with your package manager"),
-        ("Model and data", "knightlm rules binary built", binary is not None,
-         "cargo build --release --locked -p knightlm-cli"),
-        ("Model and data", "uv (creates the model virtualenvs)", bool(shutil.which("uv")),
-         "curl -LsSf https://astral.sh/uv/install.sh | sh (or use python -m venv)"),
-        ("Model and data", "Stockfish (evaluation oracle; optional)", bool(stockfish),
-         "install stockfish, or set STOCKFISH_PATH"),
-        ("Chess app", "cargo-leptos 0.3.11 (builds the frontend)", leptos[:3] == (0, 3, 11),
-         "cargo install cargo-leptos --version 0.3.11 --locked"),
-        ("Optional", "war (OpenWarrant: claim tickets)", bool(shutil.which("war")),
-         "see https://github.com/Quitetall/OpenWarrant/releases"),
-        ("Optional", "GPU with CUDA (training only)", bool(shutil.which("nvidia-smi")),
-         "not needed for tests, data work or the fake model server"),
+        (
+            "Everyone",
+            f"Rust {pinned} through rustup (rust-toolchain.toml)",
+            ".".join(map(str, rust)) == pinned,
+            "install rustup (https://rustup.rs); it fetches the pinned Rust on the first cargo command",
+        ),
+        (
+            "Everyone",
+            "just (runs every task: `just` lists them)",
+            bool(shutil.which("just")),
+            "cargo install just (or your package manager; https://just.systems)",
+        ),
+        (
+            "Everyone",
+            f"Python {python[0]}.{python[1]} (needs 3.11+)",
+            python >= (3, 11),
+            "install Python 3.11 or newer",
+        ),
+        (
+            "Model and data",
+            "zstd (reads Lichess .pgn.zst files)",
+            bool(shutil.which("zstd")),
+            "install zstd with your package manager",
+        ),
+        (
+            "Model and data",
+            "knightlm rules binary built",
+            binary is not None,
+            "cargo build --release --locked -p knightlm-cli",
+        ),
+        (
+            "Model and data",
+            "uv (creates the model virtualenvs)",
+            bool(shutil.which("uv")),
+            "curl -LsSf https://astral.sh/uv/install.sh | sh (or use python -m venv)",
+        ),
+        (
+            "Model and data",
+            "Stockfish (evaluation oracle; optional)",
+            bool(stockfish),
+            "install stockfish, or set STOCKFISH_PATH",
+        ),
+        (
+            "Chess app",
+            "cargo-leptos 0.3.11 (builds the frontend)",
+            leptos[:3] == (0, 3, 11),
+            "cargo install cargo-leptos --version 0.3.11 --locked",
+        ),
+        (
+            "Optional",
+            "war (OpenWarrant: claim tickets)",
+            bool(shutil.which("war")),
+            "see https://github.com/Quitetall/OpenWarrant/releases",
+        ),
+        (
+            "Optional",
+            "GPU with CUDA (training only)",
+            bool(shutil.which("nvidia-smi")),
+            "not needed for tests, data work or the fake model server",
+        ),
     ]
 
 
@@ -78,8 +119,10 @@ def main():
             group = name
         print(f"  {'ok ' if ok else '-- '} {label}" + ("" if ok else f"\n       fix: {fix}"))
     core_missing = [label for name, label, ok, _ in rows if name == "Everyone" and not ok]
-    print("\nNext: just sample-corpus   (builds and audits a small real corpus in seconds)"
-          "\n      just check           (the fast checks CI runs)")
+    print(
+        "\nNext: just sample-corpus   (builds and audits a small real corpus in seconds)"
+        "\n      just check           (the fast checks CI runs)"
+    )
     return 1 if core_missing else 0
 
 

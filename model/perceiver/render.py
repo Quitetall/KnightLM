@@ -1,4 +1,5 @@
 """Deterministic board rendering from a FEN placement and a Style."""
+
 import random
 
 import numpy as np

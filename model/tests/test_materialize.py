@@ -84,8 +84,9 @@ class MaterializeTests(unittest.TestCase):
         out = self.tmp / "cli"
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             ok = mat.main(["--corpus", str(self.corpus), "--out", str(out)])
-            refused = mat.main(["--corpus", str(self.corpus), "--out", str(self.tmp / "x"),
-                                "--expect-manifest-sha256", "0" * 64])
+            refused = mat.main(
+                ["--corpus", str(self.corpus), "--out", str(self.tmp / "x"), "--expect-manifest-sha256", "0" * 64]
+            )
         self.assertEqual((ok, refused), (0, 1))
 
     def test_shard_edited_after_the_audit_is_refused(self):
@@ -95,11 +96,13 @@ class MaterializeTests(unittest.TestCase):
         original = shard.read_bytes()
         calls = []
         real_audit = mat.run_audit
+
         def audit_then_edit(corpus, root):
             note = real_audit(corpus, root)
             shard.write_bytes(original.replace(b"e2e4", b"d2d4", 1))  # edit after the audit passed
             calls.append(1)
             return note
+
         mat.run_audit = audit_then_edit
         try:
             with self.assertRaises(mat.MaterializeError) as caught:

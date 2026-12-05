@@ -19,6 +19,7 @@ What is checked (every line is printed; exit 1 if any fails):
              `--require-chat` turns it into a failure. Engine words in the text always fail.
   play-call  /v1/chat/completions play turn: a submit_move tool call whose move is legal, or an explicit refusal
 """
+
 import argparse
 import json
 import socket
@@ -31,10 +32,36 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
-LEGAL = ["a2a3", "a2a4", "b2b3", "b2b4", "c2c3", "c2c4", "d2d3", "d2d4", "e2e3", "e2e4",
-         "f2f3", "f2f4", "g2g3", "g2g4", "h2h3", "h2h4", "b1a3", "b1c3", "g1f3", "g1h3"]
-PACKET = {"schema_version": 1, "ruleset": "standard-untimed-v1", "fen": START, "legal_moves": LEGAL,
-          "history_complete": True, "facts": {"repetition_count": 1, "in_check": False}}
+LEGAL = [
+    "a2a3",
+    "a2a4",
+    "b2b3",
+    "b2b4",
+    "c2c3",
+    "c2c4",
+    "d2d3",
+    "d2d4",
+    "e2e3",
+    "e2e4",
+    "f2f3",
+    "f2f4",
+    "g2g3",
+    "g2g4",
+    "h2h3",
+    "h2h4",
+    "b1a3",
+    "b1c3",
+    "g1f3",
+    "g1h3",
+]
+PACKET = {
+    "schema_version": 1,
+    "ruleset": "standard-untimed-v1",
+    "fen": START,
+    "legal_moves": LEGAL,
+    "history_complete": True,
+    "facts": {"repetition_count": 1, "in_check": False},
+}
 ENGINE_WORDS = ("stockfish", "centipawn", "engine says")
 
 
@@ -54,7 +81,11 @@ def call(base, path, body=None, timeout=300):
 def checks(base, require_chat=False):
     """Yield (name, ok, detail)."""
     status, health = call(base, "/v1/health")
-    yield "health", status == 200 and health.get("status") == "ok" and health.get("engine_access") is False, f"{status} {health}"
+    yield (
+        "health",
+        status == 200 and health.get("status") == "ok" and health.get("engine_access") is False,
+        f"{status} {health}",
+    )
 
     status, manifest = call(base, "/v1/manifest")
     ok = status == 200 and bool(manifest.get("manifest_hash")) and manifest.get("packet_format_version") == 1
@@ -76,22 +107,36 @@ def checks(base, require_chat=False):
     else:
         yield "move", status == 502, f"{status}"
 
-    coach_body = {"model": "knightlm", "temperature": 0.0, "stream": False,
-                  "messages": [{"role": "user", "content": "Why is e4 a good first move?"},
-                               {"role": "user", "content": json.dumps(PACKET)}],
-                  "knightlm": {"turn": "coach", "mode": "raw"}}
+    coach_body = {
+        "model": "knightlm",
+        "temperature": 0.0,
+        "stream": False,
+        "messages": [
+            {"role": "user", "content": "Why is e4 a good first move?"},
+            {"role": "user", "content": json.dumps(PACKET)},
+        ],
+        "knightlm": {"turn": "coach", "mode": "raw"},
+    }
     status, chat = call(base, "/v1/chat/completions", coach_body)
     if status == 200:
         message = chat["choices"][0]["message"]
         text = (message.get("content") or "").strip()
         clean = not any(w in text.lower() for w in ENGINE_WORDS)
         shaped = clean and "coach" in chat.get("knightlm", {})
-        yield "chat", shaped and (bool(text) or not require_chat), f"200 {len(text)} chars" + ("" if text else " (NO CHAT: empty reply)")
+        yield (
+            "chat",
+            shaped and (bool(text) or not require_chat),
+            f"200 {len(text)} chars" + ("" if text else " (NO CHAT: empty reply)"),
+        )
     else:
         yield "chat", False, f"{status} {chat}"
 
-    play_body = {"model": "knightlm", "temperature": 0.0, "stream": False,
-                 "messages": [{"role": "user", "content": json.dumps(PACKET)}]}
+    play_body = {
+        "model": "knightlm",
+        "temperature": 0.0,
+        "stream": False,
+        "messages": [{"role": "user", "content": json.dumps(PACKET)}],
+    }
     status, chat = call(base, "/v1/chat/completions", play_body)
     if status == 200:
         calls = chat["choices"][0]["message"].get("tool_calls") or []
@@ -128,8 +173,17 @@ def main(argv=None):
         if args.fake:
             cmd = [args.python, "-m", "model.serve.fake_server", "--port", str(port)]
         else:
-            cmd = [args.python, "-m", "model.serve.server", "--base-dir", str(args.base_dir), "--port", str(port),
-                   "--prompt", "play"]
+            cmd = [
+                args.python,
+                "-m",
+                "model.serve.server",
+                "--base-dir",
+                str(args.base_dir),
+                "--port",
+                str(port),
+                "--prompt",
+                "play",
+            ]
             if args.adapter_dir:
                 cmd += ["--adapter-dir", str(args.adapter_dir)]
             if args.head_dir:

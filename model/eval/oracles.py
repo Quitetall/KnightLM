@@ -56,8 +56,10 @@ def find_lc0_weights(explicit=None):
 
 def find_maia_weights(rating, explicit=None, directory=None):
     if rating not in MAIA_RATINGS:
-        raise OracleUnavailable(f"no Maia net at rating {rating}; published ratings are {MAIA_RATINGS[0]}..{MAIA_RATINGS[-1]} "
-                                f"in steps of 100")
+        raise OracleUnavailable(
+            f"no Maia net at rating {rating}; published ratings are {MAIA_RATINGS[0]}..{MAIA_RATINGS[-1]} "
+            f"in steps of 100"
+        )
     if explicit:
         if Path(explicit).is_file():
             return Path(explicit).resolve()
@@ -69,8 +71,10 @@ def find_maia_weights(rating, explicit=None, directory=None):
             for name in (f"maia-{rating}.pb.gz", f"maia-{rating}.pb"):
                 if (folder / name).is_file():
                     return (folder / name).resolve()
-    raise OracleUnavailable(f"Maia {rating} weights not found (set MAIA_WEIGHTS_DIR to a directory holding "
-                            f"maia-{rating}.pb.gz (or <rating>/maia-{rating}.pb.gz), or --maia-weights)")
+    raise OracleUnavailable(
+        f"Maia {rating} weights not found (set MAIA_WEIGHTS_DIR to a directory holding "
+        f"maia-{rating}.pb.gz (or <rating>/maia-{rating}.pb.gz), or --maia-weights)"
+    )
 
 
 class Lc0Oracle(StockfishScorer):
@@ -90,18 +94,33 @@ class Lc0Oracle(StockfishScorer):
         self.stockfish = self.lc0  # `StockfishScorer._run` exports this as STOCKFISH_PATH; unused here
 
     def extra_args(self):
-        args = ["--engine", str(self.lc0), "--nodes", "--threads", "1", "--hash-mb", "0",
-                "--option", f"WeightsFile={self.weights}"]
+        args = [
+            "--engine",
+            str(self.lc0),
+            "--nodes",
+            "--threads",
+            "1",
+            "--hash-mb",
+            "0",
+            "--option",
+            f"WeightsFile={self.weights}",
+        ]
         if self.backend:
             args += ["--option", f"Backend={self.backend}"]
         return args
 
     def info(self):
         return {
-            "oracle": self.label, "engine": self.engine_name, "limit": "nodes", "nodes": self.nodes, "threads": 1,
+            "oracle": self.label,
+            "engine": self.engine_name,
+            "limit": "nodes",
+            "nodes": self.nodes,
+            "threads": 1,
             "backend": self.backend or "lc0 default",
-            "lc0_path": str(self.lc0), "lc0_sha256": sha256_path(self.lc0),
-            "weights_path": str(self.weights), "weights_sha256": sha256_path(self.weights),
+            "lc0_path": str(self.lc0),
+            "lc0_sha256": sha256_path(self.lc0),
+            "weights_path": str(self.weights),
+            "weights_sha256": sha256_path(self.weights),
             "knightlm_bin_sha256": sha256_path(self.binary),
             "note": "lc0 centipawns come from the net's value head; not comparable to Stockfish centipawns",
         }
@@ -116,17 +135,23 @@ def build_lc0(lc0_path=None, weights=None, nodes=LC0_NODES, workers=2):
 
 
 def build_maia(rating=DEFAULT_MAIA_RATING, lc0_path=None, weights=None, weights_dir=None, workers=2):
-    return Lc0Oracle(f"maia-{rating}", find_lc0(lc0_path), find_maia_weights(rating, weights, weights_dir),
-                     MAIA_NODES, workers)
+    return Lc0Oracle(
+        f"maia-{rating}", find_lc0(lc0_path), find_maia_weights(rating, weights, weights_dir), MAIA_NODES, workers
+    )
 
 
 def cpl_block(entries, n):
     cpls = [e["lc0_cpl"] for e in entries if e.get("lc0_cpl") is not None]
-    return {"rows_scored": len(cpls), "rows_unscored": n - len(cpls), "n": n,
-            "note": "defined only for legal moves; rows_unscored are failures, not dropped",
-            "mean": r4(statistics.fmean(cpls)) if cpls else None,
-            "median": percentile(cpls, 50), "p90": percentile(cpls, 90),
-            "engine_best_move_rate_of_scored": rate(sum(c == 0 for c in cpls), len(cpls))}
+    return {
+        "rows_scored": len(cpls),
+        "rows_unscored": n - len(cpls),
+        "n": n,
+        "note": "defined only for legal moves; rows_unscored are failures, not dropped",
+        "mean": r4(statistics.fmean(cpls)) if cpls else None,
+        "median": percentile(cpls, 50),
+        "p90": percentile(cpls, 90),
+        "engine_best_move_rate_of_scored": rate(sum(c == 0 for c in cpls), len(cpls)),
+    }
 
 
 def lc0_axis(records, modes, oracle):
@@ -142,8 +167,7 @@ def lc0_axis(records, modes, oracle):
             if result and result["status"] != "scored":
                 raise RuntimeError(f"lc0 disagrees with compiler legality for {record['fen']} {entry['move']}")
     n = len(records)
-    return {"status": "scored", "engine": oracle.info(),
-            **{m: cpl_block([r[m] for r in records], n) for m in modes}}
+    return {"status": "scored", "engine": oracle.info(), **{m: cpl_block([r[m] for r in records], n) for m in modes}}
 
 
 def maia_axis(records, modes, oracle, rating):
@@ -159,8 +183,12 @@ def maia_axis(records, modes, oracle, rating):
             entry = record[mode]
             entry["matches_maia"] = entry["status"] == "ok" and entry["move"] == record["maia_move"]
     target_hits = sum(r["target"] == r["maia_move"] for r in records)
-    out = {"status": "scored", "rating": rating, "engine": oracle.info(),
-           "reference_human_move_matches_maia": {"matches": target_hits, "n": n, "rate": rate(target_hits, n)}}
+    out = {
+        "status": "scored",
+        "rating": rating,
+        "engine": oracle.info(),
+        "reference_human_move_matches_maia": {"matches": target_hits, "n": n, "rate": rate(target_hits, n)},
+    }
     for mode in modes:
         hits = sum(r[mode]["matches_maia"] for r in records)
         out[mode] = {"matches": hits, "n": n, "rate": rate(hits, n)}

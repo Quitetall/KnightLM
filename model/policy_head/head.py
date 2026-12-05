@@ -18,8 +18,9 @@ def legal_mask(legal_move_lists, device=None):
 
 
 def target_tensor(targets, legal_move_lists, device=None):
-    return torch.tensor([space.target_index(t, m) for t, m in zip(targets, legal_move_lists)],
-                        dtype=torch.long, device=device)
+    return torch.tensor(
+        [space.target_index(t, m) for t, m in zip(targets, legal_move_lists)], dtype=torch.long, device=device
+    )
 
 
 def last_hidden(hidden_states, attention_mask):
@@ -54,24 +55,32 @@ class MoveHead(nn.Module):
         raw = self(hidden)
         masked = mask_logits(raw, mask)
         kk = min(k, int(mask.sum(dim=-1).min()))
-        return {"raw_logits": raw, "raw_argmax": raw.argmax(-1), "masked_argmax": masked.argmax(-1),
-                "masked_topk": masked.topk(kk, dim=-1).indices, "masked_probs": masked.softmax(-1)}
+        return {
+            "raw_logits": raw,
+            "raw_argmax": raw.argmax(-1),
+            "masked_argmax": masked.argmax(-1),
+            "masked_topk": masked.topk(kk, dim=-1).indices,
+            "masked_probs": masked.softmax(-1),
+        }
 
 
 def save_head(path, head):
     """`head.pt` (state dict) beside `head.json` ({hidden_size}); what the serve predictor loads."""
     import json
     from pathlib import Path
+
     path = Path(path)
     path.mkdir(parents=True, exist_ok=True)
-    (path / "head.json").write_text(json.dumps({"hidden_size": head.norm.normalized_shape[0], "moves": space.SIZE},
-                                               sort_keys=True))
+    (path / "head.json").write_text(
+        json.dumps({"hidden_size": head.norm.normalized_shape[0], "moves": space.SIZE}, sort_keys=True)
+    )
     torch.save(head.state_dict(), path / "head.pt")
 
 
 def load_head(path):
     import json
     from pathlib import Path
+
     path = Path(path)
     meta = json.loads((path / "head.json").read_text())
     if meta["moves"] != space.SIZE:

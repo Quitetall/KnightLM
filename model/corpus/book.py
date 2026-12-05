@@ -74,8 +74,13 @@ def games(items):
         if kind == "rows":
             first = value[0][0]
             if first == 1 or game is None or first != game["next"]:
-                game = {"start": "standard" if first == 1 else "unknown", "sans": [], "next": first,
-                        "first_number": first, "notes": []}
+                game = {
+                    "start": "standard" if first == 1 else "unknown",
+                    "sans": [],
+                    "next": first,
+                    "first_number": first,
+                    "notes": [],
+                }
                 out.append(game)
             for number, white, black in value:
                 if number != game["next"]:
@@ -98,9 +103,9 @@ def inline_sequences(text):
         match = FRAGMENT.match(piece)
         if not match:  # a run may start after prose words: "It goes 4 K - K 4"
             for digits in re.finditer(r"(?<![\w.])\d{1,3}(?=\s*(?:\.\.\.|\.)?\s*[A-Zo])", piece):
-                match = FRAGMENT.match(piece[digits.start():])
+                match = FRAGMENT.match(piece[digits.start() :])
                 if match:
-                    piece = piece[digits.start():]
+                    piece = piece[digits.start() :]
                     break
         if not match or not SQUARE_END.search(piece):
             current = None
@@ -118,8 +123,7 @@ def inline_sequences(text):
 
 def replay(binary, requests, timeout):
     payload = "".join(json.dumps(r) + "\n" for r in requests)
-    result = subprocess.run([str(binary), "replay-lines"], input=payload.encode(),
-                            capture_output=True, timeout=timeout)
+    result = subprocess.run([str(binary), "replay-lines"], input=payload.encode(), capture_output=True, timeout=timeout)
     if result.returncode:
         raise ValueError(result.stderr.decode().strip())
     return [json.loads(line) for line in result.stdout.splitlines()]
@@ -147,23 +151,40 @@ def build(text, binary, source_sha256, timeout=300):
     stats["blocks_numbered_from_1"] = len(known)
     stats["blocks_without_start_position"] = len(orphans)
     stats["plies_without_start_position"] = sum(len(g["sans"]) for g in orphans)
-    results = replay(binary, [{"id": i, "notation": "descriptive", "sans": g["sans"]} for i, g in enumerate(known)], timeout)
+    results = replay(
+        binary, [{"id": i, "notation": "descriptive", "sans": g["sans"]} for i, g in enumerate(known)], timeout
+    )
     for index, (game, result) in enumerate(zip(known, results, strict=True)):
         if not result["ok"] and result["failed_at"] == 0:
             # Numbered from 1 but illegal as a first move: a diagram position, not the start.
             stats["blocks_numbered_1_but_first_move_illegal"] += 1
             stats["plies_without_start_position"] += len(game["sans"])
-            quarantine.append({"stage": "game", "game": index, "ply": 1, "san": game["sans"][0],
-                               "reason": "no_start_position", "error": result.get("error")})
+            quarantine.append(
+                {
+                    "stage": "game",
+                    "game": index,
+                    "ply": 1,
+                    "san": game["sans"][0],
+                    "reason": "no_start_position",
+                    "error": result.get("error"),
+                }
+            )
             continue
         stats["plies_found"] += len(game["sans"])
         stats["plies_replayed"] += result["played"]
         if not result["ok"]:
             stats["games_failed"] += 1
             at = result["failed_at"]
-            quarantine.append({"stage": "game", "game": index, "ply": at + 1 if at is not None else None,
-                               "san": game["sans"][at] if at is not None else None,
-                               "reason": reason(result.get("error", "")), "error": result.get("error")})
+            quarantine.append(
+                {
+                    "stage": "game",
+                    "game": index,
+                    "ply": at + 1 if at is not None else None,
+                    "san": game["sans"][at] if at is not None else None,
+                    "reason": reason(result.get("error", "")),
+                    "error": result.get("error"),
+                }
+            )
         else:
             stats["games_replayed_fully"] += 1
         for ply, note in game["notes"]:
@@ -175,23 +196,43 @@ def build(text, binary, source_sha256, timeout=300):
                 stats["notes_too_short"] += 1
                 continue
             stats["notes_linked"] += 1
-            records.append(make_record(
-                "capablanca-chess-fundamentals-1921", LICENCE, "commentary", note,
-                [{"role": "after", "fen": result["fens"][ply - 1]}],
-                {"adapter": ADAPTER, "source_sha256": source_sha256, "game": index, "ply": ply,
-                 "last_san": game["sans"][ply - 1], "notation": "descriptive"}))
+            records.append(
+                make_record(
+                    "capablanca-chess-fundamentals-1921",
+                    LICENCE,
+                    "commentary",
+                    note,
+                    [{"role": "after", "fen": result["fens"][ply - 1]}],
+                    {
+                        "adapter": ADAPTER,
+                        "source_sha256": source_sha256,
+                        "game": index,
+                        "ply": ply,
+                        "last_san": game["sans"][ply - 1],
+                        "notation": "descriptive",
+                    },
+                )
+            )
     sequences = [s for kind, value in items if kind == "prose" for s in inline_sequences(value)]
     stats["inline_sequences"] = len(sequences)
     stats["inline_plies"] = sum(len(s["sans"]) for s in sequences)
     from_start = [s for s in sequences if s["number"] == 1 and not s["black_first"]]
     stats["inline_sequences_from_move_1"] = len(from_start)
     stats["inline_sequences_no_start_position"] = len(sequences) - len(from_start)
-    inline = replay(binary, [{"id": i, "notation": "descriptive", "sans": s["sans"]} for i, s in enumerate(from_start)], timeout)
+    inline = replay(
+        binary, [{"id": i, "notation": "descriptive", "sans": s["sans"]} for i, s in enumerate(from_start)], timeout
+    )
     for sequence, result in zip(from_start, inline, strict=True):
         stats["inline_from_start_replayed_fully"] += result["ok"]
         if not result["ok"]:
-            quarantine.append({"stage": "inline", "san": sequence["sans"][result["failed_at"]] if result["failed_at"] is not None else None,
-                               "reason": reason(result.get("error", "")), "error": result.get("error")})
+            quarantine.append(
+                {
+                    "stage": "inline",
+                    "san": sequence["sans"][result["failed_at"]] if result["failed_at"] is not None else None,
+                    "reason": reason(result.get("error", "")),
+                    "error": result.get("error"),
+                }
+            )
     stats["san_like_tokens_in_prose"] = len(re.findall(r"\b(?:[NBRQK]?[a-h]?x?[a-h][1-8](?:=[NBRQ])?[+#]?)\b", body))
     stats["quarantined"] = len(quarantine)
     return records, dict(stats), quarantine
@@ -211,8 +252,13 @@ def main():
     if args.records:
         write_records(args.records, records)
     reasons = Counter(q["reason"] for q in quarantine)
-    report = {"source": {"file": args.text.name, "sha256": digest}, "licence": LICENCE, "stats": stats,
-              "quarantine_reasons": dict(reasons), "quarantine_sample": quarantine[:25]}
+    report = {
+        "source": {"file": args.text.name, "sha256": digest},
+        "licence": LICENCE,
+        "stats": stats,
+        "quarantine_reasons": dict(reasons),
+        "quarantine_sample": quarantine[:25],
+    }
     with args.stats.open("x") as stream:
         json.dump(report, stream, indent=2)
         stream.write("\n")

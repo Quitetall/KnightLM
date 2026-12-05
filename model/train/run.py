@@ -69,10 +69,19 @@ def check_corpus(corpus):
     except (OSError, ValueError, KeyError) as error:
         raise Refused(f"corpus audit failed: {error}") from error
     manifest = json.loads((corpus / MANIFEST).read_text())
-    return train, holdout, check(
-        "ok", manifest_sha256=sha256_file(corpus / MANIFEST), format=manifest["format"],
-        train_games=len(train), holdout_games=len(holdout), source=manifest["source"],
-        shards=[f["file"] for f in manifest["shards"]["train"]["files"]])
+    return (
+        train,
+        holdout,
+        check(
+            "ok",
+            manifest_sha256=sha256_file(corpus / MANIFEST),
+            format=manifest["format"],
+            train_games=len(train),
+            holdout_games=len(holdout),
+            source=manifest["source"],
+            shards=[f["file"] for f in manifest["shards"]["train"]["files"]],
+        ),
+    )
 
 
 def check_base(profile, base_dir):
@@ -81,10 +90,13 @@ def check_base(profile, base_dir):
         raise Refused(f"base weights not found: {weights}")
     actual = sha256_file(weights)
     if actual != profile["weights_sha256"]:
-        raise Refused(f"base weights sha256 {actual} != pinned {profile['weights_sha256']} "
-                      f"({profile['repository']}@{profile['revision']})")
-    return check("ok", dir=str(base_dir), weights_sha256=actual,
-                 repository=profile["repository"], revision=profile["revision"])
+        raise Refused(
+            f"base weights sha256 {actual} != pinned {profile['weights_sha256']} "
+            f"({profile['repository']}@{profile['revision']})"
+        )
+    return check(
+        "ok", dir=str(base_dir), weights_sha256=actual, repository=profile["repository"], revision=profile["revision"]
+    )
 
 
 def check_extended_base(profile, ext_dir):
@@ -92,6 +104,7 @@ def check_extended_base(profile, ext_dir):
     stock weights, and the extended weights hash to what it recorded (the recipe re-checks all of it)."""
     from model.train import ctok
     from model.tokenizer import vocab
+
     try:
         record = ctok.check_extension(ext_dir)
     except (OSError, ValueError, KeyError) as error:
@@ -99,16 +112,25 @@ def check_extended_base(profile, ext_dir):
     if record.get("format") != EXTENSION_FORMAT or record.get("spec_version") != vocab.SPEC_VERSION:
         raise Refused(f"extended base {ext_dir}: not a {EXTENSION_FORMAT} record for {vocab.SPEC_VERSION}")
     if record.get("stock_weights_sha256") != profile["weights_sha256"]:
-        raise Refused(f"extended base {ext_dir} was built from other weights than the pinned "
-                      f"{profile['repository']}@{profile['revision']}")
+        raise Refused(
+            f"extended base {ext_dir} was built from other weights than the pinned "
+            f"{profile['repository']}@{profile['revision']}"
+        )
     if not record.get("head_untied"):
         raise Refused(f"extended base {ext_dir} has a tied lm_head; the ctok1 recipe trains an untied head")
     weights = ext_dir / profile["weights_file"]
     actual = sha256_file(weights) if weights.is_file() else None
     if actual is None or actual != record.get("extended_weights_sha256") or actual == profile["weights_sha256"]:
         raise Refused(f"extended weights {weights}: sha256 {actual} does not match the extension record")
-    return record, check("ok", dir=str(ext_dir), extended_weights_sha256=actual, stock_weights_sha256=profile["weights_sha256"],
-                         vocab_sha256=record["vocab_sha256"], seed=record["seed"], base=record["base"])
+    return record, check(
+        "ok",
+        dir=str(ext_dir),
+        extended_weights_sha256=actual,
+        stock_weights_sha256=profile["weights_sha256"],
+        vocab_sha256=record["vocab_sha256"],
+        seed=record["seed"],
+        base=record["base"],
+    )
 
 
 def row_kind(row, kind):
@@ -121,8 +143,10 @@ def check_tokenizer_kinds(rows, kind, tokenizer):
     for row in rows:
         row_k = row_kind(row, kind)
         if (row_k in CTOK_KINDS) != (tokenizer == "ctok1"):
-            raise Refused(f"prompt kind {row_k!r} with --tokenizer {tokenizer}: ctok arms (play-t1, play-t3, "
-                          "play-t3-full) need --tokenizer ctok1, and --tokenizer ctok1 needs one of them")
+            raise Refused(
+                f"prompt kind {row_k!r} with --tokenizer {tokenizer}: ctok arms (play-t1, play-t3, "
+                "play-t3-full) need --tokenizer ctok1, and --tokenizer ctok1 needs one of them"
+            )
 
 
 def check_loss_segments(rows, allow=False):
@@ -134,10 +158,12 @@ def check_loss_segments(rows, allow=False):
     if not ids:
         return None
     if not allow:
-        raise Refused(f"{len(ids)} rows (first {ids[0]}) carry tool-result spans without loss (`segments`), and the BLUT "
-                      "recipe trains on every completion token: the results would carry loss. Train these rows with "
-                      "model.policy_head.train / model.encoder.task (they mask the results), or pass "
-                      "--allow-unmasked-results to accept loss on the results")
+        raise Refused(
+            f"{len(ids)} rows (first {ids[0]}) carry tool-result spans without loss (`segments`), and the BLUT "
+            "recipe trains on every completion token: the results would carry loss. Train these rows with "
+            "model.policy_head.train / model.encoder.task (they mask the results), or pass "
+            "--allow-unmasked-results to accept loss on the results"
+        )
     return check("warning", rows=len(ids), note="tool results carry loss in this run (--allow-unmasked-results)")
 
 
@@ -145,6 +171,7 @@ def check_prompt_parity(rows, kind="play"):
     """Training prompt text == the served prompt text, byte for byte."""
     sys.path.insert(0, str(PAYLOAD))
     from knightlm_blut import materialize
+
     prompt = materialize._prompt_module(REPO)
     render = materialize._render_module(REPO)
     for row in rows:
@@ -153,8 +180,11 @@ def check_prompt_parity(rows, kind="play"):
         if "qa" in row:  # S0 rules QA: the arm's play prompt plus the question
             served = qa_prompt(row["prompt_kind"], row["packet"], row["qa"]["question"])
         else:
-            served = (play_prompt(kind, row["packet"]) if "reasoning" in row
-                      else user_chat(row["packet"])[0]["content"][0]["text"])
+            served = (
+                play_prompt(kind, row["packet"])
+                if "reasoning" in row
+                else user_chat(row["packet"])[0]["content"][0]["text"]
+            )
         if trained.encode() != served.encode():
             raise Refused(f"training prompt differs from model.prompt for game {row['game_id']}")
     return check("ok", rows=len(rows), source="model/prompt.py user_text == user_chat text")
@@ -174,14 +204,18 @@ def check_ctok_tokens(rows, kind, examples, processor, base):
         want = [base + i for i in arms.position_ids(row_k, row["packet"], text)]
         found = [t for t in prompt_ids if t >= base]
         if found != want:
-            raise Refused(f"ctok ids in the trainer prompt of {row['game_id']} differ from the id-level encoding "
-                          f"({len(found)} vs {len(want)})")
-        if any(t >= base for t in ids[len(prompt_ids):]):
+            raise Refused(
+                f"ctok ids in the trainer prompt of {row['game_id']} differ from the id-level encoding "
+                f"({len(found)} vs {len(want)})"
+            )
+        if any(t >= base for t in ids[len(prompt_ids) :]):
             raise Refused(f"a ctok id appears in the completion of {row['game_id']} (arms T1/T3 change the input only)")
         question = row["qa"]["question"] if "qa" in row else None
         served_text = qa_prompt(row_k, row["packet"], question) if question else play_prompt(row_k, row["packet"])
-        served = tokenizer.encode(processor.apply_chat_template(mode_chat(served_text), tokenize=False,
-                                                                add_generation_prompt=True), add_special_tokens=False)
+        served = tokenizer.encode(
+            processor.apply_chat_template(mode_chat(served_text), tokenize=False, add_generation_prompt=True),
+            add_special_tokens=False,
+        )
         if served != prompt_ids:
             raise Refused(f"serve tokenisation differs from the trainer's for {row['game_id']}")
 
@@ -190,6 +224,7 @@ def trainer_encode_matches_harness(rows, data, processor, harness_encode, kind="
     """Token ids from the BLUT trainer's encode vs the reference harness encode."""
     sys.path.insert(0, str(PAYLOAD))
     from knightlm_blut import materialize
+
     prompt = materialize._prompt_module(REPO)
     render = materialize._render_module(REPO)
     examples = []
@@ -201,8 +236,12 @@ def trainer_encode_matches_harness(rows, data, processor, harness_encode, kind="
             # harness.py encodes the move prompt only; check the structure of a reasoning pair instead:
             # the prompt ids are a prefix, loss covers the whole completion, and it ends on end-of-turn.
             tokenizer = processor.tokenizer
-            tail = tokenizer.decode(ours[1][len(ours[0]):], skip_special_tokens=False)
-            if not tail.lstrip().startswith(record["completion"]) or not tail.endswith("<end_of_utterance>") or ours[1][:len(ours[0])] != ours[0]:
+            tail = tokenizer.decode(ours[1][len(ours[0]) :], skip_special_tokens=False)
+            if (
+                not tail.lstrip().startswith(record["completion"])
+                or not tail.endswith("<end_of_utterance>")
+                or ours[1][: len(ours[0])] != ours[0]
+            ):
                 raise Refused(f"reasoning row for game {row['game_id']} does not encode as prompt + completion + end")
             continue
         reference = harness_encode(row, processor)
@@ -214,14 +253,21 @@ def trainer_encode_matches_harness(rows, data, processor, harness_encode, kind="
 def estimate(profile_key, profile, cfg, n_rows, lengths, measured_tps):
     per_step = cfg["batch_size"] * cfg["grad_accum"]
     steps = cfg["max_steps"] or cfg["epochs"] * (n_rows // per_step)
-    out = {"rows": n_rows, "rows_per_step": per_step, "optimizer_steps": steps,
-           "checkpoints": steps // cfg["save_steps"] if cfg["save_steps"] else 0}
+    out = {
+        "rows": n_rows,
+        "rows_per_step": per_step,
+        "optimizer_steps": steps,
+        "checkpoints": steps // cfg["save_steps"] if cfg["save_steps"] else 0,
+    }
     if lengths:
         mean = sum(lengths) / len(lengths)
-        out.update(tokens_per_row_mean=round(mean, 1), tokens_per_row_max=max(lengths),
-                   tokens_per_row_p95=sorted(lengths)[int(0.95 * (len(lengths) - 1))],
-                   rows_over_seq_len=sum(n > cfg["seq_len"] for n in lengths),
-                   total_tokens=int(steps * per_step * mean))
+        out.update(
+            tokens_per_row_mean=round(mean, 1),
+            tokens_per_row_max=max(lengths),
+            tokens_per_row_p95=sorted(lengths)[int(0.95 * (len(lengths) - 1))],
+            rows_over_seq_len=sum(n > cfg["seq_len"] for n in lengths),
+            total_tokens=int(steps * per_step * mean),
+        )
         tps = measured_tps or profile.get("tokens_per_second")
         if tps:
             out["tokens_per_second_assumed"] = tps
@@ -234,8 +280,7 @@ def estimate(profile_key, profile, cfg, n_rows, lengths, measured_tps):
 
 def sanity(cfg, est, base_evaluable):
     """Deviations from the recommended defaults, and settings that look wrong."""
-    notes = [f"{key}={cfg[key]} (recommended {want})" for key, want in RECOMMENDED.items()
-             if cfg.get(key) != want]
+    notes = [f"{key}={cfg[key]} (recommended {want})" for key, want in RECOMMENDED.items() if cfg.get(key) != want]
     warnings = []
     if not 1e-5 <= cfg["lr"] <= 1e-3:
         warnings.append(f"lr {cfg['lr']} is outside the usual LoRA range 1e-5..1e-3")
@@ -257,17 +302,44 @@ def sanity(cfg, est, base_evaluable):
 
 
 def recipe_args(args, corpus, run):
-    cfg = {"run": run, "run_root": str(args.run_root), "corpus_dir": str(corpus), "base": args.base,
-           "epochs": args.epochs, "batch_size": args.batch_size, "grad_accum": args.grad_accum,
-           "seq_len": args.seq_len, "lr": args.lr, "rank": args.rank, "alpha": args.alpha,
-           "seed": args.seed, "save_steps": args.save_steps, "keep_checkpoints": args.keep_checkpoints,
-           "lr_scheduler": args.lr_scheduler, "warmup_ratio": args.warmup_ratio,
-           "max_grad_norm": args.max_grad_norm, "eval_rows": args.eval_rows, "evaluate": not args.no_eval}
-    if args.tokenizer == "ctok1":  # the recipe trains the extended profile; its new rows go through trainable_token_indices
+    cfg = {
+        "run": run,
+        "run_root": str(args.run_root),
+        "corpus_dir": str(corpus),
+        "base": args.base,
+        "epochs": args.epochs,
+        "batch_size": args.batch_size,
+        "grad_accum": args.grad_accum,
+        "seq_len": args.seq_len,
+        "lr": args.lr,
+        "rank": args.rank,
+        "alpha": args.alpha,
+        "seed": args.seed,
+        "save_steps": args.save_steps,
+        "keep_checkpoints": args.keep_checkpoints,
+        "lr_scheduler": args.lr_scheduler,
+        "warmup_ratio": args.warmup_ratio,
+        "max_grad_norm": args.max_grad_norm,
+        "eval_rows": args.eval_rows,
+        "evaluate": not args.no_eval,
+    }
+    if (
+        args.tokenizer == "ctok1"
+    ):  # the recipe trains the extended profile; its new rows go through trainable_token_indices
         cfg["base"] = CTOK_BASE_KEY
         cfg["ctok_rows"] = args.ctok_rows
-    for key in ("base_dir", "lora_target_regex", "max_steps", "baseline", "eval_repo", "eval_out_root", "model_name",
-                "alias", "stale_after_secs", "heartbeat_secs"):
+    for key in (
+        "base_dir",
+        "lora_target_regex",
+        "max_steps",
+        "baseline",
+        "eval_repo",
+        "eval_out_root",
+        "model_name",
+        "alias",
+        "stale_after_secs",
+        "heartbeat_secs",
+    ):
         value = getattr(args, key, None)
         if value is not None:
             cfg[key] = str(value) if isinstance(value, Path) else value
@@ -277,9 +349,15 @@ def recipe_args(args, corpus, run):
 
 
 def find_binary(explicit):
-    candidates = [explicit] if explicit else [os.environ.get("BLUT_KNIGHTLM_BIN"),
-                                              CRATE / "target/release/blut-knightlm",
-                                              CRATE / "target/debug/blut-knightlm"]
+    candidates = (
+        [explicit]
+        if explicit
+        else [
+            os.environ.get("BLUT_KNIGHTLM_BIN"),
+            CRATE / "target/release/blut-knightlm",
+            CRATE / "target/debug/blut-knightlm",
+        ]
+    )
     for candidate in candidates:
         if candidate and Path(candidate).is_file():
             return Path(candidate)
@@ -307,15 +385,39 @@ def preflight(args):
             ext_dir = CTOK_BASE_DIR
     extended = ext_dir is not None and (ext_dir / "ctok-extension.json").is_file()
     run = args.run
-    cfg = {key: getattr(args, key) for key in
-           ("epochs", "batch_size", "grad_accum", "seq_len", "lr", "rank", "alpha", "seed", "max_steps",
-            "save_steps", "keep_checkpoints", "lr_scheduler", "warmup_ratio", "max_grad_norm")}
+    cfg = {
+        key: getattr(args, key)
+        for key in (
+            "epochs",
+            "batch_size",
+            "grad_accum",
+            "seq_len",
+            "lr",
+            "rank",
+            "alpha",
+            "seed",
+            "max_steps",
+            "save_steps",
+            "keep_checkpoints",
+            "lr_scheduler",
+            "warmup_ratio",
+            "max_grad_norm",
+        )
+    }
     run_dir = args.run_root / run
-    plan = {"entry_point": "model.train.run", "utc": utc_now(), "run": run, "run_dir": str(run_dir),
-            "recipe": "knightlm_lora", "checks": {}}
+    plan = {
+        "entry_point": "model.train.run",
+        "utc": utc_now(),
+        "run": run,
+        "run_dir": str(run_dir),
+        "recipe": "knightlm_lora",
+        "checks": {},
+    }
     if run_dir.exists() and not args.resume:
-        raise Refused(f"run directory {run_dir} exists; choose a new --run (a finished run is never "
-                      "extended) or pass --resume to continue a crashed run")
+        raise Refused(
+            f"run directory {run_dir} exists; choose a new --run (a finished run is never "
+            "extended) or pass --resume to continue a crashed run"
+        )
     if args.resume and not (run_dir / "state.json").is_file():
         raise Refused(f"--resume needs an existing run with {run_dir / 'state.json'}")
     train, holdout, plan["checks"]["corpus_audit"] = check_corpus(corpus)
@@ -329,10 +431,18 @@ def preflight(args):
         if args.base != "smolvlm-500m":
             raise Refused("--tokenizer ctok1 is built and tested for the SmolVLM base only")
         from model.tokenizer import vocab
-        plan["tokenizer"] = {"name": "ctok1", "spec_version": vocab.SPEC_VERSION, "vocab_sha256": vocab.vocab_sha256(),
-                             "vocab_size": vocab.SIZE, "trainable_rows": args.ctok_rows,
-                             "embedding_path": "peft trainable_token_indices (model/train/ctok.py)",
-                             "recipe_base": CTOK_BASE_KEY, "extended_base_dir": str(ext_dir), "extended_base_built": extended}
+
+        plan["tokenizer"] = {
+            "name": "ctok1",
+            "spec_version": vocab.SPEC_VERSION,
+            "vocab_sha256": vocab.vocab_sha256(),
+            "vocab_size": vocab.SIZE,
+            "trainable_rows": args.ctok_rows,
+            "embedding_path": "peft trainable_token_indices (model/train/ctok.py)",
+            "recipe_base": CTOK_BASE_KEY,
+            "extended_base_dir": str(ext_dir),
+            "extended_base_built": extended,
+        }
     plan["checks"]["prompt_parity"] = check_prompt_parity(sample, args.prompt_kind)
 
     lengths, examples = [], []
@@ -349,6 +459,7 @@ def preflight(args):
             ext_record, plan["checks"]["extended_base"] = check_extended_base(profile, ext_dir)
         try:
             from model.train import preflight as stack
+
             backend = stack.locate_backend_python()
             if backend is None:
                 raise ImportError("hf_image_text_data.py not found (set BLUT_HF_PYTHON_DIR or build the crate)")
@@ -364,45 +475,88 @@ def preflight(args):
             if args.tokenizer == "ctok1":
                 from model.train import ctok
                 from model.tokenizer import vocab as ctok_vocab
+
                 if extended:  # the snapshot's tokenizer is already extended: it must be exactly ours
                     ctok_base = ext_record["base"]
                     if len(processor.tokenizer) != ctok_base + ctok_vocab.SIZE:
-                        raise Refused(f"extended base tokenizer has {len(processor.tokenizer)} entries, "
-                                      f"expected {ctok_base + ctok_vocab.SIZE}")
+                        raise Refused(
+                            f"extended base tokenizer has {len(processor.tokenizer)} entries, "
+                            f"expected {ctok_base + ctok_vocab.SIZE}"
+                        )
                 else:
                     ctok_base = ctok.extend_processor(processor)
-            plan["checks"]["tokenisation"] = check("ok", sample_rows=len(sample), backend_python=str(backend),
-                                                   **({"ctok_base": ctok_base, "tokenizer_length": len(processor.tokenizer)}
-                                                      if ctok_base is not None else {}))
+            plan["checks"]["tokenisation"] = check(
+                "ok",
+                sample_rows=len(sample),
+                backend_python=str(backend),
+                **(
+                    {"ctok_base": ctok_base, "tokenizer_length": len(processor.tokenizer)}
+                    if ctok_base is not None
+                    else {}
+                ),
+            )
             if args.base == "smolvlm-500m":
                 examples = trainer_encode_matches_harness(sample, data, processor, harness_encode, args.prompt_kind)
                 if ctok_base is not None:
                     check_ctok_tokens(sample, args.prompt_kind, examples, processor, ctok_base)
                 reasoning_rows = "reasoning" in sample[0] or "qa" in sample[0]
                 plan["checks"]["trainer_vs_harness_tokens"] = check(
-                    "ok", rows=len(sample), **({"ctok": "position ids == id-level encoding at base+id; no ctok id in completions; "
-                                                "serve chat-template tokenisation == trainer prompt ids"} if ctok_base is not None else {}),
-                    note=("reasoning rows: prompt prefix, completion and end-of-turn checked "
-                                                  "(harness.py encodes the move prompt only)" if reasoning_rows
-                                                  else "BLUT trainer encode == model/train/harness.py encode"))
+                    "ok",
+                    rows=len(sample),
+                    **(
+                        {
+                            "ctok": "position ids == id-level encoding at base+id; no ctok id in completions; "
+                            "serve chat-template tokenisation == trainer prompt ids"
+                        }
+                        if ctok_base is not None
+                        else {}
+                    ),
+                    note=(
+                        "reasoning rows: prompt prefix, completion and end-of-turn checked "
+                        "(harness.py encodes the move prompt only)"
+                        if reasoning_rows
+                        else "BLUT trainer encode == model/train/harness.py encode"
+                    ),
+                )
             else:
                 import sys as _sys
+
                 _sys.path.insert(0, str(PAYLOAD))
                 from knightlm_blut import materialize
+
                 prompt = materialize._prompt_module(REPO)
                 render = materialize._render_module(REPO)
-                examples = [data.encode(r["prompt"], r["completion"], processor)
-                            for r in (materialize.convert_row(x, prompt, render) for x in sample)]
+                examples = [
+                    data.encode(r["prompt"], r["completion"], processor)
+                    for r in (materialize.convert_row(x, prompt, render) for x in sample)
+                ]
                 plan["checks"]["trainer_vs_harness_tokens"] = check(
-                    "skipped", reason="the reference harness is SmolVLM-specific")
+                    "skipped", reason="the reference harness is SmolVLM-specific"
+                )
             lengths = [len(ids) for _, ids in examples]
             try:
-                plan["checks"]["cpu_steps"] = check("ok", **stack.cpu_steps(
-                    ext_dir if extended else base_dir, args.lora_target_regex, examples, data, train_mod, args.rank, args.alpha,
-                    args.lr, seq_len=args.seq_len,
-                    extension=(processor.tokenizer, ctok_base, args.ctok_rows) if ctok_base is not None else None,
-                    already_extended=extended)) if not args.skip_cpu_steps else check(
-                    "skipped", reason="--skip-cpu-steps")
+                plan["checks"]["cpu_steps"] = (
+                    check(
+                        "ok",
+                        **stack.cpu_steps(
+                            ext_dir if extended else base_dir,
+                            args.lora_target_regex,
+                            examples,
+                            data,
+                            train_mod,
+                            args.rank,
+                            args.alpha,
+                            args.lr,
+                            seq_len=args.seq_len,
+                            extension=(processor.tokenizer, ctok_base, args.ctok_rows)
+                            if ctok_base is not None
+                            else None,
+                            already_extended=extended,
+                        ),
+                    )
+                    if not args.skip_cpu_steps
+                    else check("skipped", reason="--skip-cpu-steps")
+                )
             except ValueError as error:
                 raise Refused(f"CPU optimiser steps failed: {error}") from error
     plan["estimate"] = estimate(args.base, profile, cfg, len(train), lengths, args.tokens_per_second)
@@ -414,13 +568,20 @@ def preflight(args):
     venv, source = resolve_venv()
     plan["environment"] = {"hf_venv_image_text": str(venv) if venv else None, "venv_source": source}
     binary = find_binary(args.blut_bin)
-    argv = [str(binary or CRATE / "target/release/blut-knightlm"), "recipe", "run", "knightlm_lora",
-            "--args", json.dumps(plan["recipe_args"], separators=(",", ":"))]
+    argv = [
+        str(binary or CRATE / "target/release/blut-knightlm"),
+        "recipe",
+        "run",
+        "knightlm_lora",
+        "--args",
+        json.dumps(plan["recipe_args"], separators=(",", ":")),
+    ]
     plan["command"] = argv
     if args.tokenizer == "ctok1" and not extended:
         plan["launch_blocked"] = (
             f"no extended base at {ext_dir} (python -m model.train.ctok build-base --base-dir {profile['dir']} --out {ext_dir}); "
-            "the recipe trains the new rows only on that snapshot")
+            "the recipe trains the new rows only on that snapshot"
+        )
     plan["binary_found"] = binary is not None
     skipped = [name for name, c in plan["checks"].items() if c["status"] == "skipped"]
     plan["ready"] = True
@@ -434,9 +595,11 @@ def print_plan(plan):
         extra = c.get("reason", "")
         print(f"  [{c['status']:7}] {name}{(' - ' + extra) if extra else ''}")
     e = plan["estimate"]
-    print(f"  rows {e['rows']}, {e['optimizer_steps']} optimizer steps of {e['rows_per_step']} rows, "
-          f"{e['checkpoints']} checkpoints" + (f", ~{e['hours']} h at {e['tokens_per_second_assumed']} tok/s"
-                                               if e.get("hours") else ""))
+    print(
+        f"  rows {e['rows']}, {e['optimizer_steps']} optimizer steps of {e['rows_per_step']} rows, "
+        f"{e['checkpoints']} checkpoints"
+        + (f", ~{e['hours']} h at {e['tokens_per_second_assumed']} tok/s" if e.get("hours") else "")
+    )
     for line in plan["sanity"]["deviations_from_recommended"]:
         print(f"  differs: {line}")
     for line in plan["sanity"]["warnings"]:
@@ -452,32 +615,49 @@ def launch(args, plan):
         raise Refused(plan["launch_blocked"])
     binary = find_binary(args.blut_bin)
     if binary is None:
-        raise Refused("blut-knightlm binary not found; build it: "
-                      "cd apps/blut-knightlm && oneoff cargo build --release")
+        raise Refused("blut-knightlm binary not found; build it: cd apps/blut-knightlm && oneoff cargo build --release")
     venv, _ = resolve_venv()
     if venv is None and not args.allow_venv_provision:
-        raise Refused("no image-text venv: set BLUT_HF_VENV_IMAGE_TEXT, or pass --allow-venv-provision "
-                      "to let BLUT build one under ~/.local/share/blut (root disk, several GB)")
+        raise Refused(
+            "no image-text venv: set BLUT_HF_VENV_IMAGE_TEXT, or pass --allow-venv-provision "
+            "to let BLUT build one under ~/.local/share/blut (root disk, several GB)"
+        )
     run_dir = Path(plan["run_dir"])
     run_dir.mkdir(parents=True, exist_ok=args.resume)
     env = dict(os.environ)
     if venv:
         env["BLUT_HF_VENV_IMAGE_TEXT"] = str(venv)
-    entry = {"schema": "knightlm.train-entry/v1", "status": "started", "started_utc": utc_now(),
-             "command": plan["command"], "corpus": plan["corpus"], "model": BASES[args.base] | {"key": args.base},
-             "seed": args.seed, "config": plan["config"], "skipped_preflight_checks": plan["skipped_checks"]}
+    entry = {
+        "schema": "knightlm.train-entry/v1",
+        "status": "started",
+        "started_utc": utc_now(),
+        "command": plan["command"],
+        "corpus": plan["corpus"],
+        "model": BASES[args.base] | {"key": args.base},
+        "seed": args.seed,
+        "config": plan["config"],
+        "skipped_preflight_checks": plan["skipped_checks"],
+    }
     entry_path = run_dir / "entry.json"
     entry_path.write_text(json.dumps(entry, indent=2) + "\n")
     with (run_dir / "blut.log").open("ab") as log:
         done = subprocess.run(plan["command"], env=env, stdout=log, stderr=subprocess.STDOUT)
     manifest = run_dir / "run-manifest.json"
     ok = done.returncode == 0 and manifest.is_file()
-    entry.update(status="succeeded" if ok else "failed", finished_utc=utc_now(), returncode=done.returncode,
-                 run_manifest=str(manifest) if manifest.is_file() else None, log=str(run_dir / "blut.log"))
+    entry.update(
+        status="succeeded" if ok else "failed",
+        finished_utc=utc_now(),
+        returncode=done.returncode,
+        run_manifest=str(manifest) if manifest.is_file() else None,
+        log=str(run_dir / "blut.log"),
+    )
     if ok:
         run = json.loads(manifest.read_text())
-        entry.update(adapter=str(run_dir / "adapter"), adapter_sha256=run["adapter_sha256"],
-                     corpus_manifest_sha256=run["corpus_manifest_sha256"])
+        entry.update(
+            adapter=str(run_dir / "adapter"),
+            adapter_sha256=run["adapter_sha256"],
+            corpus_manifest_sha256=run["corpus_manifest_sha256"],
+        )
     entry_path.write_text(json.dumps(entry, indent=2) + "\n")
     return entry
 
@@ -485,15 +665,30 @@ def launch(args, plan):
 def build_parser():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--corpus", type=Path, default=DEFAULT_CORPUS, help="corpus directory or its manifest.json")
-    p.add_argument("--tokenizer", choices=("stock", "ctok1"), default="stock",
-                   help="ctok1: arms T1/T3, the host tokenizer extended by the ctok/1 vocabulary (--gpu needs the extended "
-                        "base from `python -m model.train.ctok build-base`; --base-dir points at it)")
-    p.add_argument("--allow-unmasked-results", action="store_true",
-                   help="train rows with tool-result spans (`segments`) although the recipe puts loss on them")
-    p.add_argument("--prompt-kind", choices=PLAY_KINDS, default="play",
-                   help="play prompt kind of a reasoning corpus (S0 corpora carry their own)")
-    p.add_argument("--ctok-rows", choices=("embed", "embed+head"), default="embed+head",
-                   help="ctok1: new rows trained through trainable_token_indices (input only, or input and output head)")
+    p.add_argument(
+        "--tokenizer",
+        choices=("stock", "ctok1"),
+        default="stock",
+        help="ctok1: arms T1/T3, the host tokenizer extended by the ctok/1 vocabulary (--gpu needs the extended "
+        "base from `python -m model.train.ctok build-base`; --base-dir points at it)",
+    )
+    p.add_argument(
+        "--allow-unmasked-results",
+        action="store_true",
+        help="train rows with tool-result spans (`segments`) although the recipe puts loss on them",
+    )
+    p.add_argument(
+        "--prompt-kind",
+        choices=PLAY_KINDS,
+        default="play",
+        help="play prompt kind of a reasoning corpus (S0 corpora carry their own)",
+    )
+    p.add_argument(
+        "--ctok-rows",
+        choices=("embed", "embed+head"),
+        default="embed+head",
+        help="ctok1: new rows trained through trainable_token_indices (input only, or input and output head)",
+    )
     p.add_argument("--base", choices=sorted(BASES), default="smolvlm-500m")
     p.add_argument("--base-dir", type=Path, help="override the pinned snapshot directory")
     p.add_argument("--run", required=True, help="new run name (directory under --run-root)")
@@ -527,8 +722,11 @@ def build_parser():
     p.add_argument("--stale-after-secs", type=int)
     p.add_argument("--heartbeat-secs", type=int)
     p.add_argument("--tokens-per-second", type=float, help="throughput for the time estimate")
-    p.add_argument("--skip-model", action="store_true",
-                   help="skip every check that needs the base weights (fixture/CI use); reported as skipped")
+    p.add_argument(
+        "--skip-model",
+        action="store_true",
+        help="skip every check that needs the base weights (fixture/CI use); reported as skipped",
+    )
     p.add_argument("--skip-cpu-steps", action="store_true")
     p.add_argument("--blut-bin", type=Path)
     p.add_argument("--allow-venv-provision", action="store_true")

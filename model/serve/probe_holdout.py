@@ -1,6 +1,6 @@
 """Record raw and constrained behaviour of a checkpoint on holdout positions.
 
-  python -m model.serve.probe_holdout --corpus C --base-dir B [--adapter-dir A] --count 50 --output new.jsonl
+python -m model.serve.probe_holdout --corpus C --base-dir B [--adapter-dir A] --count 50 --output new.jsonl
 """
 
 import argparse
@@ -20,15 +20,20 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     predictor = Predictor(args.base_dir, args.adapter_dir)
-    rows = read_corpus(args.corpus)[1][:args.count]
+    rows = read_corpus(args.corpus)[1][: args.count]
     totals = {"raw": 0, "constrained": 0, "raw_match": 0, "constrained_match": 0, "empty_reply": 0}
     with args.output.open("x") as stream:
         for row in rows:
             record = {"game_id": row["game_id"], "target": row["target"]}
             for mode in ("raw", "constrained"):
                 p = predictor.predict(row["packet"], mode)
-                record[mode] = {"reply": p.raw_reply, "legal": p.legal, "input_tokens": p.input_tokens,
-                                "output_tokens": p.output_tokens, "latency_ms": round(p.latency_ms, 1)}
+                record[mode] = {
+                    "reply": p.raw_reply,
+                    "legal": p.legal,
+                    "input_tokens": p.input_tokens,
+                    "output_tokens": p.output_tokens,
+                    "latency_ms": round(p.latency_ms, 1),
+                }
                 totals[mode] += p.legal
                 totals[f"{mode}_match"] += p.move == row["target"]
             totals["empty_reply"] += not record["raw"]["reply"].strip()

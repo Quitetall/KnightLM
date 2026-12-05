@@ -34,8 +34,11 @@ def group(project, name):
 def mismatches(shipped, tested):
     # A `+cpu` local label is the same release as the plain version.
     base = lambda version: version.split("+")[0]  # noqa: E731
-    return [f"{name}: shipped {shipped[name]}, tested {tested[name]}"
-            for name in sorted(shipped.keys() & tested.keys()) if base(shipped[name]) != base(tested[name])]
+    return [
+        f"{name}: shipped {shipped[name]}, tested {tested[name]}"
+        for name in sorted(shipped.keys() & tested.keys())
+        if base(shipped[name]) != base(tested[name])
+    ]
 
 
 def main():

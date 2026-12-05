@@ -18,6 +18,7 @@ LORA_TARGETS = r"model\.text_model\.layers\.\d+\.self_attn\.[qv]_proj"
 
 def lora_config():
     import peft
+
     return peft.LoraConfig(r=8, lora_alpha=16, target_modules=LORA_TARGETS, bias="none")
 
 
@@ -29,7 +30,7 @@ def encode(row, processor):
     answer = processor.apply_chat_template(chat, tokenize=False)
     prompt_ids = tokenizer.encode(prompt, add_special_tokens=False)
     ids = tokenizer.encode(answer, add_special_tokens=False)
-    if ids[:len(prompt_ids)] != prompt_ids:
+    if ids[: len(prompt_ids)] != prompt_ids:
         raise ValueError("SmolVLM prompt and completion tokenize to different prefixes")
     end = ids.index(tokenizer.eos_token_id, len(prompt_ids)) + 1
     return prompt_ids, ids[:end]
@@ -58,12 +59,14 @@ def train(args, train_rows, holdout_rows):
 
     def load_base():
         return AutoModelForImageTextToText.from_pretrained(
-            args.model_dir, local_files_only=True, dtype=torch.bfloat16,
+            args.model_dir,
+            local_files_only=True,
+            dtype=torch.bfloat16,
         ).to("cuda")
 
     def batches(examples):
         for start in range(0, len(examples), args.batch_size):
-            yield examples[start:start + args.batch_size]
+            yield examples[start : start + args.batch_size]
 
     def tensors(batch, *, generate=False):
         sequences = [prefix if generate else ids for prefix, ids in batch]
@@ -77,7 +80,7 @@ def train(args, train_rows, holdout_rows):
             else:
                 input_ids.append(ids + pad)
                 attention_mask.append([1] * len(ids) + [0] * len(pad))
-                labels.append([-100] * len(prefix) + ids[len(prefix):] + [-100] * len(pad))
+                labels.append([-100] * len(prefix) + ids[len(prefix) :] + [-100] * len(pad))
         values = {"input_ids": input_ids, "attention_mask": attention_mask}
         if not generate:
             values["labels"] = labels
@@ -121,7 +124,10 @@ def train(args, train_rows, holdout_rows):
         optimizer.step()
         losses.append(loss_value)
         if step == 1 or step % 25 == 0 or step * args.batch_size >= len(train_examples):
-            print(f"step {step}, games {min(step * args.batch_size, len(train_examples))}: loss={loss_value:.4f}", flush=True)
+            print(
+                f"step {step}, games {min(step * args.batch_size, len(train_examples))}: loss={loss_value:.4f}",
+                flush=True,
+            )
     changed = any(not torch.equal(old, new.detach().cpu()) for old, new in zip(initial, parameters, strict=True))
     if max_gradient <= 0 or not changed:
         raise RuntimeError("LoRA training did not update adapter weights")
@@ -146,12 +152,18 @@ def train(args, train_rows, holdout_rows):
         for batch in batches(holdout_examples):
             inputs = tensors(batch, generate=True)
             generated = reloaded.generate(
-                **inputs, do_sample=False, max_new_tokens=10,
-                eos_token_id=tokenizer.eos_token_id, pad_token_id=tokenizer.pad_token_id,
+                **inputs,
+                do_sample=False,
+                max_new_tokens=10,
+                eos_token_id=tokenizer.eos_token_id,
+                pad_token_id=tokenizer.pad_token_id,
             )
-            predictions.extend(tokenizer.batch_decode(
-                generated[:, inputs["input_ids"].shape[1]:], skip_special_tokens=True,
-            ))
+            predictions.extend(
+                tokenizer.batch_decode(
+                    generated[:, inputs["input_ids"].shape[1] :],
+                    skip_special_tokens=True,
+                )
+            )
     legal, exact = 0, 0
     with (args.output / "holdout-predictions.jsonl").open("x") as stream:
         for row, reply in zip(holdout_rows, predictions, strict=True):
@@ -159,35 +171,55 @@ def train(args, train_rows, holdout_rows):
             is_legal = move in row["packet"]["legal_moves"]
             legal += is_legal
             exact += move == row["target"]
-            stream.write(json.dumps({"game_id": row["game_id"], "reply": reply,
-                                     "legal": is_legal, "target": row["target"]}) + "\n")
+            stream.write(
+                json.dumps({"game_id": row["game_id"], "reply": reply, "legal": is_legal, "target": row["target"]})
+                + "\n"
+            )
 
     receipt = {
         "evidence": "local_text_only_lora_pilot",
         "started_utc": started,
         "elapsed_seconds": round(time.monotonic() - clock, 2),
-        "model": {"repository": profile["repository"], "revision": profile["revision"],
-                  "base_sha256": WEIGHTS_SHA256,
-                  "chat_template_sha256": sha256_file(args.model_dir / "chat_template.json"),
-                  "tokenizer_sha256": sha256_file(args.model_dir / "tokenizer.json")},
+        "model": {
+            "repository": profile["repository"],
+            "revision": profile["revision"],
+            "base_sha256": WEIGHTS_SHA256,
+            "chat_template_sha256": sha256_file(args.model_dir / "chat_template.json"),
+            "tokenizer_sha256": sha256_file(args.model_dir / "tokenizer.json"),
+        },
         "corpus_manifest_sha256": sha256_file(args.corpus / "manifest.json"),
         "trainer_sha256": sha256_file(Path(__file__)),
         "adapter_sha256": sha256_file(adapter / "adapter_model.safetensors"),
         "adapter_config_sha256": sha256_file(adapter / "adapter_config.json"),
         "holdout_predictions_sha256": sha256_file(args.output / "holdout-predictions.jsonl"),
-        "environment": {"gpu": torch.cuda.get_device_name(), "cuda": torch.version.cuda,
-                        "torch": torch.__version__, "transformers": transformers.__version__,
-                        "peft": peft.__version__},
-        "config": {"batch_size": args.batch_size, "learning_rate": args.learning_rate,
-                   "seed": args.seed, "epochs": 1, "rank": config.r, "alpha": config.lora_alpha,
-                   "lora_targets": LORA_TARGETS},
-        "train_games": len(train_rows), "holdout_games": len(holdout_rows),
-        "optimizer_steps": len(losses), "trainable_parameters": trainable,
-        "max_gradient_norm": max_gradient, "adapter_updated": changed,
+        "environment": {
+            "gpu": torch.cuda.get_device_name(),
+            "cuda": torch.version.cuda,
+            "torch": torch.__version__,
+            "transformers": transformers.__version__,
+            "peft": peft.__version__,
+        },
+        "config": {
+            "batch_size": args.batch_size,
+            "learning_rate": args.learning_rate,
+            "seed": args.seed,
+            "epochs": 1,
+            "rank": config.r,
+            "alpha": config.lora_alpha,
+            "lora_targets": LORA_TARGETS,
+        },
+        "train_games": len(train_rows),
+        "holdout_games": len(holdout_rows),
+        "optimizer_steps": len(losses),
+        "trainable_parameters": trainable,
+        "max_gradient_norm": max_gradient,
+        "adapter_updated": changed,
         "mean_step_loss": sum(losses) / len(losses),
         "adapter_reload_max_logit_error": float((actual - expected).abs().max()),
-        "holdout_loss_before": before_loss, "holdout_loss_after": after_loss,
-        "unmasked_legal_with_legal_list": legal, "played_move_matches": exact,
+        "holdout_loss_before": before_loss,
+        "holdout_loss_after": after_loss,
+        "unmasked_legal_with_legal_list": legal,
+        "played_move_matches": exact,
         "peak_gpu_allocated_bytes": torch.cuda.max_memory_allocated(),
     }
     (args.output / "run-manifest.json").write_text(json.dumps(receipt, indent=2) + "\n")

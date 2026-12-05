@@ -15,8 +15,13 @@ SIZES = ["--train-games", "200", "--holdout-games", "20", "--candidates", "600"]
 
 
 def pipeline(*args):
-    return subprocess.run([sys.executable, "-m", "model.corpus.pipeline", *map(str, args)],
-                          cwd=ROOT, capture_output=True, text=True, timeout=300)
+    return subprocess.run(
+        [sys.executable, "-m", "model.corpus.pipeline", *map(str, args)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
 
 
 @unittest.skipUnless(BINARY, "knightlm binary not built (cargo build -p knightlm-cli)")
@@ -42,8 +47,21 @@ class SampleCorpusTests(unittest.TestCase):
         self.assertEqual(manifest(first), manifest(second))
 
     def test_sample_refuses_a_request_larger_than_it_holds(self):
-        done = pipeline("build", "--pgn", SAMPLE, "--output", self.tmp / "big", "--knightlm", BINARY,
-                        "--train-games", "200", "--holdout-games", "20", "--candidates", "5000")
+        done = pipeline(
+            "build",
+            "--pgn",
+            SAMPLE,
+            "--output",
+            self.tmp / "big",
+            "--knightlm",
+            BINARY,
+            "--train-games",
+            "200",
+            "--holdout-games",
+            "20",
+            "--candidates",
+            "5000",
+        )
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("eligible decisions", done.stderr)
 

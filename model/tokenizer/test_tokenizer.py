@@ -39,15 +39,25 @@ _cache = {}
 
 
 def _run(*args, stdin=None):
-    return subprocess.run([str(BINARY), *args], input=stdin, check=True, capture_output=True, text=True,
-                          timeout=120).stdout
+    return subprocess.run(
+        [str(BINARY), *args], input=stdin, check=True, capture_output=True, text=True, timeout=120
+    ).stdout
 
 
 def records():
     """Distinct compiler records {fen, legal_moves}: playouts, fixtures and holdout packets."""
     if "records" not in _cache:
-        rows = _run("playouts", "--games", "30", "--plies", "110", "--seed", "7", "--stdin-fens",
-                    stdin="\n".join(FIXTURE_FENS) + "\n").splitlines()
+        rows = _run(
+            "playouts",
+            "--games",
+            "30",
+            "--plies",
+            "110",
+            "--seed",
+            "7",
+            "--stdin-fens",
+            stdin="\n".join(FIXTURE_FENS) + "\n",
+        ).splitlines()
         by_fen = {json.loads(r)["fen"]: json.loads(r) for r in rows}
         if HOLDOUT.exists():
             with open(HOLDOUT) as handle:
@@ -89,7 +99,7 @@ class Vocabulary(unittest.TestCase):
         self.assertEqual(len(set(uci)), len(uci))
         self.assertIn("e1g1", uci)  # castling is a king move on a rook line
         self.assertIn("e7e8q", uci)
-        self.assertNotIn("e7e8", uci[len(uci) - 176:])
+        self.assertNotIn("e7e8", uci[len(uci) - 176 :])
         self.assertNotIn("e2e2", uci)
         self.assertNotIn("a1b3q", uci)
 
@@ -157,7 +167,11 @@ class PositionTokens(unittest.TestCase):
         self.assertEqual(position.decode(position.encode(r)), r)
 
     def test_packet_path_and_length(self):
-        packet = {"fen": FIXTURE_FENS[6], "legal_moves": ["h8g8"], "facts": {"repetition_count": 2, "terminal_reason": "stalemate"}}
+        packet = {
+            "fen": FIXTURE_FENS[6],
+            "legal_moves": ["h8g8"],
+            "facts": {"repetition_count": 2, "terminal_reason": "stalemate"},
+        }
         r = position.packet_to_record(packet)
         self.assertEqual(position.decode(position.encode(r)), r)
         start = {"fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "repetition_count": 1}
@@ -172,9 +186,17 @@ class PositionTokens(unittest.TestCase):
                 self.assertNotIn(ids, seen, (rec["fen"], rep))
                 seen[ids] = rec["fen"]
         base = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1"
-        variants = [base, base.replace(" w ", " b "), base.replace("KQkq", "Kkq"), base.replace("KQkq", "-"),
-                    base.replace(" 0 1", " 1 1"), base.replace(" 0 1", " 0 2"), base.replace("R3K2R", "R3K2N"),
-                    base.replace("2Q1p", "2Q1P"), base.replace(" - 0 1", " e3 0 1").replace(" w ", " b ")]
+        variants = [
+            base,
+            base.replace(" w ", " b "),
+            base.replace("KQkq", "Kkq"),
+            base.replace("KQkq", "-"),
+            base.replace(" 0 1", " 1 1"),
+            base.replace(" 0 1", " 0 2"),
+            base.replace("R3K2R", "R3K2N"),
+            base.replace("2Q1p", "2Q1P"),
+            base.replace(" - 0 1", " e3 0 1").replace(" w ", " b "),
+        ]
         encoded = {tuple(position.encode({"fen": v, "repetition_count": 1})) for v in variants}
         self.assertEqual(len(encoded), len(variants))
 
@@ -191,22 +213,21 @@ class PositionTokens(unittest.TestCase):
                 position.decode(ids[:5] + [bad] + ids[6:])
         board = ids.index(vocab.ID["<board>"])
         for i in range(board + 1, board + 65):  # the board is exactly 64 tokens: no deletion or insert survives
-            for mutated in (ids[:i] + ids[i + 1:], ids[:i] + [vocab.ID["<nl>"]] + ids[i:]):
+            for mutated in (ids[:i] + ids[i + 1 :], ids[:i] + [vocab.ID["<nl>"]] + ids[i:]):
                 with self.assertRaises(TokenizerError, msg=f"index {i}"):
                     position.decode(mutated)
         for i in range(board + 1):  # header: refused, or the canonical encoding of a different record
-            for mutated in (ids[:i] + ids[i + 1:], ids[:i] + [vocab.ID["<nl>"]] + ids[i:]):
+            for mutated in (ids[:i] + ids[i + 1 :], ids[:i] + [vocab.ID["<nl>"]] + ids[i:]):
                 try:
                     out = position.decode(mutated)
                 except TokenizerError:
                     continue
                 self.assertEqual(position.encode(out), mutated)
-                self.assertNotEqual(out["fen"] + str(out["repetition_count"]),
-                                    rec["fen"] + "1", f"index {i}")
+                self.assertNotEqual(out["fen"] + str(out["repetition_count"]), rec["fen"] + "1", f"index {i}")
         moves_at = ids.index(vocab.ID["<moves>"])
         swapped = ids[:]
         swapped[moves_at + 1], swapped[moves_at + 2] = swapped[moves_at + 2], swapped[moves_at + 1]
-        dup = ids[:moves_at + 2] + ids[moves_at + 1:]
+        dup = ids[: moves_at + 2] + ids[moves_at + 1 :]
         for bad in (swapped, dup):
             with self.assertRaises(TokenizerError):
                 position.decode(bad)
@@ -229,8 +250,11 @@ class PositionTokens(unittest.TestCase):
             ids = position.encode({"fen": rec["fen"], "repetition_count": 1, "legal_moves": rec["legal_moves"]})
             decoded = position.decode(ids)["legal_moves"]
             lite = cgt_text(rec["fen"], "lite")
-            n_cgt = sum(len(line.split(": ", 1)[1].split(" ")) for line in lite.split("moves:\n", 1)[-1].split("\n")
-                        if ": " in line and line.split(":")[0][0] in "KQRBNPkqrbnp" and len(line.split(":")[0]) == 3)
+            n_cgt = sum(
+                len(line.split(": ", 1)[1].split(" "))
+                for line in lite.split("moves:\n", 1)[-1].split("\n")
+                if ": " in line and line.split(":")[0][0] in "KQRBNPkqrbnp" and len(line.split(":")[0]) == 3
+            )
             self.assertEqual(len(decoded), n_cgt, rec["fen"])
 
 
@@ -257,18 +281,40 @@ class CgtTokens(unittest.TestCase):
         text = cgt_text(FIXTURE_FENS[1], "full")
         ids = cgt.encode(text)
         names = {vocab.TOKENS[i] for i in ids}
-        for must in ("<cgt/1>", "<v:full>", "<k:atk>", "<k:ksafe>", "<g:open>", "<pc:K>", "<sq:a5>", "<mv:x>", "<nl>", "</cgt>"):
+        for must in (
+            "<cgt/1>",
+            "<v:full>",
+            "<k:atk>",
+            "<k:ksafe>",
+            "<g:open>",
+            "<pc:K>",
+            "<sq:a5>",
+            "<mv:x>",
+            "<nl>",
+            "</cgt>",
+        ):
             self.assertIn(must, names)
         self.assertTrue(all(i < vocab.RANGES["move"][0] for i in ids), "CGT never uses the from-to move tokens")
 
     def test_noncanonical_text_is_refused(self):
         text = cgt_text(FIXTURE_FENS[1], "full")
         lines = text.split("\n")
-        bad_texts = [text + "\n", text.replace("turn w", "turn  w"), text.replace("cgt/1", "cgt/2"),
-                     "\n".join(lines[:4] + [lines[5], lines[4]] + lines[6:]), "\n".join(lines + [lines[-1]]),
-                     text.replace("moves:\n", "moves:\n\n"), text.replace(": ", ":", 1), text.replace("W: ", "W: Kz9 "),
-                     text.replace("\nksafe:", ""), text.replace("clock 0 1", "clock 00 1"), text.replace("clock 0 1", "clock 0 01"),
-                     text.replace("rep 1", "rep 10"), text.replace("\r", "") + "\r", ""]
+        bad_texts = [
+            text + "\n",
+            text.replace("turn w", "turn  w"),
+            text.replace("cgt/1", "cgt/2"),
+            "\n".join(lines[:4] + [lines[5], lines[4]] + lines[6:]),
+            "\n".join(lines + [lines[-1]]),
+            text.replace("moves:\n", "moves:\n\n"),
+            text.replace(": ", ":", 1),
+            text.replace("W: ", "W: Kz9 "),
+            text.replace("\nksafe:", ""),
+            text.replace("clock 0 1", "clock 00 1"),
+            text.replace("clock 0 1", "clock 0 01"),
+            text.replace("rep 1", "rep 10"),
+            text.replace("\r", "") + "\r",
+            "",
+        ]
         for bad in bad_texts:
             with self.assertRaises(TokenizerError, msg=bad[:40]):
                 cgt.encode(bad)
@@ -325,7 +371,9 @@ class CgtTokens(unittest.TestCase):
         """A swapped destination square is well formed: ctok does not claim to catch it, parse_cgt does."""
         text = cgt_texts("lite")[0]
         ids = cgt.encode(text)
-        i = max(k for k, t in enumerate(ids) if ids[k - 1] != vocab.ID["<mv:x>"] and t in range(*vocab.RANGES["square"]))
+        i = max(
+            k for k, t in enumerate(ids) if ids[k - 1] != vocab.ID["<mv:x>"] and t in range(*vocab.RANGES["square"])
+        )
         lie = ids[:]
         lie[i] = vocab.ID["<sq:e5>"] if lie[i] != vocab.ID["<sq:e5>"] else vocab.ID["<sq:e6>"]
         try:
@@ -365,8 +413,14 @@ class PlayCall(unittest.TestCase):
 
 class Manifest(unittest.TestCase):
     def test_cli_prints_the_manifest(self):
-        out = subprocess.run(["python3", "-m", "model.tokenizer", "manifest"], cwd=ROOT, check=True,
-                             capture_output=True, text=True, timeout=60).stdout
+        out = subprocess.run(
+            ["python3", "-m", "model.tokenizer", "manifest"],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        ).stdout
         self.assertEqual(json.loads(out), vocab.manifest())
 
 

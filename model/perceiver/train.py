@@ -1,7 +1,8 @@
 """CPU/GPU training of the square classifier. Never launched by tests beyond a tiny smoke fit.
 
-    python3 -m model.perceiver.train --out DIR [--positions N --boards-per-style M --epochs E --device cuda]
+python3 -m model.perceiver.train --out DIR [--positions N --boards-per-style M --epochs E --device cuda]
 """
+
 import argparse
 import json
 import time
@@ -16,8 +17,7 @@ from .model import SquareCNN, to_tensor, predict
 from .styles import TRAIN_STYLES, HELDOUT_STYLES
 
 
-def fit(cells, labels, epochs: int, seed: int = 0, lr: float = 3e-3, batch: int = 256, device: str = "cpu",
-        log=None):
+def fit(cells, labels, epochs: int, seed: int = 0, lr: float = 3e-3, batch: int = 256, device: str = "cpu", log=None):
     torch.manual_seed(seed)
     model = SquareCNN().to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
@@ -69,15 +69,21 @@ def main(argv=None):
     a = ap.parse_args(argv)
     train_shards, hold_shards = dataset.corpus_split(a.corpus)
     train_pos = dataset.load_placements(train_shards, a.positions, a.seed)
-    eval_pos = [p for p in dataset.load_placements(hold_shards, a.eval_positions * 3, a.seed) if p not in set(train_pos)][
-        : a.eval_positions]
+    eval_pos = [
+        p for p in dataset.load_placements(hold_shards, a.eval_positions * 3, a.seed) if p not in set(train_pos)
+    ][: a.eval_positions]
     styles = [s for s in TRAIN_STYLES if dataset.available(s)]
     t0 = time.time()
     cells, labels, _, _ = dataset.build(train_pos, styles, a.seed, a.boards_per_style)
     print(f"rendered {len(cells) // 64} boards in {time.time() - t0:.0f}s", flush=True)
     model = fit(cells, labels, a.epochs, a.seed, device=a.device, log=lambda m: print(m, flush=True))
-    meta = {"seed": a.seed, "train_styles": [s.name for s in styles], "dataset": dataset.manifest(styles, a.seed),
-            "train_positions": len(train_pos), "eval_positions": eval_pos}
+    meta = {
+        "seed": a.seed,
+        "train_styles": [s.name for s in styles],
+        "dataset": dataset.manifest(styles, a.seed),
+        "train_positions": len(train_pos),
+        "eval_positions": eval_pos,
+    }
     save(model, a.out / "perceiver.pt", meta)
     (a.out / "eval_positions.json").write_text(json.dumps(eval_pos))
     print(f"saved {a.out / 'perceiver.pt'}")

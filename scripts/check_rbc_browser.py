@@ -48,8 +48,7 @@ def stop(process):
 
 def start(stack, cmd, log, env):
     output = stack.enter_context(log.open("wb"))
-    proc = subprocess.Popen(cmd, cwd=APP, env=env, stdout=output, stderr=subprocess.STDOUT,
-                            start_new_session=True)
+    proc = subprocess.Popen(cmd, cwd=APP, env=env, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
     stack.callback(stop, proc)
     return proc
 
@@ -90,8 +89,11 @@ def cleanup_live_model(server_pid, port, receipt):
     if owned:
         base = f"http://127.0.0.1:{port}/v1"
         try:
-            request = Request(base + "/admin/models/unload", data=json.dumps({"model": "knightlm-smolvlm-500m"}).encode(),
-                              headers={"content-type": "application/json"})
+            request = Request(
+                base + "/admin/models/unload",
+                data=json.dumps({"model": "knightlm-smolvlm-500m"}).encode(),
+                headers={"content-type": "application/json"},
+            )
             try:
                 with urlopen(request, timeout=10) as response:
                     response.read()
@@ -100,8 +102,10 @@ def cleanup_live_model(server_pid, port, receipt):
                 pass
             with urlopen(base + "/admin/vram", timeout=5) as response:
                 state = json.load(response)
-            result["model_unloaded"] = not any(row.get("model") == "knightlm-smolvlm-500m"
-                                               and row.get("state") == "loaded" for row in state.get("loaded", []))
+            result["model_unloaded"] = not any(
+                row.get("model") == "knightlm-smolvlm-500m" and row.get("state") == "loaded"
+                for row in state.get("loaded", [])
+            )
         except OSError as error:
             result["error"] = type(error).__name__
     receipt.write_text(json.dumps(result, indent=2) + "\n")
@@ -113,16 +117,37 @@ def check_suite(suite, args, scratch, expected_assets):
     app_port, provider_port, cdp_port, lamu_port = free_ports(4)
     base = f"http://127.0.0.1:{app_port}/"
     database = scratch / "check.db"
-    env = dict(os.environ, TMPDIR=str(scratch), RBC_DATA=str(scratch / "data"),
-               RBC_DB=str(database), RBC_STATIC=str(args.static), RBC_ADDR=f"127.0.0.1:{app_port}",
-               RBC_LAMU_BIN="/usr/bin/false", RBC_LAMU_PORT=str(lamu_port),
-               MODEL_URL=f"http://127.0.0.1:{provider_port}/v1/chat",
-               RBC_CDP_URL=base, RBC_CDP_PORT=str(cdp_port), RBC_CDP_PROVIDER_PORT=str(provider_port),
-               RBC_CDP_EVIDENCE=str(logs),
-               # Suites run from a copy in scratch, so they cannot find the repo by their own path.
-               RBC_BIN=str(Path(args.server).resolve()), RBC_REPO=str(ROOT),
-               MOCK_REASONING="controls the centre")
-    if suite.stem in {"cdp_engine_preview", "cdp_game_report", "cdp_sparring", "cdp_engine_match", "cdp_analysis_engine_play", "cdp_engine_settings"} and "STOCKFISH_PATH" not in env:
+    env = dict(
+        os.environ,
+        TMPDIR=str(scratch),
+        RBC_DATA=str(scratch / "data"),
+        RBC_DB=str(database),
+        RBC_STATIC=str(args.static),
+        RBC_ADDR=f"127.0.0.1:{app_port}",
+        RBC_LAMU_BIN="/usr/bin/false",
+        RBC_LAMU_PORT=str(lamu_port),
+        MODEL_URL=f"http://127.0.0.1:{provider_port}/v1/chat",
+        RBC_CDP_URL=base,
+        RBC_CDP_PORT=str(cdp_port),
+        RBC_CDP_PROVIDER_PORT=str(provider_port),
+        RBC_CDP_EVIDENCE=str(logs),
+        # Suites run from a copy in scratch, so they cannot find the repo by their own path.
+        RBC_BIN=str(Path(args.server).resolve()),
+        RBC_REPO=str(ROOT),
+        MOCK_REASONING="controls the centre",
+    )
+    if (
+        suite.stem
+        in {
+            "cdp_engine_preview",
+            "cdp_game_report",
+            "cdp_sparring",
+            "cdp_engine_match",
+            "cdp_analysis_engine_play",
+            "cdp_engine_settings",
+        }
+        and "STOCKFISH_PATH" not in env
+    ):
         if engine := shutil.which("stockfish"):
             env["STOCKFISH_PATH"] = engine
     if suite.stem == "cdp_tournament":
@@ -144,8 +169,12 @@ def check_suite(suite, args, scratch, expected_assets):
         env.pop("MODEL_URL", None)
     with ExitStack() as stack:
         if not no_provider and suite.stem not in SELF_HOSTED:
-            start(stack, ["python3", ROOT / "scripts/mock_provider.py", "--port", str(provider_port)],
-                  logs / "provider.log", env)
+            start(
+                stack,
+                ["python3", ROOT / "scripts/mock_provider.py", "--port", str(provider_port)],
+                logs / "provider.log",
+                env,
+            )
         server = start(stack, [args.server], logs / "server.log", env)
         serve_ready(server, base)
         if suite.stem == "live_model_controls":
@@ -164,9 +193,10 @@ def check_suite(suite, args, scratch, expected_assets):
         if suite.stem == "cdp_leaderboard":
             env["RBC_CDP_SEEDED_LEADERBOARD"] = "1"
             with sqlite3.connect(database) as db:
-                db.executemany("INSERT INTO ratings VALUES (?, ?, ?, 0.06, ?, 1, 1)",
-                               [("llm:fixture:Quartz", 1701, 50, 8),
-                                ("llm:fixture:Zinc", 1550, 110, 4)])
+                db.executemany(
+                    "INSERT INTO ratings VALUES (?, ?, ?, 0.06, ?, 1, 1)",
+                    [("llm:fixture:Quartz", 1701, 50, 8), ("llm:fixture:Zinc", 1550, 110, 4)],
+                )
                 db.executemany(
                     "INSERT INTO ai_turns (id, session_id, seq, role, model_json, tokens_in, tokens_out, created)"
                     " VALUES (?, 'leaderboard-fixture', ?, 'assistant', ?, ?, ?, 1)",
@@ -175,13 +205,24 @@ def check_suite(suite, args, scratch, expected_assets):
                 db.execute(
                     "INSERT INTO ai_matches (id, white_json, black_json, state_json, created)"
                     " VALUES ('leaderboard-fixture', ?, ?, ?, 1)",
-                    ('{"model":"Quartz"}', '{"model":"Zinc"}', json.dumps({"moves": [
-                        {"color": "white", "attempts": 1}, {"color": "black", "attempts": 1},
-                        {"color": "white", "attempts": 2},
-                    ]})),
+                    (
+                        '{"model":"Quartz"}',
+                        '{"model":"Zinc"}',
+                        json.dumps(
+                            {
+                                "moves": [
+                                    {"color": "white", "attempts": 1},
+                                    {"color": "black", "attempts": 1},
+                                    {"color": "white", "attempts": 2},
+                                ]
+                            }
+                        ),
+                    ),
                 )
         test = start(stack, ["node", suite], logs / "test.log", env)
-        status = test.wait(timeout=240 if suite.stem in {"cdp_vision_editor", "live_model_controls", "live_online_accounts"} else 120)
+        status = test.wait(
+            timeout=240 if suite.stem in {"cdp_vision_editor", "live_model_controls", "live_online_accounts"} else 120
+        )
         output = (logs / "test.log").read_text(errors="replace")
         markers = re.findall(r"\b[A-Z0-9_]+_(?:PASS|FAIL)\b", output)
         if status != 0 or not markers or not markers[-1].endswith("_PASS"):
@@ -218,15 +259,22 @@ def main():
         args.server = server
         with server.open("rb") as binary:
             server_sha256 = hashlib.file_digest(binary, "sha256").hexdigest()
-        assets = {asset: hashlib.sha256((static / asset).read_bytes()).hexdigest()
-                  for asset in ASSETS}
-        (args.evidence / "run.json").write_text(json.dumps({
-            "server_sha256": server_sha256,
-            "assets": assets,
-            "suites": names,
-            "scripts": {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-                        for path in sorted(scripts.glob("*.js"))},
-        }, indent=2) + "\n")
+        assets = {asset: hashlib.sha256((static / asset).read_bytes()).hexdigest() for asset in ASSETS}
+        (args.evidence / "run.json").write_text(
+            json.dumps(
+                {
+                    "server_sha256": server_sha256,
+                    "assets": assets,
+                    "suites": names,
+                    "scripts": {
+                        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                        for path in sorted(scripts.glob("*.js"))
+                    },
+                },
+                indent=2,
+            )
+            + "\n"
+        )
         # Chrome creates Unix sockets under its profile. Keep the per-suite
         # path short even when a CDP suite has a descriptive filename.
         for index, name in enumerate(names):

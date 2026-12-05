@@ -15,6 +15,7 @@ The app downloads whatever the manifest names, so after this a checkpoint swap i
 manifest change: no Rust, no UI. The URL must be a `model-*` release of this repository
 (model_runtime.rs refuses anything else).
 """
+
 import argparse
 import gzip
 import hashlib
@@ -73,8 +74,7 @@ def build_tarball(directory: Path, dir_name: str, files) -> bytes:
 
 def adapter_block(tag: str, archive: str, dir_name: str, tarball: bytes, files) -> str:
     entries = ",\n".join(
-        f'      {{"name": "{p.name}", "size": {p.stat().st_size}, "sha256": "{sha256(p.read_bytes())}"}}'
-        for p in files
+        f'      {{"name": "{p.name}", "size": {p.stat().st_size}, "sha256": "{sha256(p.read_bytes())}"}}' for p in files
     )
     return (
         '  "adapter": {\n'
@@ -110,7 +110,7 @@ def main(argv=None):
 
     if not args.tag.startswith("model-") or not NAME.match(args.tag) or ".." in args.tag:
         raise SystemExit("--tag must look like model-run2-t4-v1")
-    dir_name = args.name or "knightlm-" + args.tag[len("model-"):]
+    dir_name = args.name or "knightlm-" + args.tag[len("model-") :]
     if not NAME.match(dir_name):
         raise SystemExit(f"unsafe --name {dir_name!r}")
     archive = f"{dir_name}.tar.gz"
@@ -123,8 +123,19 @@ def main(argv=None):
     args.manifest.write_text(patch_manifest(args.manifest.read_text(), block))
     print(f"wrote {out} ({len(tarball)} bytes, sha256 {sha256(tarball)})")
     print(f"updated {args.manifest}")
-    cmd = ["gh", "release", "create", args.tag, str(out), "-R", REPO,
-           "--title", args.tag, "--notes", f"KnightLM adapter checkpoint {args.tag}. sha256 {sha256(tarball)}."]
+    cmd = [
+        "gh",
+        "release",
+        "create",
+        args.tag,
+        str(out),
+        "-R",
+        REPO,
+        "--title",
+        args.tag,
+        "--notes",
+        f"KnightLM adapter checkpoint {args.tag}. sha256 {sha256(tarball)}.",
+    ]
     print("release command:\n  " + " ".join(cmd))
     if args.upload:
         subprocess.run(cmd, check=True)

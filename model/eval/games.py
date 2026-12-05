@@ -53,9 +53,17 @@ def serve_predictor(predictor):
     return server, f"http://127.0.0.1:{server.server_address[1]}/v1/move"
 
 
-def run_games(move_url, games, mode="raw", opponent_depth=DEFAULTS["opponent_depth"],
-              max_plies=DEFAULTS["max_plies"], model_timeout_s=DEFAULTS["model_timeout_s"],
-              binary=None, stockfish=None, timeout_s=7200):
+def run_games(
+    move_url,
+    games,
+    mode="raw",
+    opponent_depth=DEFAULTS["opponent_depth"],
+    max_plies=DEFAULTS["max_plies"],
+    model_timeout_s=DEFAULTS["model_timeout_s"],
+    binary=None,
+    stockfish=None,
+    timeout_s=7200,
+):
     """Play `games` games (even number: every opening both colors). Returns the match summary."""
     if games % 2:
         raise ValueError("games must be even so every opening is played with both colors")
@@ -67,11 +75,30 @@ def run_games(move_url, games, mode="raw", opponent_depth=DEFAULTS["opponent_dep
     try:
         summary_path = scratch / "summary.json"
         command = [
-            str(match), "--white", "model", "--black", "engine", "--model", f"{move_url}?mode={mode}",
-            "--engine", str(stockfish_path), "--depth", str(opponent_depth), "--games", str(games),
-            "--openings", str(OPENINGS), "--swap-colors", "--claim-draws", "--forfeit-on-error",
-            "--max-plies", str(max_plies), "--model-timeout", str(model_timeout_s),
-            "--summary-json", str(summary_path),
+            str(match),
+            "--white",
+            "model",
+            "--black",
+            "engine",
+            "--model",
+            f"{move_url}?mode={mode}",
+            "--engine",
+            str(stockfish_path),
+            "--depth",
+            str(opponent_depth),
+            "--games",
+            str(games),
+            "--openings",
+            str(OPENINGS),
+            "--swap-colors",
+            "--claim-draws",
+            "--forfeit-on-error",
+            "--max-plies",
+            str(max_plies),
+            "--model-timeout",
+            str(model_timeout_s),
+            "--summary-json",
+            str(summary_path),
         ]
         done = subprocess.run(command, capture_output=True, text=True, timeout=timeout_s)
         if done.returncode != 0:
@@ -81,8 +108,12 @@ def run_games(move_url, games, mode="raw", opponent_depth=DEFAULTS["opponent_dep
         shutil.rmtree(scratch, ignore_errors=True)
     summary["protocol"] = {
         "opponent": f"Stockfish fixed depth {opponent_depth}, 1 thread, default hash, fresh process per game",
-        "openings_sha256": sha256_path(OPENINGS), "model_mode": mode, "colors": "swapped per opening",
-        "claim_draws": True, "max_plies": max_plies, "failure_rule": "illegal move or player error loses",
+        "openings_sha256": sha256_path(OPENINGS),
+        "model_mode": mode,
+        "colors": "swapped per opening",
+        "claim_draws": True,
+        "max_plies": max_plies,
+        "failure_rule": "illegal move or player error loses",
     }
     return summary
 

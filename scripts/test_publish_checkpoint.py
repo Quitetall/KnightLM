@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """publish_checkpoint.py: the tarball is what the app's extractor accepts, the manifest edit is exact,
 and a bad adapter or tag is refused."""
+
 import hashlib
 import io
 import json
@@ -35,7 +36,16 @@ class Publish(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_pc(self, d, tag="model-run2-t4-v1", **kw):
-        args = ["--adapter-dir", str(d), "--tag", tag, "--out", str(self.root / "out"), "--manifest", str(self.manifest)]
+        args = [
+            "--adapter-dir",
+            str(d),
+            "--tag",
+            tag,
+            "--out",
+            str(self.root / "out"),
+            "--manifest",
+            str(self.manifest),
+        ]
         pc.main(args)
 
     def test_manifest_edit_is_exact_and_deterministic(self):
@@ -46,11 +56,16 @@ class Publish(unittest.TestCase):
         self.assertEqual(after["base"], before["base"])
         self.assertEqual(after["python"], before["python"])
         a = after["adapter"]
-        self.assertEqual(a["url"], "https://github.com/Quitetall/KnightLM/releases/download/model-run2-t4-v1/knightlm-run2-t4-v1.tar.gz")
+        self.assertEqual(
+            a["url"],
+            "https://github.com/Quitetall/KnightLM/releases/download/model-run2-t4-v1/knightlm-run2-t4-v1.tar.gz",
+        )
         tarball = (self.root / "out" / "knightlm-run2-t4-v1.tar.gz").read_bytes()
         self.assertEqual(a["sha256"], hashlib.sha256(tarball).hexdigest())
         self.assertEqual(a["size"], len(tarball))
-        self.assertEqual({f["name"] for f in a["files"]}, {"adapter_config.json", "adapter_model.safetensors", "MODEL_CARD.md"})
+        self.assertEqual(
+            {f["name"] for f in a["files"]}, {"adapter_config.json", "adapter_model.safetensors", "MODEL_CARD.md"}
+        )
         for f in a["files"]:
             data = (d / f["name"]).read_bytes()
             self.assertEqual((f["size"], f["sha256"]), (len(data), hashlib.sha256(data).hexdigest()))
@@ -63,11 +78,14 @@ class Publish(unittest.TestCase):
         self.run_pc(d)
         with tarfile.open(self.root / "out" / "knightlm-run2-t4-v1.tar.gz") as tar:
             kinds = {m.name: m.type for m in tar.getmembers()}
-        self.assertEqual(kinds, {
-            "knightlm-run2-t4-v1": tarfile.DIRTYPE,
-            "knightlm-run2-t4-v1/adapter_config.json": tarfile.REGTYPE,
-            "knightlm-run2-t4-v1/adapter_model.safetensors": tarfile.REGTYPE,
-        })
+        self.assertEqual(
+            kinds,
+            {
+                "knightlm-run2-t4-v1": tarfile.DIRTYPE,
+                "knightlm-run2-t4-v1/adapter_config.json": tarfile.REGTYPE,
+                "knightlm-run2-t4-v1/adapter_model.safetensors": tarfile.REGTYPE,
+            },
+        )
 
     def test_refusals(self):
         d = adapter(self.root)
@@ -84,7 +102,9 @@ class Publish(unittest.TestCase):
         (d2 / "link").symlink_to(d2 / "adapter_config.json")
         with self.assertRaises(SystemExit):  # links are refused
             self.run_pc(d2)
-        self.assertEqual(json.loads(self.manifest.read_text()), json.loads(pc.MANIFEST.read_text()))  # nothing was written
+        self.assertEqual(
+            json.loads(self.manifest.read_text()), json.loads(pc.MANIFEST.read_text())
+        )  # nothing was written
 
     def test_the_embedded_manifest_block_is_replaceable(self):
         text = pc.MANIFEST.read_text()

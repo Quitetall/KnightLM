@@ -28,6 +28,7 @@ KIND = "play-head"
 @dataclass
 class HeadPick:
     """The head's answer for one position. `legal_logits` are the masked logits over the legal set only."""
+
     move: str
     legal_logits: dict
     probs: dict
@@ -41,6 +42,7 @@ def pick_from_logits(raw, legal_moves):
     """Masked argmax and diagnostics from raw 1968 logits (any float sequence). Refuses an empty or
     out-of-space legal set (space.MoveSpaceError) and a wrong length."""
     import math
+
     if len(raw) != space.SIZE:
         raise ValueError(f"logits must have {space.SIZE} entries, got {len(raw)}")
     legal_idx = space.indices(legal_moves)
@@ -51,8 +53,9 @@ def pick_from_logits(raw, legal_moves):
     legal_mass = sum(math.exp(v - peak) for v in legal.values())
     probs = {m: math.exp(v - peak) / legal_mass for m, v in legal.items()}
     raw_top = max(range(space.SIZE), key=lambda i: (float(raw[i]), -i))
-    return HeadPick(space.UCI[top], legal, probs, space.UCI[raw_top], space.UCI[raw_top] in legal,
-                    1.0 - legal_mass / total)
+    return HeadPick(
+        space.UCI[top], legal, probs, space.UCI[raw_top], space.UCI[raw_top] in legal, 1.0 - legal_mass / total
+    )
 
 
 def resolve_head(text, legal_moves, head_move, mode, force=None):
@@ -65,9 +68,15 @@ def resolve_head(text, legal_moves, head_move, mode, force=None):
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}, got {mode!r}")
     result = agree.interpret_with_head(text, legal_moves, head_move)
-    fields = dict(move=result.move, reasoning=result.reasoning, legal=result.code == "ok", code=result.code,
-                  path=play_module.PATH_MODEL if result.code == "ok" else play_module.PATH_NONE,
-                  raw_code=result.code, stated_move=result.stated_move)
+    fields = dict(
+        move=result.move,
+        reasoning=result.reasoning,
+        legal=result.code == "ok",
+        code=result.code,
+        path=play_module.PATH_MODEL if result.code == "ok" else play_module.PATH_NONE,
+        raw_code=result.code,
+        stated_move=result.stated_move,
+    )
     if mode != "constrained" or result.code == "ok":
         return fields, 0
     found, path, spent = play_module.move_prefix(text), play_module.PATH_CONSTRAINED, 0
@@ -81,10 +90,18 @@ def resolve_head(text, legal_moves, head_move, mode, force=None):
     reasoning, _, _ = found
     stated = play_module.stated_move(reasoning)
     if stated is not None and stated != head_move:
-        return dict(fields, move=head_move, reasoning=reasoning, legal=False, code="stated_move_mismatch",
-                    path=play_module.PATH_NONE, stated_move=stated), spent
-    return dict(fields, move=head_move, reasoning=reasoning, legal=True, code="ok", path=path,
-                stated_move=stated), spent
+        return dict(
+            fields,
+            move=head_move,
+            reasoning=reasoning,
+            legal=False,
+            code="stated_move_mismatch",
+            path=play_module.PATH_NONE,
+            stated_move=stated,
+        ), spent
+    return dict(
+        fields, move=head_move, reasoning=reasoning, legal=True, code="ok", path=path, stated_move=stated
+    ), spent
 
 
 class HeadPredictor(Predictor):
@@ -106,6 +123,7 @@ class HeadPredictor(Predictor):
         from pathlib import Path
         from model.corpus.pipeline import sha256_file
         from model.policy_head.head import load_head
+
         self.head_dir = Path(head_dir)
         self.head_sha256 = sha256_file(self.head_dir / "head.pt")
         head = load_head(self.head_dir)
@@ -116,10 +134,14 @@ class HeadPredictor(Predictor):
         # A head trained by model.policy_head.train carries a manifest binding it to the base, the adapter and
         # the ctok/rules revisions; a mismatch is refused here. A head saved without one still loads.
         from model.policy_head import manifest as head_manifest
+
         self.head_manifest = head_manifest.check(
-            self.head_dir, head_sha256=self.head_sha256, hidden_size=hidden,
+            self.head_dir,
+            head_sha256=self.head_sha256,
+            hidden_size=hidden,
             base_sha256=getattr(self, "base_sha256", None),
-            adapter_sha256=(self.adapter_sha256 or "none") if hasattr(self, "adapter_sha256") else None)
+            adapter_sha256=(self.adapter_sha256 or "none") if hasattr(self, "adapter_sha256") else None,
+        )
 
     def manifest(self):
         out = dict(super().manifest(), head_sha256=self.head_sha256, head_label="human-only move head")
@@ -162,8 +184,13 @@ class HeadPredictor(Predictor):
             new = self._generate(prompt_ids, PLAY_MAX_NEW_TOKENS)
             text = self.tokenizer.decode(new, skip_special_tokens=True)
             fields, extra = resolve_head(
-                text, legal_moves, pick.move, mode,
-                lambda: self._force_reasoning(packet, text_prompt, prompt_ids))
-            return PlayPrediction(latency_ms=(time.perf_counter() - started) * 1000, raw_reply=text,
-                                  input_tokens=head_tokens + len(prompt_ids), output_tokens=len(new) + extra,
-                                  head_move=pick.move, **fields)
+                text, legal_moves, pick.move, mode, lambda: self._force_reasoning(packet, text_prompt, prompt_ids)
+            )
+            return PlayPrediction(
+                latency_ms=(time.perf_counter() - started) * 1000,
+                raw_reply=text,
+                input_tokens=head_tokens + len(prompt_ids),
+                output_tokens=len(new) + extra,
+                head_move=pick.move,
+                **fields,
+            )

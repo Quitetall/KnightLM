@@ -50,11 +50,10 @@ def main():
     b_norm = max(float(p.detach().abs().max()) for n, p in peft_model.named_parameters() if "lora_B" in n)
     peft_model = peft_model.eval()
 
-    holdout = read_corpus(args.corpus)[1][:args.probes]
+    holdout = read_corpus(args.corpus)[1][: args.probes]
     deltas = []
-    for row in holdout[:args.probes]:
-        text = base.processor.apply_chat_template(
-            user_chat(row["packet"]), tokenize=False, add_generation_prompt=True)
+    for row in holdout[: args.probes]:
+        text = base.processor.apply_chat_template(user_chat(row["packet"]), tokenize=False, add_generation_prompt=True)
         ids = torch.tensor([base.tokenizer.encode(text, add_special_tokens=False)], device="cuda")
         with torch.inference_mode():
             with peft_model.disable_adapter():
@@ -67,9 +66,8 @@ def main():
     plain = Predictor(args.model_dir)
     wrapped = Predictor(args.model_dir, adapter)
     path_deltas = []
-    for row in holdout[:args.probes]:
-        text = plain.processor.apply_chat_template(
-            user_chat(row["packet"]), tokenize=False, add_generation_prompt=True)
+    for row in holdout[: args.probes]:
+        text = plain.processor.apply_chat_template(user_chat(row["packet"]), tokenize=False, add_generation_prompt=True)
         ids = torch.tensor([plain.tokenizer.encode(text, add_special_tokens=False)], device="cuda")
         with torch.inference_mode():
             a = plain.model(input_ids=ids, use_cache=False).logits.float().cpu()
@@ -80,8 +78,7 @@ def main():
         "evidence": "provisional_untrained_base_checkpoint",
         "created_utc": datetime.now(timezone.utc).isoformat(),
         "note": "Freshly initialised LoRA adapter (lora_B == 0): functionally the untrained base.",
-        "base": {"repository": profile["repository"], "revision": profile["revision"],
-                 "sha256": WEIGHTS_SHA256},
+        "base": {"repository": profile["repository"], "revision": profile["revision"], "sha256": WEIGHTS_SHA256},
         "adapter_sha256": sha256_file(adapter / "adapter_model.safetensors"),
         "adapter_config_sha256": sha256_file(adapter / "adapter_config.json"),
         "prompt_sha256": sha256_file(ROOT / "prompt.py"),
@@ -89,12 +86,19 @@ def main():
         "tokenizer_sha256": sha256_file(args.model_dir / "tokenizer.json"),
         "chat_template_sha256": sha256_file(args.model_dir / "chat_template.json"),
         "lora_B_max_abs": b_norm,
-        "equivalence": {"probes": args.probes, "dtype": "bfloat16",
-                        "max_logit_delta_adapter_disabled_vs_enabled": max(deltas),
-                        "max_logit_delta_base_vs_saved_adapter_reload": max(path_deltas)},
-        "environment": {"python": sys.version.split()[0], "torch": torch.__version__,
-                        "transformers": transformers.__version__, "peft": peft.__version__,
-                        "gpu": torch.cuda.get_device_name()},
+        "equivalence": {
+            "probes": args.probes,
+            "dtype": "bfloat16",
+            "max_logit_delta_adapter_disabled_vs_enabled": max(deltas),
+            "max_logit_delta_base_vs_saved_adapter_reload": max(path_deltas),
+        },
+        "environment": {
+            "python": sys.version.split()[0],
+            "torch": torch.__version__,
+            "transformers": transformers.__version__,
+            "peft": peft.__version__,
+            "gpu": torch.cuda.get_device_name(),
+        },
     }
     (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(json.dumps(manifest, indent=2))

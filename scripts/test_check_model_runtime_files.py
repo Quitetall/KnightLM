@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Planted violations for scripts/check_model_runtime_files.py."""
+
 import json
 import shutil
 import sys
@@ -20,7 +21,8 @@ class Planted(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         listed = (REPO / "packaging/model-runtime.files").read_text().splitlines()
         for rel in [line for line in listed if line and not line.startswith("#")] + [
-            "packaging/model-runtime.files", TAURI,
+            "packaging/model-runtime.files",
+            TAURI,
         ]:
             target = self.tmp / rel
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -32,8 +34,13 @@ class Planted(unittest.TestCase):
 
     def test_a_missing_import_is_caught(self):
         listing = self.tmp / "packaging/model-runtime.files"
-        listing.write_text("".join(
-            line + "\n" for line in listing.read_text().splitlines() if not line.endswith("model/tokenizer/vocab.py")))
+        listing.write_text(
+            "".join(
+                line + "\n"
+                for line in listing.read_text().splitlines()
+                if not line.endswith("model/tokenizer/vocab.py")
+            )
+        )
         errors = check.check(self.tmp)
         self.assertTrue(any("needed by the model server" in e and "vocab.py" in e for e in errors), errors)
 

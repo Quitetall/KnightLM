@@ -14,6 +14,7 @@ and no dependency may carry the package name of a forbidden crate. Reads files o
 
 Usage: check_layers.py [--root DIR]
 """
+
 import argparse
 from pathlib import Path
 import sys
@@ -79,7 +80,9 @@ def check(root):
                     target = (crate / path).resolve() if not spec.get("workspace") else (root / path).resolve()
                     if target not in allowed:
                         shown = target.relative_to(root) if root in target.parents else target
-                        problems.append(f"{rel}: path dependency {name} -> {shown} is outside the rules layer {list(RULES)}")
+                        problems.append(
+                            f"{rel}: path dependency {name} -> {shown} is outside the rules layer {list(RULES)}"
+                        )
     return problems
 
 

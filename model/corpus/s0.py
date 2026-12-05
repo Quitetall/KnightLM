@@ -38,10 +38,24 @@ LEGACY_FORMAT = "knightlm-s0-rules-qa-v1"  # completion move = the human move; r
 FORMATS = (FORMAT, LEGACY_FORMAT)
 GENERATOR_VERSION = "s0-rules-qa-v2"
 EDGE_TYPES = ("attackers_of", "defenders_of")  # cgt/1 edge questions: only graph arms show the edges
-TYPES = ("side_to_move", "piece_on_square", "attackers_of", "defenders_of", "legal_moves_of",
-         "in_check", "captures", "material")
-ARMS = {"t0": "play", "t2": "play-cgt", "t2-full": "play-cgt-full",
-        "t1": "play-t1", "t3": "play-t3", "t3-full": "play-t3-full"}
+TYPES = (
+    "side_to_move",
+    "piece_on_square",
+    "attackers_of",
+    "defenders_of",
+    "legal_moves_of",
+    "in_check",
+    "captures",
+    "material",
+)
+ARMS = {
+    "t0": "play",
+    "t2": "play-cgt",
+    "t2-full": "play-cgt-full",
+    "t1": "play-t1",
+    "t3": "play-t3",
+    "t3-full": "play-t3-full",
+}
 NAMES = {"K": "king", "Q": "queen", "R": "rook", "B": "bishop", "N": "knight", "P": "pawn"}
 POINTS = {"P": 1, "N": 3, "B": 3, "R": 5, "Q": 9, "K": 0}
 ORDER = "KQRBNP"
@@ -76,6 +90,7 @@ def pick(options, *key):
 
 # --- rules revision ------------------------------------------------------------------------
 
+
 def _git(repo, *args):
     done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=60)
     if done.returncode:
@@ -102,10 +117,12 @@ def check_rules(recorded, current):
         if recorded.get(key) != current.get(key):
             raise ValueError(
                 f"rules revision differs ({key}: corpus {recorded.get(key)} vs in use {current.get(key)}); "
-                "rebuild the corpus or pass --allow-rules-drift")
+                "rebuild the corpus or pass --allow-rules-drift"
+            )
 
 
 # --- facts from the compiler ---------------------------------------------------------------
+
 
 def parse_cgt(text):
     """Sections of a cgt text: board (node->square), atk, def (target node -> sorted attackers), check."""
@@ -157,6 +174,7 @@ def is_capture(board, turn_white, uci):
 
 # --- question builders ----------------------------------------------------------------------
 
+
 def build_qa(packet, cgt, facts, target):
     """The (type, question, answer) for one position, or raise if the compiler facts disagree."""
     fen = packet["fen"]
@@ -182,19 +200,34 @@ def _make(kind, key, packet, cgt, facts, nodes, turn_white):
     if kind == "in_check":
         q = pick(["Is the side to move in check?", "Is the king of the side to move in check?"], key, "q")
         yes = bool(cgt["check"])
-        return {"type": kind, "question": q,
-                "answer": f"Yes, {side} is in check." if yes else f"No, {side} is not in check."}
+        return {
+            "type": kind,
+            "question": q,
+            "answer": f"Yes, {side} is in check." if yes else f"No, {side} is not in check.",
+        }
     if kind == "material":
-        q = pick(["What is the material count in points (pawn 1, knight 3, bishop 3, rook 5, queen 9)?",
-                  "Count each side's material in points (pawn 1, knight 3, bishop 3, rook 5, queen 9)."], key, "q")
+        q = pick(
+            [
+                "What is the material count in points (pawn 1, knight 3, bishop 3, rook 5, queen 9)?",
+                "Count each side's material in points (pawn 1, knight 3, bishop 3, rook 5, queen 9).",
+            ],
+            key,
+            "q",
+        )
         white = sum(POINTS[p.upper()] for p in nodes.values() if p.isupper())
         black = sum(POINTS[p.upper()] for p in nodes.values() if p.islower())
         if (white, black) != (facts["points"]["white"], facts["points"]["black"]):
             raise ValueError(f"material from cgt differs from corpus-facts for {packet['fen']}")
         return {"type": kind, "question": q, "answer": f"White {white}, black {black}."}
     if kind == "captures":
-        q = pick(["Which legal moves capture a piece? Give the count and the moves.",
-                  "List the capturing legal moves with their count."], key, "q")
+        q = pick(
+            [
+                "Which legal moves capture a piece? Give the count and the moves.",
+                "List the capturing legal moves with their count.",
+            ],
+            key,
+            "q",
+        )
         caps = sorted(m for m in packet["legal_moves"] if is_capture(nodes, turn_white, m))
         if len(caps) != facts["legal_capture_count"]:
             raise ValueError(f"capture count from rules differs from corpus-facts for {packet['fen']}")
@@ -220,8 +253,14 @@ def _make(kind, key, packet, cgt, facts, nodes, turn_white):
         sources = sorted(edges.get(target, []), key=node_key)
         verb = "attack" if kind == "attackers_of" else "defend"
         noun = "Attackers" if kind == "attackers_of" else "Defenders"
-        q = pick([f"Which pieces {verb} the {describe(target)}? {ATTACK_NOTE}",
-                  f"List the {noun.lower()} of the {describe(target)}. {ATTACK_NOTE}"], key, "q")
+        q = pick(
+            [
+                f"Which pieces {verb} the {describe(target)}? {ATTACK_NOTE}",
+                f"List the {noun.lower()} of the {describe(target)}. {ATTACK_NOTE}",
+            ],
+            key,
+            "q",
+        )
         listing = ", ".join(describe(s) for s in sources) if sources else "none"
         return {"type": kind, "question": q, "answer": f"{noun}: {listing}."}
     if kind == "legal_moves_of":
@@ -233,8 +272,14 @@ def _make(kind, key, packet, cgt, facts, nodes, turn_white):
             return None
         square = pick(mine, key, "sq")
         moves = sorted(by_from[square])
-        q = pick([f"List the legal moves of the {describe(node_name(nodes, square))}.",
-                  f"What are the legal moves of the {describe(node_name(nodes, square))}?"], key, "q")
+        q = pick(
+            [
+                f"List the legal moves of the {describe(node_name(nodes, square))}.",
+                f"What are the legal moves of the {describe(node_name(nodes, square))}?",
+            ],
+            key,
+            "q",
+        )
         return {"type": kind, "question": q, "answer": f"Legal moves: {' '.join(moves)}"}
     raise ValueError(kind)
 
@@ -248,6 +293,7 @@ def describe_square(nodes, square):
 
 
 # --- rows -----------------------------------------------------------------------------------
+
 
 def compile_inputs(binary, rows, timeout=3600):
     """cgt-full text and corpus-facts for each row's position."""
@@ -269,12 +315,23 @@ def make_row(index, split, row, qa, arm, binary, fmt=FORMAT):
     move = completion_move(row, fmt)
     completion = prompt_module.format_play_completion(qa["answer"], move)
     extra = {} if fmt == LEGACY_FORMAT else {"move": move}
-    return {**extra, 
-        "id": f"s0-{split}-{index:06}", "family": row["family"], "game_id": row["game_id"],
-        "packet": row["packet"], "ply": row["ply"], "position_key": row["position_key"],
-        "source": row["source"], "target": row["target"], "utc_date": row["utc_date"],
-        "utc_time": row["utc_time"], "qa": qa, "arm": arm, "prompt_kind": kind,
-        "prompt": prompt, "completion": completion,
+    return {
+        **extra,
+        "id": f"s0-{split}-{index:06}",
+        "family": row["family"],
+        "game_id": row["game_id"],
+        "packet": row["packet"],
+        "ply": row["ply"],
+        "position_key": row["position_key"],
+        "source": row["source"],
+        "target": row["target"],
+        "utc_date": row["utc_date"],
+        "utc_time": row["utc_time"],
+        "qa": qa,
+        "arm": arm,
+        "prompt_kind": kind,
+        "prompt": prompt,
+        "completion": completion,
     }
 
 
@@ -290,12 +347,17 @@ def build_rows(binary, rows, split, arm):
 def matched_sha256(train, holdout):
     digest = hashlib.sha256()
     for row in (*train, *holdout):
-        digest.update(json.dumps([row["id"], row["qa"]["type"], row["qa"]["question"], row["qa"]["answer"]],
-                                 separators=(",", ":")).encode() + b"\n")
+        digest.update(
+            json.dumps(
+                [row["id"], row["qa"]["type"], row["qa"]["question"], row["qa"]["answer"]], separators=(",", ":")
+            ).encode()
+            + b"\n"
+        )
     return digest.hexdigest()
 
 
 # --- validation and audit ---------------------------------------------------------------------
+
 
 def validate_rows(rows, source, arm, fmt=FORMAT):
     kind = ARMS[arm]
@@ -372,7 +434,10 @@ def read_corpus(root, allow_rules_drift=False, current=None):
         validate_rows(rows, manifest["source"]["file"], manifest["arm"], manifest["format"])
         stamps = sorted(map(pipeline.timestamp, rows))
         if (pipeline.utc(stamps[0]), pipeline.utc(stamps[-1]), pipeline.months(rows)) != (
-                entry["first_utc"], entry["last_utc"], entry["months"]):
+            entry["first_utc"],
+            entry["last_utc"],
+            entry["months"],
+        ):
             raise ValueError(f"{name} time range does not match the manifest")
         splits.append(rows)
     pipeline.audit_splits(*splits)
@@ -392,6 +457,7 @@ def type_counts(rows):
 
 # --- build -----------------------------------------------------------------------------------
 
+
 def sha256_file(path):
     return pipeline.sha256_file(Path(path))
 
@@ -407,25 +473,32 @@ def write_corpus(output, train, holdout, arm, binary, current, source, parent_me
         "source": source,
         "parent": parent_meta,
         "split": split,
-        "rules": {**{k: v for k, v in current.items() if k != "dirty"},
-                  "crates": list(RULES_CRATES),
-                  "binary_sha256": sha256_file(binary)},
+        "rules": {
+            **{k: v for k, v in current.items() if k != "dirty"},
+            "crates": list(RULES_CRATES),
+            "binary_sha256": sha256_file(binary),
+        },
         "compiler_sha256": sha256_file(binary),
-        "generator": {"version": GENERATOR_VERSION, "sha256": generator_sha256(),
-                      "question_types": list(TYPES),
-                      "oracle": "knightlm cgt --variant full, knightlm corpus-facts, packet legal_moves",
-                      "attack_semantics": "cgt/1 atk/def edges: geometric, pins ignored",
-                      "prompt": "model.prompt.qa_prompt(prompt_kind, packet, question)",
-                      "completion": "one submit_move call: reasoning is the answer, move is neutral_move(packet): the "
-                                    "smallest legal UCI string (the human move is not used)",
-                      "neutral_move": "min(packet.legal_moves)",
-                      "edge_question_types": list(EDGE_TYPES)},
+        "generator": {
+            "version": GENERATOR_VERSION,
+            "sha256": generator_sha256(),
+            "question_types": list(TYPES),
+            "oracle": "knightlm cgt --variant full, knightlm corpus-facts, packet legal_moves",
+            "attack_semantics": "cgt/1 atk/def edges: geometric, pins ignored",
+            "prompt": "model.prompt.qa_prompt(prompt_kind, packet, question)",
+            "completion": "one submit_move call: reasoning is the answer, move is neutral_move(packet): the "
+            "smallest legal UCI string (the human move is not used)",
+            "neutral_move": "min(packet.legal_moves)",
+            "edge_question_types": list(EDGE_TYPES),
+        },
         "shard_games": shard_games,
         "reserved_families": sorted({r["family"] for r in holdout}),
         "matched_sha256": matched_sha256(train, holdout),
         "question_counts": {"train": type_counts(train), "holdout": type_counts(holdout)},
-        "shards": {name: pipeline.write_shards(output, name, rows, shard_games)
-                   for name, rows in zip(pipeline.SPLITS, (train, holdout), strict=True)},
+        "shards": {
+            name: pipeline.write_shards(output, name, rows, shard_games)
+            for name, rows in zip(pipeline.SPLITS, (train, holdout), strict=True)
+        },
     }
     (output / pipeline.MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
     return manifest
@@ -446,12 +519,26 @@ def build(args, parser):
             raise ValueError("parent corpus has too few rows")
         train = build_rows(binary, parent_train[: args.train], "train", args.arm)
         holdout = build_rows(binary, parent_holdout[: args.holdout], "holdout", args.arm)
-        parent_meta = {"corpus": args.parent.name, "format": parent["format"],
-                       "manifest_sha256": sha256_file(args.parent / pipeline.MANIFEST),
-                       "train_rows_used": args.train, "holdout_rows_used": args.holdout,
-                       "selection": "first N rows of the parent's train and holdout shards, in shard order"}
-        write_corpus(args.output, train, holdout, args.arm, binary, current, parent["source"], parent_meta,
-                     parent["split"], args.shard_games)
+        parent_meta = {
+            "corpus": args.parent.name,
+            "format": parent["format"],
+            "manifest_sha256": sha256_file(args.parent / pipeline.MANIFEST),
+            "train_rows_used": args.train,
+            "holdout_rows_used": args.holdout,
+            "selection": "first N rows of the parent's train and holdout shards, in shard order",
+        }
+        write_corpus(
+            args.output,
+            train,
+            holdout,
+            args.arm,
+            binary,
+            current,
+            parent["source"],
+            parent_meta,
+            parent["split"],
+            args.shard_games,
+        )
         for rows in read_corpus(args.output):
             verify_rows(rows, binary, args.arm)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:

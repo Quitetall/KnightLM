@@ -64,6 +64,7 @@ def generator_sha256():
 
 # --- independent attack oracle -----------------------------------------------------------------
 
+
 def attackers_py(board, square):
     """Squares of the pieces that attack the piece on `square` (opposing colour), geometric, pins ignored.
 
@@ -110,6 +111,7 @@ def _attackers(board, square, by):
 
 
 # --- facts the reasoning may state ---------------------------------------------------------------
+
 
 def plan_facts(facts):
     """At most MAX_FACTS facts, in priority order: the capture victim's defence, the most valuable own
@@ -159,12 +161,19 @@ def call_list(facts, uci, plan):
 
 # --- compiler reads ---------------------------------------------------------------------------------
 
+
 def compute_reads(binary, items, timeout=3600):
     """Run `knightlm corpus-reads` on [{fen, calls: [(name, arguments)]}]; return the rendered results."""
-    payload = "".join(json.dumps({"fen": i["fen"], "calls": [{"name": n, "arguments": a} for n, a in i["calls"]]},
-                                 separators=(",", ":")) + "\n" for i in items)
-    done = subprocess.run([str(Path(binary).resolve()), "corpus-reads"], input=payload.encode(),
-                          capture_output=True, timeout=timeout)
+    payload = "".join(
+        json.dumps(
+            {"fen": i["fen"], "calls": [{"name": n, "arguments": a} for n, a in i["calls"]]}, separators=(",", ":")
+        )
+        + "\n"
+        for i in items
+    )
+    done = subprocess.run(
+        [str(Path(binary).resolve()), "corpus-reads"], input=payload.encode(), capture_output=True, timeout=timeout
+    )
     if done.returncode:
         raise ValueError(done.stderr.decode().strip())
     replies = [json.loads(line) for line in done.stdout.splitlines()]
@@ -182,13 +191,14 @@ def unwrap(rendered):
     """The reply object inside one `<tool_result>` string."""
     if not (rendered.startswith(RESULT_OPEN) and rendered.endswith(RESULT_CLOSE)):
         raise ValueError("not a tool result")
-    reply = json.loads(rendered[len(RESULT_OPEN):-len(RESULT_CLOSE)])
+    reply = json.loads(rendered[len(RESULT_OPEN) : -len(RESULT_CLOSE)])
     if not reply["ok"]:
         raise ValueError(f"tool call failed: {reply['error']}")
     return reply["result"]
 
 
 # --- sentences ---------------------------------------------------------------------------------------
+
 
 def other(color):
     return "black" if color == "white" else "white"
@@ -269,8 +279,11 @@ def build_text(facts, uci, plan, results, variant):
 
     board = Board(facts["fen"])
     quoting = variant == "b"
-    sentences = [opening(facts, results, quoting), reasoning.material(facts, ()), *(
-        fact_sentence(f, board, results, facts["turn"], quoting) for f in plan)]
+    sentences = [
+        opening(facts, results, quoting),
+        reasoning.material(facts, ()),
+        *(fact_sentence(f, board, results, facts["turn"], quoting) for f in plan),
+    ]
     sentences.append(move_sentence(facts, uci, results, quoting))
     return " ".join(sentences)
 
@@ -281,6 +294,7 @@ def fits(text, variant):
 
 
 # --- one row: plan, reads, text ----------------------------------------------------------------------
+
 
 def result_map(calls, rendered, facts, board):
     """{call_key: reply} for every call, with attackers/defenders checked against the independent oracle."""
@@ -339,8 +353,13 @@ def derive(binary, facts_list, ucis, variant):
 
 # --- completions -----------------------------------------------------------------------------------------
 
+
 def call_text(name, arguments):
-    return TOOL_OPEN + json.dumps({"name": name, "arguments": arguments}, separators=(",", ":"), ensure_ascii=False) + TOOL_CLOSE
+    return (
+        TOOL_OPEN
+        + json.dumps({"name": name, "arguments": arguments}, separators=(",", ":"), ensure_ascii=False)
+        + TOOL_CLOSE
+    )
 
 
 def transcript(calls, rendered, text, uci):
@@ -361,8 +380,11 @@ def _check_arguments(name, arguments):
         spec = schema["properties"][key]
         if spec["type"] == "string" and not isinstance(value, str):
             raise ValueError(f"{name}.{key} must be a string")
-        if spec["type"] == "array" and not (isinstance(value, list) and spec["minItems"] <= len(value) <= spec["maxItems"]
-                                            and all(isinstance(v, str) for v in value)):
+        if spec["type"] == "array" and not (
+            isinstance(value, list)
+            and spec["minItems"] <= len(value) <= spec["maxItems"]
+            and all(isinstance(v, str) for v in value)
+        ):
             raise ValueError(f"{name}.{key} must be a list of 1 to 8 strings")
 
 
@@ -372,7 +394,7 @@ def parse_transcript(text):
     Shape: read call, its result, ... then exactly one final submit_move and nothing else."""
     parts, position = [], 0
     for found in BLOCK.finditer(text):
-        if text[position:found.start()].strip():
+        if text[position : found.start()].strip():
             raise ValueError("extra text outside calls and results")
         position = found.end()
         parts.append(("call", found.group(1)) if found.group(1) is not None else ("result", found.group(0)))
@@ -387,8 +409,12 @@ def parse_transcript(text):
                 call = json.loads(body)
             except ValueError:
                 raise ValueError("malformed read call") from None
-            if not isinstance(call, dict) or sorted(call) != ["arguments", "name"] or call["name"] not in READ_TOOLS \
-                    or not isinstance(call["arguments"], dict):
+            if (
+                not isinstance(call, dict)
+                or sorted(call) != ["arguments", "name"]
+                or call["name"] not in READ_TOOLS
+                or not isinstance(call["arguments"], dict)
+            ):
                 raise ValueError("not a play-schema read call")
             _check_arguments(call["name"], call["arguments"])
             reads.append([call["name"], call["arguments"], None])
@@ -417,11 +443,16 @@ def check_quotes(text, reads, require=True):
 
 # --- rows ---------------------------------------------------------------------------------------------------
 
+
 def claim_stats(row_fen, legal, text, uci):
     result = explain.check_explanation(row_fen, legal, text, uci)
-    return {"checkable": result["checkable_total"], "failed": result["failed_total"],
-            "by_type": {k: v["checkable"] for k, v in result["claim_types"].items() if v["checkable"]},
-            "unchecked": sum(result["unchecked"].values()), "failures": result["failures"]}
+    return {
+        "checkable": result["checkable_total"],
+        "failed": result["failed_total"],
+        "by_type": {k: v["checkable"] for k, v in result["claim_types"].items() if v["checkable"]},
+        "unchecked": sum(result["unchecked"].values()),
+        "failures": result["failures"],
+    }
 
 
 def make_row(index, split, row, variant, plan, calls, rendered, text, kind=None):
@@ -433,19 +464,32 @@ def make_row(index, split, row, variant, plan, calls, rendered, text, kind=None)
         completion, segments = prompt_module.format_play_completion(text, uci), None
     claims = claim_stats(row["packet"]["fen"], row["packet"]["legal_moves"], text, uci)
     out = {
-        "id": f"r2{variant}-{split}-{index:06}", "family": row["family"], "game_id": row["game_id"],
-        "packet": row["packet"], "ply": row["ply"], "position_key": row["position_key"],
-        "source": row["source"], "target": uci, "utc_date": row["utc_date"], "utc_time": row["utc_time"],
-        "variant": variant, "prompt_kind": kind, "reasoning": text, "move": uci,
+        "id": f"r2{variant}-{split}-{index:06}",
+        "family": row["family"],
+        "game_id": row["game_id"],
+        "packet": row["packet"],
+        "ply": row["ply"],
+        "position_key": row["position_key"],
+        "source": row["source"],
+        "target": uci,
+        "utc_date": row["utc_date"],
+        "utc_time": row["utc_time"],
+        "variant": variant,
+        "prompt_kind": kind,
+        "reasoning": text,
+        "move": uci,
         "facts": [{k: f[k] for k in ("kind", "square", "piece")} for f in plan],
         "reads": [{"name": n, "arguments": a} for n, a in calls],
         "claims": {k: claims[k] for k in ("checkable", "failed", "by_type", "unchecked")},
-        "prompt": prompt_module.play_prompt(kind, row["packet"]), "completion": completion,
+        "prompt": prompt_module.play_prompt(kind, row["packet"]),
+        "completion": completion,
     }
     if segments is not None:
         out["segments"] = segments
     if claims["failed"] or not claims["checkable"]:
-        raise ValueError(f"{out['id']}: {claims['failed']} failed of {claims['checkable']} claims: {claims['failures'][:2]}")
+        raise ValueError(
+            f"{out['id']}: {claims['failed']} failed of {claims['checkable']} claims: {claims['failures'][:2]}"
+        )
     return out
 
 
@@ -456,25 +500,35 @@ def build_rows(binary, rows, split, variant, kind=None):
         if not fact.get("ok"):
             raise ValueError(f"corpus-facts failed for {item['fen']}: {fact.get('error')}")
     derived = derive(binary, facts_list, [i["move"] for i in items], variant)
-    return [make_row(i, split, row, variant, *parts, kind=kind) for i, (row, parts) in enumerate(zip(rows, derived, strict=True))]
+    return [
+        make_row(i, split, row, variant, *parts, kind=kind)
+        for i, (row, parts) in enumerate(zip(rows, derived, strict=True))
+    ]
 
 
 # --- validation and audit ---------------------------------------------------------------------------------------
+
 
 def validate_rows(rows, source, variant):
     seen = set()
     for row in rows:
         packet = row["packet"]
         if (
-            row["source"] != source or row["variant"] != variant or row["id"] in seen
-            or packet["schema_version"] != 1 or packet["ruleset"] != "standard-untimed-v1"
+            row["source"] != source
+            or row["variant"] != variant
+            or row["id"] in seen
+            or packet["schema_version"] != 1
+            or packet["ruleset"] != "standard-untimed-v1"
             or packet["history_complete"] is not True
             or row["position_key"] != " ".join(packet["fen"].split()[:4])
-            or row["target"] not in packet["legal_moves"] or row["move"] != row["target"]
+            or row["target"] not in packet["legal_moves"]
+            or row["move"] != row["target"]
             or row.get("prompt_kind") not in ALLOWED_KINDS[variant]
             or row["prompt"] != prompt_module.play_prompt(row["prompt_kind"], packet)
-            or row["claims"]["failed"] or not row["claims"]["checkable"]
-            or len(row["reasoning"]) > LIMITS[variant]["chars"] or "\n" in row["reasoning"]
+            or row["claims"]["failed"]
+            or not row["claims"]["checkable"]
+            or len(row["reasoning"]) > LIMITS[variant]["chars"]
+            or "\n" in row["reasoning"]
         ):
             raise ValueError(f"invalid reasoning-v2 row {row.get('id')}")
         seen.add(row["id"])
@@ -504,7 +558,9 @@ def verify_rows(rows, binary, variant):
 def matched_sha256(train, holdout):
     digest = hashlib.sha256()
     for row in (*train, *holdout):
-        digest.update(json.dumps([row["id"][4:], row["position_key"], row["target"]], separators=(",", ":")).encode() + b"\n")
+        digest.update(
+            json.dumps([row["id"][4:], row["position_key"], row["target"]], separators=(",", ":")).encode() + b"\n"
+        )
     return digest.hexdigest()
 
 
@@ -538,7 +594,10 @@ def read_corpus(root, allow_rules_drift=False, current=None):
         validate_rows(rows, manifest["source"]["file"], variant)
         stamps = sorted(map(pipeline.timestamp, rows))
         if (pipeline.utc(stamps[0]), pipeline.utc(stamps[-1]), pipeline.months(rows)) != (
-                entry["first_utc"], entry["last_utc"], entry["months"]):
+            entry["first_utc"],
+            entry["last_utc"],
+            entry["months"],
+        ):
             raise ValueError(f"{name} time range does not match the manifest")
         splits.append(rows)
     pipeline.audit_splits(*splits)
@@ -550,8 +609,14 @@ def read_corpus(root, allow_rules_drift=False, current=None):
 
 
 def claim_totals(rows):
-    totals = {"rows": len(rows), "checkable_claims": 0, "failed_claims": 0, "rows_with_a_failed_claim": 0,
-              "by_type": {}, "unchecked_claims": 0}
+    totals = {
+        "rows": len(rows),
+        "checkable_claims": 0,
+        "failed_claims": 0,
+        "rows_with_a_failed_claim": 0,
+        "by_type": {},
+        "unchecked_claims": 0,
+    }
     for row in rows:
         claims = row["claims"]
         totals["checkable_claims"] += claims["checkable"]
@@ -574,26 +639,34 @@ def write_corpus(output, train, holdout, variant, binary, current, parent, paren
         "source": parent["source"],
         "parent": parent_meta,
         "split": parent["split"],
-        "rules": {**{k: v for k, v in current.items() if k != "dirty"}, "crates": list(s0.RULES_CRATES),
-                  "binary_sha256": pipeline.sha256_file(binary)},
+        "rules": {
+            **{k: v for k, v in current.items() if k != "dirty"},
+            "crates": list(s0.RULES_CRATES),
+            "binary_sha256": pipeline.sha256_file(binary),
+        },
         "compiler_sha256": pipeline.sha256_file(binary),
         "generator": {
-            "version": GENERATOR_VERSION, "sha256": generator_sha256(), "limits": LIMITS[variant],
+            "version": GENERATOR_VERSION,
+            "sha256": generator_sha256(),
+            "limits": LIMITS[variant],
             "oracle": "knightlm corpus-facts, knightlm corpus-reads (RuleSession), model.eval.explain, independent attacker recomputation",
             "claims": "side to move, check, material, attackers/defenders/undefended facts, the chosen move; no counts, no judgement",
             "attack_semantics": "geometric (pins ignored), as the attackers_of / defenders_of read tools",
             "prompt": "model.prompt.play_prompt(prompt_kind, packet): `play` for a, `play-reads` for b (the instruction "
-                      "allows read calls before submit_move)",
-            "completion": "one submit_move call" if variant == "a" else
-            "read calls each followed by its harness-rendered result, then one submit_move; segments mark loss spans",
+            "allows read calls before submit_move)",
+            "completion": "one submit_move call"
+            if variant == "a"
+            else "read calls each followed by its harness-rendered result, then one submit_move; segments mark loss spans",
             "tools": sorted(READ_TOOLS) if variant == "b" else [],
         },
         "shard_games": shard_games,
         "reserved_families": sorted({r["family"] for r in holdout}),
         "matched_sha256": matched_sha256(train, holdout),
         "claims": {"train": claim_totals(train), "holdout": claim_totals(holdout)},
-        "shards": {name: pipeline.write_shards(output, name, rows, shard_games)
-                   for name, rows in zip(pipeline.SPLITS, (train, holdout), strict=True)},
+        "shards": {
+            name: pipeline.write_shards(output, name, rows, shard_games)
+            for name, rows in zip(pipeline.SPLITS, (train, holdout), strict=True)
+        },
     }
     (output / pipeline.MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
     return manifest
@@ -612,16 +685,23 @@ def build(args, parser):
             raise ValueError("parent corpus has too few rows")
         train = build_rows(binary, parent_train[: args.train], "train", args.variant)
         holdout = build_rows(binary, parent_holdout[: args.holdout], "holdout", args.variant)
-        parent_meta = {"corpus": args.parent.name, "format": parent["format"],
-                       "manifest_sha256": pipeline.sha256_file(args.parent / pipeline.MANIFEST),
-                       "train_rows_used": args.train, "holdout_rows_used": args.holdout,
-                       "selection": "first N rows of the parent's train and holdout shards, in shard order"}
+        parent_meta = {
+            "corpus": args.parent.name,
+            "format": parent["format"],
+            "manifest_sha256": pipeline.sha256_file(args.parent / pipeline.MANIFEST),
+            "train_rows_used": args.train,
+            "holdout_rows_used": args.holdout,
+            "selection": "first N rows of the parent's train and holdout shards, in shard order",
+        }
         write_corpus(args.output, train, holdout, args.variant, binary, current, parent, parent_meta, args.shard_games)
         for rows in read_corpus(args.output):
             verify_rows(rows, binary, args.variant)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         parser.exit(1, f"reasoning-v2 build failed: {error}\n")
-    print(f"Verified {len(train)} train and {len(holdout)} holdout reasoning-v2{args.variant} rows in {args.output}", flush=True)
+    print(
+        f"Verified {len(train)} train and {len(holdout)} holdout reasoning-v2{args.variant} rows in {args.output}",
+        flush=True,
+    )
 
 
 def audit(args, parser):
@@ -635,7 +715,9 @@ def audit(args, parser):
                 verify_rows(split, args.knightlm.resolve(), manifest["variant"])
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         parser.exit(1, f"reasoning-v2 audit failed: {error}\n")
-    print(f"Accepted {len(train)} train and {len(holdout)} holdout rows in {args.corpus}: zero failed claims", flush=True)
+    print(
+        f"Accepted {len(train)} train and {len(holdout)} holdout rows in {args.corpus}: zero failed claims", flush=True
+    )
 
 
 def main():

@@ -39,11 +39,15 @@ def row_stats(logits, legal, target):
     raw = softmax(list(logits))
     raw_top = raw_argmax(logits)
     return {
-        "masked_top1": ranked[0], "masked_top1_hit": ranked[0] == target,
+        "masked_top1": ranked[0],
+        "masked_top1_hit": ranked[0] == target,
         "masked_top3_hit": target in ranked[:3],
-        "masked_target_prob": probs[target], "masked_top1_conf": probs[ranked[0]],
+        "masked_target_prob": probs[target],
+        "masked_top1_conf": probs[ranked[0]],
         "nll": -math.log(max(probs[target], 1e-12)),
-        "raw_top1": raw_top, "raw_top1_legal": raw_top in legal, "raw_top1_hit": raw_top == target,
+        "raw_top1": raw_top,
+        "raw_top1_legal": raw_top in legal,
+        "raw_top1_hit": raw_top == target,
         "raw_illegal_mass": sum(p for i, p in enumerate(raw) if i not in legal),
     }
 
@@ -70,7 +74,13 @@ def aggregate(stats):
     if not n:
         return {"n": 0}
     mean = lambda key: round(sum(float(s[key]) for s in stats) / n, 4)
-    return {"n": n, "masked_top1": mean("masked_top1_hit"), "masked_top3": mean("masked_top3_hit"),
-            "masked_nll": mean("nll"), "raw_top1_legal": mean("raw_top1_legal"), "raw_top1_match": mean("raw_top1_hit"),
-            "raw_illegal_mass_mean": mean("raw_illegal_mass"),
-            "calibration": calibration([s["masked_top1_conf"] for s in stats], [s["masked_top1_hit"] for s in stats])}
+    return {
+        "n": n,
+        "masked_top1": mean("masked_top1_hit"),
+        "masked_top3": mean("masked_top3_hit"),
+        "masked_nll": mean("nll"),
+        "raw_top1_legal": mean("raw_top1_legal"),
+        "raw_top1_match": mean("raw_top1_hit"),
+        "raw_illegal_mass_mean": mean("raw_illegal_mass"),
+        "calibration": calibration([s["masked_top1_conf"] for s in stats], [s["masked_top1_hit"] for s in stats]),
+    }

@@ -57,8 +57,13 @@ def _dest_key(item):
     if m.group(1):
         return (1, 0, 0, 0, 0 if m.group(1) == "O-O" else 1)
     promo = m.group(6)
-    return (0, vocab.FILES.index(m.group(4)[0]), vocab.RANKS.index(m.group(4)[1]),
-            0 if not promo else "QRBN".index(promo[1]) + 1, 0)
+    return (
+        0,
+        vocab.FILES.index(m.group(4)[0]),
+        vocab.RANKS.index(m.group(4)[1]),
+        0 if not promo else "QRBN".index(promo[1]) + 1,
+        0,
+    )
 
 
 def _node_ids(node):
@@ -131,7 +136,10 @@ def encode(text):
             _number_ids(words[2], 1, 99999)
             ids += [ID["<k:clock>"], _HM_FIRST + hm] + [_DIGIT_FIRST + int(d) for d in words[2]]
         elif w0 == "rep" and len(words) == 2:
-            ids += [ID["<k:rep>"], ID["<rep:?>"] if words[1] == "?" else _REP_FIRST + _number_ids(words[1], 0, vocab.MAX_REP)]
+            ids += [
+                ID["<k:rep>"],
+                ID["<rep:?>"] if words[1] == "?" else _REP_FIRST + _number_ids(words[1], 0, vocab.MAX_REP),
+            ]
         elif w0 == "term" and len(words) == 2 and f"<term:{words[1]}>" in ID:
             ids += [ID["<k:term>"], ID[f"<term:{words[1]}>"]]
         elif w0 in ("W:", "B:"):

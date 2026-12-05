@@ -75,9 +75,7 @@ def split_candidates(rows, train_count, holdout_count):
         holdout = select_unique((row for row in later if row["family"] in held_out), holdout_count)
         if len(holdout) == holdout_count:
             break
-    train = select_unique(
-        (row for row in earlier if row["family"] not in held_out), train_count, holdout
-    )
+    train = select_unique((row for row in earlier if row["family"] not in held_out), train_count, holdout)
     if len(train) != train_count or len(holdout) != holdout_count:
         raise ValueError(f"could only split {len(train)} train/{len(holdout)} holdout; increase --candidates")
     audit_splits(train, holdout)
@@ -105,7 +103,9 @@ def verify_reasoning(rows, binary, timeout=3600):
 
     for row, text in zip(rows, reasoning.reasoning_for_rows(binary, rows, timeout), strict=True):
         if row["reasoning"] != text:
-            raise ValueError(f"reasoning for game {row['game_id']} differs from the {reasoning.GENERATOR_VERSION} generator")
+            raise ValueError(
+                f"reasoning for game {row['game_id']} differs from the {reasoning.GENERATOR_VERSION} generator"
+            )
 
 
 def validate_rows(rows, source, reasoning=False):
@@ -219,8 +219,7 @@ def read_corpus(root, allow_rules_drift=False):
     if listed != present:
         raise ValueError(f"shards not accounted for by the manifest: {sorted(listed ^ present)[:3]}")
     splits = [
-        read_split(root, name, manifest["shards"][name], manifest["source"]["file"], reasoning)
-        for name in SPLITS
+        read_split(root, name, manifest["shards"][name], manifest["source"]["file"], reasoning) for name in SPLITS
     ]
     audit_splits(*splits)
     if manifest["reserved_families"] != sorted({row["family"] for row in splits[1]}):
@@ -271,7 +270,10 @@ def build(args, parser):
 
             corpus_format = REASONING_FORMAT
             train, holdout = (
-                [dict(row, reasoning=text) for row, text in zip(split, reasoning.reasoning_for_rows(args.knightlm, split), strict=True)]
+                [
+                    dict(row, reasoning=text)
+                    for row, text in zip(split, reasoning.reasoning_for_rows(args.knightlm, split), strict=True)
+                ]
                 for split in (train, holdout)
             )
             extra["reasoning"] = {
@@ -328,8 +330,10 @@ def audit(args, parser):
 
             manifest = json.loads((args.corpus / MANIFEST).read_text())
             if sha256_file(args.knightlm) != manifest["rules"]["binary_sha256"] and not args.allow_rules_drift:
-                raise ValueError("--knightlm binary differs from the one that built the corpus (rules.binary_sha256); "
-                                 "pass --allow-rules-drift to re-derive anyway")
+                raise ValueError(
+                    "--knightlm binary differs from the one that built the corpus (rules.binary_sha256); "
+                    "pass --allow-rules-drift to re-derive anyway"
+                )
             for split in (train, holdout):
                 s0.verify_rows(split, args.knightlm.resolve(), manifest["arm"], manifest_format)
         elif args.knightlm and manifest_format == "knightlm-lichess-v2-reasoning-v2":
@@ -337,8 +341,10 @@ def audit(args, parser):
 
             manifest = json.loads((args.corpus / MANIFEST).read_text())
             if sha256_file(args.knightlm) != manifest["rules"]["binary_sha256"] and not args.allow_rules_drift:
-                raise ValueError("--knightlm binary differs from the one that built the corpus (rules.binary_sha256); "
-                                 "pass --allow-rules-drift to re-derive anyway")
+                raise ValueError(
+                    "--knightlm binary differs from the one that built the corpus (rules.binary_sha256); "
+                    "pass --allow-rules-drift to re-derive anyway"
+                )
             for split in (train, holdout):
                 reasoning2.verify_rows(split, args.knightlm.resolve(), manifest["variant"])
         elif args.knightlm:
@@ -366,15 +372,25 @@ def main():
     make.add_argument("--holdout-games", type=int, default=100)
     make.add_argument("--candidates", type=int, default=4000)
     make.add_argument("--shard-games", type=int, default=10000)
-    make.add_argument("--reasoning", action="store_true",
-                      help="add the rules-derived reasoning field (format knightlm-lichess-v2-reasoning-v1)")
+    make.add_argument(
+        "--reasoning",
+        action="store_true",
+        help="add the rules-derived reasoning field (format knightlm-lichess-v2-reasoning-v1)",
+    )
     make.add_argument("--compile-timeout", type=int, default=3600, help="seconds")
     make.set_defaults(run=build)
     check = commands.add_parser("audit", help="re-check a corpus directory against its manifest")
     check.add_argument("corpus", type=Path)
-    check.add_argument("--knightlm", type=Path, help="reasoning and S0 corpora: also re-derive every reasoning or answer with this binary")
-    check.add_argument("--allow-rules-drift", action="store_true",
-                       help="S0 corpora: accept a recorded rules revision or compiler binary that differs from the one in use")
+    check.add_argument(
+        "--knightlm",
+        type=Path,
+        help="reasoning and S0 corpora: also re-derive every reasoning or answer with this binary",
+    )
+    check.add_argument(
+        "--allow-rules-drift",
+        action="store_true",
+        help="S0 corpora: accept a recorded rules revision or compiler binary that differs from the one in use",
+    )
     check.set_defaults(run=audit)
     args = parser.parse_args()
     args.run(args, parser)

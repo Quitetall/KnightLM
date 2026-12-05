@@ -51,3 +51,16 @@ torchvision = [{ index = "pytorch-cpu" }]
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
 explicit = true
+
+# `ruff format` and `ruff check` (both in `just check`; `just fix` applies them).
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+# pyflakes, pycodestyle errors, import order, pyupgrade, bugbear.
+select = ["E4", "E7", "E9", "F", "I", "UP", "B"]
+ignore = [
+    "E741",  # `l` and `O` are ordinary names in chess code
+    "B905",  # zip(strict=True) would change behaviour; add it where lengths must match
+]

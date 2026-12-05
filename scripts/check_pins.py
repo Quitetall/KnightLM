@@ -13,6 +13,7 @@ transitive resolution (which legitimately differs per lockfile):
 
 Usage: check_pins.py [--root DIR]. Reads files only; writes nothing.
 """
+
 import argparse
 from pathlib import Path
 import sys
@@ -82,8 +83,7 @@ def check(root):
         for name, req in sorted(decl.items()):
             if name in root_decl and root_decl[name] != req:
                 problems.append(
-                    f"{path.relative_to(root)}: {name} requires {req!r}, "
-                    f"root Cargo.toml requires {root_decl[name]!r}"
+                    f"{path.relative_to(root)}: {name} requires {req!r}, root Cargo.toml requires {root_decl[name]!r}"
                 )
     # Rule 2: an exact pin resolves to that version, alone, in every lockfile that has the crate.
     pins = {}
@@ -95,7 +95,9 @@ def check(root):
         if len(by_version) > 1:
             problems.append(
                 f"{name}: exact pins disagree: "
-                + ", ".join(f"={v} in {', '.join(str(p.relative_to(root)) for p in ps)}" for v, ps in sorted(by_version.items()))
+                + ", ".join(
+                    f"={v} in {', '.join(str(p.relative_to(root)) for p in ps)}" for v, ps in sorted(by_version.items())
+                )
             )
     for lock in sorted(p for p in root.rglob("Cargo.lock") if not SKIP_DIRS.intersection(p.relative_to(root).parts)):
         resolved = lock_versions(lock)

@@ -15,6 +15,7 @@ tickets is not done here.
     python3 scripts/sync_issues.py --tickets-json F # use a saved `war view tickets --json` output
     python3 scripts/sync_issues.py --existing-json F  # use a saved `gh issue list --json body,...`
 """
+
 import argparse
 import json
 import re
@@ -76,24 +77,25 @@ def body_for(t, repo):
     link = f"https://github.com/{repo}/blob/main/{rel}" if rel else "(ticket file not found)"
     claims = [c for c in t.get("claims", []) if c.get("actor")]
     held = f"Currently claimed by `{claims[0]['actor']}`." if claims else "Not claimed."
-    return "\n".join([
-        MARKER.format(t["id"]),
-        summary_of(rel) or t["title"],
-        "",
-        f"- **Ticket:** [`{rel}`]({link}) is the record. This issue only mirrors it.",
-        f"- **Progress:** {t.get('done', 0)} of {t.get('total', 0)} items done. Priority {t.get('priority', '?')}. {held}",
-        "",
-        "## How to pick this up",
-        "",
-        "1. Read the ticket and the [contributing guide]"
-        f"(https://github.com/{repo}/blob/main/CONTRIBUTING.md).",
-        f"2. With `war` installed: `war start {t['id']} --as your-github-handle`. Without it, comment here.",
-        "3. Open a draft pull request that mentions the ticket id, with the first result or the blocker.",
-        f"4. When reviewed: `war done {t['id']} --as your-github-handle --note \"Evidence in PR\"`.",
-        "",
-        f"See [CONTRIBUTING](https://github.com/{repo}/blob/main/CONTRIBUTING.md#find-work).",
-        "",
-    ])
+    return "\n".join(
+        [
+            MARKER.format(t["id"]),
+            summary_of(rel) or t["title"],
+            "",
+            f"- **Ticket:** [`{rel}`]({link}) is the record. This issue only mirrors it.",
+            f"- **Progress:** {t.get('done', 0)} of {t.get('total', 0)} items done. Priority {t.get('priority', '?')}. {held}",
+            "",
+            "## How to pick this up",
+            "",
+            f"1. Read the ticket and the [contributing guide](https://github.com/{repo}/blob/main/CONTRIBUTING.md).",
+            f"2. With `war` installed: `war start {t['id']} --as your-github-handle`. Without it, comment here.",
+            "3. Open a draft pull request that mentions the ticket id, with the first result or the blocker.",
+            f'4. When reviewed: `war done {t["id"]} --as your-github-handle --note "Evidence in PR"`.',
+            "",
+            f"See [CONTRIBUTING](https://github.com/{repo}/blob/main/CONTRIBUTING.md#find-work).",
+            "",
+        ]
+    )
 
 
 def existing_ids(repo, path):

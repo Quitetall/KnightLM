@@ -15,8 +15,9 @@ class PinTests(unittest.TestCase):
     def test_planted_drift_is_refused(self):
         shipped = cpp.pins(["torch==2.9.1", "fastapi==0.115.12  # comment"])
         self.assertEqual(cpp.mismatches(shipped, {"torch": "2.9.1+cpu", "fastapi": "0.115.12"}), [])
-        self.assertEqual(cpp.mismatches(shipped, {"torch": "2.10.0", "fastapi": "0.115.12"}),
-                         ["torch: shipped 2.9.1, tested 2.10.0"])
+        self.assertEqual(
+            cpp.mismatches(shipped, {"torch": "2.10.0", "fastapi": "0.115.12"}), ["torch: shipped 2.9.1, tested 2.10.0"]
+        )
 
     def test_groups_follow_includes(self):
         project = {"dependency-groups": {"a": ["x==1", {"include-group": "b"}], "b": ["y==2"]}}

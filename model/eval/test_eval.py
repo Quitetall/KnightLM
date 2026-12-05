@@ -21,8 +21,16 @@ def make_corpus(root, rows_file=fakes.FIXTURE):
     shard = root / "holdout-00000.jsonl"
     shutil.copy(rows_file, shard)
     games_count = len(shard.read_text().splitlines())
-    manifest = {"format": "knightlm-lichess-v2", "shards": {"holdout": {"files": [
-        {"file": shard.name, "games": games_count, "sha256": hashlib.sha256(shard.read_bytes()).hexdigest()}]}}}
+    manifest = {
+        "format": "knightlm-lichess-v2",
+        "shards": {
+            "holdout": {
+                "files": [
+                    {"file": shard.name, "games": games_count, "sha256": hashlib.sha256(shard.read_bytes()).hexdigest()}
+                ]
+            }
+        },
+    }
     (root / "manifest.json").write_text(json.dumps(manifest))
     return root
 
@@ -36,15 +44,26 @@ class FakeScorer:
         self.targets = {r["packet"]["fen"]: r["target"] for r in fakes.fixture_rows()}
 
     def score_moves(self, pairs):
-        return {(fen, mv): {"status": "scored", "cpl": 10 if self.targets[fen] == mv else 80,
-                            "best_move": self.targets[fen]} for fen, mv in set(pairs)}
+        return {
+            (fen, mv): {
+                "status": "scored",
+                "cpl": 10 if self.targets[fen] == mv else 80,
+                "best_move": self.targets[fen],
+            }
+            for fen, mv in set(pairs)
+        }
 
     def rank(self, fens, lines=2, depth=None):
         out = {}
         for k, fen in enumerate(sorted(set(fens))):
             margin = 200 if k % 2 == 0 else 20
-            out[fen] = {"status": "ranked", "margin_cp": margin, "best_move": self.targets[fen], "engine": "fake",
-                        "lines": [{"clipped_cp": 100}, {"clipped_cp": 100 - margin}]}
+            out[fen] = {
+                "status": "ranked",
+                "margin_cp": margin,
+                "best_move": self.targets[fen],
+                "engine": "fake",
+                "lines": [{"clipped_cp": 100}, {"clipped_cp": 100 - margin}],
+            }
         return out
 
     def info(self):
@@ -126,24 +145,29 @@ class AxisTests(unittest.TestCase):
     def test_worked_example(self):
         records, c = card(fakes.worked_example, scorer=FakeScorer())
         a = c["axes"]
-        self.assertEqual((a["raw_legality"]["legal"], a["raw_legality"]["n"], a["raw_legality"]["rate"]),
-                         (2, 6, 0.3333))
+        self.assertEqual(
+            (a["raw_legality"]["legal"], a["raw_legality"]["n"], a["raw_legality"]["rate"]), (2, 6, 0.3333)
+        )
         self.assertFalse(a["raw_legality"]["gate"]["met"])
         self.assertEqual(a["constrained_legality"]["rate"], 1.0)
         self.assertEqual(a["played_move_match"]["raw"]["matches"], 1)
         self.assertEqual(a["played_move_match"]["constrained"]["matches"], 1)
-        self.assertEqual(a["failures"]["raw"]["by_kind"],
-                         {"illegal": 1, "unparseable": 1, "empty": 0, "exception": 1, "timeout": 1, "missing": 0})
+        self.assertEqual(
+            a["failures"]["raw"]["by_kind"],
+            {"illegal": 1, "unparseable": 1, "empty": 0, "exception": 1, "timeout": 1, "missing": 0},
+        )
         cpl = a["centipawn_loss"]["raw"]
         self.assertEqual((cpl["rows_scored"], cpl["rows_unscored"], cpl["mean"]), (2, 4, 45.0))
         self.assertEqual(a["centipawn_loss"]["constrained"]["mean"], round((10 + 5 * 80) / 6, 4))
         self.assertEqual(a["latency_ms"]["raw"]["n"], 4)
         self.assertEqual(a["token_cost"]["raw"]["output"]["max"], 8)
-        self.assertEqual([r["raw"]["status"] for r in records],
-                         ["ok", "ok", "illegal", "unparseable", "timeout", "exception"])
+        self.assertEqual(
+            [r["raw"]["status"] for r in records], ["ok", "ok", "illegal", "unparseable", "timeout", "exception"]
+        )
 
     def test_percentiles_are_nearest_rank(self):
         from model.eval.scorecard import percentile
+
         self.assertEqual([percentile([1, 2, 3, 4], p) for p in (50, 90, 100)], [2, 4, 4])
         self.assertIsNone(percentile([], 50))
 
@@ -194,8 +218,23 @@ class CorpusTests(unittest.TestCase):
 
 class CliTests(unittest.TestCase):
     def run_cli(self, tmp, label, spec, extra=()):
-        argv = ["--predictor", spec, "--label", label, "--rows", "6", "--corpus", str(make_corpus(Path(tmp) / "c")),
-                "--out-root", str(Path(tmp) / "out"), "--no-stockfish", "--no-tactics", "--timeout-s", "1", *extra]
+        argv = [
+            "--predictor",
+            spec,
+            "--label",
+            label,
+            "--rows",
+            "6",
+            "--corpus",
+            str(make_corpus(Path(tmp) / "c")),
+            "--out-root",
+            str(Path(tmp) / "out"),
+            "--no-stockfish",
+            "--no-tactics",
+            "--timeout-s",
+            "1",
+            *extra,
+        ]
         with contextlib.redirect_stdout(io.StringIO()):
             return run.main(argv)
 
@@ -213,8 +252,10 @@ class CliTests(unittest.TestCase):
             self.assertEqual(ca, cb)
             self.assertEqual((a / "predictions.jsonl").read_bytes(), (b / "predictions.jsonl").read_bytes())
             inputs = json.loads((a / "inputs.json").read_text())
-            self.assertEqual(inputs["corpus"]["corpus_manifest_sha256"],
-                             hashlib.sha256((Path(tmp) / "c/manifest.json").read_bytes()).hexdigest())
+            self.assertEqual(
+                inputs["corpus"]["corpus_manifest_sha256"],
+                hashlib.sha256((Path(tmp) / "c/manifest.json").read_bytes()).hexdigest(),
+            )
             self.assertEqual(inputs["predictor_manifest"], {"fake": "Perfect"})
             self.assertEqual(len(inputs["git"]["commit"]), 40)
 
@@ -233,8 +274,12 @@ class CliTests(unittest.TestCase):
             # same-label tools refuse to guess: a different row count is flagged
             c = json.loads((b / "scorecard.json").read_text())
             c["inputs"]["corpus"]["rows_used"] = 99
-            self.assertTrue(any("rows differs" in n for n in compare.comparability(
-                json.loads((a / "scorecard.json").read_text()), c)))
+            self.assertTrue(
+                any(
+                    "rows differs" in n
+                    for n in compare.comparability(json.loads((a / "scorecard.json").read_text()), c)
+                )
+            )
 
     def test_planted_failures_visible_in_report(self):
         with tempfile.TemporaryDirectory() as tmp:
