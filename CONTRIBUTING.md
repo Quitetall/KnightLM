@@ -1,75 +1,179 @@
-# Contributing to RustyBrickChess and KnightLM
+# Contributing
 
-This repository holds the RBC chess app and the KnightLM model path. Start with
-[Getting started](docs/contributors/README.md) for setup on a fresh clone, then use this page for
-the flow from branch to merge.
+This is the one guide for working in this repository: setup, where things are, what to work on
+and how to send a change.
 
-## Flow
+The repository holds two products that meet at one contract:
 
-1. **Find or propose work.** Pick a [starter or work order](docs/contributors/work/README.md), an
-   [open issue](https://github.com/Quitetall/KnightLM/issues), or send an ordinary change. Check open
-   pull requests for overlapping work.
-2. **Branch from current `main`.** One short-lived branch per change. Never push to `main`.
-3. **Open a draft pull request as soon as you push.** Link the ticket id or issue, give the first
-   result or the blocker, and list the checks you ran (the pull request template asks).
-4. **Run the checks that fit the change** (below). Fix what they find on your branch.
-5. **Mark it ready when fast CI is green.** A maintainer reviews. Merge with a merge commit; the
-   branch is deleted on merge.
+- **RustyBrickChess (RBC)**, a local chess app: play, analyse with Stockfish, keep a game
+  database, build studies. Rust server, Leptos (wasm) frontend, Tauri desktop shell.
+- **KnightLM**, a small language model that plays and explains chess from the position in front
+  of it: corpus, tokenizer, board encoder, training, evaluation and serving. Mostly Python, with
+  the chess rules in Rust.
 
-Keep credentials, datasets, weights, checkpoints and databases out of the tree ([Secrets](docs/contributors/secrets.md)).
-Training runs on a GPU need the owner's go first ([why](docs/contributors/README.md#training-needs-the-owners-go)).
+They share only `crates/contract` and an OpenAI-compatible API ([the seam](docs/model/seam.md)).
+You can work on either without the other. Where the project is heading:
+[roadmap](apps/rusty-brick-chess/ROADMAP.md).
 
-## Checks you can run
+## Your first fifteen minutes
+
+Install [just](https://just.systems) (`cargo install just`, or your package manager), then:
+
+```sh
+git clone https://github.com/Quitetall/KnightLM && cd KnightLM
+just doctor          # what this machine has, and the command that fixes each gap
+just sample-corpus   # a real, audited training corpus from bundled Lichess games
+just check           # the fast checks CI runs
+just                 # every other task
+```
+
+`just sample-corpus` builds the Rust rules binary (a few minutes the first time), then replays
+3,000 bundled Lichess games, picks one decision per eligible game, splits train from a strictly
+later holdout with no shared games, openings or positions, writes shards plus a manifest, and
+audits the result. The corpus build itself takes under a second. Open `manifest.json` and a line
+of `train-00000.jsonl` to see what the model trains on. No GPU is needed for anything in this
+section.
+
+## Pick a path
+
+| You want to work on | Code | Read first | Start with |
+| --- | --- | --- | --- |
+| **Data: sources, ETL, corpus quality** | `model/corpus/` | [corpus v3](docs/model/corpus-v3.md), [contracts](docs/model/contracts.md) | `just sample-corpus`, then the same build on a full Lichess month |
+| **Training and evaluation** | `model/train/`, `model/eval/`, `model/encoder/`, `model/policy_head/` | [training gate](docs/model/training-gate.md), [scorecard](docs/model/scorecard.md), [glossary](docs/model/training-glossary.md) | the CPU preflight of an arm (below) |
+| **Serving a model** | `model/serve/` | [the seam](docs/model/seam.md) | the fake server (below) |
+| **The chess rules** | `crates/notation`, `crates/core`, `crates/cli` | [implementation contract](docs/model/plan.md) | `just check` |
+| **The chess app** | `apps/rusty-brick-chess/` | [running RBC](docs/app/running.md), [app reference](apps/rusty-brick-chess/README.md) | `./packaging/install.sh`, then `~/.local/bin/rusty-brick-chess --open` |
+
+[`docs/model/README.md`](docs/model/README.md) gives the reading order for the model docs and
+[`model/README.md`](model/README.md) the full model commands.
+
+### Data
+
+Only public-domain (CC0) game data is used for training until other licences are settled. The
+[Lichess database](https://database.lichess.org/) is CC0: download any month and build from it.
+
+```sh
+cargo build --release --locked -p knightlm-cli
+python3 -m model.corpus.pipeline build --pgn lichess_db_standard_rated_2026-09.pgn.zst \
+    --output ~/knightlm-data/corpus-a --train-games 1000 --holdout-games 100 --reasoning
+python3 -m model.corpus.pipeline audit ~/knightlm-data/corpus-a --knightlm target/release/knightlm
+```
+
+Every corpus must keep these properties; the audit refuses a corpus that breaks them:
+
+- every position comes from the Rust rules binary, never copied from the source;
+- every row traces to its source file and checksum;
+- train and holdout share no game, opening family or scored position, and the holdout is later;
+- engine-derived labels are a separate, labelled arm;
+- the same input gives byte-identical output.
+
+The bundled sample is described in [`fixtures/lichess-sample/`](fixtures/lichess-sample/README.md).
+Rules-question data for the board-reading probes is built by `model/corpus/s0.py`; the probe
+results that show which question types the model gets wrong are in the
+[training gate](docs/model/training-gate.md).
+
+### Python environments
+
+`just check` needs only the system `python3`; tests that need torch skip there and say so. For
+the torch tests, make a CPU environment outside the checkout:
+
+```sh
+uv venv ~/.venvs/knightlm-ci
+uv pip install --python ~/.venvs/knightlm-ci/bin/python \
+  --extra-index-url https://download.pytorch.org/whl/cpu -r model/ci-requirements.txt
+just check-torch ~/.venvs/knightlm-ci/bin/python
+```
+
+Training and real-checkpoint serving use CUDA environments described in
+[`model/README.md`](model/README.md).
+
+### Serving with no model
+
+The real serving app runs over a fake predictor that answers with the first legal move, so the
+whole HTTP contract works with no torch and no GPU:
+
+```sh
+uv venv ~/.venvs/knightlm-fake
+uv pip install --python ~/.venvs/knightlm-fake/bin/python \
+  fastapi==0.115.12 uvicorn==0.34.2 httpx==0.28.1 openai==1.93.0
+~/.venvs/knightlm-fake/bin/python -m model.serve.fake_server --port 8123
+```
+
+Point RBC's **KnightLM server** provider at `http://127.0.0.1:8123/v1`, or post to
+`/v1/chat/completions` yourself; the request shape is in [the seam](docs/model/seam.md).
+
+### Training runs need the owner's go
+
+Everything up to a GPU launch is open: corpus builds, audits, token counts and each arm's CPU
+preflight (`python -m model.train.run` without `--gpu`). **Launching a GPU training run needs the
+owner's explicit go for that run**, because it uses shared hardware and produces evidence other
+work cites. Open a draft pull request or an issue with the preflight output and ask.
+
+## Find work
+
+| Work | Ticket | Good for |
+| --- | --- | --- |
+| Inventory the Lichess sources and propose a holdout cutoff | [t-a475](docs/work/t-a475/t-a475-data-engineer-inventory-sources-for-run-1.md) | a first data task, about an hour |
+| A repeatable ETL loop: more sources, an RBC database as input, idempotent reruns | [t-f724](docs/work/t-f724/t-f724-data-engineer-build-a-repeatable-chess-etl-loop.md) | data engineering |
+| The corpus-to-trainer contract and the joined loop | [t-5cd8](docs/work/t-5cd8/t-5cd8-representation-evaluation-engineer-agree-on-the.md), [t-ab7d](docs/work/t-ab7d/t-ab7d-mlops-cv-engineer-test-the-joined-source-to.md) | MLOps, evaluation |
+| The held-out scorecard run | [t-c199](docs/work/t-c199/t-c199-representation-evaluation-engineer-implement-the.md) | evaluation |
+| Play a first KnightLM game in RBC and report | [t-8021](docs/work/t-8021/t-8021-playtester-try-the-first-knightlm-game-in-rbc.md) | anyone, 30 minutes |
+| Try RBC from source on native Windows | [t-a226](docs/work/t-a226/t-a226-windows-tester-try-the-rbc-source-launcher-on.md) | a Windows machine |
+| Make **Stop** respond when a model provider stalls | [t-c168](docs/work/t-c168/t-c168-frontend-engineer-make-stop-responsive-during-a.md) | frontend |
+
+The same tickets are mirrored to [GitHub Issues](https://github.com/Quitetall/KnightLM/issues);
+the ticket file is the record. An ordinary pull request needs no ticket.
+
+Tickets are [OpenWarrant](https://github.com/Quitetall/OpenWarrant) files, and claiming one is
+optional. With `war` installed:
+
+```sh
+war view prime                              # what is open and who holds what
+war start t-a475 --as your-github-handle    # claim a ticket and print its brief
+war done t-a475 --as your-github-handle --note "Evidence in PR #NN"
+war admin release t-a475 --as your-github-handle   # give it back unfinished
+```
+
+A claim in your checkout does not reach other forks, so also say so on the issue or a draft pull
+request. A few governed work orders need a person's signature; see the
+[signing guide](docs/contributors/signing.md).
+
+## Send a change
+
+1. Branch from current `main`; one short-lived branch per change. Never push to `main`.
+2. Open a draft pull request as soon as you push. Link the ticket or issue and list the checks
+   you ran.
+3. Run the checks that fit the change, and fix what they find on your branch.
+4. Mark it ready when CI is green. A maintainer reviews and merges with a merge commit.
 
 | Change touches | Run |
 | --- | --- |
-| Rust workspace, contract, Python model code | `make check` (fmt, clippy `-D warnings`, tests, Python model tests, CLI, port, pin and layering checks) |
-| Torch-dependent model code | `make check-torch PYTHON=<venv python>`; setup in [Getting started](docs/contributors/README.md#python-environments) |
-| RBC server or wasm frontend | `make check-apps` |
-| Desktop shell | `make check-desktop` (Linux, Tauri libraries and a virtual display) |
-| Docs | `python3 scripts/check_doc_links.py`; read the rendered Markdown |
-| A release candidate | `make gate` (maintainers; needs Stockfish) |
+| Rust workspace, contract, Python model code | `just check` |
+| Torch-dependent model code | `just check-torch <venv python>` |
+| RBC server or wasm frontend | `just check-apps` |
+| Desktop shell | `just check-desktop` (Linux, Tauri libraries, a virtual display) |
+| Docs | `python3 scripts/check_doc_links.py` |
+| A release candidate | `just gate` (maintainers; needs Stockfish) |
 
-## CI jobs
-
-Every push and pull request runs the `scaffold` workflow. These jobs must pass before a merge:
+CI runs on every push and pull request; these jobs must pass:
 
 | Job | What it checks |
 | --- | --- |
-| `cpu` | `make check` on Ubuntu with Stockfish, then `make check-apps` |
-| `model-torch` | Builds the Rust binaries, installs `model/ci-requirements.txt` (CPU torch) and runs `make check-torch`; a skip for a missing dependency or an unbuilt binary fails the job, so the serve tests and the `knightlm-uci` game gate really run |
-| `desktop-shell` | Lints and builds the Tauri shell, launches it under a virtual display and checks the window, token, single instance and shutdown |
+| `cpu` | `just check` with Stockfish, then `just check-apps` |
+| `model-torch` | `just check-torch` with CPU torch installed; a skip for a missing dependency or an unbuilt binary fails |
+| `desktop-shell` | lints and builds the Tauri shell, launches it under a virtual display |
 | `mojo-parity` | Mojo packet parity against Rust and Python |
 | `secret-scan` | gitleaks over the full history |
 
-The `release` workflow runs on `v*` tags. The full gate and browser suites run at checkpoints, not
-on every push.
+## Rules of the road
 
-## Claiming work
-
-Tracked work is [OpenWarrant](https://github.com/Quitetall/OpenWarrant) tickets in this repository
-(`docs/work/`, `docs/tickets/`). OpenWarrant is optional: an ordinary pull request needs no ticket.
-When you want one, with `war` installed:
-
-```sh
-war view prime                  # what is open, who holds what, recent notes
-war view ready                  # what can start now
-war start t-389d --as your-github-handle     # claim a ticket and print its brief
-war claim t-389d/i-6baa --as your-github-handle   # or claim one item
-war done t-389d --as your-github-handle --note "Evidence in PR #NN"   # tick it and release the claim
-war admin release t-389d --as your-github-handle     # give a claim back without finishing
-```
-
-A claim in one checkout does not coordinate people in different forks, so also say so on the issue
-or draft pull request. Open tickets are mirrored to GitHub Issues by
-`python3 scripts/sync_issues.py` (maintainers run it; dry run by default); the issue links the ticket
-file. The ticket, not the issue, is the record. Details: [work orders](docs/contributors/work/README.md).
-Sign-off on governed work is a person's act: see the [signing guide](docs/contributors/signing.md).
-
-## Conventions
-
-- Commands that can hang get a timeout. Rust builds on shared machines go through `oneoff` or
-  `priority-build` if you have them; plain `cargo` is fine elsewhere.
-- Preserve unrelated edits. Do not rewrite published history.
-- Keep documentation current with the change: a wire change updates [the seam](docs/model/seam.md), a new
-  arm updates the [training gate](docs/model/training-gate.md).
+- **No secrets in the tree**, its history, a ticket or a fixture. Apps hold a reference to a key
+  (an environment variable name or `keyring:<service>/<account>`), never the key. If a key is
+  committed, rotate it first; rewriting history does not undo the leak. `just check-secrets` runs
+  the same scan as CI.
+- **No data in the tree.** Corpora, checkpoints, weights, scorecards and databases go in a
+  directory outside the checkout. The only bundled data is the small sample in `fixtures/`.
+- **Keep docs current with the change**: a wire change updates [the seam](docs/model/seam.md), a
+  new training arm updates the [training gate](docs/model/training-gate.md).
+- Give commands that can hang a timeout, preserve unrelated edits, and do not rewrite published
+  history.

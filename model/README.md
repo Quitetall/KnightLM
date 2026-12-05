@@ -2,8 +2,9 @@
 
 This file is the command reference for the model path. New here? Read the
 [model docs index](../docs/model/README.md) for the reading order and the
-[getting started guide](../docs/contributors/README.md) for environments, the fake-predictor server
-and the rule that GPU training needs the owner's go. Status: only Run 1 short has trained.
+[contributing guide](../CONTRIBUTING.md) for environments, the fake-predictor server
+and the rule that GPU training needs the owner's go. Status: see the
+[training gate](../docs/model/training-gate.md) for what has trained.
 
 Rust owns the chess state and packet compiler. Python and Mojo include bounded
 protocol parity checks. Python also hosts the Hugging Face pilot below.
@@ -35,7 +36,7 @@ with CUDA and bfloat16 support. The pilot uses the pinned snapshot in
 Use a new directory for each output.
 
 ```sh
-timeout 300 cargo build --locked --release -p knightlm-cli --bin knightlm
+timeout 300 cargo build --locked --release -p knightlm-cli
 timeout 300 uv pip install --python "$PYTHON" -r model/train/requirements.txt
 timeout 300 hf download HuggingFaceTB/SmolVLM-500M-Instruct \
   config.json generation_config.json processor_config.json preprocessor_config.json \
@@ -119,7 +120,7 @@ CKPT=/mnt/4tb/artifacts/KnightLM/keep/model-provisional-base-2026-11-13
   --base-dir $BASE --adapter-dir $CKPT/adapter --mode constrained --port 8000
 
 # UCI engine for a GUI (point the GUI's engine command at this line)
-timeout 600 cargo build --release -p knightlm-cli --bin knightlm-uci --bin knightlm-match
+timeout 600 cargo build --release -p knightlm-cli-uci --bin knightlm-match
 target/release/knightlm-uci --player model --model http://127.0.0.1:8000/v1/move
 
 # or a headless game against the random player
@@ -158,14 +159,14 @@ place for it) and fails the move on a refusal, as it does for the move prompt.
 
 ## KnightLM development checks
 
-`make check` exercises the Rust workspace, Python packet checks, and fixture
+`just check` exercises the Rust workspace, Python packet checks, and fixture
 CLI. The following commands run the model-specific checks from the repo root:
 
 ```sh
-cargo run --locked -p knightlm-cli --bin knightlm -- compile fixtures/repetition.json
-cargo run --locked -p knightlm-cli --bin knightlm -- evaluate-fixtures fixtures/start.json
-cargo run --locked -p knightlm-cli --bin knightlm -- train-smoke /path/to/new/cpu-smoke.json
-cargo run --locked -p knightlm-cli --bin knightlm -- verify-model model/configs/models/smolvlm-500m.json
+cargo run --locked -p knightlm-cli -- compile fixtures/repetition.json
+cargo run --locked -p knightlm-cli -- evaluate-fixtures fixtures/start.json
+cargo run --locked -p knightlm-cli -- train-smoke /path/to/new/cpu-smoke.json
+cargo run --locked -p knightlm-cli -- verify-model model/configs/models/smolvlm-500m.json
 ```
 
 Fixture evaluation exercises the experiment arms with scripted moves and

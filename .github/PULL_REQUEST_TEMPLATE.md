@@ -11,7 +11,7 @@
 
 ## Checks run
 
-<!-- List what you ran and the result, for example: make check, make check-torch, make check-apps,
+<!-- List what you ran and the result, for example: just check, just check-torch, just check-apps,
 python3 scripts/check_doc_links.py. Say what you did not run and why. -->
 
 ## Notes for the reviewer

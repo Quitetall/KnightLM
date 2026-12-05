@@ -52,4 +52,4 @@ its own `Status:` line; trust that line over the title.
 | Evaluation | `model/eval/` |
 | Serving | `model/serve/` (`fake_server.py` runs it with no model) |
 
-To set up and run any of it, follow the [getting started guide](../contributors/README.md).
+To set up and run any of it, follow the [contributing guide](../../CONTRIBUTING.md).

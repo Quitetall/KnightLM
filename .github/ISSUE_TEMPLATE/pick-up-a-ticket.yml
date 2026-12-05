@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Tracked work lives in `docs/work/` and `docs/tickets/` as OpenWarrant tickets; see the
-        [work orders](https://github.com/Quitetall/KnightLM/blob/main/docs/contributors/work/README.md).
+        [open work](https://github.com/Quitetall/KnightLM/blob/main/CONTRIBUTING.md#find-work).
         Pick one there, run `war start <id> --as <your-handle>` in your checkout if you use `war`, and
         tell us here so people on other forks do not duplicate it. A draft pull request with the id is welcome.
   - type: input

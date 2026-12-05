@@ -54,8 +54,8 @@ libraries (Debian/Ubuntu: `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev
 librsvg2-dev patchelf`), build the frontend, then from the repository root:
 
 ```bash
-make rbc-desktop          # run it
-make rbc-desktop-bundle   # .deb and .AppImage under src-tauri/target/release/bundle/
+just rbc-desktop          # run it
+just rbc-desktop-bundle   # .deb and .AppImage under src-tauri/target/release/bundle/
 ```
 
 The window talks to an in-process server on a random loopback port, protected

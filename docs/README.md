@@ -6,9 +6,7 @@ tokenizer, encoder, training, evaluation and serving. They meet at [the seam](mo
 | I want to… | Start here |
 | --- | --- |
 | Install RBC or open the app | [Running RBC](app/running.md) |
-| Set up a fresh clone, for the app or the model | [Getting started](contributors/README.md) |
-| Open a pull request, see what CI checks, claim work | [CONTRIBUTING](../CONTRIBUTING.md) |
-| Find or claim work | [Work orders by role](contributors/work/README.md) |
+| Contribute: set up, pick a path, find work, open a pull request | [CONTRIBUTING](../CONTRIBUTING.md) |
 | See what comes next | [App and model roadmap](../apps/rusty-brick-chess/ROADMAP.md) |
 | Learn how KnightLM fits together | [Model docs index and reading order](model/README.md), [glossary](model/training-glossary.md) |
 | Train, evaluate or serve KnightLM | [Model tooling commands](../model/README.md), [training gate](model/training-gate.md), [scorecard](model/scorecard.md) |
@@ -40,6 +38,6 @@ tokenizer, encoder, training, evaluation and serving. They meet at [the seam](mo
 OpenWarrant. The published app and model roadmap is linked above. See the
 [signing guide](contributors/signing.md) for human sign-off on governed work.
 
-Use this index to route readers to the source document. Keep contributor
-instructions in `contributors/`, work-order discovery in `contributors/work/`,
-and the Orders themselves in `tickets/` so OpenWarrant can find them.
+Use this index to route readers to the source document. Contributor instructions live in one
+place, [CONTRIBUTING](../CONTRIBUTING.md); the Orders themselves stay in `work/` and `tickets/` so
+OpenWarrant can find them.

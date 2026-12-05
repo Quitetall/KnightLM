@@ -85,14 +85,13 @@ def body_for(t, repo):
         "",
         "## How to pick this up",
         "",
-        "1. Read the ticket and the [getting started guide]"
-        f"(https://github.com/{repo}/blob/main/docs/contributors/README.md).",
+        "1. Read the ticket and the [contributing guide]"
+        f"(https://github.com/{repo}/blob/main/CONTRIBUTING.md).",
         f"2. With `war` installed: `war start {t['id']} --as your-github-handle`. Without it, comment here.",
         "3. Open a draft pull request that mentions the ticket id, with the first result or the blocker.",
         f"4. When reviewed: `war done {t['id']} --as your-github-handle --note \"Evidence in PR\"`.",
         "",
-        f"See [CONTRIBUTING](https://github.com/{repo}/blob/main/CONTRIBUTING.md#claiming-work) and the "
-        f"[work orders](https://github.com/{repo}/blob/main/docs/contributors/work/README.md).",
+        f"See [CONTRIBUTING](https://github.com/{repo}/blob/main/CONTRIBUTING.md#find-work).",
         "",
     ])
 
