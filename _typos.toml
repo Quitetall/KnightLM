@@ -9,6 +9,7 @@ extend-exclude = [
     "*.lock",
     "LICENSE",
     "**/COPYING*",
+    "**/*-OFL.txt",                                 # font licences, verbatim from upstream
     "*.sig",
     "docs/work/*/checks/",                          # captured tool output
     "docs/authority/responses/",                    # signed records
@@ -26,6 +27,8 @@ extend-ignore-re = [
     # ticket and item ids (t-0ba4, i-7ba0) and hashes
     "\\b[ti]-[0-9a-f]{4}\\b",
     "\\b[0-9a-f]{7,}\\b",
+    # Unicode code points and ranges in CSS: U+0100-02BA
+    "U\\+[0-9A-Fa-f?]+(-[0-9A-Fa-f]+)?",
 ]
 
 [default.extend-identifiers]
@@ -36,3 +39,4 @@ unparseable = "unparseable"   # an accepted spelling
 tak = "tak"                   # regex stem in model/eval/explain.py (tak(e|es|ing))
 iy = "iy"                     # a y-coordinate
 abd = "abd"                   # a test token
+wdth = "wdth"                 # the OpenType width axis (font files, CSS)
