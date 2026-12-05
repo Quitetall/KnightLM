@@ -154,7 +154,7 @@ request. A few governed work orders need a person's signature; see the
 | Torch-dependent model code | `just check-torch <venv python>` |
 | RBC server or wasm frontend | `just check-apps` |
 | Desktop shell | `just check-desktop` (Linux, Tauri libraries, a virtual display) |
-| Docs | `python3 scripts/check_doc_links.py` |
+| Docs | `python3 scripts/check_doc_links.py` and `typos` (`typos -w` fixes; chess notation is already ignored in `_typos.toml`) |
 | A release candidate | `just gate` (maintainers; needs Stockfish) |
 
 CI runs on every push and pull request; these jobs must pass:

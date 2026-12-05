@@ -67,6 +67,12 @@ def checks():
         ),
         (
             "Everyone",
+            "typos (spell-check in `just check`)",
+            bool(shutil.which("typos")),
+            "cargo install typos-cli (or your package manager)",
+        ),
+        (
+            "Everyone",
             f"Python {python[0]}.{python[1]} (needs 3.11+)",
             python >= (3, 11),
             "install Python 3.11 or newer",
