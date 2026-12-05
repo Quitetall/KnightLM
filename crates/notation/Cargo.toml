@@ -1,5 +1,6 @@
 [package]
 name = "knightlm-notation"
+description = "Every chess notation in and out: SAN, PGN, FEN, X-FEN, Shredder-FEN, EPD, UCI, descriptive notation and Chess Graph Text."
 version.workspace = true
 edition.workspace = true
 license = "AGPL-3.0-only"

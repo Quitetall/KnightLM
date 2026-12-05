@@ -1,5 +1,6 @@
 [package]
 name = "knightlm-cli"
+description = "The knightlm command line: packet compiler, corpus facts, scoring, the match runner (knightlm-match) and a UCI engine (knightlm-uci)."
 version.workspace = true
 edition.workspace = true
 license = "AGPL-3.0-only"
