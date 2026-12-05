@@ -17,7 +17,10 @@ You can work on either without the other. Where the project is heading:
 
 ## Your first fifteen minutes
 
-Install [just](https://just.systems) (`cargo install just`, or your package manager), then:
+You need [rustup](https://rustup.rs) and Python 3.11+. For the rest, either run
+[`mise install`](https://mise.jdx.dev), which installs just, uv, ruff, typos, gitleaks and
+cargo-leptos at the versions in `mise.toml`, or install [just](https://just.systems) yourself and
+let `just doctor` list what else is missing. Then:
 
 ```sh
 git clone https://github.com/Quitetall/KnightLM && cd KnightLM

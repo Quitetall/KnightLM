@@ -1,0 +1,10 @@
+# Optional: `mise install` fetches every command-line tool this repository uses, at these versions.
+# Without mise, `just doctor` lists the same tools with an install command for each.
+# Rust comes from rust-toolchain.toml (rustup) and Python packages from uv.lock, so neither is here.
+[tools]
+just = "1.59.0"
+uv = "0.13.12"
+ruff = "0.17.6"
+typos = "1.48.0"
+gitleaks = "8"
+"cargo:cargo-leptos" = "0.3.11"
