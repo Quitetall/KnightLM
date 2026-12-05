@@ -198,7 +198,7 @@ pub fn App() -> impl IntoView {
 
     Effect::new(move |_| {
         let request = home_refresh.get();
-        if tab.get() == Tab::Home {
+        if matches!(tab.get(), Tab::Home | Tab::Blank) {
             spawn_local(async move {
                 if let Ok((list, _)) = api::list_games(&api::Filters::default()).await
                     && home_refresh.get_untracked() == request
@@ -253,8 +253,6 @@ pub fn App() -> impl IntoView {
     let toggle_active_board_lock = handlers::toggle_active_board_lock(state);
 
     let activate_workspace = handlers::activate_workspace(state);
-
-    let close_workspace = handlers::close_workspace(state);
 
     let new_workspace = handlers::new_workspace(state);
     let open_study_board = handlers::open_study_board(state);
@@ -716,6 +714,8 @@ pub fn App() -> impl IntoView {
 
     // Which board the assistant is working on, shared with the board strip so a
     // target that is not on screen is still visible.
+    global_keys(state);
+
     let app_ctx = views::AppCtx {
         state,
         analysis_position,
@@ -729,7 +729,6 @@ pub fn App() -> impl IntoView {
             toggle_active_board_lock()
         }),
         move_active_board: views::app_ctx::view_callback(move |_: ()| move_active_board()),
-        close_workspace: views::app_ctx::view_callback(close_workspace),
         commit_rename: views::app_ctx::view_callback(move |_: ()| commit_rename()),
         move_workspace: views::app_ctx::view_callback(move |(a, b): (u32, i32)| {
             move_workspace(a, b)
@@ -839,7 +838,10 @@ pub fn App() -> impl IntoView {
         <a class="skip-link" href="#app-main">{move || i18n::t(&language.get(), "a11y.skip")}</a>
         <div class="app">
             <aside class="sidebar">
-                <div class="brand">"RustyBrickChess"</div>
+                <div class="brand">
+                    <span class="brand-mark" aria-hidden="true" inner_html=BRAND_MARK></span>
+                    <span>"RustyBrickChess"</span>
+                </div>
                 <nav aria-label=move || i18n::t(&language.get(), "nav.sections")>
                     {[Tab::Home, Tab::Play, Tab::Train, Tab::Workbench, Tab::Settings]
                         .into_iter()
@@ -851,7 +853,14 @@ pub fn App() -> impl IntoView {
                                     data-destination=tab_name(destination)
                                     on:click=move |_| switch_tab(destination)
                                 >
-                                    {move || i18n::t(&language.get(), destination.label())}
+                                    {views::icons::icon(match destination {
+                                        Tab::Home => "home",
+                                        Tab::Play => "play",
+                                        Tab::Train => "train",
+                                        Tab::Workbench => "workbench",
+                                        _ => "settings",
+                                    })}
+                                    <span>{move || i18n::t(&language.get(), destination.label())}</span>
                                 </button>
                             }
                         })
@@ -907,6 +916,15 @@ pub fn App() -> impl IntoView {
                         }}
                     </ul>
                 </details>
+                <button
+                    class="cmd-hint"
+                    aria-label=move || i18n::t(&language.get(), "cmd.label")
+                    on:click=move |_| state.palette_open.set(true)
+                >
+                    {views::icons::icon("search")}
+                    <span>{move || i18n::t(&language.get(), "cmd.hint")}</span>
+                    <kbd>"/"</kbd>
+                </button>
                 <div class="side-foot">"AGPL-3.0 · BrickChess"</div>
             </aside>
             <main class="main" id="app-main" tabindex="-1" data-view=move || tab_name(tab.get())>
@@ -983,10 +1001,90 @@ pub fn App() -> impl IntoView {
                     Tab::Puzzles => puzzle_view().into_any(),
                     Tab::Stats => stats_view().into_any(),
                     Tab::Settings => settings_view().into_any(),
+                    Tab::Blank => views::newtab::new_tab(app_ctx).into_any(),
                 }}
             </main>
         </div>
+        {views::command::command_bar(app_ctx)}
+        {views::command::shortcut_sheet(app_ctx)}
     }
+}
+
+/// The rail's mark: a rook on a brick.
+const BRAND_MARK: &str = r#"<svg viewBox="0 0 32 32" width="26" height="26"><rect x="2" y="2" width="28" height="28" rx="6" fill="currentColor" opacity=".16"/><path d="M10 25h12v-3h-2l-1-8 2-1V8h-2.5v2h-2V8h-1v2h-2V8H11v5l2 1-1 8h-2z" fill="currentColor"/></svg>"#;
+
+/// The keys that work everywhere: the command bar, the shortcut sheet and the
+/// workspace tabs. Ctrl is the desktop app's key; a browser keeps Ctrl+T/W/1-9
+/// for itself, so Alt does the same there.
+fn global_keys(state: AppState) {
+    let new_blank_tab = handlers::new_blank_tab(state);
+    let request_close = handlers::request_close(state);
+    let cycle = handlers::cycle_workspace(state);
+    let position = handlers::activate_position(state);
+    let handle = window_event_listener(leptos::ev::keydown, move |ev| {
+        if ev.default_prevented() {
+            return;
+        }
+        let key = ev.key();
+        let ctrl = ev.ctrl_key() || ev.meta_key();
+        let alt = ev.alt_key();
+        let typing = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+            .is_some_and(|el| {
+                matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT")
+                    || el.closest("[contenteditable]").ok().flatten().is_some()
+            });
+        if state.palette_open.get_untracked() || state.keys_open.get_untracked() {
+            if key == "Escape" {
+                ev.prevent_default();
+                state.palette_open.set(false);
+                state.keys_open.set(false);
+            }
+            return;
+        }
+        if key == "Escape" && state.tab_menu.get_untracked().is_some() {
+            state.tab_menu.set(None);
+            return;
+        }
+        let plain = !ctrl && !alt;
+        if (ctrl && !alt && key.eq_ignore_ascii_case("k")) || (plain && !typing && key == "/") {
+            ev.prevent_default();
+            state.palette_open.set(true);
+            return;
+        }
+        if plain && !typing && key == "?" {
+            ev.prevent_default();
+            state.keys_open.set(true);
+            return;
+        }
+        if ctrl && key == "Tab" {
+            ev.prevent_default();
+            cycle(if ev.shift_key() { -1 } else { 1 });
+            return;
+        }
+        if ctrl != alt {
+            match key.to_ascii_lowercase().as_str() {
+                "t" => {
+                    ev.prevent_default();
+                    new_blank_tab();
+                }
+                "w" => {
+                    let active = state.active_ws.get_untracked();
+                    if active != 0 {
+                        ev.prevent_default();
+                        request_close(active);
+                    }
+                }
+                digit if digit.len() == 1 && matches!(digit.as_bytes()[0], b'1'..=b'9') => {
+                    ev.prevent_default();
+                    position(usize::from(digit.as_bytes()[0] - b'0'));
+                }
+                _ => {}
+            }
+        }
+    });
+    on_cleanup(move || handle.remove());
 }
 
 #[cfg(target_arch = "wasm32")]

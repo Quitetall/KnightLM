@@ -10,6 +10,7 @@
 
 pub mod ascii;
 pub mod command;
+pub mod move_text;
 pub mod pieces;
 pub mod protocol;
 pub mod scene;

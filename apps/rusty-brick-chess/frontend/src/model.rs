@@ -21,6 +21,8 @@ pub enum Tab {
     Puzzles,
     Stats,
     Settings,
+    /// The New tab page of a blank workspace tab.
+    Blank,
 }
 
 impl Tab {
@@ -56,6 +58,7 @@ impl Tab {
             Self::Puzzles => "nav.puzzles",
             Self::Stats => "nav.stats",
             Self::Settings => "nav.settings",
+            Self::Blank => "ws.new_tab",
         }
     }
 }
@@ -269,6 +272,7 @@ pub fn tab_name(tab: Tab) -> &'static str {
         Tab::Puzzles => "puzzles",
         Tab::Stats => "stats",
         Tab::Settings => "settings",
+        Tab::Blank => "newtab",
     }
 }
 
@@ -292,6 +296,7 @@ pub fn tab_from_name(name: &str) -> Option<Tab> {
         "puzzles" => Tab::Puzzles,
         "stats" => Tab::Stats,
         "settings" => Tab::Settings,
+        "newtab" => Tab::Blank,
         _ => return None,
     })
 }

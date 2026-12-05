@@ -32,7 +32,6 @@ pub struct AppCtx {
     pub toggle_active_board_lock: UnsyncCallback<(), ()>,
     /// Move the open board to the workspace key in `board_move_target`.
     pub move_active_board: UnsyncCallback<(), ()>,
-    pub close_workspace: UnsyncCallback<u32, ()>,
     pub commit_rename: UnsyncCallback<(), ()>,
     pub move_workspace: UnsyncCallback<(u32, i32), ()>,
     pub open_page_tab: UnsyncCallback<String, ()>,

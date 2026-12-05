@@ -107,6 +107,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
         reporting,
         reps,
         selected_game_id,
+        selected_moves,
         selected_pgn,
         selected_title,
         settings_coords,
@@ -332,6 +333,19 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                     on_position=Callback::new(move |f: String| fen.set(f))
                     on_variant=Callback::new(move |variant: String| board_variant.set(variant))
                     on_ply=Callback::new(move |p: usize| tree_ply.set(p))
+                    on_moves=Callback::new(move |(sans, pgn): (Vec<String>, String)| {
+                        // A line that is not a Library game lives only on this board:
+                        // keep the tab's copy current, so the tree shows it, the tab
+                        // keeps it, and closing the tab knows there is something to lose.
+                        if selected_game_id.get_untracked().is_none() {
+                            if selected_moves.with_untracked(|m| *m != sans) {
+                                selected_moves.set(sans);
+                            }
+                            if selected_pgn.with_untracked(|p| *p != pgn) {
+                                selected_pgn.set(pgn);
+                            }
+                        }
+                    })
                     goto=Signal::derive(move || goto_sig.get())
                     play=Signal::derive(move || play_uci.get())
                     load_fen=Signal::derive(move || load_fen_sig.get())

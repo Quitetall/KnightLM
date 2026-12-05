@@ -37,6 +37,9 @@ pub fn Board(
     #[prop(optional)] on_position: Option<Callback<String>>,
     #[prop(optional)] on_variant: Option<Callback<String>>,
     #[prop(optional)] on_ply: Option<Callback<usize>>,
+    /// The line on the board (SAN) and its PGN, whenever the line changes.
+    #[prop(optional)]
+    on_moves: Option<Callback<(Vec<String>, String)>>,
     #[prop(optional)] goto: Option<Signal<Option<(u32, usize)>>>,
     #[prop(optional)] play: Option<Signal<Option<(u32, String)>>>,
     #[prop(optional)] load_fen: Option<Signal<Option<(u32, String, String)>>>,
@@ -95,15 +98,29 @@ pub fn Board(
     let input_disabled =
         move || read_only || interaction_disabled.is_some_and(|signal| signal.get_untracked());
 
+    // The PGN this board last reported through `on_moves`. A parent that
+    // stores it hands it back through `pgn`; that is not a new game to load.
+    let reported = StoredValue::new(String::new());
+
     // Load a PGN pushed by the parent (e.g. a game picked in the database).
     Effect::new(move |_| {
         let text = pgn.get();
-        if !text.trim().is_empty() {
+        if !text.trim().is_empty() && reported.with_value(|r| *r != text) {
             widget.update(|w| {
                 w.apply(Command::LoadPgn { pgn: text });
             });
         }
     });
+
+    if let Some(cb) = on_moves {
+        let line = Memo::new(move |_| widget.with(|w| w.san_moves()));
+        Effect::new(move |_| {
+            let sans = line.get();
+            let text = widget.with_untracked(|w| w.to_pgn());
+            reported.set_value(text.clone());
+            cb.run((sans, text));
+        });
+    }
 
     // Report the current FEN upward for the engine panel.
     if let Some(cb) = on_position {

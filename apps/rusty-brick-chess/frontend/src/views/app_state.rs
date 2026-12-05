@@ -17,6 +17,16 @@ pub struct AppState {
     pub tab: RwSignal<Tab>,
     pub play_match_id: RwSignal<Option<String>>,
     pub workspaces: RwSignal<Vec<Workspace>>,
+    /// The command bar (`/`, Ctrl+K) is open.
+    pub palette_open: RwSignal<bool>,
+    /// The keyboard shortcut sheet (`?`) is open.
+    pub keys_open: RwSignal<bool>,
+    /// The tab whose context menu is open, and where (client x, y).
+    pub tab_menu: RwSignal<Option<(u32, i32, i32)>>,
+    /// The tab waiting on the unsaved-moves prompt.
+    pub confirm_close: RwSignal<Option<u32>>,
+    /// The tab being dragged in the strip.
+    pub drag_ws: RwSignal<Option<u32>>,
     pub active_ws: RwSignal<u32>,
     pub ws_seq: RwSignal<u32>,
     pub renaming_ws: RwSignal<Option<u32>>,
@@ -269,6 +279,11 @@ impl AppState {
         Self {
             tab: RwSignal::new(Tab::Home),
             play_match_id: RwSignal::new(None::<String>),
+            palette_open: RwSignal::new(false),
+            keys_open: RwSignal::new(false),
+            tab_menu: RwSignal::new(None),
+            confirm_close: RwSignal::new(None),
+            drag_ws: RwSignal::new(None),
             workspaces: RwSignal::new(Vec::<Workspace>::new()),
             active_ws: RwSignal::new(0u32),
             ws_seq: RwSignal::new(1u32),
