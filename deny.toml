@@ -1,0 +1,49 @@
+# cargo-deny: dependency licences, security advisories, duplicate crates and sources.
+# `just deny` runs every check. CI runs licences, bans and sources on each pull request
+# (they change only when Cargo.lock does) and advisories daily (.github/workflows/advisories.yml),
+# because a new advisory should open an issue, not fail an unrelated pull request.
+
+[graph]
+all-features = true
+
+[advisories]
+# Unmaintained crates are reported only when we depend on them directly; a transitive one
+# is its parent crate's decision.
+unmaintained = "workspace"
+ignore = [
+  # libsqlite3-sys 0.38 bundles a SQLite with CVE-2026-119375; the fix is libsqlite3-sys 0.39,
+  # which needs rusqlite 0.43 (Dependabot #110, #114, #115). Re-check by 2026-12-13.
+  { id = "RUSTSEC-2026-0459", reason = "fixed by the rusqlite 0.43 bump (#110); re-check by 2026-12-13" },
+]
+
+[licenses]
+# This repository is AGPL-3.0-only. Each entry is a licence compatible with it.
+allow = [
+  "AGPL-3.0-only",
+  "GPL-3.0-or-later",      # shakmaty, pgn-reader
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "0BSD",
+  "Unlicense",
+  "CC0-1.0",
+  "MPL-2.0",               # colored, option-ext
+  "Unicode-3.0",
+  "CDLA-Permissive-2.0",   # webpki-roots (the Mozilla root certificates)
+]
+confidence-threshold = 0.9
+
+[bans]
+# Two versions of one crate cost build time; report them, don't fail on them.
+multiple-versions = "warn"
+wildcards = "deny"
+# Path dependencies inside this workspace are not wildcards.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
