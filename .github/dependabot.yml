@@ -39,6 +39,11 @@ updates:
     groups:
       cargo-minor-patch:
         update-types: [minor, patch]
+      # A major bump to a crate used by several workspaces (sha2, rusqlite) is one pull
+      # request across all of them, not one per directory.
+      cargo-major:
+        update-types: [major]
+        group-by: dependency-name
 
   # pyproject.toml and uv.lock. scripts/check_python_pins.py (in `just check`) fails if the
   # shipped model/serve/requirements.txt and the ci group ever disagree.
