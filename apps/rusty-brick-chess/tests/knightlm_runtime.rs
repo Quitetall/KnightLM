@@ -22,7 +22,10 @@ use rusty_brick_chess::model_runtime::{
 use sha2::{Digest, Sha256};
 
 fn sha(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 fn scratch(name: &str) -> PathBuf {
@@ -276,6 +279,11 @@ fn a_corrupt_file_is_refused() {
     assert!(verify_file(&file, 5, &sha(b"hellp")).is_err(), "wrong hash");
     assert!(verify_file(&file, 6, &sha(b"hello")).is_err(), "wrong size");
     assert_eq!(sha256_file(&file).unwrap(), sha(b"hello"));
+    // A fixed known answer, so the hex encoding itself is checked, not only compared with itself.
+    assert_eq!(
+        sha256_file(&file).unwrap(),
+        "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
