@@ -3,7 +3,7 @@
 RustyBrickChess (RBC) reaches a model through one door: an OpenAI-compatible
 `/v1/chat/completions` endpoint. It never imports KnightLM code. The installers do ship the
 model server's Python files, which the app starts as a child process only if you press **Get the
-model** (see Play AI below). A KnightLM checkpoint is one provider among others, such as Ollama, LM Studio, vLLM,
+model** (see Playing an AI below). A KnightLM checkpoint is one provider among others, such as Ollama, LM Studio, vLLM,
 llama.cpp or a hosted API. The contract with a KnightLM server is in
 [docs/model/seam.md](../model/seam.md); RBC needs none of it to work.
 
@@ -87,11 +87,33 @@ strength. `POST /api/ai/matches/{id}/engine-move` plays the engine's move when i
 seat's turn and refuses otherwise. The engine never chats; this is the "An engine" opponent
 on the Play screen.
 
-## Play AI (one-click opponent)
+## The Play screen
 
-The **Play AI** tab (`frontend/src/views/play_ai.rs`) is the short path to an opponent that
-talks. It offers two opponents and uses the ordinary match routes (`model-move` with chat on,
-`chat`), so everything above applies.
+Play (`frontend/src/views/play/`) is one screen: the board with a player bar above and below it
+(name, what the seat is, clock), and a side panel that is the game setup until a game starts,
+the game (scoresheet, actions, chat) while it runs, and the result afterwards (rematch, analyse
+this game, save to library, export PGN, new game). The opponent is one of three:
+
+- **A person**, on this device: both seats are human; an option turns the board after each move.
+  Two people can agree a draw (`POST /api/ai/matches/{id}/draw`, refused if either seat is not
+  a person or the game is over).
+- **An engine**: the engine seat above, with an Elo slider (1320 to 3190).
+- **An AI model**: KnightLM, the test bot, the endpoint from Settings ("Default model"), a model
+  found on this computer, or a registered provider. Games against a model have no clock, because
+  the model's turn refuses one (the pilot plays untimed chess). Chat with the coach is on by
+  default; the coach can be a different model. "Watch it play itself" seats the chosen model on
+  both sides, stepped by hand.
+
+Timed games: the clocks count down in the browser between moves; when the side to move reaches
+zero the screen calls `POST /api/ai/matches/{id}/tick`, which charges the clock and ends the game
+on time if it has run out (it changes nothing otherwise). A game left on the board when you leave
+Play is there when you come back; finished and running games are listed under Recent games.
+
+## Playing an AI (one-click opponent)
+
+Choosing **An AI model** on Play is the short path to an opponent that talks. It uses the
+ordinary match routes (`model-move` with chat on, `chat`), so everything above applies. Two of
+its choices need nothing set up:
 
 - **Test bot** (`local:rbc-test-bot`, label "Test bot (random moves)"; `GET /api/ai/test-bot`).
   Built into the app (`crates/ai/src/provider/test_bot.rs`): needs no Python, model, GPU or
@@ -166,7 +188,7 @@ then packages, then the weights, so the likelier failures cost the least to retr
 (unpacking, creating the environment, the package being installed). If setup fails the error holds
 the one command to run. The CPU is slow; a reply can take tens of seconds.
 
-Size, measured on Linux x86_64 (the Play AI tab says "about 1.4 GB" before you press): Python
+Size, measured on Linux x86_64 (Play says "about 1.4 GB" before you press): Python
 68 MB download (229 MB unpacked), packages 235 MB download (1.2 GB installed with torchvision, torch is 725 MB of it),
 weights and adapter 1.09 GB download (972 MB on disk); about 1.4 GB downloaded and 2.4 GB on disk
 in all. Windows and macOS packages differ (not measured).
@@ -193,8 +215,11 @@ downloading; they are still hash-checked), `RBC_KNIGHTLM_PYTHON`.
   `knightlm_runtime.rs` also covers the pinned Python entries and a fixture Python download.
 - `apps/rusty-brick-chess/tests/knightlm_ondemand_real.rs` (ignored; real network, run by hand, see
   its header): the whole install with no system Python visible, optionally starting the real server.
-- `apps/rusty-brick-chess/frontend/tests/cdp/cdp_play_ai.js`: the Play AI tab in headless Chrome,
-  offline, with the test bot and the fake runtime.
+- `apps/rusty-brick-chess/frontend/tests/cdp/cdp_play_ai.js`: an AI opponent on Play in headless
+  Chrome, offline, with the test bot and the fake runtime. `cdp_match_ui.js`,
+  `cdp_play_recovery.js`, `cdp_play_match_list.js`, `cdp_play_local_layout.js` and
+  `cdp_watch_controls.js` cover the rest of the screen; `tests/cdp/play.js` holds their shared steps.
+- `apps/rusty-brick-chess/tests/match_routes.rs`: agreed draws and the clock tick.
 - `apps/rusty-brick-chess/tests/model_wiring.rs`: a scripted fake OpenAI server on a
   loopback port, driven through the real router: provider settings, typed errors,
   seats, coach turn versus play harness, marks, rolling chat.

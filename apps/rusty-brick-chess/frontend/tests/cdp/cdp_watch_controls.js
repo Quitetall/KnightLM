@@ -1,45 +1,45 @@
 // RBCUI-PLAY-08. Both entry routes, watch controls, and annotated notation.
 const { withBrowser, waitFor } = require("./browser");
+const { playHelpers } = require("./play");
 
-withBrowser(async ({ evaluate, click, clickText, setField, destination, view }) => {
+withBrowser(async (ctx) => {
+  const { evaluate, click, clickText, destination, view } = ctx;
+  const { status, current, game, openSetup, chooseAi } = playHelpers(ctx);
+  // "Watch it play itself" sits in the AI model settings and seats the chosen model twice.
   const openWatch = async (previous) => {
-    await view("play");
-    await click(".play-more summary");
-    await setField(".play-opponent", "0", "change");
+    await openSetup();
+    await chooseAi("default");
+    await evaluate('document.querySelector(".play-ai-more").open = true');
     await click(".play-watch");
-    await waitFor(() => evaluate(`!!document.querySelector(".match-card.active")
-      && document.querySelector(".match-card.active").dataset.matchId !== ${JSON.stringify(previous || "")}
-      && !!document.querySelector(".match-step-5")`), "watch game did not open");
-    return evaluate('document.querySelector(".match-card.active").dataset.matchId');
+    await waitFor(async () => { const id = await current(); return id && id !== previous && await evaluate('!!document.querySelector(".match-step-5")'); }, "watch game did not open");
+    return current();
   };
   await view("home");
   await destination("workbench");
   await click('[data-open-view="engines"]');
   await view("engines");
   await clickText(".destination-grid button", "Play");
+  await view("play");
   const first = await openWatch();
-  const count = () => evaluate('document.querySelectorAll(".match-moves .ply").length');
+  const count = () => evaluate('document.querySelectorAll(".scoresheet .ply").length');
   await click(".match-step");
   await waitFor(async () => await count() === 1, "single step did not add exactly one ply");
   await click(".match-step-5");
   await waitFor(async () => await count() === 6, "five-step did not add exactly five plies");
   await click(".match-pause");
-  await waitFor(() => evaluate('document.querySelector(".match-status")?.textContent.includes("paused")'), "pause did not reach the UI");
+  await waitFor(async () => (await status())?.includes("paused"), "pause did not reach the UI");
   await click(".match-step");
-  await waitFor(() => evaluate('document.querySelector(".match-error")?.textContent.includes("paused")'), "paused step did not report refusal");
-  const paused = await evaluate(`fetch("/api/ai/matches/${first}").then(response => response.json())`);
-  if (paused.moves?.length !== 6) throw new Error("paused match advanced");
+  await waitFor(() => evaluate('document.querySelector(".play-game .match-error")?.textContent.includes("paused")'), "paused step did not report refusal");
+  if ((await game(first)).moves?.length !== 6) throw new Error("paused match advanced");
   await click(".match-resume");
-  await waitFor(() => evaluate('!document.querySelector(".match-status")?.textContent.includes("paused")'), "resume did not reach the UI");
+  await waitFor(async () => !(await status())?.includes("paused"), "resume did not reach the UI");
   await click(".match-step");
   await waitFor(async () => await count() === 7, "resumed match did not advance");
-  await click(".match-handoff details summary");
-  await waitFor(() => evaluate('document.querySelector(".match-pgn")?.textContent.includes("controls the centre")'), "watched PGN did not keep engine commentary");
+  if (!(await game(first)).pgn.includes("controls the centre")) throw new Error("watched PGN did not keep engine commentary");
   await click(".match-reset");
   await waitFor(async () => await count() === 0, "reset did not return to the start");
   await destination("home");
   await view("home");
-  await destination("play");
   const second = await openWatch(first);
   if (first === second) throw new Error("second route did not create a new watch match");
   console.log("RBC_WATCH_CONTROLS_PASS");

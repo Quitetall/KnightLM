@@ -14,7 +14,6 @@ pub enum Tab {
     Analysis,
     Assistant,
     Play,
-    PlayAi,
     Study,
     Compare,
     Practice,
@@ -27,7 +26,6 @@ pub enum Tab {
 impl Tab {
     pub fn destination(self) -> Self {
         match self {
-            Self::PlayAi => Self::Play,
             Self::Openings | Self::Puzzles | Self::Practice | Self::Study => Self::Train,
             Self::Database
             | Self::Analysis
@@ -51,7 +49,6 @@ impl Tab {
             Self::Analysis => "nav.analysis",
             Self::Assistant => "nav.assistant",
             Self::Play => "nav.play",
-            Self::PlayAi => "nav.play_ai",
             Self::Study => "nav.study",
             Self::Compare => "nav.compare",
             Self::Practice => "nav.practice",
@@ -265,7 +262,6 @@ pub fn tab_name(tab: Tab) -> &'static str {
         Tab::Analysis => "analysis",
         Tab::Assistant => "assistant",
         Tab::Play => "play",
-        Tab::PlayAi => "play-ai",
         Tab::Study => "study",
         Tab::Compare => "compare",
         Tab::Practice => "practice",
@@ -287,7 +283,8 @@ pub fn tab_from_name(name: &str) -> Option<Tab> {
         "analysis" => Tab::Analysis,
         "assistant" => Tab::Assistant,
         "play" => Tab::Play,
-        "play-ai" => Tab::PlayAi,
+        // The old Play AI page is part of Play now.
+        "play-ai" => Tab::Play,
         "study" => Tab::Study,
         "compare" => Tab::Compare,
         "practice" => Tab::Practice,
@@ -343,6 +340,28 @@ pub struct TreeItem {
     pub depth: usize,
     pub line: Vec<String>,
     pub clock: Option<String>,
+}
+
+/// Save a PGN as a file the browser downloads (a Blob, so large games are fine).
+pub fn download_pgn(name: &str, pgn: &str) {
+    let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+        return;
+    };
+    let parts = js_sys::Array::of1(&wasm_bindgen::JsValue::from_str(pgn));
+    let Ok(blob) = web_sys::Blob::new_with_str_sequence(&parts) else {
+        return;
+    };
+    let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob) else {
+        return;
+    };
+    if let Ok(anchor) = document.create_element("a")
+        && let Ok(anchor) = anchor.dyn_into::<web_sys::HtmlAnchorElement>()
+    {
+        anchor.set_href(&url);
+        anchor.set_download(name);
+        anchor.click();
+    }
+    let _ = web_sys::Url::revoke_object_url(&url);
 }
 
 pub fn download_text(name: &str, text: &str) {

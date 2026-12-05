@@ -1,8 +1,11 @@
 // RBCUI-PLAY-03. Drive the actual board and recover from a failed model reply.
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
+const { playHelpers } = require("./play");
 
-withBrowser(async ({ base, command, evaluate, click, setField, destination, view }) => {
+withBrowser(async (ctx) => {
+  const { base, evaluate, click } = ctx;
+  const { text, status, current, openSetup, chooseAi, choose, start, move, openCard } = playHelpers(ctx);
   const api = (path, method = "GET", data) => fetch(new URL("/api/" + path, base), {
     method, headers: {"content-type":"application/json"}, body: JSON.stringify(data),
   });
@@ -11,36 +14,19 @@ withBrowser(async ({ base, command, evaluate, click, setField, destination, view
     assert.ok(response.ok, args[0] + " returned " + response.status);
     return response.json();
   };
-  const text = selector => evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent.trim()`);
-  const status = () => text(".match-status");
-  const selected = () => evaluate('document.querySelector(".match-card.active")?.dataset.matchId');
   const moves = game => game.moves.map(move => move.san).join(" ");
-  const boardClick = async square => {
-    const point = await evaluate(`(() => {
-      const r = document.querySelector('.active-match [data-square="${square}"]').getBoundingClientRect();
-      return {x:r.left+r.width/2,y:r.top+r.height/2};
-    })()`);
-    for (const type of ["mousePressed","mouseReleased"]) {
-      await command("Input.dispatchMouseEvent", {type,...point,button:"left",clickCount:1});
-    }
-  };
-  const play = async (from, to) => {
-    await boardClick(from);
-    await boardClick(to);
-  };
 
-  await view("home");
-  await destination("play");
-  await view("play");
-  await waitFor(() => evaluate('!!document.querySelector(".play-opponent option[value=\\"0\\"]")'), "default model missing");
-  await setField(".play-opponent", "0", "change");
-  await click(".play-start");
-  await waitFor(async () => (await status()) === "Your move" && await selected(), "default model game did not open");
-  const id = await selected();
+  await ctx.view("home");
+  await openSetup();
+  await chooseAi("default");
+  await choose("play-color", "white");
+  const id = await start();
+  await waitFor(async () => (await status()) === "Your move", "default model game did not open");
   const path = "ai/matches/" + id;
   const game = () => json(path);
   const initial = await game();
-  await play("e2", "e5");
+  if (await text(".player-bar.top .player-name") !== "Default model") throw new Error("the default model is not named plainly");
+  await move("e2", "e5");
   assert.equal((await game()).pgn, initial.pgn, "illegal board input modified the game");
 
   // Fail at the actual server/provider boundary. Hold that response in the
@@ -57,39 +43,40 @@ withBrowser(async ({ base, command, evaluate, click, setField, destination, view
       return response;
     };
   })()`);
-  await play("e2", "e4");
+  await move("e2", "e4");
   await waitFor(async () => (await status())?.includes("thinking") && await evaluate("!!window.releaseFailure"), "thinking state did not appear");
-  await play("e7", "e5");
+  await move("e7", "e5");
   assert.equal(moves(await game()), "e4", "board accepted a move while model was busy");
   assert.equal((await api(path + "/move", "POST", {mv:"e2e4"})).status, 400, "duplicate server action was accepted");
   await evaluate("window.releaseFailure()");
-  await waitFor(async () => !!(await text(".match-error")) && (await status()) === "Opponent to move", "provider failure was not visible");
+  await waitFor(async () => !!(await text(".play-game .match-error")) && (await status()) === "Default model to move", "provider failure was not visible");
   await json("settings", "PUT", {model_url: modelUrl});
   await click(".match-model-move");
   await waitFor(async () => moves(await game()) === "e4 e5" && (await status()) === "Your move", "manual retry failed");
   assert.ok((await game()).pgn.includes("1. e4 e5 *"));
 
-  await play("g1", "f3");
+  await move("g1", "f3");
   await waitFor(async () => (await game()).moves.length === 4 && (await status()) === "Your move", "auto reply did not finish");
-  assert.match(await text(".match-moves"), /Nf3/);
+  assert.match(await text(".scoresheet"), /Nf3/);
+  // On your turn against a machine, a takeback removes its reply and your move.
   await click(".match-takeback");
-  await waitFor(async () => (await game()).moves.length === 3 && (await status()) === "Opponent to move", "takeback did not remove the reply");
-  assert.ok((await game()).pgn.includes("2. Nf3 *"));
+  await waitFor(async () => (await game()).moves.length === 2 && (await status()) === "Your move", "takeback did not return to your move");
+  assert.ok((await game()).pgn.includes("1. e4 e5 *"));
   await click(".match-resign");
-  await waitFor(async () => (await game()).result?.score === "0-1" && (await status())?.includes("resignation"), "resignation did not finish the game");
+  await waitFor(async () => (await game()).result?.score === "0-1" && (await text(".result-head")) === "You lost"
+    && (await text(".result-why"))?.includes("resignation"), "resignation did not finish the game");
   const ended = await game();
   assert.ok(ended.pgn.includes('[Result "0-1"]'));
+
+  // A rematch is a new game with the colours swapped; the original stays as it was.
   await click(".match-rematch");
-  await waitFor(async () => !!await selected() && (await selected()) !== id && (await status()) === "Your move", "rematch did not open a new game");
+  await waitFor(async () => { const next = await current(); return next && next !== id && (await status()) === "Your move"; }, "rematch did not open a new game");
+  const rematch = await json("ai/matches/" + await current());
+  assert.equal(rematch.black.kind, "human", "rematch did not swap colours");
+  assert.equal(rematch.moves.length, 1, "the model did not open the rematch as White");
   assert.equal((await game()).pgn, ended.pgn, "rematch altered original");
-  assert.deepEqual((await json("ai/matches/" + await selected())).moves, []);
-  await evaluate('document.querySelector(".play-more").open = true');
-  await click(`[data-match-id="${id}"]`);
-  await waitFor(async () => (await status())?.includes("resignation"), "could not select the finished game");
-  await click(".match-reset");
-  await waitFor(async () => (await status()) === "Your move" && (await game()).pgn === initial.pgn, "reset did not restore original position");
-  const row = (await json("ai/matches")).find(match => match.id === id);
-  assert.equal(row.ended, null, "reset left the game marked ended in Games");
+  await openCard(id);
+  await waitFor(async () => (await text(".result-head")) === "You lost", "could not reopen the finished game");
   console.log("RBC_PLAY_RECOVERY_PASS");
 }).catch(error => {
   console.error(error);

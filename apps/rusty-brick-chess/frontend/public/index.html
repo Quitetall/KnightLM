@@ -210,31 +210,7 @@
     }
     .status { font-size: .78rem; color: var(--accent); min-height: 1.1em; }
 
-    .play-new, .play-new label, .match-actions, .match-handoff {
-      display: flex; align-items: center; flex-wrap: wrap; gap: .5rem;
-    }
-    .play-new label, .play-opponent { min-width: 0; max-width: 100%; }
-    .play-opponent, .play-start {
-      font: inherit; padding: .5rem .7rem; border-radius: 7px; border: 1px solid var(--line);
-    }
-    .play-start { background: #31583b; color: var(--text); cursor: pointer; }
-    .match-cards { margin: .8rem 0 .2rem; }
-    .match-status { margin-bottom: .25rem; color: var(--accent); }
-    .match-error { margin: .3rem 0; color: #ffb2ac; }
-    .match-error:empty { display: none; }
     .match-moves { display: flex; flex-wrap: wrap; gap: .3rem .6rem; list-style: none; padding: 0; }
-    .match-moves .ply.pointed { outline: 2px solid var(--accent); border-radius: 4px; padding: 0 .2rem; }
-    .coach-pointer { display: flex; flex-direction: column; gap: .3rem; max-width: 220px; margin: .5rem 0; color: var(--accent); }
-    .match-chat { margin-top: .7rem; }
-    .match-chat h4 { margin: 0 0 .3rem; }
-    .chat-log { list-style: none; padding: 0; margin: 0 0 .4rem; max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: .3rem; }
-    .chat-line { padding: .35rem .55rem; border-radius: 7px; border: 1px solid var(--line); overflow-wrap: anywhere; }
-    .chat-line.user { align-self: flex-end; }
-    .chat-compose { display: flex; gap: .4rem; }
-    .chat-compose .chat-input { flex: 1; font: inherit; padding: .4rem .6rem; border-radius: 7px; border: 1px solid var(--line); }
-    .match-handoff, .play-more { margin-top: .7rem; }
-    .match-pgn { flex-basis: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
-    .play-more summary { cursor: pointer; color: var(--muted); }
 
     @media (max-width: 900px) {
       body { padding: 1rem; }
@@ -322,17 +298,6 @@
     /* ---- workspaces + home ---- */
     .workspaces { display: flex; align-items: center; gap: .35rem; flex: 0 0 auto; overflow-x: auto; overflow-y: hidden; padding-bottom: .15rem; }
 
-    /* ---- Fit the playing view to the window ----
-       The board is sized by the window height as well as its column, and the setup
-       controls and tab bars get out of the way while a game is on. */
-    .match-workspace { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(12rem, 1fr); gap: 1rem; align-items: start; --board-reserve: 8rem; }
-    .match-inspector { min-width: 0; display: grid; gap: .55rem; align-content: start; }
-    .match-inspector .match-pgn { overflow: auto; }
-    @media (max-width: 900px) { .match-workspace { --board-reserve: 22rem; } }
-    @media (max-width: 620px) { .match-workspace { grid-template-columns: minmax(0, 1fr); } }
-    .main:has(.match-workspace) > .workspaces,
-    .play:has(.match-workspace) .play-head,
-    .play:has(.match-workspace) .play-more { display: none; }
     .ws-label { font-size: .68rem; text-transform: uppercase; letter-spacing: .09em; color: #6f6f7a; margin-right: .2rem; }
     .ws-tab { display: flex; align-items: stretch; border: 1px solid #31313c; border-radius: 7px; background: #1c1c22; overflow: hidden; max-width: 260px; flex: 0 0 auto; }
     .ws-tab.active { border-color: #3f5f45; background: #24312a; }
@@ -555,13 +520,7 @@
       .analysis .layout { grid-template-columns: minmax(0, 1fr); }
       .analysis { overflow-y: auto; }
     }
-    .match-workspace { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(12rem, 1fr); gap: 1rem; align-items: start; }
-    .match-inspector { min-width: 0; display: grid; gap: .55rem; }
-    .match-inspector .match-pgn { overflow: auto; }
     .match-moves [aria-pressed="true"] { background: #345039; }
-    @media (max-width: 620px) {
-      .match-workspace { grid-template-columns: minmax(0, 1fr); }
-    }
     .competition-view { overflow-y: auto; }
     .destination-hub { padding: clamp(1rem, 4vw, 2.5rem); }
     .destination-hub h1 { margin: 0 0 1rem; font-size: clamp(1.6rem, 4vw, 2.6rem); }
@@ -580,21 +539,6 @@
     .destination-grid button:hover { background: #314331; }
     .destination-grid button:focus-visible { outline: 2px solid #a4c491; outline-offset: 2px; }
     .main > .destination-hub { flex: 0 1 auto; }
-    /* ---- Fit the playing view to the window ----
-       The board is sized by the window height as well as its column, and the setup
-       controls and tab bars get out of the way while a game is on. */
-    .play-switch { align-self: flex-start; }
-    /* Room the board leaves for what is above it; the setup controls are hidden during a game. */
-    .match-workspace { --board-reserve: 8rem; }
-    @media (max-width: 900px) { .match-workspace { --board-reserve: 13rem; } }
-    .main:has(.match-workspace) > .workspaces,
-    .main:has(.match-workspace) > .play-switch,
-    .play:has(.match-workspace) > .play-head,
-    .play:has(.match-workspace) .play-more { display: none; }
-    .play-switch { display: inline-flex; gap: 2px; margin: 0 0 .75rem; padding: 2px; border: 1px solid #3a4a39; border-radius: 8px; background: #1f271f; }
-    .play-switch button { padding: .4rem .9rem; border: 0; border-radius: 6px; background: transparent; color: #cfd9c8; font: 600 .9rem system-ui, sans-serif; cursor: pointer; }
-    .play-switch button.active { background: #3d5a3a; color: #fff; }
-    .play-switch button:focus-visible { outline: 2px solid #a4c491; outline-offset: 2px; }
     .topbar:has(.status:empty):not(:has(input)) { display: none; }
     .main { min-width: 0; }
     @media (max-width: 1000px) {
@@ -608,6 +552,150 @@
       .sidebar { flex-direction: row; flex-wrap: wrap; }
       nav { flex-direction: row; }
       .analysis { grid-template-columns: 1fr; }
+    }
+    /* ---- Play: the board is the hero; one panel beside it ----
+       Slate, rust for the action that starts something, brass for what is live
+       (the running clock, the chosen option). */
+    .main:has(.play-screen) > .workspaces { display: none; }
+    .play-screen {
+      --pl-slate: #171b21; --pl-panel: #1f252d; --pl-raised: #29313b; --pl-line: #36404c;
+      --pl-chalk: #eee9df; --pl-muted: #9aa3ae; --pl-rust: #c9532f; --pl-rust-hi: #e0673f; --pl-brass: #d9b36b;
+      --pl-display: "Bricolage Grotesque", "Atkinson Hyperlegible", system-ui, sans-serif;
+      --pl-ui: "Atkinson Hyperlegible", system-ui, sans-serif;
+      --pl-mono: "JetBrains Mono", ui-monospace, monospace;
+      /* Height the board leaves for the two player bars and the page padding. */
+      --board-reserve: 150px;
+      --board-max: 100%;
+      display: grid;
+      grid-template-columns: minmax(280px, calc(100dvh - var(--board-reserve))) minmax(300px, 380px);
+      gap: 28px; align-items: start; justify-content: center;
+      color: var(--pl-chalk); font: 15px/1.45 var(--pl-ui);
+    }
+    .play-screen :focus-visible { outline: 2px solid var(--pl-brass); outline-offset: 2px; }
+    .play-stage { min-width: 0; display: grid; gap: 4px; }
+    .play-board .layout { margin-inline: auto; }
+    .play-board .board-col { gap: 0; }
+    /* Play has no drop pieces, so the pocket rows never show. */
+    .play-board .pockets { display: none; }
+
+    .player-bar { display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 2px 0; }
+    .player-avatar { flex: none; width: 38px; height: 38px; border-radius: 8px; background: var(--pl-raised); display: grid; place-items: center; }
+    .player-avatar svg { width: 30px; height: 30px; }
+    .player-who { display: grid; min-width: 0; }
+    .player-name { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .player-detail { color: var(--pl-muted); font-size: .8rem; }
+    .play-clock {
+      margin-left: auto; min-width: 6.5rem; padding: 8px 14px; border-radius: 8px; text-align: right;
+      background: var(--pl-panel); color: var(--pl-muted);
+      font: 700 1.55rem/1 var(--pl-mono); font-variant-numeric: tabular-nums;
+    }
+    .play-clock.run { background: var(--pl-brass); color: #1a1408; }
+    .play-clock.run.low { background: var(--pl-rust); color: #fff; }
+
+    .play-panel {
+      background: var(--pl-panel); border-radius: 14px; padding: 20px;
+      max-height: calc(100dvh - 2.6rem); overflow-y: auto; min-width: 0;
+    }
+    .play-panel h2 { margin: 0 0 14px; font: 800 1.65rem/1.05 var(--pl-display); letter-spacing: -.01em; }
+    .play-panel .field { margin-top: 18px; }
+    .play-panel .lab { display: block; margin-bottom: 8px; font-weight: 700; }
+    .play-panel .hint { margin: 6px 0 0; color: var(--pl-muted); font-size: .85rem; }
+    .play-panel .check { display: flex; gap: 8px; align-items: center; font-weight: 700; cursor: pointer; }
+    .play-panel select, .play-panel input[type=text] {
+      max-width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--pl-line);
+      background: var(--pl-slate); color: var(--pl-chalk); font: inherit;
+    }
+    .play-panel select { width: 100%; }
+    .play-panel input[type=range] { width: 100%; accent-color: var(--pl-rust); }
+    .play-panel details { margin-top: 16px; }
+    .play-panel summary { cursor: pointer; color: var(--pl-muted); font-weight: 700; }
+    .play-panel details[open] > summary { margin-bottom: 10px; }
+    .play-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+
+    .play-screen .btn {
+      border: 0; border-radius: 9px; padding: 9px 14px; cursor: pointer;
+      background: var(--pl-raised); color: var(--pl-chalk); font: 700 .92rem/1.2 var(--pl-ui);
+    }
+    .play-screen .btn:hover:not(:disabled) { background: #333c48; }
+    .play-screen .btn:disabled { opacity: .5; cursor: default; }
+    .play-screen .btn.primary { background: var(--pl-rust); color: #fff; }
+    .play-screen .btn.primary:hover:not(:disabled) { background: var(--pl-rust-hi); }
+    .play-screen .btn.big { width: 100%; margin-top: 22px; padding: 14px; font: 800 1.15rem/1 var(--pl-display); }
+    .play-screen .btn.quiet { background: transparent; color: var(--pl-muted); }
+    .play-screen .btn.quiet:hover:not(:disabled) { background: var(--pl-raised); color: var(--pl-chalk); }
+
+    .opponents { display: grid; gap: 8px; }
+    .opponent {
+      display: flex; gap: 12px; align-items: center; text-align: left; cursor: pointer;
+      padding: 10px 12px; border-radius: 10px; border: 1px solid var(--pl-line);
+      background: transparent; color: var(--pl-chalk); font: inherit;
+    }
+    .opponent-icon { width: 34px; height: 34px; flex: none; }
+    .opponent span { display: grid; }
+    .opponent small { color: var(--pl-muted); font-size: .85rem; }
+    .opponent:hover { background: var(--pl-raised); }
+    .opponent.on { border-color: var(--pl-rust); background: rgba(201, 83, 47, .13); }
+    .play-screen .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .play-chip {
+      padding: 7px 11px; border-radius: 8px; border: 1px solid var(--pl-line); cursor: pointer;
+      background: transparent; color: var(--pl-muted); font: 700 .9rem/1.2 var(--pl-ui);
+    }
+    .play-chip:hover { color: var(--pl-chalk); }
+    .play-chip.on { border-color: var(--pl-brass); color: var(--pl-chalk); background: rgba(217, 179, 107, .13); }
+
+    .playai-model { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--pl-slate); }
+    .playai-model p { margin: 0 0 6px; }
+    .playai-progress { width: 100%; }
+    .playai-error:empty, .play-panel .match-error:empty { display: none; }
+    .play-panel .match-error, .playai-error { margin: 10px 0 0; color: #f3a58f; }
+
+    .match-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+    .match-card {
+      width: 100%; display: flex; justify-content: space-between; gap: 8px; cursor: pointer;
+      padding: 8px 10px; border-radius: 8px; border: 0; background: transparent; color: var(--pl-chalk); font: inherit; text-align: left;
+    }
+    .match-card:hover { background: var(--pl-raised); }
+
+    .match-status { color: var(--pl-brass); font-weight: 700; margin-bottom: 12px; }
+    .play-screen .match-moves.scoresheet {
+      display: grid; grid-template-columns: 2.4rem 1fr 1fr; gap: 2px 4px; align-items: center;
+      max-height: 32vh; overflow-y: auto; padding: 4px 0; font: 500 .92rem/1 var(--pl-mono);
+    }
+    .scoresheet .move-no { color: var(--pl-muted); text-align: right; padding-right: 6px; }
+    .scoresheet .ply {
+      padding: 7px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--pl-chalk);
+      font: inherit; text-align: left; cursor: pointer;
+    }
+    .scoresheet .ply:hover { background: var(--pl-raised); }
+    .scoresheet .ply.cur { background: var(--pl-raised); color: var(--pl-brass); }
+    .scoresheet .ply.pointed { outline: 2px solid var(--pl-brass); }
+    .scoresheet-empty { grid-column: 1 / -1; }
+    .replay-note { color: var(--pl-muted); font-size: .88rem; }
+    .match-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0; }
+    .match-chat { border-top: 1px solid var(--pl-line); margin-top: 16px; padding-top: 14px; }
+    .chat-log { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 8px; max-height: 30vh; overflow-y: auto; }
+    .chat-line { padding: 9px 12px; border-radius: 10px; background: var(--pl-slate); overflow-wrap: anywhere; font-size: .92rem; }
+    .chat-line.user { justify-self: end; background: var(--pl-raised); }
+    .chat-compose { display: flex; gap: 6px; }
+    .chat-compose .chat-input { flex: 1; min-width: 0; }
+    .coach-pointer { display: grid; gap: 6px; max-width: 220px; margin: 0 0 10px; color: var(--pl-brass); }
+    .play-leave { margin-top: 14px; }
+
+    .result-head { margin: 0 0 4px; font: 800 2rem/1.05 var(--pl-display); letter-spacing: -.01em; }
+    .result-why { margin: 0 0 16px; color: var(--pl-muted); }
+    .result-actions { display: grid; gap: 6px; margin-bottom: 16px; }
+
+    /* The rail becomes a top bar here, so the board leaves room for it too. */
+    @media (max-width: 900px) {
+      .play-screen { --board-reserve: 215px; grid-template-columns: minmax(240px, calc(100dvh - var(--board-reserve))) minmax(260px, 340px); gap: 18px; }
+    }
+    @media (max-width: 720px) {
+      .play-screen { grid-template-columns: minmax(0, 1fr); }
+      .play-stage { width: min(100%, calc(100dvh - var(--board-reserve))); margin-inline: auto; }
+      .play-panel { max-height: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .play-screen * { transition: none !important; }
     }
 </style>
 </head>

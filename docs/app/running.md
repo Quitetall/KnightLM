@@ -36,15 +36,15 @@ The installer builds both parts, copies them to `~/.local`, and adds a
 location, `--no-desktop` to skip the launcher, or `--skip-build` for a checkout
 that already has the server and frontend built.
 
-### Play AI after installing
+### Playing an AI after installing
 
 The installer also copies the model server's Python code to
 `~/.local/share/rustybrickchess/model-runtime` (the list is
-`packaging/model-runtime.files`). Open the app and choose **Play AI**: the test bot
+`packaging/model-runtime.files`). Open the app, choose **Play**, then **An AI model**: the test bot
 needs nothing. For the KnightLM model press **Get the model** (about 1.4 GB, one time):
 the app uses a Python 3.10 to 3.13 it finds, or downloads its own pinned Python, then builds
 a private environment for the packages under its data directory (or tells you the one command
-to run). No system Python is needed. Details: [Play AI](models.md#play-ai-one-click-opponent).
+to run). No system Python is needed. Details: [Playing an AI](models.md#playing-an-ai-one-click-opponent).
 
 ## Desktop app (Tauri)
 
@@ -63,7 +63,7 @@ by a per-launch token, so other local programs cannot call the API. Details,
 data locations and Stockfish discovery are in the
 [app README](../../apps/rusty-brick-chess/README.md#desktop-tauri). Only Linux
 has been run by hand (the bundle carries the model server code as a `model-runtime`
-resource, so Play AI works from an installed app). The release workflow also builds the Windows
+resource, so the AI opponent works from an installed app). The release workflow also builds the Windows
 installers, which only CI has built; its macOS job has never run because GitHub assigned no runner.
 
 **Stockfish is bundled.** The release workflow downloads the official Stockfish 19 build for
@@ -138,13 +138,13 @@ All optional.
 | `RBC_DEPTH` | default analysis depth, 15 |
 | `STOCKFISH_PATH` | engine to use. Unset: the Stockfish bundled with the desktop installers (`engine/stockfish`), then `stockfish` on `PATH` (desktop shell only); with none, analysis answers "No chess engine found" and the rest of the app works. A path saved in Settings or chosen from the File menu overrides all of these. |
 | `MODEL_URL` | optional default chat endpoint; a provider configured in Settings can also supply the Assistant model |
-| `RBC_KNIGHTLM_PYTHON` | the model's Python: used as is (3.10 or newer), nothing downloaded; see [Play AI](models.md#play-ai-one-click-opponent) |
+| `RBC_KNIGHTLM_PYTHON` | the model's Python: used as is (3.10 or newer), nothing downloaded; see [Playing an AI](models.md#playing-an-ai-one-click-opponent) |
 | `RBC_KNIGHTLM_SERVE_URL` | endpoint the KnightLM server preset points at (default `http://127.0.0.1:8000/v1`) |
 | `RBC_MODEL_CODE` | where the model server's Python code is found |
 | `RBC_LAMU_BIN`, `RBC_LAMU_PORT` | optional LAMU integration, below |
 
 More switches (test bot seed, fake model server, desktop token and port) are listed in
-[Play AI](models.md#play-ai-one-click-opponent) and the
+[Playing an AI](models.md#playing-an-ai-one-click-opponent) and the
 [app README](../../apps/rusty-brick-chess/README.md#desktop-tauri).
 
 ## Play a local model through LAMU
@@ -189,9 +189,9 @@ shortcut or selecting KnightLM in Play. [KnightLM model tooling](../../model/REA
 
 ## The tabs
 
-On `main` the sidebar has 13 tabs: Home, Database, Analysis, Assistant, Play, Play AI, Study,
-Compare, Practice, Openings, Puzzles, Stats and Settings (`frontend/src/model.rs`). A redesign of
-this interface is in draft pull request #14 and is not on `main`.
+The sidebar has Home, Play, Train, Workbench and Settings (`frontend/src/model.rs`). Train opens
+Puzzles, Openings, Study and Practice; Workbench opens Analysis, Database, Engines, Tournaments,
+Assistant, Compare and Stats.
 
 ## Other commands
 

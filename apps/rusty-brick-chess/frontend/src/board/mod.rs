@@ -20,6 +20,7 @@ mod shapes;
 use ghost::*;
 pub use keybinds::*;
 use material::*;
+pub use play::piece_icon;
 use play::*;
 pub use shapes::*;
 
@@ -1152,7 +1153,7 @@ pub fn Board(
     };
 
     view! {
-        <div class="layout" style=if board_only { "grid-template-columns: minmax(0, 1fr); max-width: 600px" } else { "" }>
+        <div class="layout" style=if board_only { "grid-template-columns: minmax(0, 1fr); max-width: var(--board-max, 600px)" } else { "" }>
             <div class="board-col">
                 <div
                     class="board-wrap"

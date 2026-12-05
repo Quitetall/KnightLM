@@ -1499,7 +1499,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                         }.into_any()
                     })}
                 </div>
-                {move || (!has_provider.get() && model_override.get() != super::play::KNIGHTLM_MODEL).then(|| view! {
+                {move || (!has_provider.get() && model_override.get() != super::play::seats::LAMU_KNIGHTLM).then(|| view! {
                     <div class="provider-missing" role="status">
                         {move || i18n::t(&language.get(), "assistant.no_provider")}
                     </div>
@@ -1597,9 +1597,9 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                         />
                     </label>
                     <button type="button" class="composer-knightlm"
-                        aria-pressed=move || if model_override.get() == super::play::KNIGHTLM_MODEL { "true" } else { "false" }
+                        aria-pressed=move || if model_override.get() == super::play::seats::LAMU_KNIGHTLM { "true" } else { "false" }
                         disabled=move || sending.get()
-                        on:click=move |_| model_override.set(super::play::KNIGHTLM_MODEL.into())>
+                        on:click=move |_| model_override.set(super::play::seats::LAMU_KNIGHTLM.into())>
                         "KnightLM (LAMU)"
                     </button>
                     <button type="button" class="composer-play"

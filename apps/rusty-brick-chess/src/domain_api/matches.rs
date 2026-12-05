@@ -146,6 +146,52 @@ pub async fn engine_match_move(
     Ok(Json(match_payload(&id, &game)))
 }
 
+/// `POST /api/ai/matches/{id}/draw`
+///
+/// A draw by agreement. Only two people sharing a board can agree: an engine or
+/// a model seat has no way to accept, so the offer is refused there.
+pub async fn draw_match(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let row = interactive_match(&state, &id)?;
+    let snapshot: MatchSnapshot = serde_json::from_str(&row.state_json)?;
+    let mut game = Match::from_snapshot(snapshot)?;
+    let both_people = matches!(game.config().white, Player::Human { .. })
+        && matches!(game.config().black, Player::Human { .. });
+    if !both_people {
+        return Err(ApiError::BadRequest(
+            "a draw can only be agreed between two people".into(),
+        ));
+    }
+    if game.clock().is_some() {
+        game.tick(now_ms());
+    }
+    if !game.agree_draw() {
+        return Err(ApiError::BadRequest("the game is over".into()));
+    }
+    save_match_after(&state, &id, &game)?;
+    Ok(Json(match_payload(&id, &game)))
+}
+
+/// `POST /api/ai/matches/{id}/tick`
+///
+/// Charges the clock of the side to move up to now. A side whose time has run
+/// out loses on time; otherwise nothing changes but the clock.
+pub async fn tick_match(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let row = interactive_match(&state, &id)?;
+    let snapshot: MatchSnapshot = serde_json::from_str(&row.state_json)?;
+    let mut game = Match::from_snapshot(snapshot)?;
+    if game.clock().is_some() && game.result().is_none() {
+        game.tick(now_ms());
+        save_match_after(&state, &id, &game)?;
+    }
+    Ok(Json(match_payload(&id, &game)))
+}
+
 #[derive(Deserialize)]
 pub struct ResignBody {
     pub color: String,
