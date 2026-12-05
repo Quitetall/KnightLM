@@ -18,7 +18,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Cache cargo downloads and build output
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -67,7 +67,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Cache cargo downloads and build output
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -86,7 +86,7 @@ jobs:
       - name: Stockfish for the knightlm-uci game gate
         run: scripts/ci_apt_install.sh stockfish
       - name: Cache uv downloads (the torch CPU wheel is large)
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/uv
           key: uv-ci-${{ runner.os }}-${{ hashFiles('uv.lock') }}
@@ -104,7 +104,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Cache cargo downloads and build output
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -132,7 +132,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Cache cargo downloads and build output
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
