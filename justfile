@@ -100,6 +100,15 @@ check-desktop:
 check-mojo: check
     python3 scripts/check_ports.py --require-mojo
 
+# Unused or misplaced Rust dependencies, in the workspace and each app. Needs cargo-shear.
+# `cargo shear --fix` removes them; a dependency kept on purpose goes in
+# [package.metadata.cargo-shear] ignored = [...], with a comment saying why.
+check-deps:
+    cargo shear
+    for app in apps/rusty-brick-chess apps/rusty-brick-chess/src-tauri apps/blut-knightlm; do \
+        (cd "$app" && cargo shear) || exit 1; \
+    done
+
 # Shell scripts (shellcheck, warnings and up) and GitHub workflows (zizmor: pinned actions,
 # token scope, template injection). Needs shellcheck and uv.
 check-scripts:

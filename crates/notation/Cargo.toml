@@ -13,8 +13,7 @@ pgn-reader.workspace = true
 knightlm-core = { path = "../core" }
 ruzstd = "0.9"
 serde.workspace = true
-serde_json.workspace = true
-itertools = "0.15"
 
 [dev-dependencies]
+serde_json.workspace = true
 # none beyond the workspace; tests use std + the core crate
