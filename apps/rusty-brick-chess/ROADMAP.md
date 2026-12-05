@@ -1,63 +1,87 @@
 # RustyBrickChess and KnightLM roadmap
 
-RBC is the chess app. KnightLM is the model path: corpus, tokenizer, training, evaluation
-and serving. They advance in parallel and meet at the OpenAI-compatible
-`/v1/chat/completions` endpoint ([the seam](../../docs/model/seam.md)). Last reviewed against
-`main` at the merge of PR #76 (2026-11-24). Open work is tracked as tickets: see
-[work orders](../../docs/contributors/work/README.md) and `war view prime`.
+Last reviewed against `main` at the merge of PR #94 (2026-12-05).
 
-## What ships today
+## Vision
+
+This repository holds two products that meet at one wire contract.
+
+- **RustyBrickChess (RBC)** is a local, open-source chess workstation that anyone can install:
+  play a person on the same device, an engine or an AI model; import and search games; analyse
+  with Stockfish; build studies and run tournaments. It reaches models only through an
+  OpenAI-compatible API, so it works with no KnightLM present and with any provider.
+- **KnightLM** is the research path: a small language model that plays and explains chess from
+  the position in front of it. Every claim it makes about the board is checked by the rules
+  compiler, and no engine is reachable while it plays; engines serve only as teachers for
+  labelled training arms and as post-decision scorers. The open question is how the model should
+  see the board: FEN text, graph text, board-native tokens or a board encoder. Each is trained at
+  a matched budget and scored on one scorecard against the FEN text control.
+
+The two meet at `/v1/chat/completions` ([the seam](../../docs/model/seam.md)) and share only
+`crates/contract`. A new checkpoint reaches the app by a manifest edit, with no app change
+([models](../../docs/app/models.md)). The end state: KnightLM becomes the coach and opponent
+inside an RBC that people already use for its own sake.
+
+## Where things stand
 
 | Area | State | Where to read |
 | --- | --- | --- |
-| RBC on Linux (browser app, source installer) | Works. Import PGNs, search, Stockfish analysis, studies, arena, MCP with an approval queue | [Running RBC](../../docs/app/running.md) |
-| RBC desktop app (Tauri) | Pre-release installers on GitHub (latest `v0.1.0-prealpha.4`): Linux AppImage, deb, rpm and Windows setup.exe, msi. Unsigned. Only Linux hand-tested; no macOS build (GitHub gave no runner). Stockfish 19 bundled. CI lints, builds and smoke-runs the shell on Linux | [Install](../../docs/app/running.md#install-a-release), [releasing](../../docs/app/releasing.md) |
-| Playing an AI | Built-in test bot works at once; the real KnightLM model is opt-in (**Get the model**, about 1.4 GB). The published Run 1 short adapter is about random strength and does not chat | [Play AI](../../docs/app/models.md#playing-an-ai-one-click-opponent) |
-| UI redesign | Draft PR #14, blocked on the human check RBCUI-LIB-09. Not on `main`, which still has the 13-tab interface | none |
-| Model providers in RBC | Any OpenAI-compatible server; provider settings, match seats, a chat toggle and coach marks on the board; a **KnightLM server** preset | [Using a model](../../docs/app/models.md) |
-| KnightLM serving | `model/serve`: `/v1/chat/completions` (play and coach turns, raw or constrained decoding), `/v1/move`, `/v1/play`; `knightlm-uci` for UCI GUIs. Checked by tests and a game gate over a fake predictor | [Seam](../../docs/model/seam.md), [scorecard](../../docs/model/scorecard.md#the-knightlm-uci-game-gate) |
-| KnightLM evaluation | Scorecard with separate axes and no composite score; Stockfish, lc0 and Maia are post-decision oracles | [Scorecard](../../docs/model/scorecard.md) |
-| KnightLM training | Only Run 1 short has trained (625 steps, 20,000 rows, SmolVLM-500M LoRA). Every other arm is prepared with a CPU preflight and waits for the owner's go. No strength claim | [Training gate](../../docs/model/training-gate.md) |
+| RBC app | Pre-release `v0.1.0-prealpha.4`: Linux AppImage, deb, rpm; Windows setup.exe, msi. Unsigned; only Linux tried by a person; no macOS build. Stockfish 19 bundled. | [Install](../../docs/app/running.md#install-a-release) |
+| RBC interface (`main`) | Home, Play, Train (Puzzles, Openings, Study, Practice), Workbench (Analysis, Database, Engines, Tournaments, Assistant, Compare, Stats) and Settings. Play is one board-first screen with player bars, clocks and a side panel (#94). Not yet in a release. | [Running RBC](../../docs/app/running.md) |
+| Playing an AI | Built-in test bot works at once; the KnightLM model is opt-in (**Get the model**, about 1.4 GB). The published adapter plays at about random strength and does not chat. | [Playing an AI](../../docs/app/models.md#playing-an-ai-one-click-opponent) |
+| KnightLM serving | `/v1/chat/completions` (play and coach, raw or constrained), `/v1/move`, `/v1/play`, and `knightlm-uci`. | [Seam](../../docs/model/seam.md) |
+| KnightLM evaluation | Scorecard with separate axes and no composite score. | [Scorecard](../../docs/model/scorecard.md) |
+| KnightLM training | Run 1 short: format learned, random strength, false board claims. S0 rules-QA probes: FEN text and graph text (lite and full) tie at about 44% exact. S1 move-head warm-up: passed its stop rule (top-1 15% against a 3.7% random floor). P0 board-encoder pretrain: pieces and material exact, legal-move set exact only 0.42, so it fails its gate. Every other arm is prepared and waits for the owner's go. No strength claim. | [Training gate](../../docs/model/training-gate.md) |
 
-The Linux evidence is the [release candidate record](../../docs/releases/release-candidate.md)
-(commit `ec50e82`, before the provider and KnightLM work above) and the
-[benchmarks](../../docs/releases/benchmarks.md). Windows is unverified by a person and macOS has
-no build. Strength
-numbers exist only for the short run and describe wiring, not rating.
+## RBC: next
 
-## RBC app and release
+| Order | Work | Done when |
+| --- | --- | --- |
+| 1 | Train and Workbench hubs and their sub-pages in the board-first layout chosen in the prototype. | Each hub opens on one continue item with a board preview; sub-pages lead with the board; layout verified at 900x600, 1280x720 and 1920x1080. |
+| 2 | Visual pass: bundled fonts (Bricolage Grotesque, Atkinson Hyperlegible, JetBrains Mono; OFL) and global colour tokens. | One token set drives every page; browser suites pass. |
+| 3 | Playtest fixes. | The owner's playtest notes are fixed or answered. |
+| 4 | Release 0.2.0: an isolated browser gate against the packaged build ([t-5b6e](../../docs/work/t-5b6e/t-5b6e-qa-engineer-isolate-the-rbc-browser-release-gate.md)), then the tag. | All browser suites pass against the bundle; the owner pushes the tag. |
+| later | Windows on a native host ([t-1ce9](../../docs/work/t-1ce9/t-1ce9-release-engineer-qualify-rbc-on-native-windows.md), [t-a226](../../docs/work/t-a226/t-a226-windows-tester-try-the-rbc-source-launcher-on.md)); a macOS build (needs a runner or a Mac); signing if wanted; **Stop** during a provider stall ([t-c168](../../docs/work/t-c168/t-c168-frontend-engineer-make-stop-responsive-during-a.md)); opening-explorer latency (about 1.3 s on a million games). | Each has its own check in the linked ticket. |
 
-| Priority | Work remaining | Done when | Ticket |
-| --- | --- | --- | --- |
-| 1 | Rebuild and verify the release bundle with the approval refresh fix on `main`, with an isolated browser gate. | A clean run of all browser checks passes against the packaged build. | [t-5b6e](../../docs/work/t-5b6e/t-5b6e-qa-engineer-isolate-the-rbc-browser-release-gate.md) |
-| 2 | Test the Windows installers on a native host and obtain a macOS build (needs a runner or a Mac). | An installer launches RBC with its frontend, opens or creates the per-user database, and passes a PGN import and analysis smoke. Sign them if signing is wanted. | [t-1ce9](../../docs/work/t-1ce9/t-1ce9-release-engineer-qualify-rbc-on-native-windows.md), [t-a226](../../docs/work/t-a226/t-a226-windows-tester-try-the-rbc-source-launcher-on.md) |
-| 3 | Make **Stop** responsive when a model provider stops sending data. | A browser check cancels a stalled provider within a bounded time and the composer becomes usable again. | [t-c168](../../docs/work/t-c168/t-c168-frontend-engineer-make-stop-responsive-during-a.md) |
-| 4 | Improve opening-explorer latency. | The same million-game benchmark shows a faster query and the returned continuations match. The recorded reference is about 1.3 seconds. | none yet |
+## KnightLM: next
 
-## KnightLM model
+Every GPU launch needs the owner's explicit go on a named command. The order and stop rules are
+in the [training gate](../../docs/model/training-gate.md).
 
-1. **Finish the Run 1 corpus.** The 200,000-game training set and 10,000-game temporal holdout
-   with source provenance and leakage audits; three of four items are done
-   ([t-3458](../../docs/tickets/t-3458.md)). Inventory the sources
-   ([t-a475](../../docs/work/t-a475/t-a475-data-engineer-inventory-sources-for-run-1.md)) and build a
-   repeatable ETL loop ([t-f724](../../docs/work/t-f724/t-f724-data-engineer-build-a-repeatable-chess-etl-loop.md)).
-   Teacher labels stay separate from the packet a player receives.
-2. **Agree the corpus-to-trainer contract and test the joined loop**
-   ([t-5cd8](../../docs/work/t-5cd8/t-5cd8-representation-evaluation-engineer-agree-on-the.md),
-   [t-ab7d](../../docs/work/t-ab7d/t-ab7d-mlops-cv-engineer-test-the-joined-source-to.md)).
-3. **Implement the held-out scorecard run** that compares history, history plus state and fresh
-   state ([t-c199](../../docs/work/t-c199/t-c199-representation-evaluation-engineer-implement-the.md)),
-   under the [strength baseline protocol](../../docs/model/strength-baseline.md). Report legality,
-   play strength and token cost separately.
-4. **Train the arms in the [training gate](../../docs/model/training-gate.md) order**, each GPU
-   launch on the owner's explicit go: S0 and graph-text controls, the `ctok/1` and board-encoder
-   arms (T1, T3, T4, T5), the move head, reasoning v2, the perceiver. Qualify larger Qwen
-   checkpoints separately; only a 5-step smoke has run.
-5. **Play a first game in RBC** against a served checkpoint and record what happened
-   ([t-8021](../../docs/work/t-8021/t-8021-playtester-try-the-first-knightlm-game-in-rbc.md)).
-6. **Extend the model.** Prove the Burn backend against the reference
-   ([Track B study](../../docs/model/trackb-smolvlm-study.md)) and add more sources
+1. **Board-grounded arms.** T4 and T5 (board encoder, alone and with graph text): does a
+   grounded model stop false piece claims? Open choice first: retrain P0 for legal moves, or
+   run T4 on it as is.
+2. **Grounded reasoning.** Reasoning v2a (short compiler-grounded reasoning) and v2b (quoting
+   read-tool results), against Run 1 short.
+3. **Board-native tokens.** T1 and T3 on the extended `ctok/1` base.
+4. **Move policy.** S1 joint (adapter plus move head), then the 200,000-game pass.
+5. **Perceiver.** Image to piece placement, a separate model with its own scorecard.
+6. **First real game in RBC** against a served checkpoint
+   ([t-8021](../../docs/work/t-8021/t-8021-playtester-try-the-first-knightlm-game-in-rbc.md)),
+   published with `scripts/publish_checkpoint.py`.
+7. **Scale.** Larger Qwen-class bases (only a 5-step smoke so far), the Burn backend
+   ([Track B study](../../docs/model/trackb-smolvlm-study.md)) and more sources
    ([corpus v3](../../docs/model/corpus-v3.md)).
+
+Corpus and evaluation tickets behind these: [t-3458](../../docs/tickets/t-3458.md) (Run 1
+corpus, awaiting a signature),
+[t-a475](../../docs/work/t-a475/t-a475-data-engineer-inventory-sources-for-run-1.md),
+[t-f724](../../docs/work/t-f724/t-f724-data-engineer-build-a-repeatable-chess-etl-loop.md),
+[t-5cd8](../../docs/work/t-5cd8/t-5cd8-representation-evaluation-engineer-agree-on-the.md),
+[t-ab7d](../../docs/work/t-ab7d/t-ab7d-mlops-cv-engineer-test-the-joined-source-to.md),
+[t-c199](../../docs/work/t-c199/t-c199-representation-evaluation-engineer-implement-the.md).
+
+## Owner decisions
+
+- Each training launch, starting with P0 retrain versus T4 first.
+- Coach design: strictly engine-free, or allowed to quote engine facts.
+- Licences: the Leela network; Lichess studies and broadcasts.
+- Sign-offs: SPEC and ADR acceptance, SAS 0.2.1, KLM-WAR-0001, RBCUI-LIB-09, t-3458.
+- The RUSTSEC-2026-0459 waiver re-check, due 2026-12-13.
+- Release tags.
+
+[`docs/ROADMAP.md`](../../docs/ROADMAP.md) is the generated index of Warrants and tickets; it
+lists plans by their recorded status, not by what has shipped.
 
 [Model docs index](../../docs/model/README.md) · [Model tooling](../../model/README.md) ·
 [Research plan](../../docs/model/plan.md) · [Architecture spec](../../docs/sas/KnightLM_SAS.md#98-implementation-phases)
