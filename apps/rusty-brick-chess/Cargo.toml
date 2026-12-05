@@ -30,7 +30,7 @@ zstd = "0.13"
 parquet = { version = "60", features = ["arrow", "snap", "flate2"] }
 arrow = "60"
 tract-onnx = "0.23"
-sha2 = "0.10"
+sha2 = "0.11"
 tar = "0.4"
 flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
