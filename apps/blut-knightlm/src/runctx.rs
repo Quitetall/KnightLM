@@ -31,10 +31,19 @@ pub fn pythonpath(repo: &Path) -> String {
 }
 
 pub fn sha256_file(path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
     let mut f = std::fs::File::open(path)?;
     let mut h = Sha256::new();
-    std::io::copy(&mut f, &mut h)?;
-    Ok(format!("{:x}", h.finalize()))
+    let mut buffer = vec![0u8; 1 << 20];
+    loop {
+        let n = f.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buffer[..n]);
+    }
+    // Lowercase hex; sha2 0.11 digests no longer format with `{:x}`.
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
 pub fn io_err(path: &Path, source: std::io::Error) -> StageError {
