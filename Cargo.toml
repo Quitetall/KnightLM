@@ -12,7 +12,7 @@ publish = false
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-shakmaty = { version = "=0.30.2", features = ["variant"] }
+shakmaty = { version = "=0.30.3", features = ["variant"] }
 pgn-reader = "0.29"
 vampirc-uci = "0.11"
 ureq = { version = "3", features = ["json"] }
