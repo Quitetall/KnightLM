@@ -1491,7 +1491,7 @@ fn result_panel(play: Play, payload: Value) -> impl IntoView {
                     {move || i18n::t(&language.get(), if play.saved.get() { "play.saved" } else { "play.save" })}
                 </button>
                 <button type="button" class="btn match-export"
-                    on:click=move |_| crate::model::download_text("game.pgn", &pgn)>{t("play.export")}</button>
+                    on:click=move |_| crate::model::download_pgn("game.pgn", &pgn)>{t("play.export")}</button>
                 <button type="button" class="btn quiet match-new" on:click=move |_| play.new_game()>{t("play.new_game")}</button>
             </div>
             <p class="match-error" role="alert">{move || play.message.get()}</p>

@@ -249,7 +249,7 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
                                 if let Some(id) = tournament_id.get_untracked() {
                                     spawn_local(async move {
                                         match ai_api::tournament_pgn(&id).await {
-                                            Ok(pgn) => crate::model::download_text("tournament.pgn", &pgn),
+                                            Ok(pgn) => crate::model::download_pgn("match.pgn", &pgn),
                                             Err(error) => message.set(error),
                                         }
                                     });
