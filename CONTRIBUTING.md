@@ -74,15 +74,19 @@ results that show which question types the model gets wrong are in the
 
 ### Python environments
 
-`just check` needs only the system `python3`; tests that need torch skip there and say so. For
-the torch tests, make a CPU environment outside the checkout:
+`just check` needs only the system `python3`; tests that need torch skip there and say so.
+[uv](https://docs.astral.sh/uv/) builds the full environment from `pyproject.toml` and the
+locked versions in `uv.lock` (CPU-only torch, about 1 GB, about a minute):
 
 ```sh
-uv venv ~/.venvs/knightlm-ci
-uv pip install --python ~/.venvs/knightlm-ci/bin/python \
-  --extra-index-url https://download.pytorch.org/whl/cpu -r model/ci-requirements.txt
-just check-torch ~/.venvs/knightlm-ci/bin/python
+uv sync --group ci            # .venv with torch, transformers, peft and the serving packages
+just check-torch .venv/bin/python
+uv run --group ci python -m model.serve.fake_server --port 8123   # or run anything in it
 ```
+
+`uv sync --group serve` is the small set for the fake server alone. To add or bump a package,
+edit `pyproject.toml` and run `uv lock`; if the package also ships with the app, change
+`model/serve/requirements.txt` to the same version (`just check` compares them).
 
 Training and real-checkpoint serving use CUDA environments described in
 [`model/README.md`](model/README.md).
@@ -93,10 +97,8 @@ The real serving app runs over a fake predictor that answers with the first lega
 whole HTTP contract works with no torch and no GPU:
 
 ```sh
-uv venv ~/.venvs/knightlm-fake
-uv pip install --python ~/.venvs/knightlm-fake/bin/python \
-  fastapi==0.115.12 uvicorn==0.34.2 httpx==0.28.1 openai==1.93.0
-~/.venvs/knightlm-fake/bin/python -m model.serve.fake_server --port 8123
+uv sync --group serve
+.venv/bin/python -m model.serve.fake_server --port 8123
 ```
 
 Point RBC's **KnightLM server** provider at `http://127.0.0.1:8123/v1`, or post to
