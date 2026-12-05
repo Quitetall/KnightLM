@@ -90,7 +90,7 @@ jobs:
             sha256sum index.html pkg/rbc-frontend.js pkg/rbc-frontend_bg.wasm
           } > "$GITHUB_WORKSPACE/rbc-build-receipt.txt"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: rbc-test-${{ matrix.platform }}-${{ github.sha }}
           path: |
