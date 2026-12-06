@@ -333,6 +333,16 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                     on_position=Callback::new(move |f: String| fen.set(f))
                     on_variant=Callback::new(move |variant: String| board_variant.set(variant))
                     on_ply=Callback::new(move |p: usize| tree_ply.set(p))
+                    resize_key="analysis"
+                    eval=Signal::derive(move || {
+                        // Both are cleared when the position changes, so they belong to it.
+                        let white = fen.with(|f| f.split_whitespace().nth(1) != Some("b"));
+                        analysis
+                            .with(|a| a.as_ref().and_then(|a| crate::model::eval_bar(a.score_cp, a.mate, white)))
+                            .or_else(|| {
+                                lines.with(|l| l.first().and_then(|l| crate::model::eval_bar(l.score_cp, l.mate, white)))
+                            })
+                    })
                     on_moves=Callback::new(move |(sans, pgn): (Vec<String>, String)| {
                         // A line that is not a Library game lives only on this board:
                         // keep the tab's copy current, so the tree shows it, the tab
