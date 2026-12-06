@@ -1,0 +1,36 @@
+name = "s1-head"
+extends = "main"
+status = "proposed"
+run = "s1-head-a"
+compare = "main"
+hypothesis = "A move head over 1,968 legal-masked moves, trained jointly with the adapter on human moves, plays better than the language move (lower CPL) and the language explains the head's move"
+
+[view]
+kind = "play-head"
+
+[model]
+modules = ["move-head"]
+
+[[train.steps]]
+name = "warm-up"
+module = "model.policy_head.train"
+args = ["--corpus", "$C/{data.corpus}", "--run", "s1-warmup-a", "--mode", "head-only"]
+hp = true
+gpu = true
+optional = true
+note = "the cheap probe (frozen host, head only); ran 2026-12-01"
+
+[[train.steps]]
+name = "joint"
+module = "model.policy_head.train"
+args = ["--corpus", "$C/{data.corpus}", "--run", "{run}"]
+hp = true
+gpu = true
+
+[eval]
+predictor = "model.eval.playmode:head_from_env"
+env = { KNIGHTLM_HEAD_DIR = "$R/{run}/head" }
+extra = ["--move-head"]
+
+[results]
+summary = "warm-up only (frozen host): masked CPL 330.5 against Run 1 short's 409.7 (random floor 417), NLL 3.21 (keep/eval-s1-warmup-20261201T091653Z); the joint arm has not run"

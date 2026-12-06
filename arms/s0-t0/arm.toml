@@ -1,0 +1,17 @@
+name = "s0-t0"
+extends = "main"
+status = "done"
+run = "s0b-t0-mb4"
+compare = "untrained"
+hypothesis = "S0 rules QA with the FEN packet: can the model learn to read the board at all? The control of the S0 probes"
+
+[data]
+corpus = "s0-rules-qa-pilot-2026-11b-t0"
+
+[eval]
+suite = "s0"
+
+[results]
+scorecard = "keep/eval-s0b-t0-mb4-20261201T055207Z"
+run = "expire/runs/s0b-t0-mb4"
+summary = "44.7% exact overall (node 58.4, edge 2.45); the untrained base scores 0 (keep/eval-s0b-t0-base-20261201T052209Z)"

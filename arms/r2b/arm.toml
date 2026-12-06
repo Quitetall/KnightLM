@@ -1,0 +1,27 @@
+name = "r2b"
+extends = "main"
+status = "proposed"
+run = "r2b"
+compare = "main"
+hypothesis = "Reasoning that calls read tools and quotes their results, with loss on the calls only, grounds claims better than v2a"
+
+[data]
+corpus = "reasoning-v2-2026-11-b-reads"
+
+[[data.build]]
+name = "corpus"
+module = "model.corpus.reasoning2"
+args = ["build", "--variant", "b", "--parent", "$C/run1-reasoning-2026-09-a", "--train", "20000", "--holdout", "1000", "--knightlm", "$KNIGHTLM_BIN", "--output", "$C/{data.corpus}"]
+note = "CPU; owed: the old b pilot used the wrong prompt"
+
+[view]
+kind = "play-reads"
+# Not scoreable yet: the Python server refuses play-reads (read calls run between turns), so the play
+# suite needs the Rust harness path for this arm. Training and its CPU preflight work.
+
+[[train.steps]]
+name = "masked"
+module = "model.train.masked"
+args = ["--corpus", "$C/{data.corpus}", "--run", "{run}"]
+hp = true
+gpu = true

@@ -1,0 +1,12 @@
+name = "s0-t3"
+extends = "s0-t1"
+status = "proposed"
+run = "s0b-t3"
+compare = "s0-t2"
+hypothesis = "cgt-lite written as ctok/1 ids beats cgt-lite as text"
+
+[data]
+corpus = "s0-rules-qa-pilot-2026-11b-t3"
+
+[view]
+kind = "play-t3"
