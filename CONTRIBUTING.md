@@ -48,8 +48,8 @@ section.
 | **The chess rules** | `crates/notation`, `crates/core`, `crates/cli` | [implementation contract](docs/model/plan.md) | `just check` |
 | **The chess app** | `apps/rusty-brick-chess/` | [running RBC](docs/app/running.md), [app reference](apps/rusty-brick-chess/README.md) | `./packaging/install.sh`, then `~/.local/bin/rusty-brick-chess --open` |
 
-[`docs/model/README.md`](docs/model/README.md) gives the reading order for the model docs and
-[`model/README.md`](model/README.md) the full model commands.
+[`docs/model/README.md`](docs/model/README.md) is the map of the model path: every package and command,
+the page that documents it, and the reading order.
 
 ### Data
 
@@ -92,8 +92,8 @@ uv run --group ci python -m model.serve.fake_server --port 8123   # or run anyth
 edit `pyproject.toml` and run `uv lock`; if the package also ships with the app, change
 `model/serve/requirements.txt` to the same version (`just check` compares them).
 
-Training and real-checkpoint serving use CUDA environments described in
-[`model/README.md`](model/README.md).
+Training uses the CUDA environment in the [training gate](docs/model/training-gate.md) (The recipe);
+real-checkpoint serving, the one in [serving](docs/model/serving.md).
 
 ### Serving with no model
 
