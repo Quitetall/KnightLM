@@ -27,7 +27,9 @@ def lines_for(name, view, width):
         return [f"error: {e}"]
     errors = arm.check(name)
     out = []
-    wrap = lambda text, indent="": textwrap.wrap(str(text), width, initial_indent=indent, subsequent_indent=indent) or [indent]  # noqa: E731
+    wrap = lambda text, indent="": (
+        textwrap.wrap(str(text), width, initial_indent=indent, subsequent_indent=indent) or [indent]
+    )  # noqa: E731
 
     if view == "summary":
         out += [f"{name}   {raw.get('status', '?')}   {' -> '.join(arm.chain(name))}", ""]
@@ -77,7 +79,11 @@ def lines_for(name, view, width):
         out += ["", "errors:"]
         for e in errors:
             out += wrap(e, "  ")
-    return [piece for line in out for piece in (wrap(line, " " * (len(line) - len(line.lstrip()))) if len(line) > width else [line])]
+    return [
+        piece
+        for line in out
+        for piece in (wrap(line, " " * (len(line) - len(line.lstrip()))) if len(line) > width else [line])
+    ]
 
 
 def run(stdscr):
@@ -85,7 +91,9 @@ def run(stdscr):
 
     curses.curs_set(0)
     curses.use_default_colors()
-    for pair, colour in enumerate((curses.COLOR_RED, curses.COLOR_GREEN, curses.COLOR_CYAN, curses.COLOR_YELLOW, curses.COLOR_MAGENTA), 1):
+    for pair, colour in enumerate(
+        (curses.COLOR_RED, curses.COLOR_GREEN, curses.COLOR_CYAN, curses.COLOR_YELLOW, curses.COLOR_MAGENTA), 1
+    ):
         curses.init_pair(pair, colour, -1)
     names = arm.names()
     selected, view, scroll = names.index("main") if "main" in names else 0, 0, 0
