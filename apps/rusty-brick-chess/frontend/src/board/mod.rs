@@ -70,6 +70,12 @@ pub fn Board(
     lang: Option<Signal<String>>,
     #[prop(optional)] on_theme: Option<Callback<String>>,
     #[prop(optional)] on_pieces: Option<Callback<String>>,
+    /// White's share of an eval bar (0 to 100) and its label; shows the bar.
+    #[prop(optional)]
+    eval: Option<Signal<Option<(f64, String)>>>,
+    /// Show a resize grip; the size is remembered on this device under this name.
+    #[prop(optional)]
+    resize_key: Option<&'static str>,
 ) -> impl IntoView {
     let widget = RwSignal::new(Widget::new());
     let lang = move || {
@@ -198,7 +204,22 @@ pub fn Board(
     let dragged = RwSignal::new(false);
     let shape_from: RwSignal<Option<usize>> = RwSignal::new(None);
     let drop_role: RwSignal<Option<char>> = RwSignal::new(None);
-    let board_pct: RwSignal<u32> = RwSignal::new(100);
+    let board_px: RwSignal<Option<f64>> = RwSignal::new(resize_key.and_then(read_board_px));
+    let wrap_ref = NodeRef::<leptos::html::Div>::new();
+    let resize_from: StoredValue<Option<(f64, f64, f64)>> = StoredValue::new(None);
+    let set_px = move |px: Option<f64>| {
+        let px = px.map(|p| p.clamp(MIN_BOARD_PX, MAX_BOARD_PX));
+        board_px.set(px);
+        if let Some(key) = resize_key {
+            write_board_px(key, px);
+        }
+    };
+    let wrap_width = move || {
+        wrap_ref
+            .get_untracked()
+            .map(|el| el.get_bounding_client_rect().width())
+            .unwrap_or(480.0)
+    };
     let promo: RwSignal<Option<(usize, usize)>> = RwSignal::new(None);
     let status: RwSignal<String> = RwSignal::new(String::new());
     let fen_input: RwSignal<String> = RwSignal::new(String::new());
@@ -1054,6 +1075,8 @@ pub fn Board(
         view! { <div class="moves" node_ref=moves_ref>{rows}</div> }
     };
 
+    // Only crazyhouse has pieces in hand; elsewhere the rows would be empty space.
+    let no_pockets = move || widget.with(|w| w.variant() != "crazyhouse");
     let pocket_row = move |color: Color| {
         let roles = [
             (Kind::Queen, 'Q'),
@@ -1182,19 +1205,28 @@ pub fn Board(
     };
 
     view! {
-        <div class="layout" style=if board_only { "grid-template-columns: minmax(0, 1fr); max-width: var(--board-max, 600px)" } else { "" }>
+        <div class="layout" style=move || match (board_only, board_px.get().is_some()) {
+            (true, false) => "grid-template-columns: minmax(0, 1fr); max-width: var(--board-max, 600px)",
+            (true, true) => "grid-template-columns: minmax(0, 1fr); max-width: none",
+            _ => "",
+        }>
             <div class="board-col">
                 <div
-                    class="board-wrap"
+                    class=if eval.is_some() { "board-wrap has-eval" } else { "board-wrap" }
+                    node_ref=wrap_ref
                     style=move || {
+                        // A size chosen with the grip wins over the fit-the-window default.
+                        if let Some(px) = board_px.get() {
+                            return format!("width: min({px:.0}px, 100%); margin-inline: auto;");
+                        }
                         let viewport_limit = if board_only { "max(240px, 100dvh - var(--board-reserve, 300px))" } else { "calc(100vh - 240px)" };
-                        format!("width: min({}%, {viewport_limit}); margin-inline: auto;", board_pct.get())
+                        format!("width: min(100%, {viewport_limit}); margin-inline: auto;")
                     }
                     tabindex="0"
                     on:keydown=move |ev| { if !board_only { on_key(ev); } }
                     on:contextmenu=move |ev| ev.prevent_default()
                 >
-                    <div class="pockets pockets-black">{move || pocket_row(Color::Black)}</div>
+                    <div class="pockets pockets-black" hidden=no_pockets>{move || pocket_row(Color::Black)}</div>
                     <div
                         class=move || {
                             let t = match widget.with(|w| w.theme()) {
@@ -1229,10 +1261,79 @@ pub fn Board(
                     >
                         {cells}
                     </div>
-                    <div class="pockets pockets-white">{move || pocket_row(Color::White)}</div>
+                    <div class="pockets pockets-white" hidden=no_pockets>{move || pocket_row(Color::White)}</div>
                     {shapes_layer}
                     <div class="drag-ghost" node_ref=ghost_ref></div>
                     {promo_modal}
+                    {eval.map(|eval| {
+                        let share = move || eval.get().map_or(50.0, |(w, _)| w);
+                        let label = move || eval.get().map(|(_, t)| t).unwrap_or_default();
+                        view! {
+                            <div
+                                class=move || {
+                                    let mut c = String::from("eval-bar");
+                                    if widget.with(|w| w.orientation()) == Orientation::Black {
+                                        c.push_str(" flipped");
+                                    }
+                                    if eval.get().is_none() {
+                                        c.push_str(" pending");
+                                    }
+                                    c
+                                }
+                                role="meter"
+                                aria-label=move || crate::i18n::t(&lang(), "board.eval")
+                                aria-valuemin="0"
+                                aria-valuemax="100"
+                                aria-valuenow=move || format!("{:.0}", share())
+                                aria-valuetext=label
+                            >
+                                <div class="eval-fill" style=move || format!("height: {:.1}%", share())></div>
+                                <span class=move || { if share() >= 50.0 { "eval-label white" } else { "eval-label black" } }>
+                                    {label}
+                                </span>
+                            </div>
+                        }
+                    })}
+                    {resize_key.map(|_| view! {
+                        <button
+                            type="button"
+                            class="board-resize"
+                            aria-label=move || crate::i18n::t(&lang(), "board.resize")
+                            title=move || crate::i18n::t(&lang(), "board.resize")
+                            on:pointerdown=move |ev: leptos::ev::PointerEvent| {
+                                ev.prevent_default();
+                                ev.stop_propagation();
+                                if let Some(target) = ev.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) {
+                                    let _ = target.set_pointer_capture(ev.pointer_id());
+                                }
+                                resize_from.set_value(Some((ev.client_x() as f64, ev.client_y() as f64, wrap_width())));
+                            }
+                            on:pointermove=move |ev: leptos::ev::PointerEvent| {
+                                if let Some((x, y, width)) = resize_from.get_value() {
+                                    let grow = (ev.client_x() as f64 - x).max(ev.client_y() as f64 - y);
+                                    board_px.set(Some((width + grow).clamp(MIN_BOARD_PX, MAX_BOARD_PX)));
+                                }
+                            }
+                            on:pointerup=move |_| {
+                                if resize_from.get_value().is_some() {
+                                    resize_from.set_value(None);
+                                    set_px(board_px.get_untracked());
+                                }
+                            }
+                            on:pointercancel=move |_| resize_from.set_value(None)
+                            on:dblclick=move |_| set_px(None)
+                            on:keydown=move |ev: leptos::ev::KeyboardEvent| {
+                                let step = match ev.key().as_str() {
+                                    "ArrowUp" | "ArrowRight" => 24.0,
+                                    "ArrowDown" | "ArrowLeft" => -24.0,
+                                    _ => return,
+                                };
+                                ev.prevent_default();
+                                ev.stop_propagation();
+                                set_px(Some(wrap_width() + step));
+                            }
+                        ></button>
+                    })}
                 </div>
             </div>
 
@@ -1266,19 +1367,6 @@ pub fn Board(
                     </button>
                     <button on:click=flip>{move || crate::i18n::t(&lang(), "board.flip")}</button>
                     <button on:click=reset>{move || crate::i18n::t(&lang(), "board.reset")}</button>
-                    <label class="size-control" title="Board size">
-                        {move || crate::i18n::t(&lang(), "board.size")}
-                        <input
-                            type="range"
-                            min="45"
-                            max="100"
-                            step="5"
-                            prop:value=move || board_pct.get().to_string()
-                            on:input=move |ev| {
-                                board_pct.set(event_target_value(&ev).parse().unwrap_or(100))
-                            }
-                        />
-                    </label>
                 </div>
                 <div class="selects">
                     <label>
@@ -1349,4 +1437,34 @@ pub fn Board(
             })}
         </div>
     }
+}
+
+const MIN_BOARD_PX: f64 = 240.0;
+const MAX_BOARD_PX: f64 = 1600.0;
+
+fn board_px_item(key: &str) -> String {
+    format!("rbc.board_px.{key}")
+}
+
+/// The board width chosen with the grip for `key`, if any.
+fn read_board_px(key: &str) -> Option<f64> {
+    let storage = web_sys::window()?.local_storage().ok().flatten()?;
+    let value: f64 = storage
+        .get_item(&board_px_item(key))
+        .ok()
+        .flatten()?
+        .parse()
+        .ok()?;
+    (value.is_finite() && value >= MIN_BOARD_PX).then_some(value.min(MAX_BOARD_PX))
+}
+
+fn write_board_px(key: &str, px: Option<f64>) {
+    let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
+        return;
+    };
+    let item = board_px_item(key);
+    let _ = match px {
+        Some(px) => storage.set_item(&item, &format!("{px:.0}")),
+        None => storage.remove_item(&item),
+    };
 }

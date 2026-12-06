@@ -711,7 +711,12 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("board.next", "Next", "Siguiente"),
     ("board.flip", "Flip", "Girar"),
     ("board.reset", "Reset", "Reiniciar"),
-    ("board.size", "Size", "Tamaño"),
+    (
+        "board.resize",
+        "Resize the board: drag, or use the arrow keys; double-click resets",
+        "Cambiar el tamaño del tablero: arrastra o usa las flechas; doble clic restablece",
+    ),
+    ("board.eval", "Evaluation", "Evaluación"),
     ("board.theme", "Theme", "Tema"),
     ("board.pieces", "Pieces", "Piezas"),
     ("board.load", "Load", "Cargar"),

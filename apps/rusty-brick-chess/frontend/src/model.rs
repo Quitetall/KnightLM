@@ -631,6 +631,31 @@ pub fn eval_text(row: &api::EvalRow) -> String {
     }
 }
 
+/// Win chance (0 to 100) for a centipawn score, on the Lichess curve.
+pub fn win_pct(cp: i32) -> f64 {
+    let cp = f64::from(cp.clamp(-1000, 1000));
+    50.0 + 50.0 * (2.0 / (1.0 + (-0.003_682_08 * cp).exp()) - 1.0)
+}
+
+/// White's share of the eval bar (0 to 100) and its label, from an engine score
+/// given for the side to move. `mate` > 0: the side to move mates; 0: it is mated.
+pub fn eval_bar(cp: Option<i32>, mate: Option<i32>, white_to_move: bool) -> Option<(f64, String)> {
+    if let Some(m) = mate {
+        let white_wins = (m > 0) == white_to_move;
+        let label = if m == 0 {
+            "#".to_owned()
+        } else {
+            format!("M{}", m.abs())
+        };
+        return Some((if white_wins { 100.0 } else { 0.0 }, label));
+    }
+    let white_cp = if white_to_move { cp? } else { -cp? };
+    Some((
+        win_pct(white_cp),
+        format!("{:+.1}", f64::from(white_cp) / 100.0),
+    ))
+}
+
 pub fn eval_point(row: &api::EvalRow) -> (f64, f64) {
     // Engine scores are from the side to move; the graph is White's POV.
     let white = if row.ply % 2 == 1 {
@@ -660,5 +685,38 @@ pub fn write_active_ai_session(id: Option<&str>) {
         None => {
             let _ = storage.remove_item(ACTIVE_AI_SESSION_KEY);
         }
+    }
+}
+
+#[cfg(test)]
+mod eval_bar_tests {
+    use super::{eval_bar, win_pct};
+
+    #[test]
+    fn the_curve_is_even_at_zero_and_symmetric() {
+        assert!((win_pct(0) - 50.0).abs() < 1e-9);
+        assert!((win_pct(300) - 75.1).abs() < 0.1, "{}", win_pct(300));
+        assert!((win_pct(300) + win_pct(-300) - 100.0).abs() < 1e-9);
+        // Clamped: a huge score is not past 100.
+        assert!(win_pct(100_000) < 100.0 && win_pct(100_000) > 97.0);
+    }
+
+    #[test]
+    fn scores_turn_to_white_point_of_view() {
+        let (w, label) = eval_bar(Some(300), None, true).unwrap();
+        assert!(w > 70.0 && label == "+3.0");
+        // +3 for Black to move is bad for White.
+        let (w, label) = eval_bar(Some(300), None, false).unwrap();
+        assert!(w < 30.0 && label == "-3.0");
+    }
+
+    #[test]
+    fn mates_fill_or_empty_the_bar() {
+        assert_eq!(eval_bar(None, Some(2), true), Some((100.0, "M2".into())));
+        assert_eq!(eval_bar(None, Some(2), false), Some((0.0, "M2".into())));
+        assert_eq!(eval_bar(None, Some(-3), true), Some((0.0, "M3".into())));
+        // Mated: the side to move has lost.
+        assert_eq!(eval_bar(Some(0), Some(0), false), Some((100.0, "#".into())));
+        assert_eq!(eval_bar(None, None, true), None);
     }
 }

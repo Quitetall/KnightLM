@@ -56,7 +56,8 @@ withBrowser(async (ctx) => {
   await move("g1", "f3");
   await waitFor(async () => (await premoveSquares()) === 2, "premove was not shown on its squares");
   await evaluate("window.releaseModel()");
-  await waitFor(async () => (await sans()).length === 3, "the premove did not play after the reply");
+  // The server may already have the machine's next reply, so wait for at least 3.
+  await waitFor(async () => (await sans()).length >= 3, "the premove did not play after the reply");
   assert.equal((await sans())[2], "Nf3", "the wrong premove was played");
   await waitFor(async () => (await evaluate("window.held")) === 1, "the machine was not asked for its next reply");
   await evaluate("window.releaseModel()");

@@ -1030,6 +1030,7 @@ fn board(play: Play) -> impl IntoView {
                     load_fen=Signal::derive(move || Some((0, START_FEN.to_string(), "standard".into())))
                     orientation=Signal::derive(move || facing.to_string())
                     board_only=true
+                    resize_key="play"
                     read_only=true
                     lang=language.into()
                 />
@@ -1099,6 +1100,7 @@ fn board(play: Play) -> impl IntoView {
                 load_fen=Signal::derive(move || Some((0, fen.clone(), "standard".into())))
                 orientation=Signal::derive(move || facing.to_string())
                 board_only=true
+                resize_key="play"
                 read_only=read_only && !premoving
                 interaction_disabled=Signal::derive(move || !premoving && play.busy.get())
                 shapes=Signal::derive(move || {

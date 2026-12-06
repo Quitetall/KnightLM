@@ -443,6 +443,7 @@ a.link { text-decoration: none; }
 .clock-controls input { width: 4rem; background: var(--sunk); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: .2rem .35rem; font-size: .72rem; }
 
 .pockets { display: flex; gap: .2rem; min-height: 2rem; align-items: center; padding: .2rem 0; flex-wrap: wrap; }
+.pockets[hidden] { display: none; }
 .pocket-piece { position: relative; width: 2rem; height: 2rem; padding: 0; border: none; background: var(--surface); border-radius: 4px; cursor: default; }
 .pocket-piece.active { cursor: pointer; outline: 1px solid var(--act); }
 .pocket-piece svg { width: 100%; height: 100%; }
@@ -463,8 +464,6 @@ body { overflow: hidden; }
 .analysis { height: 100%; min-height: 0; overflow: hidden; }
 .analysis .board-pane { min-height: 0; overflow-y: auto; }
 .analysis .engine-pane { max-height: 100%; overflow-y: auto; }
-.size-control { display: flex; align-items: center; gap: .35rem; font-size: .72rem; color: var(--muted); }
-.size-control input[type="range"] { width: 90px; }
 .recorded-board[hidden] { display: none; }
 .preview-engine-line { min-width: 0; text-align: left; }
 .preview-engine-line .pv { overflow-wrap: anywhere; }
@@ -669,3 +668,32 @@ body { overflow: hidden; }
 .sq.check { background-image: radial-gradient(circle, var(--hl-check) 0%, transparent 70%); }
 .sq.target::after { background: var(--dot); }
 .sq.capture::after { border-color: var(--dot); }
+
+/* ---- eval bar and resize grip ---- */
+.board-wrap.has-eval { padding-left: 22px; }
+.eval-bar {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 14px; overflow: hidden;
+  background: var(--eval-b); border-radius: 3px; box-shadow: inset 0 0 0 1px var(--eval-edge);
+}
+.eval-fill { position: absolute; left: 0; right: 0; bottom: 0; background: var(--eval-w); transition: height .35s ease; }
+.eval-bar.flipped .eval-fill { bottom: auto; top: 0; }
+.eval-bar.pending { opacity: .45; }
+.eval-label {
+  position: absolute; left: 0; right: 0; font-family: var(--num); font-size: 9px; font-weight: 600;
+  text-align: center; writing-mode: vertical-rl; transform: rotate(180deg); line-height: 14px; padding: 3px 0;
+}
+.eval-label.white { bottom: 0; color: var(--eval-b); }
+.eval-label.black { top: 0; color: var(--eval-w); }
+.eval-bar.flipped .eval-label.white { bottom: auto; top: 0; }
+.eval-bar.flipped .eval-label.black { top: auto; bottom: 0; }
+.board-resize {
+  position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; padding: 0; z-index: 3;
+  border: none; background: none; cursor: nwse-resize; opacity: 0; touch-action: none;
+}
+.board-resize::before {
+  content: ""; position: absolute; inset: 4px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+  border-bottom-right-radius: 3px;
+}
+.board-wrap:hover .board-resize, .board-resize:focus-visible { opacity: 1; }
+.board-resize:focus-visible { outline: 2px solid var(--act); outline-offset: 1px; border-radius: 3px; }
+@media (prefers-reduced-motion: reduce) { .eval-fill { transition: none; } }
