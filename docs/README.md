@@ -8,8 +8,8 @@ tokenizer, encoder, training, evaluation and serving. They meet at [the seam](mo
 | Install RBC or open the app | [Running RBC](app/running.md) |
 | Contribute: set up, pick a path, find work, open a pull request | [CONTRIBUTING](../CONTRIBUTING.md) |
 | See what comes next | [App and model roadmap](../apps/rusty-brick-chess/ROADMAP.md) |
-| Learn how KnightLM fits together | [Model docs index and reading order](model/README.md), [glossary](model/training-glossary.md) |
-| Train, evaluate or serve KnightLM | [Model tooling commands](../model/README.md), [training gate](model/training-gate.md), [scorecard](model/scorecard.md) |
+| Learn how KnightLM fits together | [Model map and reading order](model/README.md), [glossary](model/training-glossary.md) |
+| Train, evaluate or serve KnightLM | [training gate](model/training-gate.md), [serving](model/serving.md), [scorecard](model/scorecard.md) |
 
 ## App reference
 

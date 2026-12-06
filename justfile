@@ -73,6 +73,7 @@ check:
     python3 scripts/test_docs_tools.py
     python3 scripts/test_doctor.py
     python3 scripts/test_brief.py
+    python3 scripts/test_model_map.py
     python3 scripts/test_check_python_pins.py
     python3 scripts/check_doc_links.py
     typos

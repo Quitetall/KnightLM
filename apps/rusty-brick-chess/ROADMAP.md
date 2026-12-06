@@ -83,5 +83,5 @@ corpus, awaiting a signature),
 [`docs/ROADMAP.md`](../../docs/ROADMAP.md) is the generated index of Warrants and tickets; it
 lists plans by their recorded status, not by what has shipped.
 
-[Model docs index](../../docs/model/README.md) · [Model tooling](../../model/README.md) ·
+[Model map](../../docs/model/README.md) · [Training gate](../../docs/model/training-gate.md) ·
 [Research plan](../../docs/model/plan.md) · [Architecture spec](../../docs/sas/KnightLM_SAS.md#98-implementation-phases)

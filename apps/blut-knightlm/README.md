@@ -23,7 +23,7 @@ Everything for a run lives in `/mnt/4tb/artifacts/KnightLM/expire/runs/<run>/`:
 
 ## Use
 
-Use `python3 -m model.train.run` (see `model/README.md`): it does the CPU
+Use `python3 -m model.train.run` (see the [training gate](../../docs/model/training-gate.md), The recipe): it does the CPU
 preflight and launches this recipe only with `--gpu`. Directly:
 
 ```sh

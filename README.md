@@ -43,8 +43,8 @@ Run 1, every other arm and larger bases are prepared, not run, and every GPU run
 owner's go. There is no
 strength claim. The Run 1 short adapter is published as the release
 [`model-run1-short-adapter-v1`](https://github.com/Quitetall/KnightLM/releases/tag/model-run1-short-adapter-v1)
-(Apache-2.0). Start at the [model docs index](docs/model/README.md); tooling commands are in
-[model/README.md](model/README.md).
+(Apache-2.0). Start at the [model map](docs/model/README.md): every package and
+command, and the page that documents it.
 
 ## Build and check
 

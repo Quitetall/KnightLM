@@ -187,7 +187,7 @@ uses text replies in the Assistant. Other model IDs use the endpoint from
 The verified LAMU build of the KnightLM pilot merges the PEFT adapter into its
 pinned SmolVLM base and serves the resulting GGUF under the model ID
 `knightlm-smolvlm-500m`. Register that ID in LAMU before using the Assistant
-shortcut or selecting KnightLM in Play. [KnightLM model tooling](../../model/README.md)
+shortcut or selecting KnightLM in Play. [KnightLM model map](../model/README.md)
 
 ## The tabs
 
