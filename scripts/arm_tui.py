@@ -27,9 +27,9 @@ def lines_for(name, view, width):
         return [f"error: {e}"]
     errors = arm.check(name)
     out = []
+
     def wrap(text, indent=""):
         return textwrap.wrap(str(text), width, initial_indent=indent, subsequent_indent=indent) or [indent]
-
 
     if view == "summary":
         out += [f"{name}   {raw.get('status', '?')}   {' -> '.join(arm.chain(name))}", ""]
