@@ -411,14 +411,18 @@ pub fn Board(
     };
 
     let on_board_down = move |ev: leptos::ev::PointerEvent| {
+        // Drawing (right button) is not moving: a board that takes shapes takes
+        // them while its pieces are locked too, as in a game while the other side thinks.
+        if ev.button() == 2 && (on_shape.is_some() || !input_disabled()) {
+            if let Some(idx) = square_at(&ev) {
+                shape_from.set(Some(idx));
+            }
+            return;
+        }
         if input_disabled() {
             return;
         }
         let Some(idx) = square_at(&ev) else { return };
-        if ev.button() == 2 {
-            shape_from.set(Some(idx));
-            return;
-        }
         if ev.button() != 0 {
             return;
         }
