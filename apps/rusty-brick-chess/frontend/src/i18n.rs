@@ -156,6 +156,21 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     ("play.analyse", "Analyse this game", "Analizar esta partida"),
     ("play.ask_move", "Ask for its move", "Pedir su jugada"),
+    (
+        "play.premoves",
+        "Premoves queued: {count}",
+        "Premovimientos en cola: {count}",
+    ),
+    (
+        "play.premove_cancel",
+        "Cancel premoves",
+        "Cancelar premovimientos",
+    ),
+    (
+        "play.premove_cancel_hint",
+        "Right-click the board or press Esc to cancel too",
+        "También: clic derecho en el tablero o Esc",
+    ),
     ("play.board_faces", "Board faces", "El tablero mira hacia"),
     (
         "play.by_agreement",

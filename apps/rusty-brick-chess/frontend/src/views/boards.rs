@@ -119,7 +119,7 @@ pub fn boards_bar(ctx: AppCtx) -> impl IntoView {
                 }}
             </span>
             <button
-                class="board-action"
+                class="board-action board-actions-start"
                 disabled=move || boards_busy.get() || current().is_none_or(|ws| ws.backend().is_none())
                 on:click=move |_| new_board.run(())
             >

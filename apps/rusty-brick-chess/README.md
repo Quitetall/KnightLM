@@ -162,6 +162,20 @@ The report returns, per move, both a **Lichess-style** label and a
   for played moves, engine moves and forward history navigation. The
   Chess.com-style last-move squares follow the **currently viewed ply**, not
   just the final move, and disappear on Start.
+- **Board size**: drag the grip in the corner of the Analysis or Play board
+  (or focus it and use the arrow keys); double-click resets it to fit the
+  window. Each place remembers its own size on this device.
+- **Eval bar**: beside the Analysis board, White's share of the position on
+  the Lichess win% curve, from the engine score of the position shown; a mate
+  fills or empties it. It follows a flipped board and clears when the position
+  changes, so it never shows a stale score.
+- **Premoves and arrows in Play**: while the machine thinks you can queue
+  several moves, as on Chess.com. The board shows them as played; they go out
+  one per turn, and the first that is no longer legal drops the rest. A
+  right-click, Esc or **Cancel premoves** drops the whole queue. Right-drag
+  draws arrows and right-click marks squares, also while the other side
+  thinks; your next move clears them. ← → step through the game, Home and End
+  jump to its ends.
 - **Sounds**: Lichess AGPL theme packs (`sfx`, `piano`, `nes`, `futuristic`)
   for move/capture/check/checkmate/error/victory/draw/select, with
   enable/theme/volume settings and a **custom sound upload** (files named
