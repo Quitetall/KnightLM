@@ -12,6 +12,11 @@ default:
 brief area="":
     @python3 scripts/brief.py {{area}}
 
+# Training experiments (arms/README.md): `just arm list`, `just arm show NAME`, `just arm check`,
+# `just arm new NAME [--from PARENT]`. Prints commands; runs no training.
+arm *args:
+    @python3 scripts/arm.py {{args}}
+
 # What this machine can do already, and the command that fixes each gap. Changes nothing.
 doctor:
     python3 scripts/doctor.py
@@ -74,6 +79,8 @@ check:
     python3 scripts/test_doctor.py
     python3 scripts/test_brief.py
     python3 scripts/test_model_map.py
+    python3 scripts/test_arm.py
+    python3 scripts/arm.py check
     python3 scripts/test_check_python_pins.py
     python3 scripts/check_doc_links.py
     typos

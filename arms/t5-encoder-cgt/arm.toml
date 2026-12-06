@@ -1,0 +1,9 @@
+name = "t5-encoder-cgt"
+extends = "t4-encoder"
+status = "proposed"
+run = "t5-a"
+compare = "t4-encoder"
+hypothesis = "cgt-lite text next to the encoder's soft tokens adds what the soft tokens miss"
+
+[view]
+kind = "play-enc-cgt"

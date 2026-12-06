@@ -1,0 +1,33 @@
+name = "s0-t1"
+extends = "s0-t0"
+status = "proposed"
+run = "s0b-t1"
+compare = "s0-t0"
+hypothesis = "Board-native ctok/1 tokens (one token per square, piece and move) instead of FEN text improve S0 answers at fewer tokens"
+
+[data]
+corpus = "s0-rules-qa-pilot-2026-11b-t1"
+
+[view]
+kind = "play-t1"
+
+[model]
+modules = ["ctok1-embeddings"]
+
+[[train.steps]]
+name = "extended-base"
+module = "model.train.ctok"
+args = ["build-base", "--base-dir", "$BASE", "--out", "$(dirname $BASE)/smolvlm-500m-ctok1"]
+note = "CPU, once for T1, T3 and T3-full; already built"
+
+[[train.steps]]
+name = "recipe"
+module = "model.train.run"
+args = ["--corpus", "$C/{data.corpus}", "--run", "{run}", "--tokenizer", "ctok1", "--no-eval"]
+hp = true
+gpu = true
+
+[eval]
+# The recipe never evaluates an extended base; the suite scores it with the base pointed at the ctok1
+# snapshot. Not tested: the serving predictor on an extended base.
+env = { KNIGHTLM_BASE_DIR = "$(dirname $BASE)/smolvlm-500m-ctok1" }

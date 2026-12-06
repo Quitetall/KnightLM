@@ -1,0 +1,12 @@
+name = "s0-t3-full"
+extends = "s0-t3"
+status = "proposed"
+run = "s0b-t3-full"
+compare = "s0-t2-full"
+hypothesis = "cgt-full (with edges) written as ctok/1 ids beats cgt-full as text"
+
+[data]
+corpus = "s0-rules-qa-pilot-2026-11b-t3-full"
+
+[view]
+kind = "play-t3-full"
