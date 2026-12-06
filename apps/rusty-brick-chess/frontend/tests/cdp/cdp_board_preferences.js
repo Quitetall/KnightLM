@@ -88,7 +88,8 @@ withBrowser(async ({ base, command, evaluate, click, clickText, setField, destin
   if (await fen() !== selectedMove) throw new Error("typing in FEN input moved the board");
   const width = () => evaluate(`document.querySelector("${board} .board-wrap").getBoundingClientRect().width`);
   const originalWidth = await width();
-  await setField(board + ' input[type="range"]', "45");
+  // The resize grip's keys (dragging it is covered by cdp_board_feel).
+  await evaluate(`(() => { const grip = document.querySelector("${board} .board-resize"); grip.focus(); for (let i = 0; i < 4; i++) grip.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown", bubbles: true, cancelable: true})); })()`);
   await waitFor(async () => (await width()) < originalWidth, "board size did not apply");
   await setField(board + " .selects label:first-child select", "blue", "change");
   await waitFor(() => evaluate(`!!document.querySelector("${board} .board.blue")`), "per-board theme did not apply");
