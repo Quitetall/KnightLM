@@ -4,7 +4,7 @@
 # Three requirement sets live elsewhere on purpose:
 #   model/serve/requirements.txt  ships inside the app; the app pip-installs it on users' machines.
 #                                 scripts/check_python_pins.py keeps it equal to the `ci` group.
-#   model/train/requirements.txt  added on top of a CUDA training environment (model/README.md).
+#   model/train/requirements.txt  added on top of a CUDA training environment (docs/model/training-gate.md).
 #   model/parity/mojo/requirements.txt  the Mojo toolchain, Linux only.
 [project]
 name = "knightlm-dev"

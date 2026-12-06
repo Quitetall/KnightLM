@@ -76,6 +76,96 @@ row-stream position and RNG are restored. The recipe (`model.train.run --resume`
 an interrupted and resumed run equals the uninterrupted run bit for bit on CPU (`model.policy_head.test_joint`,
 `model.encoder.test_task`, `model.train.test_masked`).
 
+## Build the corpora
+
+Every arm trains on a corpus built here, on CPU, from the CC0 Lichess database; none of it needs the owner's go. Each build writes
+a `manifest.json` with the source file's hash, the compiler's hash and every shard's hash, and the audit refuses a tampered shard,
+an unlisted shard or a train/holdout leak. Keep corpora in `$C`, never in git.
+
+```bash
+PGN=/path/to/lichess_db_standard_rated_2026-09.pgn.zst
+# Run 1 (200,000 train games, 10,000 strictly later holdout games), plain and with reasoning v1
+python3 -m model.corpus.pipeline build --pgn $PGN --output $C/run1-2026-09-a \
+  --train-games 200000 --holdout-games 10000 --candidates 400000
+python3 -m model.corpus.pipeline build --pgn $PGN --output $C/run1-reasoning-2026-09-a --reasoning --knightlm $KNIGHTLM_BIN \
+  --train-games 200000 --holdout-games 10000 --candidates 400000
+python3 -m model.corpus.pipeline audit $C/run1-reasoning-2026-09-a --knightlm $KNIGHTLM_BIN
+
+# S0 rules QA: one corpus per arm, the same rows and answers, only the prompt differs
+for arm in t0 t2 t2-full t1 t3 t3-full; do
+  python3 -m model.corpus.s0 build --parent $C/run1-reasoning-2026-09-a --output $C/$S0-$arm --arm $arm --train 20000 --holdout 1000
+  python3 -m model.corpus.pipeline audit $C/$S0-$arm --knightlm $KNIGHTLM_BIN
+done
+python3 -m model.corpus.s0_token_cost --arm t0=$C/$S0-t0 --arm t2=$C/$S0-t2 --tokenizer $BASE --out /mnt/4tb/tmp/knightlm-s0-tokens
+```
+
+The other inputs are built in their own blocks: reasoning v2 (`model.corpus.reasoning2`) in A9 and A10, encoder rows
+(`model.encoder.rows`) in A7 and A8, perceiver renders in A11. A small first build: `just sample-corpus` uses the bundled sample.
+
+## The recipe (`model.train.run`)
+
+The S0 arms, Run 1 and v2a train through the BLUT recipe `knightlm_lora` in `apps/blut-knightlm` (see
+[its README](../../apps/blut-knightlm/README.md)): it streams the sharded corpus, checkpoints and resumes, evaluates and registers
+the adapter. `python -m model.train.run` is its entry point: without `--gpu` it is the CPU preflight and launches nothing.
+`model/train/harness.py` is the reference trainer (one epoch, whole corpus in memory, no checkpoints): the recipe's tokenisation
+is checked token for token against its `encode`, and both take their prompt text from `model.prompt`, the text the model is
+served with.
+
+The training environment, once (on the NVMe disk; `torchvision` is needed by the SmolVLM processor):
+
+```bash
+uv venv /mnt/4tb/venvs/blut-hf-image-text --python 3.12
+uv pip install --python /mnt/4tb/venvs/blut-hf-image-text/bin/python \
+  transformers==5.5.3 peft==0.21.2 "accelerate>=1.0,<2" "safetensors>=0.4,<1" \
+  "torch>=2.4,<3" torchvision "pillow>=10" num2words
+echo -n 1 > /mnt/4tb/venvs/blut-hf-image-text/.blut_hf_venv_version
+hf download HuggingFaceTB/SmolVLM-500M-Instruct config.json generation_config.json processor_config.json \
+  preprocessor_config.json chat_template.json tokenizer.json tokenizer_config.json special_tokens_map.json \
+  model.safetensors --revision a7da5b986cb59b408707209984f360a5f4ad7e47 --local-dir $BASE
+```
+
+**Preflight** (CPU, launches nothing): audits the corpus, checks the base weights against the pinned digest and the training
+prompt against `model.prompt`, tokenises 64 rows with the trainer's own code and compares that with `harness.py`, estimates
+steps, time and VRAM, takes two optimiser steps on CPU, and lists every deviation from the recommended defaults. A tampered
+shard or a leak is refused (exit 2) before anything else. Use a new `--run` for every attempt; an existing run directory is
+refused, and `--resume` continues a crashed run of that name. Without a model on the machine add `--skip-model`: those checks
+are then listed as `skipped`, never as passed.
+
+```bash
+timeout 900 $PY -m model.train.run --corpus $C/run1-2026-09-a --run run1-a
+```
+
+Results land in `$R/<run>/`: `entry.json` (the exact command, corpus digest, model revision, seed, settings, status),
+`run-manifest.json`, `ledger.jsonl`, `adapter/`. Detach every GPU run (`systemd-run --user --unit=knightlm-<run> ...`) and wait on
+it explicitly.
+
+**Full Run 1** (not run; needs the owner's go). 200,000 rows at an effective batch of 32 is 6,250 optimizer steps and about
+99 M tokens, about 2 h at the measured 14k to 26k tokens/s with batch 4 x 8 (7.9 GB in the BLUT smoke):
+
+```bash
+systemd-run --user --unit=knightlm-run1 --setenv=BLUT_HF_VENV_IMAGE_TEXT=$BLUT_HF_VENV_IMAGE_TEXT \
+  $PY -m model.train.run --corpus $C/run1-2026-09-a --run run1-a --batch-size 4 --grad-accum 8 --gpu \
+  --eval-rows 1000 --baseline $K/<base-scorecard-dir>
+```
+
+**Joined smoke** (needs the owner's go like any GPU run; a slice of Run 1 to an audited snapshot, materialise, 30 GPU steps,
+evaluate 50 holdout rows, register; under 5 GB of VRAM). Without `--gpu` it stops at the plan:
+
+```bash
+timeout 1500 $PY -m model.run_pipeline --work /mnt/4tb/tmp/knightlm-smoke --gpu --steps 30 --eval-rows 50 \
+  --eval-arg=--no-stockfish --eval-arg=--no-tactics
+```
+
+**Crash and resume** (GPU, opt-in, not part of unittest discovery): kill the recipe mid-training, rerun, compare.
+`$PY -m model.tests.crash_resume --work DIR --blut-bin apps/blut-knightlm/target/debug/blut-knightlm` with
+`LAMU_TRAIN_JOBS_DIR` set. Two identical uninterrupted runs are not bitwise equal on this GPU, so a resumed run is compared
+with the run-to-run noise, not for identity.
+
+**Qwen 3.5.** `--base qwen3_5-0.8b` (local snapshot in `/mnt/4tb/models`) uses the same recipe; `--lora-target-regex`
+overrides the default targets. Only a 5-step smoke has run: without `flash-linear-attention` and `causal-conv1d` the Gated
+DeltaNet layers use the slow torch fallback (460 to 1,000 tokens/s at batch 2), VRAM peaked at 10.6 GB at batch 2, and
+evaluation is skipped because the serving predictor pins SmolVLM.
+
 ## Run order and stop rules
 
 Each step ends with its scorecard and `model.eval.compare`; the next step starts only after reading it.

@@ -4,4 +4,4 @@ Training entry points and their CPU preflights. A GPU run needs the owner's go (
 
 - `run.py`: `python -m model.train.run` (without `--gpu` it is the preflight and launches nothing).
 - `preflight.py`: CPU checks that need the training stack; `resume.py`: crash resume; `segments.py`: loss masks from row segments; `ctok.py`: the extended-vocabulary base.
-- `requirements.txt` goes on top of a CUDA training environment ([model/README.md](../README.md)).
+- `requirements.txt` goes on top of a CUDA training environment ([training gate](../../docs/model/training-gate.md), The recipe).

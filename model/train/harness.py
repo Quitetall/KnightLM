@@ -1,4 +1,9 @@
-"""Fine-tune the pinned SmolVLM with decoder-only LoRA on the Lichess pilot."""
+"""Reference trainer: decoder-only LoRA on the pinned SmolVLM, one epoch, whole corpus in memory.
+
+The BLUT recipe (`model.train.run`) is checked against this module's `encode`, token for token, and
+the server builds its prompts with the same code. It was the trainer of the Lichess pilot
+(docs/model/history/pilot.md).
+"""
 
 import argparse
 import json
