@@ -1,0 +1,23 @@
+name = "p0-encoder"
+extends = "main"
+status = "done"
+run = "encoder-p0-a"
+compare = "none"
+hypothesis = "A 5M-parameter board encoder learns the rules (pieces, attacks, check, material, legal moves) from compiler labels alone; the gate before T4 and T5"
+
+[model]
+modules = ["encoder"]
+
+[[train.steps]]
+name = "pretrain"
+module = "model.encoder.pretrain"
+args = ["--corpus", "$C/{data.corpus}", "--out", "$R/{run}", "--knightlm", "$KNIGHTLM_BIN", "--train-rows", "200000", "--walk-share", "1.0", "--holdout-rows", "10000", "--epochs", "20", "--batch", "256", "--lr", "1e-3", "--device", "cuda"]
+gpu = true
+note = "writes $R/{run}/axis.json: per head, no composite; that file is the score"
+
+[eval]
+suite = "none"
+
+[results]
+run = "expire/runs/encoder-p0-a"
+summary = "piece_on_square board_exact 1.0, material 0.9999, check 0.996; legal_moves set_exact 0.42 (precision 0.974, recall 0.994); attacked_squares map_exact 0.68"

@@ -219,6 +219,10 @@ Eval dirs land in `$K/eval-<label>-<stamp>` (`--out-root` puts exploratory runs 
 
 ## Per-arm blocks
 
+Each block is also an arm spec in [`arms/`](../../arms/README.md): `just arm show <arm>` prints its commands from the spec
+(`main` is Run 1 short; `s0-t0`, `s0-t2`, `s0-t2-full`, `s0-t1`, `s0-t3`, `s0-t3-full`, `s1-head`, `p0-encoder`, `t4-encoder`,
+`t5-encoder-cgt`, `r2a`, `r2b`, `perceiver`).
+
 ### A0 Baselines (untrained base on each S0 arm's prompt)
 
 ```bash

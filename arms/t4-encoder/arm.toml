@@ -1,0 +1,40 @@
+name = "t4-encoder"
+extends = "main"
+status = "proposed"
+run = "t4-a"
+compare = "main"
+hypothesis = "Board-encoder soft tokens in place of the FEN text stop false piece claims (Run 1 short: 65% of piece-on-square claims wrong) without losing legality"
+
+[data]
+corpus = "s0-rules-qa-pilot-2026-11b-t0"   # the task trainer converts S0 rows itself
+
+[view]
+kind = "play-enc"
+
+[model]
+modules = ["encoder (frozen, from p0-encoder)", "projector"]
+
+[[train.steps]]
+name = "align-rows"
+module = "model.encoder.rows"
+args = ["--corpus", "$C/{data.corpus}", "--kind", "{view.kind}", "--limit", "48000", "--out", "$R/{run}-p1-rows.jsonl"]
+optional = true
+note = "P1 warm start, CPU"
+
+[[train.steps]]
+name = "align"
+module = "model.encoder.align"
+args = ["--host", "$BASE", "--encoder", "$R/{run:p0-encoder}/encoder", "--rows", "$R/{run}-p1-rows.jsonl", "--out", "$R/{run}-projector", "--steps", "3000", "--batch", "16", "--lr", "1e-3", "--device", "cuda"]
+gpu = true
+optional = true
+note = "P1 warm start; the task step trains the projector anyway (add --projector $R/{run}-projector to use it)"
+
+[[train.steps]]
+name = "task"
+module = "model.encoder.task"
+args = ["--corpus", "$C/{data.corpus}", "--kind", "{view.kind}", "--encoder", "$R/{run:p0-encoder}/encoder", "--knightlm", "$KNIGHTLM_BIN", "--run", "{run}"]
+hp = true
+gpu = true
+
+[eval]
+env = { KNIGHTLM_ENCODER_DIR = "$R/{run:p0-encoder}/encoder", KNIGHTLM_PROJECTOR_DIR = "$R/{run}/projector" }

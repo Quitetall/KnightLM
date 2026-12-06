@@ -18,6 +18,7 @@ its own `Status:` line; trust that line over the title.
 | To | Read |
 | --- | --- |
 | Set up a machine, run the CPU checks, use the fake model server | [Contributing guide](../../CONTRIBUTING.md) |
+| See every experiment, propose a new one (`just arm new`) | [Arms](../../arms/README.md): `arms/main` is the best recipe, each other arm a diff against it |
 | Build the corpora, then preflight, launch, resume and score any training arm | [Training gate](training-gate.md) |
 | Serve a real checkpoint, talk to it over UCI, connect it to RBC | [Serving](serving.md) |
 | Publish a checkpoint so the app can download it | [Models in the app](../app/models.md) |
@@ -76,6 +77,8 @@ Chess truth comes only from the Rust rules core (`crates/core`, `crates/notation
 | `model/perceiver/` | image to piece placement, a separate model | [perceiver](perceiver.md) |
 
 ### 4. Training (`model/train/`; each GPU launch needs the owner's go)
+
+Each arm in `arms/` names the entry points below as its steps (`scripts/arm.py` resolves and checks them).
 
 | Entry point | Arm | Documented in |
 | --- | --- | --- |
