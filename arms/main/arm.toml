@@ -1,0 +1,55 @@
+# The current best arm and the template of every other arm: the full recipe, nothing inherited.
+# Main changes only by promotion (arms/README.md).
+name = "main"
+status = "main"
+owner = "KnightLM maintainers"
+run = "run1-reasoning-short"
+compare = "none"
+hypothesis = "The control: SmolVLM-500M + LoRA on 20,000 reasoning-v1 rows with the FEN packet prompt (Run 1 short); every play arm is read against it"
+
+[data]
+corpus = "run1-reasoning-2026-09-a"   # under $C; built by model.corpus.pipeline (training gate, Build the corpora)
+rows = 20000
+
+[view]
+kind = "play"                          # model/prompt.py PLAY_KINDS
+
+[model]
+base = "smolvlm-500m"                  # model/train/bases.py BASES
+
+# The budget every arm inherits: 625 steps x 32 rows. Batch 4 x accumulation 8 fits the shared 24 GB GPU.
+[train.hp]
+batch_size = 4
+grad_accum = 8
+seq_len = 2048
+lr = 2e-4
+rank = 8
+alpha = 16
+seed = 42
+max_steps = 625
+
+[[train.steps]]
+name = "recipe"
+module = "model.train.run"             # the BLUT LoRA recipe; without --gpu it is the CPU preflight
+args = ["--corpus", "$C/{data.corpus}", "--run", "{run}", "--no-eval"]
+hp = true
+gpu = true
+
+[eval]
+suite = "play"
+predictor = "model.eval.playmode:from_env"
+env = { KNIGHTLM_ADAPTER_DIR = "$R/{run}/adapter" }
+
+# What each suite measures on. Only main defines suites, so every arm on a suite is scored the same way.
+[eval.suites.play]
+note = "the move holdout as in the Run 1 play-mode evaluation: legality, CPL, claim truth, Leela and Maia axes"
+args = ["--prompt-kind", "{view.kind}", "--rows", "300", "--oracles", "lc0", "maia"]
+
+[eval.suites.s0]
+note = "the arm's own S0 holdout (1,000 rows); the S0 corpora share questions and answers (matched_sha256)"
+args = ["--corpus", "$C/{data.corpus}", "--rows", "1000", "--no-stockfish", "--no-tactics"]
+
+[results]
+scorecard = "keep/eval-run1short-playmode-300-20261120T221837Z"
+run = "expire/runs/run1-reasoning-short"
+summary = "raw legality 0.99, human match 0.0433, CPL 409.7 (random floor 417); 295 of 300 reasonings contain a false board claim"

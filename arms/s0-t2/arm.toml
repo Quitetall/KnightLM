@@ -1,0 +1,17 @@
+name = "s0-t2"
+extends = "s0-t0"
+status = "done"
+run = "s0b-t2-mb4"
+compare = "s0-t0"
+hypothesis = "Chess Graph Text (cgt-lite: pieces and their legal moves) instead of FEN improves the node questions"
+
+[data]
+corpus = "s0-rules-qa-pilot-2026-11b-t2"
+
+[view]
+kind = "play-cgt"
+
+[results]
+scorecard = "keep/eval-s0b-t2-mb4-20261201T060800Z"
+run = "expire/runs/s0b-t2-mb4"
+summary = "42.0% overall (node 53.9, edge 5.3): a tie with T0 (under 3 points)"

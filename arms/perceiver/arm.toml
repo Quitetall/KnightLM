@@ -1,0 +1,24 @@
+name = "perceiver"
+extends = "main"
+status = "proposed"
+run = "perceiver-run-a"
+compare = "none"
+hypothesis = "A small vision model reads piece placement from board images, including styles it was not trained on; a separate model, it shares nothing with the LLM arms"
+
+[model]
+modules = ["perceiver (its own model, not the LLM)"]
+
+[[train.steps]]
+name = "train"
+module = "model.perceiver.train"
+args = ["--out", "$R/{run}", "--positions", "4000", "--boards-per-style", "2000", "--epochs", "12", "--device", "cuda"]
+gpu = true
+
+[eval]
+suite = "none"
+
+[[eval.steps]]
+name = "scorecard"
+module = "model.perceiver.evaluate"
+args = ["--checkpoint", "$R/{run}/perceiver.pt", "--boards-per-style", "300", "--out", "$R/{run}/scorecard.json"]
+note = "read held-out whole-board exact match per style"

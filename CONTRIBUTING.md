@@ -113,7 +113,10 @@ Point RBC's **KnightLM server** provider at `http://127.0.0.1:8123/v1`, or post 
 Everything up to a GPU launch is open: corpus builds, audits, token counts and each arm's CPU
 preflight (`python -m model.train.run` without `--gpu`). **Launching a GPU training run needs the
 owner's explicit go for that run**, because it uses shared hardware and produces evidence other
-work cites. Open a draft pull request or an issue with the preflight output and ask.
+work cites. To propose a run, write it as an arm: `just arm new my-idea` creates `arms/my-idea/`
+extending the best recipe (`arms/main`), you change only what your experiment changes, and
+`just arm show my-idea` prints the diff and the commands. Open a pull request; the owner's merge is
+the go ([arms](arms/README.md)).
 
 ## Find work
 

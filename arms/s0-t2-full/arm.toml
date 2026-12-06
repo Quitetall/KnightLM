@@ -1,0 +1,17 @@
+name = "s0-t2-full"
+extends = "s0-t2"
+status = "done"
+run = "s0b-t2-full-mb4"
+compare = "s0-t0"
+hypothesis = "Printing the attack, defence, pin and hanging edges lets the model answer the edge questions"
+
+[data]
+corpus = "s0-rules-qa-pilot-2026-11b-t2-full"
+
+[view]
+kind = "play-cgt-full"
+
+[results]
+scorecard = "keep/eval-s0b-t2-full-mb4-20261201T073005Z"
+run = "expire/runs/s0b-t2-full-mb4"
+summary = "43.9% overall (node 56.0, edge 6.5): a tie with T0; printing the edges does not make the model copy them"
