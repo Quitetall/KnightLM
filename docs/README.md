@@ -1,55 +1,134 @@
-# KnightLM model docs
+# KnightLM: the map
 
 KnightLM is the ML path of this repository: corpus, tokenizer, board encoder, training,
 evaluation and serving. RBC, the chess app, is a separate product that meets it at one
 contract. If you only want the app, you do not need this folder.
 
-**Status (read this first).** Only Run 1 short (625 steps, 20,000 rows, SmolVLM-500M + LoRA)
-has trained. Every other arm is specified, has CPU-tested reference code and a CPU preflight,
-and is waiting for the owner's go. Nothing here is a strength claim. Each document opens with
+**This page is the one index of the model path.** Every model package and every command-line entry
+point is listed below with the page that documents it; other READMEs point here instead of repeating
+it. `scripts/test_model_map.py` (run by `just check`) fails when an entry point or package is missing
+from this page or a path on it no longer exists.
+
+**Status** lives in one place: the opening of the [training gate](training-gate.md) says what has
+trained and what waits for the owner's go. Nothing here is a strength claim. Each document opens with
 its own `Status:` line; trust that line over the title.
+
+## Where the commands are
+
+| To | Read |
+| --- | --- |
+| Set up a machine, run the CPU checks, use the fake model server | [Contributing guide](../../CONTRIBUTING.md) |
+| Build the corpora, then preflight, launch, resume and score any training arm | [Training gate](training-gate.md) |
+| Serve a real checkpoint, talk to it over UCI, connect it to RBC | [Serving](serving.md) |
+| Publish a checkpoint so the app can download it | [Models in the app](../app/models.md) |
+| Run the model checks by hand, packet and SAN parity | [CPU checks and parity](cpu-checks.md) |
 
 ## Reading order for a newcomer
 
-1. [Training vocabulary](training-glossary.md): one page on tokens, SFT, LoRA and data terms,
-   and which part of a training pipeline KnightLM does. Read it if the rest uses words you do
-   not know.
-2. [Implementation contract (`plan.md`)](plan.md): the invariants. State comes from a
-   deterministic compiler, never from model memory; no engine at inference; perception is
-   not reasoning; results are scored on separate axes.
-3. [Version 1 contracts](contracts.md): the packet and the data and evidence records, with
-   their rejection rules.
-4. [The seam](seam.md): the OpenAI-compatible `/v1/chat/completions` contract, what RBC and
-   KnightLM may import, and the pin rule.
-5. Representation arms, in the order the model sees a board:
-   [Chess Graph Text](graph-text.md) (`cgt/1`, text), [tokenizer](tokenizer.md) (`ctok/1`, board
-   tokens), [board encoder](board-encoder.md) (arms T4 and T5, features into the model),
-   [move head](move-head.md) (a policy head without language decoding) and
-   [perceiver](perceiver.md) (image to piece placement, a separate model).
-6. Corpus: [corpus v3](corpus-v3.md) (one pipeline for every source), then
-   [reasoning v2](reasoning-v2.md) (short compiler-grounded reasoning) and
-   [modes and tools](modes-and-tools.md) (play and coach turns, tool schemas).
-7. [Training gate](training-gate.md): every arm in run order, with measured and unmeasured numbers
-   and the rule that each GPU command needs the owner's explicit go.
-8. [Scorecard](scorecard.md): the axes, when two scorecards may be compared, and what they
-   cannot say; [strength baseline](strength-baseline.md) fixes the evaluation settings.
+1. [Training vocabulary](training-glossary.md): tokens, SFT, LoRA and data terms.
+2. [Implementation contract](plan.md): the invariants. State comes from a deterministic compiler,
+   never from model memory; no engine at inference; perception is not reasoning; separate axes.
+3. [Version 1 contracts](contracts.md): the packet and the data and evidence records.
+4. [The seam](seam.md): the OpenAI-compatible contract with RBC, and what each side may import.
+5. Representations, in the order the model sees a board: [Chess Graph Text](graph-text.md),
+   [tokenizer](tokenizer.md), [board encoder](board-encoder.md), [move head](move-head.md),
+   [perceiver](perceiver.md).
+6. Data and turns: [corpus v3](corpus-v3.md), [reasoning v2](reasoning-v2.md),
+   [modes and tools](modes-and-tools.md).
+7. [Training gate](training-gate.md), then [scorecard](scorecard.md) and
+   [strength baseline](strength-baseline.md).
+
+## The code, step by step
+
+Chess truth comes only from the Rust rules core (`crates/core`, `crates/notation`) through the
+`knightlm` binary (`crates/cli`); no Python module computes a legal move, an attack or a check.
+"Gate A1" means block A1 of the [training gate](training-gate.md).
+
+### 1. Data: games to audited corpora (`model/corpus/`)
+
+| Entry point | What it does | Documented in |
+| --- | --- | --- |
+| `model.corpus.pipeline` | Lichess PGN to a sharded, audited train/holdout corpus (`build`, `audit`); `--reasoning` adds reasoning v1 | gate, Build the corpora; [corpus v3](corpus-v3.md) |
+| `model.corpus.s0` | the S0 rules-QA corpora, one per arm, answers only from the compiler | gate, Build the corpora; [graph text](graph-text.md) |
+| `model.corpus.s0_token_cost` | token counts of matched S0 arms | gate, Build the corpora |
+| `model.corpus.reasoning2` | reasoning v2 corpora (variants a and b) from compiler facts | [reasoning v2](reasoning-v2.md); gate A9, A10 |
+| `model.corpus.rejection` | rejection sampling: keep only reasonings the rules oracle accepts | [reasoning v2](reasoning-v2.md) |
+| `model.corpus.book`, `model.corpus.commentary` | corpus v3 pilot adapters (public-domain book, annotated PGN) | [corpus v3](corpus-v3.md) |
+| `model.corpus.cgt_token_cost` | token cost of Chess Graph Text against the FEN packet | [graph text](graph-text.md) |
+
+`reasoning.py` (reasoning v1), `render.py` and `records.py` are libraries of these entry points.
+`fixtures/lichess-sample/` is a bundled sample (`just sample-corpus`).
+
+### 2. Prompt and configuration
+
+`model/prompt.py` renders every prompt for training, evaluation and serving; its goldens live in
+`crates/contract/` and Rust reproduces them byte for byte ([the seam](seam.md),
+[modes and tools](modes-and-tools.md)). `model/configs/` holds the pinned base-model profile
+(`models/smolvlm-500m.json`) and `experiment.json`.
+
+### 3. Representations
+
+| Package or entry point | What it is | Documented in |
+| --- | --- | --- |
+| `model/tokenizer/`, `model.tokenizer` (`manifest`), `model.tokenizer.token_cost` | `ctok/1` board-native tokens and their cost | [tokenizer](tokenizer.md) |
+| `model/encoder/`, `model.encoder.rows` | board planes, the encoder, projector injection; rows for it | [board encoder](board-encoder.md); gate A7, A8 |
+| `model/policy_head/` | the move head over 1,968 moves, masked to legal | [move head](move-head.md) |
+| `model/perceiver/` | image to piece placement, a separate model | [perceiver](perceiver.md) |
+
+### 4. Training (`model/train/`; each GPU launch needs the owner's go)
+
+| Entry point | Arm | Documented in |
+| --- | --- | --- |
+| `model.train.run` | the BLUT LoRA recipe: S0 arms, Run 1, v2a | gate, The recipe; A1 to A3, A9 |
+| `model.train.ctok` | embedding extension for T1 and T3 | gate A4 |
+| `model.policy_head.train` | S1 move head (warm-up, then joint) | gate A5; [move head](move-head.md) |
+| `model.encoder.pretrain` | P0 encoder pretraining on rules labels | gate A6 |
+| `model.encoder.align` | P1 projector alignment | gate A7 |
+| `model.encoder.task` | T4 and T5 (adapter + projector) | gate A8 |
+| `model.train.masked` | v2b, loss on the tool calls only | gate A10 |
+| `model.perceiver.train` | the perceiver | gate A11 |
+| `model.train.harness` | the reference trainer the recipe is checked against, token for token | gate, The recipe |
+| `model.run_pipeline` | the joined smoke: corpus slice to a registered adapter in one command | gate, The recipe |
+| `model.tests.crash_resume` | GPU check: kill the recipe mid-run, resume, compare | gate, The recipe |
+
+The GPU work of `model.train.run` happens in the BLUT recipe `knightlm_lora`
+([`apps/blut-knightlm/`](../../apps/blut-knightlm/README.md)). `model/train/` also holds the pinned
+bases (`bases.py`), the CPU preflight (`preflight.py`), resume state (`resume.py`) and loss masks
+(`segments.py`). `model/tests/` holds shared fixtures and cross-module tests.
+
+### 5. Evaluation (`model/eval/`)
+
+| Entry point | What it does | Documented in |
+| --- | --- | --- |
+| `model.eval.run` | one scorecard: legality, CPL, claim truth, tactics, S0 and move-head axes, each apart | [scorecard](scorecard.md), [strength baseline](strength-baseline.md) |
+| `model.eval.compare` | two scorecards side by side, axis by axis, no composite | [scorecard](scorecard.md) |
+| `model.eval.tactics` | the tactical set derived from the holdout | [scorecard](scorecard.md) |
+| `model.perceiver.evaluate` | the perceiver's per-style scorecard | [perceiver](perceiver.md) |
+
+`explain.py` checks every claim in a reasoning against the rules; `engine.py` is the only Stockfish
+client, used after a move is chosen, never at inference.
+
+### 6. Serving and checkpoints (`model/serve/`)
+
+| Entry point | What it does | Documented in |
+| --- | --- | --- |
+| `model.serve.server` | the real server: base + adapter; `/v1/chat/completions`, `/v1/play`, `/v1/move` | [serving](serving.md), [the seam](seam.md) |
+| `model.serve.fake_server` | the same app over a first-legal-move predictor (no torch) | [contributing guide](../../CONTRIBUTING.md) |
+| `model.serve.make_provisional` | a no-op adapter, proven equal to the base | [serving](serving.md) |
+| `model.serve.probe_holdout` | raw and constrained behaviour of a checkpoint on holdout positions | [serving](serving.md) |
+
+`scripts/check_checkpoint.py` and `scripts/publish_checkpoint.py` check a checkpoint against the
+wire contract and publish it ([models in the app](../app/models.md)).
+
+### 7. Parity (`model/parity/`)
+
+| Entry point | What it does | Documented in |
+| --- | --- | --- |
+| `model.parity.check_san` | SAN output checked against python-chess, an independent oracle | [CPU checks and parity](cpu-checks.md) |
+| `model.parity.python.knightlm_contract` | the Python port of the Rust/Python/Mojo packet parity check | [CPU checks and parity](cpu-checks.md) |
 
 ## Reference and history
 
-- [Track B: SmolVLM and Burn study](trackb-smolvlm-study.md) and [scaffold verification](history/verification.md).
-- [`model/README.md`](../../model/README.md): the commands for the pilot, serving, BLUT training
-  and the preflight. This folder explains why; that file says how.
-- The architecture spec is [`docs/sas/KnightLM_SAS.md`](../sas/KnightLM_SAS.md).
-
-## Where the code is
-
-| Area | Path |
-| --- | --- |
-| Corpus builders and audits | `model/corpus/` |
-| Prompt and contract parity with Rust | `model/prompt.py`, `crates/contract/` |
-| Tokenizer, encoder, perceiver, move head | `model/tokenizer/`, `model/encoder/`, `model/perceiver/`, `model/policy_head/` |
-| Training and the BLUT recipe | `model/train/`, `apps/blut-knightlm/` |
-| Evaluation | `model/eval/` |
-| Serving | `model/serve/` (`fake_server.py` runs it with no model) |
-
-To set up and run any of it, follow the [contributing guide](../../CONTRIBUTING.md).
+- [Track B: SmolVLM and Burn study](trackb-smolvlm-study.md), [scaffold verification](history/verification.md),
+  [the Lichess LoRA pilot](history/pilot.md).
+- The architecture spec: [`docs/sas/KnightLM_SAS.md`](../sas/KnightLM_SAS.md).
