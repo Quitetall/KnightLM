@@ -18,6 +18,7 @@ arms/
 ```
 
 ```bash
+just arms                           # browse them in the terminal (j/k arm, 1-4 view, q quit)
 just arm list                       # every arm: status, parent, evaluation suite, hypothesis
 just arm show t4-encoder            # resolved recipe, the diff against its parent, the commands it stands for
 just arm check                      # validate every arm (also part of `just check`)
