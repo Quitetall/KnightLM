@@ -24,7 +24,7 @@ rbc-ai = { path = "../../crates/ai", features = ["core", "host"] }
 shakmaty = "=0.30.2"
 shakmaty-syzygy = "0.28"
 knightlm-core = { path = "../../crates/core" }
-base64 = "0.22"
+base64 = "0.23"
 zstd = "0.13"
 parquet = { version = "60", features = ["arrow", "snap", "flate2"] }
 arrow = "60"
