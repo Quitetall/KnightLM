@@ -17,6 +17,10 @@ brief area="":
 arm *args:
     @python3 scripts/arm.py {{args}}
 
+# Browse the arms in the terminal: summary, diff, recipe and commands of each. Read-only.
+arms:
+    @python3 scripts/arm_tui.py
+
 # What this machine can do already, and the command that fixes each gap. Changes nothing.
 doctor:
     python3 scripts/doctor.py
@@ -80,6 +84,7 @@ check:
     python3 scripts/test_brief.py
     python3 scripts/test_model_map.py
     python3 scripts/test_arm.py
+    python3 scripts/test_arm_tui.py
     python3 scripts/arm.py check
     python3 scripts/test_check_python_pins.py
     python3 scripts/check_doc_links.py
