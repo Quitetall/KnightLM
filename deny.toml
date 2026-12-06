@@ -10,11 +10,9 @@ all-features = true
 # Unmaintained crates are reported only when we depend on them directly; a transitive one
 # is its parent crate's decision.
 unmaintained = "workspace"
-ignore = [
-  # libsqlite3-sys 0.38 bundles a SQLite with CVE-2026-119375; the fix is libsqlite3-sys 0.39,
-  # which needs rusqlite 0.43 (Dependabot #110, #114, #115). Re-check by 2026-12-13.
-  { id = "RUSTSEC-2026-0459", reason = "fixed by the rusqlite 0.43 bump (#110); re-check by 2026-12-13" },
-]
+# An advisory we accept goes here with its reason and a re-check date:
+# { id = "RUSTSEC-YYYY-NNNN", reason = "..." }
+ignore = []
 
 [licenses]
 # This repository is AGPL-3.0-only. Each entry is a licence compatible with it.

@@ -36,6 +36,9 @@ updates:
       # bump is a deliberate change with new corpora. burn is pinned for the Track B parity study.
       - dependency-name: shakmaty
       - dependency-name: burn
+      # blut-knightlm implements BLUT's traits, which are built on BLUT's schemars version, so
+      # schemars moves when the BLUT dependency does, not on its own.
+      - dependency-name: schemars
     groups:
       cargo-minor-patch:
         update-types: [minor, patch]
