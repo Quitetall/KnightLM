@@ -71,6 +71,8 @@ pub struct AppCtx {
     pub open_editor: UnsyncCallback<MouseEvent, ()>,
     pub open_game: UnsyncCallback<GameSummary, ()>,
     pub open_game_at: UnsyncCallback<(GameSummary, usize), ()>,
+    /// Open a Library game in a review tab: its id and the tab's name.
+    pub open_review: UnsyncCallback<(i64, String), ()>,
     pub detailed_workspaces: RwSignal<std::collections::BTreeSet<u32>>,
     pub pause_match: UnsyncCallback<MouseEvent, ()>,
     pub persist_settings: UnsyncCallback<(), ()>,

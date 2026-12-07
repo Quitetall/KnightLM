@@ -12,6 +12,8 @@ pub enum Tab {
     Tournaments,
     Database,
     Analysis,
+    /// A game stepped through with the engine's verdict on every move.
+    Review,
     Assistant,
     Play,
     Study,
@@ -31,6 +33,7 @@ impl Tab {
             Self::Openings | Self::Puzzles | Self::Practice | Self::Study => Self::Train,
             Self::Database
             | Self::Analysis
+            | Self::Review
             | Self::Assistant
             | Self::Compare
             | Self::Stats
@@ -49,6 +52,7 @@ impl Tab {
             Self::Tournaments => "play.tournaments",
             Self::Database => "nav.library",
             Self::Analysis => "nav.analysis",
+            Self::Review => "nav.review",
             Self::Assistant => "nav.assistant",
             Self::Play => "nav.play",
             Self::Study => "nav.study",
@@ -263,6 +267,7 @@ pub fn tab_name(tab: Tab) -> &'static str {
         Tab::Tournaments => "tournaments",
         Tab::Database => "database",
         Tab::Analysis => "analysis",
+        Tab::Review => "review",
         Tab::Assistant => "assistant",
         Tab::Play => "play",
         Tab::Study => "study",
@@ -285,6 +290,7 @@ pub fn tab_from_name(name: &str) -> Option<Tab> {
         "tournaments" => Tab::Tournaments,
         "database" => Tab::Database,
         "analysis" => Tab::Analysis,
+        "review" => Tab::Review,
         "assistant" => Tab::Assistant,
         "play" => Tab::Play,
         // The old Play AI page is part of Play now.

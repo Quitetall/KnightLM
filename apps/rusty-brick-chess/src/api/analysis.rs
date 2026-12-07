@@ -140,6 +140,7 @@ pub async fn game_report(
         };
         let (mut pos, mode) =
             knightlm_core::state::parse_variant_fen(&game.fen, variant_type, mode)?;
+        let white_first = pos.turn() == shakmaty::Color::White;
         let sans: Vec<String> = game.moves.split_whitespace().map(str::to_owned).collect();
         let mut ucis = Vec::new();
         let mut fens = vec![fen_of(&pos)];
@@ -153,17 +154,19 @@ pub async fn game_report(
         let mut evals = Vec::with_capacity(fens.len());
         for f in &fens {
             let terminal = knightlm_core::state::parse_variant_fen(f, variant_type, mode)
-                .map(|(pos, _)| pos.legal_moves().is_empty())
-                .unwrap_or(false);
-            if terminal {
-                // Checkmate or stalemate: there is no move for the engine to play.
+                .ok()
+                .filter(|(pos, _)| pos.legal_moves().is_empty())
+                .map(|(pos, _)| pos.is_checkmate());
+            if let Some(mated) = terminal {
+                // No move for the engine to play: mated (the side to move has lost)
+                // or stalemated (a draw).
                 evals.push(knightlm_engine::Analysis {
                     engine: String::new(),
                     version: String::new(),
                     depth,
                     best_move: "-".into(),
-                    score_cp: None,
-                    mate: Some(0),
+                    score_cp: (!mated).then_some(0),
+                    mate: mated.then_some(0),
                     pv: Vec::new(),
                     nodes: None,
                     nps: None,
@@ -184,13 +187,25 @@ pub async fn game_report(
                 san: sans[i].clone(),
                 uci: ucis[i].clone(),
                 eval_before: to_eval(&evals[i]),
-                // The eval after the move is from the opponent's point of view.
-                eval_after: negate(to_eval(&evals[i + 1])),
+                // The eval after the move is from the opponent's point of view. A
+                // mated opponent (mate 0) has lost: for the mover that is a won
+                // position, which negating mate 0 would not say.
+                eval_after: if evals[i + 1].mate == Some(0) {
+                    Eval::Mate(1)
+                } else {
+                    negate(to_eval(&evals[i + 1]))
+                },
                 best_move: Some(evals[i].best_move.clone()),
             });
         }
         Ok((
-            brick_chess_analysis::analyze(&inputs, &AnalysisConfig::default()),
+            brick_chess_analysis::analyze(
+                &inputs,
+                &AnalysisConfig {
+                    white_first,
+                    ..AnalysisConfig::default()
+                },
+            ),
             eval_rows,
         ))
     })

@@ -683,6 +683,8 @@ body { overflow: hidden; }
 
 /* ---- eval bar and resize grip ---- */
 .board-wrap.has-eval { padding-left: 22px; }
+/* Arrows and highlights cover the board, not the eval bar beside it. */
+.board-wrap.has-eval > .shapes { left: 22px; width: calc(100% - 22px); }
 .eval-bar {
   position: absolute; left: 0; top: 0; bottom: 0; width: 14px; overflow: hidden;
   background: var(--eval-b); border-radius: 3px; box-shadow: inset 0 0 0 1px var(--eval-edge);

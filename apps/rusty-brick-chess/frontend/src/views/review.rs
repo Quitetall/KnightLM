@@ -1,0 +1,859 @@
+//! Game Review: step through a game with the engine's verdict on every move,
+//! laid out like Chess.com's review with Lichess's numbers. The coach's
+//! summary and the moves that mattered are on top, then the move on the board,
+//! the winning-chances graph, both sides' accuracy and the scoresheet. Moving a
+//! piece tries your own line from there; stepping on returns to the game.
+//!
+//! What it shows is worked out in `crate::review`; this is the page.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+
+use crate::api::{self, EvalRow, GameReport};
+use crate::board::Board;
+use crate::i18n;
+use crate::model::{Tab, eval_bar};
+use crate::review::{self, Step};
+use crate::views::icons::icon;
+use crate::views::{AppCtx, AppState};
+
+type Verdict = (GameReport, Vec<EvalRow>);
+
+thread_local! {
+    /// Reviews already done this session, by game and depth: coming back to a
+    /// review tab does not run the engine over the game again.
+    static DONE: RefCell<HashMap<(i64, u32), Verdict>> = RefCell::new(HashMap::new());
+}
+
+/// The game under review, replayed.
+#[derive(Clone)]
+struct Game {
+    white: String,
+    black: String,
+    result: String,
+    event: String,
+    start_fen: String,
+    variant: String,
+    white_first: bool,
+    steps: Vec<Step>,
+}
+
+impl Game {
+    /// Moves in the game.
+    fn plies(&self) -> usize {
+        self.steps.len() - 1
+    }
+
+    /// The player of a colour, or the colour when the game does not say.
+    fn name(&self, white: bool, lang: &str) -> String {
+        let name = if white { &self.white } else { &self.black };
+        if name.trim().is_empty() || name == "?" {
+            i18n::t(
+                lang,
+                if white {
+                    "review.white"
+                } else {
+                    "review.black"
+                },
+            )
+            .to_string()
+        } else {
+            name.clone()
+        }
+    }
+
+    /// The move at `ply` (0 = the first move) as "12…Qxb2".
+    fn named(&self, ply: usize) -> String {
+        let san = self.steps[ply + 1]
+            .played
+            .as_ref()
+            .map_or(String::new(), |p| p.san.clone());
+        format!("{}{san}", review::move_number(ply, &self.start_fen))
+    }
+}
+
+fn white_to_move(fen: &str) -> bool {
+    fen.split_whitespace().nth(1) != Some("b")
+}
+
+/// The Review page: the open review tab's game, or a choice of games.
+pub fn review(ctx: AppCtx) -> impl IntoView {
+    let AppState {
+        active_ws,
+        workspaces,
+        ..
+    } = ctx.state;
+    let game = Memo::new(move |_| {
+        let active = active_ws.get();
+        workspaces.with(|list| {
+            list.iter()
+                .find(|w| w.key == active && w.kind == "review")
+                .and_then(|w| w.game_id)
+        })
+    });
+    move || match game.get() {
+        Some(id) => review_game(ctx, id).into_any(),
+        None => choose(ctx).into_any(),
+    }
+}
+
+/// No game yet: recent games, or the Library.
+fn choose(ctx: AppCtx) -> impl IntoView {
+    let AppState {
+        home_recent,
+        language,
+        ..
+    } = ctx.state;
+    let tr = move |key: &'static str| i18n::t(&language.get(), key);
+    view! {
+        <section class="newtab review-choose" aria-labelledby="review-choose-h">
+            <h1 id="review-choose-h">{move || tr("review.pick")}</h1>
+            <p class="newtab-lede">{move || tr("review.pick_sub")}</p>
+            <ul class="newtab-recent">
+                {move || {
+                    home_recent
+                        .get()
+                        .into_iter()
+                        .map(|g| {
+                            let label = format!("{} – {}", g.white, g.black);
+                            let title = review_title(&language.get_untracked(), &g.white, &g.black);
+                            view! {
+                                <li>
+                                    <button
+                                        class="newtab-game"
+                                        data-review-game=g.id.to_string()
+                                        on:click=move |_| ctx.open_review.run((g.id, title.clone()))
+                                    >
+                                        <span class="players">{label}</span>
+                                        <span class="result">{g.result.clone()}</span>
+                                        <span class="muted">{g.event.clone().unwrap_or_default()}</span>
+                                    </button>
+                                </li>
+                            }
+                        })
+                        .collect_view()
+                }}
+            </ul>
+            <button class="btn" on:click=move |_| ctx.switch_tab.run(Tab::Database)>
+                {move || tr("review.library")}
+            </button>
+        </section>
+    }
+}
+
+/// The name of a review tab.
+pub fn review_title(lang: &str, white: &str, black: &str) -> String {
+    i18n::tf(
+        lang,
+        "review.tab",
+        &[("white", white.to_owned()), ("black", black.to_owned())],
+    )
+}
+
+/// What the review knows, and where you are in it.
+#[derive(Clone, Copy)]
+struct Review {
+    ctx: AppCtx,
+    id: i64,
+    game: RwSignal<Option<Result<Game, String>>>,
+    /// `Ok(None)` while the engine works.
+    verdict: RwSignal<Result<Option<Verdict>, String>>,
+    /// The position shown: 0 is the start, `n` follows the `n`th move.
+    pos: RwSignal<usize>,
+    /// Your own line from `pos`: the moves and the positions after them.
+    line: RwSignal<Vec<(String, String)>>,
+    line_eval: RwSignal<Option<(f64, String)>>,
+    flipped: RwSignal<bool>,
+    marks: RwSignal<Vec<brick_chess::Shape>>,
+}
+
+impl Review {
+    fn lang(self) -> String {
+        self.ctx.state.language.get()
+    }
+
+    fn with_game<T>(self, f: impl FnOnce(&Game) -> T) -> Option<T> {
+        self.game.with(|g| match g {
+            Some(Ok(game)) => Some(f(game)),
+            _ => None,
+        })
+    }
+
+    fn with_report<T>(self, f: impl FnOnce(&Verdict) -> T) -> Option<T> {
+        self.verdict.with(|v| match v {
+            Ok(Some(verdict)) => Some(f(verdict)),
+            _ => None,
+        })
+    }
+
+    /// Show a position of the game, leaving any line of your own.
+    fn go(self, to: usize) {
+        let last = self
+            .game
+            .with_untracked(|g| g.as_ref().and_then(|g| g.as_ref().ok()).map(Game::plies))
+            .unwrap_or(0);
+        self.line.set(Vec::new());
+        self.line_eval.set(None);
+        self.marks.set(Vec::new());
+        self.pos.set(to.min(last));
+    }
+
+    /// Load the game, then have the engine go over it (or reuse an earlier review).
+    fn load(self) {
+        let depth = self.ctx.state.settings_depth.get_untracked().clamp(1, 20);
+        self.verdict.set(Ok(None));
+        spawn_local(async move {
+            let game = match api::get_game(self.id).await {
+                Ok(d) => {
+                    let sans: Vec<String> = d.moves.split_whitespace().map(str::to_owned).collect();
+                    let variant = d.variant.clone().unwrap_or_else(|| "standard".into());
+                    Game {
+                        white: d.white.clone(),
+                        black: d.black.clone(),
+                        result: d.result.clone(),
+                        event: d.event.clone().unwrap_or_default(),
+                        white_first: review::white_first(&d.fen),
+                        steps: review::replay(&d.fen, &sans, &variant),
+                        start_fen: d.fen.clone(),
+                        variant,
+                    }
+                }
+                Err(error) => {
+                    let _ = self.game.try_set(Some(Err(error)));
+                    return;
+                }
+            };
+            let plies = game.plies();
+            let _ = self.game.try_set(Some(Ok(game)));
+            if plies == 0 {
+                return;
+            }
+            let key = (self.id, depth);
+            let done = DONE.with(|d| d.borrow().get(&key).cloned());
+            if let Some(done) = done.filter(|(r, _)| r.moves.len() == plies) {
+                let _ = self.verdict.try_set(Ok(Some(done)));
+                return;
+            }
+            let verdict = match api::game_report(self.id, depth).await {
+                Ok(report) => {
+                    let evals = api::evals(self.id, Some(depth)).await.unwrap_or_default();
+                    let verdict = (report, evals);
+                    DONE.with(|d| d.borrow_mut().insert(key, verdict.clone()));
+                    Ok(Some(verdict))
+                }
+                Err(error) => Err(error),
+            };
+            let _ = self.verdict.try_set(verdict);
+        });
+    }
+
+    /// A move made on the board: the game's own next move steps on, anything
+    /// else starts or extends your line.
+    fn played(self, uci: &str, san: String, fen: String) {
+        self.marks.set(Vec::new());
+        let pos = self.pos.get_untracked();
+        let next = self
+            .with_game(|g| g.steps.get(pos + 1).and_then(|s| s.played.clone()))
+            .flatten();
+        if self.line.with_untracked(Vec::is_empty) && next.is_some_and(|p| p.uci == uci) {
+            self.go(pos + 1);
+            return;
+        }
+        self.line.update(|line| line.push((san, fen.clone())));
+        self.line_eval.set(None);
+        let Some(variant) = self.with_game(|g| g.variant.clone()) else {
+            return;
+        };
+        let moves = self.line.with_untracked(Vec::len);
+        spawn_local(async move {
+            if let Ok(a) = api::analyze(&fen, 14, &variant).await
+                && self.line.try_with_untracked(Vec::len) == Some(moves)
+            {
+                self.line_eval
+                    .set(eval_bar(a.score_cp, a.mate, white_to_move(&fen)));
+            }
+        });
+    }
+}
+
+fn review_game(ctx: AppCtx, id: i64) -> impl IntoView {
+    let rv = Review {
+        ctx,
+        id,
+        game: RwSignal::new(None),
+        verdict: RwSignal::new(Ok(None)),
+        pos: RwSignal::new(0),
+        line: RwSignal::new(Vec::new()),
+        line_eval: RwSignal::new(None),
+        flipped: RwSignal::new(false),
+        marks: RwSignal::new(Vec::new()),
+    };
+    rv.load();
+    keys(rv);
+    let language = ctx.state.language;
+    view! {
+        <section class="review">
+            {move || match rv.game.get() {
+                None => view! { <p class="muted review-wait" role="status">{move || i18n::t(&language.get(), "review.opening")}</p> }.into_any(),
+                Some(Err(error)) => view! { <p class="review-wait" role="alert">{error}</p> }.into_any(),
+                Some(Ok(_)) => view! {
+                    <div class="review-stage">{stage(rv)}</div>
+                    <aside class="review-side">
+                        {coach(rv)}
+                        {now(rv)}
+                        {sheet(rv)}
+                        {numbers(rv)}
+                    </aside>
+                }
+                .into_any(),
+            }}
+        </section>
+    }
+}
+
+/// ← → Home End step through the game (your keybinds), Esc leaves your own
+/// line, the flip key turns the board. Keys typed into a field are text.
+fn keys(rv: Review) {
+    use wasm_bindgen::JsCast;
+    let keybinds = rv.ctx.state.keybinds;
+    let handle = window_event_listener(leptos::ev::keydown, move |ev| {
+        if ev.default_prevented() || ev.ctrl_key() || ev.meta_key() || ev.alt_key() {
+            return;
+        }
+        let typing = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+            .is_some_and(|el| {
+                matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT")
+                    || el.closest("[contenteditable]").ok().flatten().is_some()
+            });
+        if typing {
+            return;
+        }
+        let key = ev.key();
+        let bound = keybinds.get_untracked();
+        let pos = rv.pos.get_untracked();
+        let in_line = !rv.line.with_untracked(Vec::is_empty);
+        if key == "Escape" && in_line {
+            rv.go(pos);
+        } else if key == bound.previous {
+            // Out of your own line first, then back through the game.
+            rv.go(if in_line { pos } else { pos.saturating_sub(1) });
+        } else if key == bound.next {
+            rv.go(pos + 1);
+        } else if key == bound.start {
+            rv.go(0);
+        } else if key == bound.end {
+            rv.go(usize::MAX);
+        } else if key == bound.flip {
+            rv.flipped.update(|f| *f = !*f);
+        } else {
+            return;
+        }
+        ev.prevent_default();
+    });
+    on_cleanup(move || handle.remove());
+}
+
+/// The board with its players, eval bar and the buttons that step through.
+fn stage(rv: Review) -> impl IntoView {
+    let language = rv.ctx.state.language;
+    let shown = Memo::new(move |_| {
+        rv.line
+            .with(|l| l.last().map(|(_, fen)| fen.clone()))
+            .or_else(|| rv.with_game(|g| g.steps[rv.pos.get().min(g.plies())].fen.clone()))
+    });
+    let eval = Signal::derive(move || {
+        if !rv.line.with(Vec::is_empty) {
+            return rv.line_eval.get();
+        }
+        let pos = rv.pos.get();
+        let white = rv.with_game(|g| white_to_move(&g.steps[pos.min(g.plies())].fen))?;
+        rv.with_report(|(_, evals)| {
+            let row = evals.iter().find(|row| row.ply as usize == pos)?;
+            eval_bar(row.cp, row.mate, white)
+        })
+        .flatten()
+    });
+    let shapes = Signal::derive(move || {
+        let pos = rv.pos.get();
+        let mut shapes = Vec::new();
+        let in_line = !rv.line.with(Vec::is_empty);
+        let played = rv
+            .with_game(|g| g.steps[pos.min(g.plies())].played.clone())
+            .flatten();
+        if let (false, Some(played)) = (in_line, played) {
+            let squares = |uci: &str| {
+                (uci.len() >= 4).then(|| (uci[0..2].to_string(), uci[2..4].to_string()))
+            };
+            if let Some((from, to)) = squares(&played.uci) {
+                shapes.push(brick_chess::Shape::Highlight {
+                    squares: vec![from, to],
+                    color: "last".into(),
+                });
+            }
+            // What the engine would have played instead.
+            let better = rv
+                .with_report(|(r, _)| {
+                    r.moves
+                        .get(pos - 1)
+                        .filter(|m| m.lichess != "best")
+                        .and_then(|m| m.best_move.clone())
+                })
+                .flatten();
+            if let Some((from, to)) = better.as_deref().and_then(squares) {
+                shapes.push(brick_chess::Shape::Arrow {
+                    from,
+                    to,
+                    color: "green".into(),
+                });
+            }
+        }
+        shapes.extend(rv.marks.get());
+        shapes
+    });
+    let player = move |white: bool| {
+        view! {
+            <div class="review-player">
+                <span class=if white { "review-seat white" } else { "review-seat black" } aria-hidden="true"></span>
+                <b>{move || rv.with_game(|g| g.name(white, &rv.lang()))}</b>
+            </div>
+        }
+    };
+    let step = move |name: &'static str, label: &'static str, to: fn(usize) -> usize| {
+        view! {
+            <button
+                type="button"
+                class="btn sm"
+                data-review-go=name
+                aria-label=move || i18n::t(&language.get(), label)
+                title=move || i18n::t(&language.get(), label)
+                on:click=move |_| rv.go(to(rv.pos.get_untracked()))
+            >
+                {icon(name)}
+            </button>
+        }
+    };
+    view! {
+        {move || player(rv.flipped.get())}
+        <Board
+            pgn=Signal::derive(String::new)
+            load_fen=Signal::derive(move || {
+                shown.get().map(|fen| {
+                    (0, fen, rv.with_game(|g| g.variant.clone()).unwrap_or_default())
+                })
+            })
+            orientation=Signal::derive(move || {
+                if rv.flipped.get() { "black".to_string() } else { "white".to_string() }
+            })
+            board_only=true
+            resize_key="review"
+            eval=eval
+            shapes=shapes
+            on_shape=Callback::new(move |shape: brick_chess::Shape| {
+                rv.marks.update(|marks| match marks.iter().position(|m| *m == shape) {
+                    Some(at) => {
+                        marks.remove(at);
+                    }
+                    None => marks.push(shape),
+                });
+            })
+            on_move=Callback::new(move |(uci, san, fen): (String, String, String)| {
+                rv.played(&uci, san, fen);
+            })
+            lang=language.into()
+        />
+        {move || player(!rv.flipped.get())}
+        <div class="review-steps">
+            {step("first", "review.first", |_| 0)}
+            {step("prev", "review.prev", |p| p.saturating_sub(1))}
+            {step("next", "review.next", |p| p + 1)}
+            {step("last", "review.last", |_| usize::MAX)}
+            <button
+                type="button"
+                class="btn sm quiet"
+                data-review-go="flip"
+                on:click=move |_| rv.flipped.update(|f| *f = !*f)
+            >
+                {icon("flip")}
+                <span>{move || i18n::t(&language.get(), "review.flip")}</span>
+            </button>
+        </div>
+    }
+}
+
+/// The coach: what happened, in a few sentences, and the moves to look at.
+fn coach(rv: Review) -> impl IntoView {
+    let language = rv.ctx.state.language;
+    let tr = move |key: &'static str| move || i18n::t(&language.get(), key);
+    view! {
+        <details class="panel review-coach" open>
+            <summary><h2>{tr("review.coach")}</h2></summary>
+            {move || match rv.verdict.get() {
+                Err(error) => view! {
+                    <div class="review-failed" role="alert">
+                        <p>{tr("review.failed")}" "{error}</p>
+                        <div class="row">
+                            <button type="button" class="btn primary sm" on:click=move |_| rv.load()>{tr("review.retry")}</button>
+                            <button type="button" class="btn sm" on:click=move |_| rv.ctx.switch_tab.run(Tab::Settings)>{tr("review.settings")}</button>
+                        </div>
+                    </div>
+                }.into_any(),
+                Ok(None) if rv.with_game(Game::plies) == Some(0) => {
+                    view! { <p class="muted">{tr("review.empty")}</p> }.into_any()
+                }
+                Ok(None) => view! {
+                    <p class="review-wait" role="status">
+                        {move || i18n::tf(&language.get(), "review.loading", &[("depth", rv.ctx.state.settings_depth.get().clamp(1, 20).to_string())])}
+                    </p>
+                    <div class="review-busy" aria-hidden="true"></div>
+                }.into_any(),
+                Ok(Some((report, _))) => {
+                    let words = rv.with_game(|g| summary(&report, g, &rv.lang())).unwrap_or_default();
+                    let moments = review::key_moments(&report, 6);
+                    view! {
+                        {words.into_iter().map(|s| view! { <p>{s}</p> }).collect_view()}
+                        {(!moments.is_empty()).then(|| view! {
+                            <h3>{tr("review.moments")}</h3>
+                            <div class="review-moments">
+                                {moments.into_iter().map(|ply| {
+                                    let label = report.moves[ply].lichess.clone();
+                                    let name = rv.with_game(|g| g.named(ply)).unwrap_or_default();
+                                    view! {
+                                        <button
+                                            type="button"
+                                            class=format!("btn sm review-moment {label}")
+                                            data-moment=ply.to_string()
+                                            on:click=move |_| rv.go(ply + 1)
+                                        >
+                                            {name}<span class="review-glyph">{review::glyph(&label)}</span>
+                                        </button>
+                                    }
+                                }).collect_view()}
+                            </div>
+                        })}
+                    }.into_any()
+                }
+            }}
+        </details>
+    }
+}
+
+/// The coach's sentences about the whole game.
+fn summary(report: &GameReport, game: &Game, lang: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    match review::turning_point(report) {
+        Some(ply) => {
+            let m = &report.moves[ply];
+            let side = game.name(review::is_white(ply, game.white_first), lang);
+            out.push(i18n::tf(
+                lang,
+                "review.turned",
+                &[
+                    ("move", game.named(ply)),
+                    ("side", side),
+                    ("from", review::pct(m.win_before)),
+                    ("to", review::pct(m.win_after)),
+                ],
+            ));
+        }
+        None => out.push(i18n::t(lang, "review.no_errors").to_string()),
+    }
+    if let (Some(w), Some(b)) = (report.white_accuracy, report.black_accuracy) {
+        let (first, second, key) = if (w - b).abs() < 3.0 {
+            (w, b, "review.even")
+        } else if w > b {
+            (w, b, "review.more_accurate")
+        } else {
+            (b, w, "review.more_accurate")
+        };
+        out.push(i18n::tf(
+            lang,
+            key,
+            &[
+                ("side", game.name(w > b, lang)),
+                ("a", review::pct(first)),
+                ("b", review::pct(second)),
+            ],
+        ));
+    }
+    out
+}
+
+/// The move on the board: its badge, the engine's verdict and your own line.
+fn now(rv: Review) -> impl IntoView {
+    let language = rv.ctx.state.language;
+    view! {
+        <section class="panel review-now" aria-live="polite">
+            {move || {
+                let lang = rv.lang();
+                let pos = rv.pos.get();
+                if pos == 0 {
+                    return view! { <p class="review-move"><b>{i18n::t(&lang, "review.start")}</b></p> }.into_any();
+                }
+                let ply = pos - 1;
+                let Some((name, side, fen)) = rv.with_game(|g| {
+                    let ply = ply.min(g.plies().saturating_sub(1));
+                    (g.named(ply), g.name(review::is_white(ply, g.white_first), &lang), g.steps[ply].fen.clone())
+                }) else {
+                    return ().into_any();
+                };
+                let verdict = rv.with_report(|(r, _)| r.moves.get(ply).cloned()).flatten();
+                let Some(m) = verdict else {
+                    return view! { <p class="review-move"><b>{name}</b></p> }.into_any();
+                };
+                let better = m.best_move.as_deref()
+                    .filter(|_| m.lichess != "best")
+                    .and_then(|uci| rv.with_game(|g| review::san_of(&fen, uci, &g.variant)).flatten());
+                let words = match m.lichess.as_str() {
+                    "best" => i18n::t(&lang, "review.engine_choice").to_string(),
+                    "inaccuracy" | "mistake" | "blunder" => i18n::tf(&lang, "review.fell", &[
+                        ("side", side),
+                        ("from", review::pct(m.win_before)),
+                        ("to", review::pct(m.win_after)),
+                    ]),
+                    _ => i18n::tf(&lang, "review.kept", &[("side", side), ("to", review::pct(m.win_after))]),
+                };
+                let label = m.lichess.clone();
+                view! {
+                    <p class="review-move">
+                        <b>{name}</b>
+                        <span class=format!("review-badge {label}")>
+                            {review::glyph(&label)}" "{i18n::t(&lang, label_key(&label))}
+                        </span>
+                    </p>
+                    <p>
+                        {words}
+                        {better.map(|san| format!(" {}", i18n::tf(&lang, "review.best_was", &[("san", san)])))}
+                    </p>
+                }.into_any()
+            }}
+            {move || {
+                let line = rv.line.get();
+                if line.is_empty() {
+                    return view! { <p class="muted review-try">{move || i18n::t(&language.get(), "review.try")}</p> }.into_any();
+                }
+                let moves = line.iter().map(|(san, _)| san.clone()).collect::<Vec<_>>().join(" ");
+                view! {
+                    <div class="review-line">
+                        <span>{move || i18n::tf(&language.get(), "review.your_line", &[("moves", moves.clone())])}</span>
+                        <button type="button" class="btn sm" data-review-go="back" on:click=move |_| rv.go(rv.pos.get_untracked())>
+                            {move || i18n::t(&language.get(), "review.back")}
+                        </button>
+                    </div>
+                }.into_any()
+            }}
+        </section>
+    }
+}
+
+fn label_key(label: &str) -> &'static str {
+    match label {
+        "best" => "review.label.best",
+        "inaccuracy" => "review.label.inaccuracy",
+        "mistake" => "review.label.mistake",
+        "blunder" => "review.label.blunder",
+        _ => "review.label.good",
+    }
+}
+
+/// The winning-chances graph, both accuracies and the count of each label.
+fn numbers(rv: Review) -> impl IntoView {
+    let language = rv.ctx.state.language;
+    let tr = move |key: &'static str| move || i18n::t(&language.get(), key);
+    move || {
+        let (report, _) = rv.verdict.get().ok().flatten()?;
+        let (white, black, white_first) = rv.with_game(|g| {
+            (
+                g.name(true, &rv.lang()),
+                g.name(false, &rv.lang()),
+                g.white_first,
+            )
+        })?;
+        let series = review::white_series(&report, white_first);
+        let n = series.len().saturating_sub(1).max(1) as f64;
+        let x = move |i: usize| i as f64 / n * 100.0;
+        let points = series
+            .iter()
+            .enumerate()
+            .map(|(i, w)| format!("{:.2},{:.2}", x(i), 100.0 - w))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let area = format!("0,100 {points} 100,100");
+        let dots = report
+            .moves
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| matches!(m.lichess.as_str(), "inaccuracy" | "mistake" | "blunder"))
+            .map(|(ply, m)| {
+                let w = series.get(ply + 1).copied().unwrap_or(50.0);
+                let style = format!("left:{:.2}%;top:{:.2}%", x(ply + 1), 100.0 - w);
+                view! { <span class=format!("review-dot {}", m.lichess) style=style aria-hidden="true"></span> }
+            })
+            .collect_view();
+        let jump = move |ev: leptos::ev::MouseEvent| {
+            use wasm_bindgen::JsCast;
+            let Some(el) = ev
+                .current_target()
+                .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+            else {
+                return;
+            };
+            let r = el.get_bounding_client_rect();
+            if r.width() > 0.0 {
+                let at = ((f64::from(ev.client_x()) - r.left()) / r.width()).clamp(0.0, 1.0);
+                rv.go((at * n).round() as usize);
+            }
+        };
+        let w_counts = review::tally(&report.white_counts);
+        let b_counts = review::tally(&report.black_counts);
+        let acc = |a: Option<f64>| a.map_or("–".to_string(), review::pct);
+        Some(view! {
+            <section class="panel review-numbers">
+                <div class="review-graph" role="img" aria-label=tr("review.graph") title=tr("review.graph") on:click=jump>
+                    <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                        <polygon class="review-area" points=area></polygon>
+                        <line class="review-mid" x1="0" x2="100" y1="50" y2="50" vector-effect="non-scaling-stroke"></line>
+                        <polyline class="review-curve" points=points vector-effect="non-scaling-stroke"></polyline>
+                    </svg>
+                    {dots}
+                    <span class="review-cursor" style=move || format!("left:{:.2}%", x(rv.pos.get())) aria-hidden="true"></span>
+                </div>
+                <table class="review-table">
+                    <thead>
+                        <tr><td></td><th scope="col">{white}</th><th scope="col">{black}</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr class="review-acc">
+                            <th scope="row">{tr("review.accuracy")}</th>
+                            <td data-accuracy="white">{acc(report.white_accuracy)}</td>
+                            <td data-accuracy="black">{acc(report.black_accuracy)}</td>
+                        </tr>
+                        {review::LABELS.iter().enumerate().map(|(i, label)| view! {
+                            <tr data-label=*label>
+                                <th scope="row">
+                                    <span class=format!("review-badge {label}")>{review::glyph(label)}</span>
+                                    {tr(label_key(label))}
+                                </th>
+                                <td>{w_counts[i]}</td>
+                                <td>{b_counts[i]}</td>
+                            </tr>
+                        }).collect_view()}
+                    </tbody>
+                </table>
+                <p class="review-rule">{tr("review.rule")}</p>
+            </section>
+        })
+    }
+}
+
+/// The scoresheet: every move with its glyph; the one on the board is marked.
+fn sheet(rv: Review) -> impl IntoView {
+    let list = NodeRef::<leptos::html::Ol>::new();
+    // Keep the current move in view inside the sheet, without moving the page.
+    Effect::new(move |_| {
+        rv.pos.track();
+        rv.verdict.track();
+        let Some(ol) = list.get() else {
+            return;
+        };
+        request_animation_frame(move || {
+            use wasm_bindgen::JsCast;
+            let Some(el) = ol
+                .query_selector("[aria-current]")
+                .ok()
+                .flatten()
+                .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok())
+            else {
+                ol.set_scroll_top(0);
+                return;
+            };
+            let (top, height, view) = (
+                el.offset_top() - ol.offset_top(),
+                el.offset_height(),
+                ol.client_height(),
+            );
+            if top < ol.scroll_top() || top + height > ol.scroll_top() + view {
+                ol.set_scroll_top(top - view / 2);
+            }
+        });
+    });
+    view! {
+        <section class="panel review-sheet">
+            <h2>{move || i18n::t(&rv.lang(), "review.moves")}</h2>
+            <ol node_ref=list>
+                {move || {
+                    let rows = rv.with_game(|g| {
+                        // Cells are plies; a game that Black starts leaves White's first cell empty.
+                        let mut cells: Vec<Option<usize>> = Vec::new();
+                        if !g.white_first {
+                            cells.push(None);
+                        }
+                        cells.extend((0..g.plies()).map(Some));
+                        cells
+                            .chunks(2)
+                            .map(|pair| {
+                                let first = pair.iter().flatten().next().copied().unwrap_or(0);
+                                let number = review::move_number(first, &g.start_fen)
+                                    .trim_end_matches(['.', '…'])
+                                    .to_string();
+                                let names: Vec<Option<(usize, String)>> = pair
+                                    .iter()
+                                    .map(|ply| {
+                                        ply.map(|ply| {
+                                            let san = g.steps[ply + 1].played.as_ref().map_or(String::new(), |p| p.san.clone());
+                                            (ply, san)
+                                        })
+                                    })
+                                    .collect();
+                                (number, names)
+                            })
+                            .collect::<Vec<_>>()
+                    }).unwrap_or_default();
+                    rows.into_iter().map(|(number, names)| view! {
+                        <li>
+                            <span class="review-no">{number}"."</span>
+                            {names.into_iter().map(|cell| match cell {
+                                None => view! { <span class="review-gap">"…"</span> }.into_any(),
+                                Some((ply, san)) => {
+                                    let label = Memo::new(move |_| {
+                                        rv.with_report(|(r, _)| r.moves.get(ply).map(|m| m.lichess.clone()))
+                                            .flatten()
+                                            .unwrap_or_default()
+                                    });
+                                    view! {
+                                        <button
+                                            type="button"
+                                            class=move || format!("review-san {}", label.get())
+                                            data-ply=(ply + 1).to_string()
+                                            aria-current=move || (rv.pos.get() == ply + 1).then_some("true")
+                                            on:click=move |_| rv.go(ply + 1)
+                                        >
+                                            {san}
+                                            <span class="review-glyph">{move || {
+                                                // "Best" is most moves; the sheet marks only the errors.
+                                                let label = label.get();
+                                                if matches!(label.as_str(), "best" | "good") { "" } else { review::glyph(&label) }
+                                            }}</span>
+                                        </button>
+                                    }.into_any()
+                                }
+                            }).collect_view()}
+                        </li>
+                    }).collect_view()
+                }}
+            </ol>
+            {move || rv.with_game(|g| {
+                let line = [g.result.clone(), g.event.clone()]
+                    .into_iter()
+                    .filter(|s| !s.trim().is_empty() && s != "?" && s != "*")
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                (!line.is_empty()).then(|| view! { <p class="muted review-result">{line}</p> })
+            })}
+        </section>
+    }
+}

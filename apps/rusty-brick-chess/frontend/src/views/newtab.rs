@@ -15,13 +15,14 @@ pub fn new_tab(ctx: AppCtx) -> impl IntoView {
         ..
     } = ctx.state;
     let tr = move |key: &'static str| i18n::t(&language.get(), key);
-    let cards: [(&'static str, &'static str, &'static str, &'static str); 4] = [
+    let cards: [(&'static str, &'static str, &'static str, &'static str); 5] = [
         (
             "analysis",
             "analysis",
             "newtab.analysis",
             "newtab.analysis_sub",
         ),
+        ("review", "review", "newtab.review", "newtab.review_sub"),
         ("database", "database", "nav.library", "newtab.library_sub"),
         (
             "openings",
@@ -46,6 +47,8 @@ pub fn new_tab(ctx: AppCtx) -> impl IntoView {
                                 on:click=move |_| {
                                     if kind == "analysis" {
                                         ctx.new_workspace.run(());
+                                    } else if kind == "review" {
+                                        ctx.switch_tab.run(crate::model::Tab::Review);
                                     } else {
                                         ctx.open_page_tab.run(kind.to_string());
                                     }

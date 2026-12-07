@@ -169,6 +169,13 @@ The report returns, per move, both a **Lichess-style** label and a
   the Lichess win% curve, from the engine score of the position shown; a mate
   fills or empties it. It follows a flipped board and clears when the position
   changes, so it never shows a stale score.
+- **Game Review**: from a finished Play game, a Library game open in Analysis,
+  or the Workbench. Stockfish checks every move; the coach panel names the
+  turning point and the key moments, and you step through with each move's
+  badge, what was better (as an arrow), a winning-chances graph, the scoresheet
+  and both sides' accuracy. Labels, win% and accuracy follow Lichess's
+  formulas. Move a piece to try your own line, Esc to return. Each game gets
+  its own tab.
 - **Premoves and arrows in Play**: while the machine thinks you can queue
   several moves, as on Chess.com. The board shows them as played; they go out
   one per turn, and the first that is no longer legal drops the rest. A

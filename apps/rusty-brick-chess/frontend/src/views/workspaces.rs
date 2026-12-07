@@ -31,6 +31,7 @@ fn kind_icon(kind: &str) -> &'static str {
         "database" => "database",
         "openings" => "openings",
         "puzzles" => "puzzles",
+        "review" => "review",
         "assistant" => "assistant",
         "play" => "play-tab",
         "new" => "new",

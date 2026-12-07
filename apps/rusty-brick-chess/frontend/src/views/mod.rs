@@ -13,6 +13,7 @@ pub mod opening;
 pub mod play;
 pub mod practice;
 pub mod puzzle;
+pub mod review;
 pub mod settings;
 pub mod stats;
 pub mod study;
