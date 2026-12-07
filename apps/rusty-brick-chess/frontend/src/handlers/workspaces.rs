@@ -510,6 +510,7 @@ pub(crate) fn activate_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
                 "database" => Tab::Database,
                 "openings" => Tab::Openings,
                 "puzzles" => Tab::Puzzles,
+                "review" => Tab::Review,
                 "assistant" => Tab::Assistant,
                 "play" => Tab::Play,
                 _ => Tab::Analysis,
@@ -852,6 +853,62 @@ pub(crate) fn open_page_tab(s: AppState) -> impl Fn(String) + Copy + 'static {
     }
 }
 
+/// Open a Library game in a review tab of its own. A game already under review
+/// goes to its tab; a blank New tab becomes the review.
+pub(crate) fn open_review(s: AppState) -> impl Fn((i64, String)) + Copy + 'static {
+    let AppState {
+        active_ws,
+        tab,
+        workspaces,
+        ws_seq,
+        ..
+    } = s;
+    let save_workspace = crate::handlers::save_workspace(s);
+    move |(game, title): (i64, String)| {
+        save_workspace();
+        let active = active_ws.get_untracked();
+        let existing = workspaces.with_untracked(|list| {
+            list.iter()
+                .find(|w| w.kind == "review" && w.game_id == Some(game))
+                .map(|w| w.key)
+        });
+        let key = match existing {
+            Some(key) => {
+                workspaces.update(|list| list.retain(|w| !(w.key == active && w.kind == "new")));
+                key
+            }
+            None => {
+                let key = ws_seq.get_untracked();
+                ws_seq.set(key + 1);
+                workspaces.update(|list| {
+                    place_tab(
+                        list,
+                        active,
+                        Workspace {
+                            key,
+                            kind: "review".into(),
+                            game_id: Some(game),
+                            title,
+                            pgn: String::new(),
+                            ply: 0,
+                            variant: "standard".into(),
+                            preview_only: false,
+                            moves: Vec::new(),
+                            boards: Vec::new(),
+                            active_board: 0,
+                            server_id: None,
+                            session_id: None,
+                        },
+                    )
+                });
+                key
+            }
+        };
+        active_ws.set(key);
+        tab.set(Tab::Review);
+    }
+}
+
 pub(crate) fn move_workspace(s: AppState) -> impl Fn(u32, i32) + Copy + 'static {
     let AppState { workspaces, .. } = s;
     move |key: u32, delta: i32| {
@@ -933,6 +990,28 @@ pub(crate) fn switch_tab(s: AppState) -> impl Fn(Tab) + Copy + 'static {
             }
             tab.set(next);
             return;
+        }
+        if next == Tab::Review {
+            // Back to the review you had open. A New tab asks which game instead.
+            let active = active_ws.get_untracked();
+            let open = workspaces.with_untracked(|list| {
+                let kind = list
+                    .iter()
+                    .find(|w| w.key == active)
+                    .map(|w| w.kind.as_str());
+                if matches!(kind, Some("new" | "review")) {
+                    None
+                } else {
+                    list.iter()
+                        .rev()
+                        .find(|w| w.kind == "review")
+                        .map(|w| w.key)
+                }
+            });
+            if let Some(key) = open {
+                activate_workspace(key);
+                return;
+            }
         }
         if next == Tab::Analysis {
             let active_kind = workspaces.with_untracked(|list| {

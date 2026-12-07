@@ -40,12 +40,13 @@ impl Eval {
         }
     }
 
-    /// Win probability in percent (Lichess mapping).
+    /// Win probability in percent (Lichess mapping; scores past ±10 pawns
+    /// count as ±10, as Lichess clamps them).
     pub fn win_percent(self) -> f64 {
         match self {
             Eval::Mate(n) if n > 0 => 100.0,
             Eval::Mate(_) => 0.0,
-            Eval::Cp(c) => win_percent_cp(c as f64),
+            Eval::Cp(c) => win_percent_cp(f64::from(c.clamp(-CP_CEILING, CP_CEILING))),
         }
     }
 
@@ -61,6 +62,9 @@ impl Eval {
         }
     }
 }
+
+/// Centipawn scores are clamped to this before they become win chances (Lichess).
+pub const CP_CEILING: i32 = 1000;
 
 /// Lichess win-probability mapping: `50 + 50 * (2/(1+exp(-k*cp)) - 1)`.
 pub fn win_percent_cp(cp: f64) -> f64 {
@@ -79,10 +83,62 @@ pub fn expected_points_cp(cp: f64, scale_cp: f64) -> f64 {
     (1.0 / (1.0 + (-x).exp())).clamp(0.0, 1.0)
 }
 
-/// Lichess accuracy percentage for a win-chance drop (in percentage points).
+/// Lichess accuracy of one move from its win-chance drop (percentage points):
+/// 100 when the move loses nothing, with Lichess's +1 uncertainty bonus otherwise.
 pub fn accuracy_percent(win_drop: f64) -> f64 {
-    let drop = win_drop.max(0.0);
-    (103.1668 * (-0.04354 * drop).exp() - 3.1669).clamp(0.0, 100.0)
+    if win_drop <= 0.0 {
+        return 100.0;
+    }
+    let raw = 103.166_810_071_164_9 * (-0.043_544_153_867_539_51 * win_drop).exp()
+        - 3.166_924_740_191_411;
+    (raw + 1.0).clamp(0.0, 100.0)
+}
+
+/// Lichess game accuracy for each side, from White's win chance in every
+/// position of the game (the start position first, so one more entry than
+/// moves). Each move's accuracy is weighted by how much the position swings
+/// around it (the standard deviation of a window of win chances, 0.5 to 12),
+/// and the weighted mean is averaged with the harmonic mean, which a single
+/// bad move pulls down. Win chances are taken with scores clamped to ±10 pawns.
+/// `(white, black)`; a side with no moves gets `None`.
+pub fn game_accuracy(white_win: &[f64], white_first: bool) -> (Option<f64>, Option<f64>) {
+    if white_win.len() < 2 {
+        return (None, None);
+    }
+    let lo = win_percent_cp(f64::from(-CP_CEILING));
+    let hi = win_percent_cp(f64::from(CP_CEILING));
+    let wins: Vec<f64> = white_win.iter().map(|w| w.clamp(lo, hi)).collect();
+    let moves = wins.len() - 1;
+    let size = (moves / 10).clamp(2, 8).min(wins.len());
+    // One window per move: the first window repeated, then a sliding window.
+    let mut windows: Vec<&[f64]> = vec![&wins[..size]; size.saturating_sub(2)];
+    windows.extend(wins.windows(size));
+    let weight = |xs: &[f64]| {
+        let n = xs.len() as f64;
+        let mean = xs.iter().sum::<f64>() / n;
+        let var = xs.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / n;
+        var.sqrt().clamp(0.5, 12.0)
+    };
+    let mut sides = [(0.0, 0.0, 0.0, 0usize); 2]; // (weighted sum, weights, 1/acc sum, n)
+    for i in 0..moves {
+        let white = i.is_multiple_of(2) == white_first;
+        let (before, after) = if white {
+            (wins[i], wins[i + 1])
+        } else {
+            (100.0 - wins[i], 100.0 - wins[i + 1])
+        };
+        let acc = accuracy_percent(before - after);
+        let w = windows.get(i).map_or(0.5, |xs| weight(xs));
+        let side = &mut sides[usize::from(!white)];
+        side.0 += acc * w;
+        side.1 += w;
+        side.2 += 1.0 / acc.max(0.01);
+        side.3 += 1;
+    }
+    let finish = |(sum, weights, inverse, n): (f64, f64, f64, usize)| {
+        (n > 0).then(|| (sum / weights + n as f64 / inverse) / 2.0)
+    };
+    (finish(sides[0]), finish(sides[1]))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,11 +205,21 @@ pub fn classify_expected_points(ep_loss: f64, is_best: bool) -> MoveLabel {
 pub struct AnalysisConfig {
     /// Expected-points scale in centipawns (default 400).
     pub ep_scale_cp: f64,
+    /// Whether the first move is White's (false for a game set up with Black to move).
+    #[serde(default = "yes")]
+    pub white_first: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Default for AnalysisConfig {
     fn default() -> Self {
-        Self { ep_scale_cp: 400.0 }
+        Self {
+            ep_scale_cp: 400.0,
+            white_first: true,
+        }
     }
 }
 
@@ -217,17 +283,24 @@ pub struct GameReport {
     pub black_accuracy: Option<f64>,
     pub lichess_counts: LabelCounts,
     pub expected_points_counts: LabelCounts,
+    /// Lichess labels of White's moves only.
+    #[serde(default)]
+    pub white_counts: LabelCounts,
+    /// Lichess labels of Black's moves only.
+    #[serde(default)]
+    pub black_counts: LabelCounts,
 }
 
-/// Label a sequence of moves. `ply` 0 is White's first move.
+/// Label a sequence of moves. `ply` 0 is the first move (White's unless
+/// `config.white_first` is false). Accuracy is Lichess's game accuracy.
 pub fn analyze(moves: &[MoveInput], config: &AnalysisConfig) -> GameReport {
     let mut out = Vec::with_capacity(moves.len());
     let mut lichess_counts = LabelCounts::default();
     let mut ep_counts = LabelCounts::default();
-    let mut white_sum = 0.0;
-    let mut white_n = 0usize;
-    let mut black_sum = 0.0;
-    let mut black_n = 0usize;
+    let mut white_counts = LabelCounts::default();
+    let mut black_counts = LabelCounts::default();
+    // White's win chance in each position, the start first.
+    let mut white_win = Vec::with_capacity(moves.len() + 1);
 
     for (ply, m) in moves.iter().enumerate() {
         let win_before = m.eval_before.win_percent();
@@ -243,13 +316,17 @@ pub fn analyze(moves: &[MoveInput], config: &AnalysisConfig) -> GameReport {
 
         lichess_counts.bump(lichess);
         ep_counts.bump(expected_points);
-        if ply % 2 == 0 {
-            white_sum += acc;
-            white_n += 1;
+        let white = ply.is_multiple_of(2) == config.white_first;
+        if white {
+            white_counts.bump(lichess);
         } else {
-            black_sum += acc;
-            black_n += 1;
+            black_counts.bump(lichess);
         }
+        let to_white = |w: f64| if white { w } else { 100.0 - w };
+        if ply == 0 {
+            white_win.push(to_white(win_before));
+        }
+        white_win.push(to_white(win_after));
 
         out.push(AnalyzedMove {
             ply,
@@ -266,12 +343,15 @@ pub fn analyze(moves: &[MoveInput], config: &AnalysisConfig) -> GameReport {
         });
     }
 
+    let (white_accuracy, black_accuracy) = game_accuracy(&white_win, config.white_first);
     GameReport {
         moves: out,
-        white_accuracy: (white_n > 0).then(|| white_sum / white_n as f64),
-        black_accuracy: (black_n > 0).then(|| black_sum / black_n as f64),
+        white_accuracy,
+        black_accuracy,
         lichess_counts,
         expected_points_counts: ep_counts,
+        white_counts,
+        black_counts,
     }
 }
 

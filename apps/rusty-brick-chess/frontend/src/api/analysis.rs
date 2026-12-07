@@ -84,6 +84,11 @@ pub struct GameReport {
     pub black_accuracy: Option<f64>,
     pub lichess_counts: LabelCounts,
     pub expected_points_counts: LabelCounts,
+    /// Lichess labels of each side's moves (older servers send none).
+    #[serde(default)]
+    pub white_counts: LabelCounts,
+    #[serde(default)]
+    pub black_counts: LabelCounts,
 }
 
 #[derive(Deserialize)]

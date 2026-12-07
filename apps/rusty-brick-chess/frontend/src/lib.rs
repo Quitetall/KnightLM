@@ -19,6 +19,7 @@ use board::Keybinds;
 
 mod look;
 mod model;
+mod review;
 use model::*;
 use views::AppState;
 
@@ -780,6 +781,7 @@ pub fn App() -> impl IntoView {
         open_editor: views::app_ctx::view_callback(open_editor),
         open_game: views::app_ctx::view_callback(open_game),
         open_game_at: views::app_ctx::view_callback(open_game_at),
+        open_review: views::app_ctx::view_callback(handlers::open_review(state)),
         detailed_workspaces: RwSignal::new(std::collections::BTreeSet::new()),
         pause_match: views::app_ctx::view_callback(pause_match),
         persist_settings: views::app_ctx::view_callback(move |_: ()| persist_settings()),
@@ -970,7 +972,7 @@ pub fn App() -> impl IntoView {
                         app_ctx, Tab::Train, &[Tab::Puzzles, Tab::Openings, Tab::Study, Tab::Practice],
                     ).into_any(),
                     Tab::Workbench => views::home::hub(
-                        app_ctx, Tab::Workbench, &[Tab::Analysis, Tab::Database, Tab::Engines, Tab::Tournaments, Tab::Assistant, Tab::Compare, Tab::Stats],
+                        app_ctx, Tab::Workbench, &[Tab::Review, Tab::Analysis, Tab::Database, Tab::Engines, Tab::Tournaments, Tab::Assistant, Tab::Compare, Tab::Stats],
                     ).into_any(),
                     Tab::Engines => view! {
                         <section class="panel destination-hub">
@@ -992,6 +994,7 @@ pub fn App() -> impl IntoView {
                     Tab::Tournaments => views::tournaments::tournaments(app_ctx).into_any(),
                     Tab::Database => database_view().into_any(),
                     Tab::Analysis => analysis_view().into_any(),
+                    Tab::Review => views::review::review(app_ctx).into_any(),
                     Tab::Assistant => assistant_view().into_any(),
                     Tab::Play => play_view().into_any(),
                     Tab::Study => study_view().into_any(),

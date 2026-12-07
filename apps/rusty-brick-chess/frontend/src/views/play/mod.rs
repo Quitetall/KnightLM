@@ -343,6 +343,8 @@ struct Play {
     /// Arrows and marked squares you drew on the board (right button).
     marks: RwSignal<Vec<brick_chess::Shape>>,
     saved: RwSignal<bool>,
+    /// The Library game this one was saved as, so saving again adds no copy.
+    saved_id: RwSignal<Option<i64>>,
     /// Wall-clock time, refreshed while a timed game runs.
     now: RwSignal<i64>,
     /// The game and ply a timeout was already reported for.
@@ -388,6 +390,7 @@ impl Play {
         self.coach_marks.set(Vec::new());
         self.coach_ply.set(None);
         self.saved.set(false);
+        self.saved_id.set(None);
         self.message.set(String::new());
         self.offer_bot.set(false);
     }
@@ -665,8 +668,8 @@ impl Play {
         self.clear_game_state();
     }
 
-    /// Put the game in the library; `open` goes on to Analysis at the ply shown.
-    fn save(self, open: bool) {
+    /// Put the game in the library (once), then go where `then` says.
+    fn save(self, then: Then) {
         let Some(payload) = self.detail.get_untracked() else {
             return;
         };
@@ -675,15 +678,35 @@ impl Play {
             .replay_ply
             .get_untracked()
             .unwrap_or_else(|| payload["moves"].as_array().map_or(0, Vec::len));
-        let open_game_at = self.ctx.open_game_at;
+        let ctx = self.ctx;
+        let already = self.saved_id.get_untracked();
+        let lang = self.language.get_untracked();
         spawn_local(async move {
-            match db_api::import_pgn_ids(&pgn).await {
-                Ok(ids) if ids.is_empty() => self.message.set("Nothing was saved.".into()),
-                Ok(ids) if open => match db_api::get_game_summary(ids[0]).await {
-                    Ok(game) => open_game_at.run((game, ply)),
-                    Err(error) => self.message.set(plain(&error)),
+            let id = match already {
+                Some(id) => id,
+                None => match db_api::import_pgn_ids(&pgn).await {
+                    Ok(ids) if ids.is_empty() => {
+                        self.message.set("Nothing was saved.".into());
+                        return;
+                    }
+                    Ok(ids) => ids[0],
+                    Err(error) => {
+                        self.message.set(plain(&error));
+                        return;
+                    }
                 },
-                Ok(_) => self.saved.set(true),
+            };
+            self.saved.set(true);
+            self.saved_id.set(Some(id));
+            if then == Then::Stay {
+                return;
+            }
+            match db_api::get_game_summary(id).await {
+                Ok(game) if then == Then::Review => {
+                    let title = crate::views::review::review_title(&lang, &game.white, &game.black);
+                    ctx.open_review.run((id, title));
+                }
+                Ok(game) => ctx.open_game_at.run((game, ply)),
                 Err(error) => self.message.set(plain(&error)),
             }
         });
@@ -777,6 +800,7 @@ pub fn play(ctx: AppCtx) -> impl IntoView {
         premove: RwSignal::new(Vec::new()),
         marks: RwSignal::new(Vec::new()),
         saved: RwSignal::new(false),
+        saved_id: RwSignal::new(None),
         now: RwSignal::new(now_ms()),
         flagged: RwSignal::new(None),
     };
@@ -1701,9 +1725,10 @@ fn result_panel(play: Play, payload: Value) -> impl IntoView {
                     <button type="button" class="btn primary match-rematch" disabled=move || play.busy.get()
                         on:click=move |_| play.rematch()>{t("play.rematch")}</button>
                 })}
-                <button type="button" class="btn match-open" on:click=move |_| play.save(true)>{t("play.analyse")}</button>
+                <button type="button" class="btn match-review" on:click=move |_| play.save(Then::Review)>{t("review.open")}</button>
+                <button type="button" class="btn match-open" on:click=move |_| play.save(Then::Analyse)>{t("play.analyse")}</button>
                 <button type="button" class="btn match-save" disabled=move || play.saved.get()
-                    on:click=move |_| play.save(false)>
+                    on:click=move |_| play.save(Then::Stay)>
                     {move || i18n::t(&language.get(), if play.saved.get() { "play.saved" } else { "play.save" })}
                 </button>
                 <button type="button" class="btn match-export"
@@ -1714,6 +1739,14 @@ fn result_panel(play: Play, payload: Value) -> impl IntoView {
             {scoresheet(play, &payload)}
         </div>
     }
+}
+
+/// Where saving a finished game leads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Then {
+    Stay,
+    Analyse,
+    Review,
 }
 
 #[cfg(test)]

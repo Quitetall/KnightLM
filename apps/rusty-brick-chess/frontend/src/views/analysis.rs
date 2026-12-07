@@ -543,6 +543,21 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                     <button on:click=run_analysis disabled=move || analyzing.get() || variant_only.get()>
                         {move || i18n::t(&language.get(), if analyzing.get() { "analysis.analyzing" } else { "analysis.analyze" })}
                     </button>
+                    <button
+                        class="review-open"
+                        hidden=move || selected_game_id.get().is_none()
+                        on:click=move |_| {
+                            if let Some(id) = selected_game_id.get_untracked() {
+                                let title = i18n::tf(
+                                    &language.get_untracked(), "review.tab_named",
+                                    &[("title", selected_title.get_untracked())],
+                                );
+                                ctx.open_review.run((id, title));
+                            }
+                        }
+                    >
+                        {move || i18n::t(&language.get(), "review.open")}
+                    </button>
                 </div>
                 <div class="detailed-analysis" hidden=move || !is_detailed()>
                 <div class="panel-head"><h2>{move || i18n::t(&language.get(), "settings.engine")}</h2></div>
@@ -771,6 +786,21 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                 }}
                 <div class="panel-sub">{move || i18n::t(&language.get(), "analysis.move_classification")}</div>
                 <div class="row-btns">
+                    <button
+                        class="review-open"
+                        hidden=move || selected_game_id.get().is_none()
+                        on:click=move |_| {
+                            if let Some(id) = selected_game_id.get_untracked() {
+                                let title = i18n::tf(
+                                    &language.get_untracked(), "review.tab_named",
+                                    &[("title", selected_title.get_untracked())],
+                                );
+                                ctx.open_review.run((id, title));
+                            }
+                        }
+                    >
+                        {move || i18n::t(&language.get(), "review.open")}
+                    </button>
                     <button on:click=export_report disabled=move || report.get().is_none()>
                         {move || i18n::t(&language.get(), "analysis.export_report")}
                     </button>
@@ -833,13 +863,16 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                         .get()
                         .map(|r| {
                             let n = r.moves.len().max(2) as f64;
-                            let points = r
-                                .moves
-                                .iter()
+                            // White's chances after each move, so the line reads one way.
+                            let white_first = game_detail
+                                .with(|d| d.as_ref().is_none_or(|d| crate::review::white_first(&d.fen)));
+                            let points = crate::review::white_series(&r, white_first)
+                                .into_iter()
+                                .skip(1)
                                 .enumerate()
-                                .map(|(i, m)| {
+                                .map(|(i, win)| {
                                     let x = i as f64 * (400.0 / (n - 1.0));
-                                    let y = 100.0 - m.win_after;
+                                    let y = 100.0 - win;
                                     format!("{x:.1},{y:.1}")
                                 })
                                 .collect::<Vec<_>>()

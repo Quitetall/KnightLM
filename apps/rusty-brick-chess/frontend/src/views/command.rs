@@ -52,12 +52,13 @@ pub fn score(label: &str, query: &str) -> Option<u32> {
         .then(|| 100 - label.len().min(99) as u32)
 }
 
-const PAGES: [Tab; 16] = [
+const PAGES: [Tab; 17] = [
     Tab::Home,
     Tab::Play,
     Tab::Train,
     Tab::Workbench,
     Tab::Analysis,
+    Tab::Review,
     Tab::Database,
     Tab::Puzzles,
     Tab::Openings,

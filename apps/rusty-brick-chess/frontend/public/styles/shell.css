@@ -115,6 +115,90 @@ kbd {
 .boards .board-action:disabled { color: var(--muted); opacity: .55; cursor: default; }
 .boards .board-move-target { border-color: var(--line); background: var(--sunk); }
 
+/* ---- game review ---- */
+.review {
+  display: grid; gap: 1.4rem; align-items: start;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 420px);
+}
+/* The board stays put while the side column scrolls. */
+.review-stage {
+  --board-max: 820px; --board-reserve: 250px; min-width: 0; position: sticky; top: 1rem;
+  width: min(100%, var(--board-max), max(240px, 100dvh - var(--board-reserve))); margin-inline: auto;
+}
+.review .btn {
+  font: inherit; font-size: .88rem; padding: .4rem .75rem; border-radius: var(--radius-s); cursor: pointer;
+  background: var(--raised); color: var(--ink); border: 1px solid var(--line);
+}
+.review .btn:hover { border-color: var(--line-strong); }
+.review .btn.primary { background: var(--act); color: var(--act-ink); border-color: transparent; }
+.review .btn.quiet { background: transparent; border-color: transparent; color: var(--ink-2); }
+.review .review-moment { font-family: var(--num); }
+.review-stage .layout { margin-inline: auto; }
+.review-stage .board-col { gap: 0; }
+.review-player { display: flex; align-items: center; gap: .55rem; padding: .35rem .1rem .35rem 22px; color: var(--ink); }
+.review-seat { width: .85rem; height: .85rem; border-radius: 3px; border: 1px solid var(--line-strong); }
+.review-seat.white { background: var(--eval-w); }
+.review-seat.black { background: var(--eval-b); }
+.review-steps { display: flex; justify-content: center; gap: .4rem; margin-top: .35rem; }
+.review-steps .btn { display: inline-flex; align-items: center; gap: .35rem; }
+.review-side { display: grid; gap: .8rem; min-width: 0; }
+.review-side .panel { margin: 0; padding: .85rem 1rem; }
+.review-side h2 { margin: 0; font-size: 1rem; }
+.review-side h3 { margin: .7rem 0 .35rem; font-size: .85rem; color: var(--muted); font-weight: 600; }
+.review-side p { margin: .35rem 0 0; line-height: 1.5; }
+.review-coach summary { cursor: pointer; }
+.review-coach summary h2 { display: inline; }
+.review-moments { display: flex; flex-wrap: wrap; gap: .35rem; }
+.review-glyph { font-weight: 700; margin-left: .15em; }
+.review-moment.inaccuracy .review-glyph, .review-san.inaccuracy .review-glyph { color: var(--b-inacc); }
+.review-moment.mistake .review-glyph, .review-san.mistake .review-glyph { color: var(--b-mistake); }
+.review-moment.blunder .review-glyph, .review-san.blunder .review-glyph { color: var(--b-blunder); }
+.review-busy { height: 4px; margin-top: .6rem; border-radius: 2px; background: var(--sunk); overflow: hidden; position: relative; }
+.review-busy::after { content: ""; position: absolute; inset: 0 70% 0 0; background: var(--act); border-radius: 2px; animation: review-busy 1.4s ease-in-out infinite alternate; }
+@keyframes review-busy { to { transform: translateX(233%); } }
+@media (prefers-reduced-motion: reduce) { .review-busy::after { animation: none; } }
+.review-failed .row { display: flex; gap: .4rem; margin-top: .6rem; }
+.review-move { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; font-size: 1.05rem; }
+.review-side p.review-move { margin-top: 0; }
+.review-badge {
+  display: inline-flex; align-items: center; justify-content: center; gap: .2em; min-width: 1.7em;
+  padding: .05rem .4rem; border-radius: 999px; font-size: .78rem; font-weight: 650;
+  background: var(--b-good); color: var(--b-ink);
+}
+.review-badge.best { background: var(--b-best); }
+.review-badge.inaccuracy { background: var(--b-inacc); }
+.review-badge.mistake { background: var(--b-mistake); }
+.review-badge.blunder { background: var(--b-blunder); }
+.review-try { font-size: .85rem; }
+.review-line { display: flex; align-items: center; justify-content: space-between; gap: .6rem; margin-top: .5rem; padding: .45rem .6rem; background: var(--sunk); border-radius: var(--radius-s); font-family: var(--num); font-size: .9rem; }
+.review-graph { position: relative; height: 96px; border-radius: var(--radius-s); background: var(--eval-b); cursor: pointer; overflow: hidden; }
+.review-graph svg { display: block; width: 100%; height: 100%; }
+.review-area { fill: var(--eval-w); opacity: .9; }
+.review-curve { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.review-mid { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; opacity: .6; }
+.review-dot { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; border: 1.5px solid var(--eval-b); pointer-events: none; }
+.review-dot.inaccuracy { background: var(--b-inacc); }
+.review-dot.mistake { background: var(--b-mistake); }
+.review-dot.blunder { background: var(--b-blunder); }
+.review-cursor { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--act); pointer-events: none; }
+.review-table { width: 100%; border-collapse: collapse; margin-top: .7rem; font-size: .88rem; }
+.review-table th[scope=col] { text-align: right; font-weight: 600; color: var(--muted); max-width: 8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-table th[scope=row] { text-align: left; font-weight: 500; color: var(--ink-2); padding: .22rem 0; }
+.review-table th[scope=row] .review-badge { margin-right: .5rem; }
+.review-table td { text-align: right; font-family: var(--num); }
+.review-acc th, .review-acc td { font-size: 1.15rem; font-weight: 700; color: var(--ink); padding: .35rem 0 !important; }
+.review-rule, .review-result { font-size: .78rem; color: var(--muted); }
+.review-sheet ol { list-style: none; margin: .5rem 0 0; padding: 0; max-height: 210px; overflow-y: auto; position: relative; }
+.review-sheet li { display: grid; grid-template-columns: 2.4rem 1fr 1fr; align-items: center; }
+.review-no { color: var(--muted); font-family: var(--num); font-size: .85rem; }
+.review-gap { padding: .2rem .5rem; color: var(--muted); }
+.review-san { font: inherit; font-family: var(--num); text-align: left; padding: .22rem .5rem; border: none; border-radius: var(--radius-s); background: none; color: var(--ink); cursor: pointer; }
+.review-san:hover { background: var(--raised); }
+.review-san[aria-current] { background: var(--act); color: var(--act-ink); }
+.review-san[aria-current] .review-glyph { color: inherit; }
+.review-choose .btn { margin-top: 1rem; }
+@media (max-width: 900px) { .review { grid-template-columns: minmax(0, 1fr); } .review-stage { position: static; } }
+
 /* ---- tab menu ---- */
 .ctx-scrim { position: fixed; inset: 0; z-index: 90; }
 .ctx {

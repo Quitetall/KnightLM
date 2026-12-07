@@ -27,6 +27,14 @@ fn path(name: &str) -> &'static str {
         "openings" => {
             r#"<path d="M4 5.5C6.5 4.5 9.5 4.5 12 6c2.5-1.5 5.5-1.5 8-.5V19c-2.5-1-5.5-1-8 .5-2.5-1.5-5.5-1.5-8-.5z"/><path d="M12 6v13.5"/>"#
         }
+        "review" => {
+            r#"<path d="M4 18l5-6 4 3 7-9"/><circle cx="9" cy="12" r="1.2" fill="currentColor"/><circle cx="13" cy="15" r="1.2" fill="currentColor"/>"#
+        }
+        "first" => r#"<path d="M6 5v14M18 6l-8 6 8 6"/>"#,
+        "prev" => r#"<path d="M15 6l-7 6 7 6"/>"#,
+        "next" => r#"<path d="M9 6l7 6-7 6"/>"#,
+        "last" => r#"<path d="M18 5v14M6 6l8 6-8 6"/>"#,
+        "flip" => r#"<path d="M8 4v14M4.5 14.5 8 18l3.5-3.5M16 20V6M12.5 9.5 16 6l3.5 3.5"/>"#,
         "puzzles" => r#"<path d="M5 9h3.5a2 2 0 1 1 4 0H16v3.5a2 2 0 1 1 0 4V20H5z"/>"#,
         "assistant" => r#"<path d="M4 6h16v10H9l-5 4z"/>"#,
         "play-tab" => r#"<circle cx="12" cy="12" r="8"/><path d="M10 8.5l5 3.5-5 3.5z"/>"#,
