@@ -6,7 +6,7 @@
 //! the reviews kept in the database; nothing here runs an engine.
 
 use super::*;
-use brick_chess_analysis::{GameReport, MoveLabel};
+use brick_chess_analysis::{GameReport, LabelCounts, MoveLabel};
 
 /// Your latest games shown one by one.
 const RECENT: usize = 20;
@@ -43,6 +43,10 @@ pub struct YourGame {
     /// `None` until the game is reviewed.
     pub accuracy: Option<f64>,
     pub their_accuracy: Option<f64>,
+    /// The position the game ended in, for a picture of it (standard chess only).
+    pub fen: Option<String>,
+    /// The review's labels for your moves, `None` until the game is reviewed.
+    pub counts: Option<LabelCounts>,
 }
 
 #[derive(Serialize)]
@@ -246,6 +250,13 @@ pub async fn you(
                 .extend(mistakes(game, as_white, report).into_iter().take(room));
         }
         if listed {
+            let counts = report.as_ref().map(|r| {
+                if as_white {
+                    r.white_counts.clone()
+                } else {
+                    r.black_counts.clone()
+                }
+            });
             let (white, black) =
                 report.map_or((None, None), |r| (r.white_accuracy, r.black_accuracy));
             let (accuracy, their_accuracy) = if as_white {
@@ -263,6 +274,8 @@ pub async fn you(
                 opening: name,
                 accuracy,
                 their_accuracy,
+                fen: positions(game, usize::MAX).pop(),
+                counts,
             });
         }
     }

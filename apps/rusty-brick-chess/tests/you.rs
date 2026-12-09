@@ -64,7 +64,8 @@ fn report() -> String {
         json!({"best": 0, "excellent": 0, "good": 0, "inaccuracy": 0, "mistake": 0, "blunder": 0});
     json!({"moves": moves, "white_accuracy": 40.0, "black_accuracy": 90.0,
         "lichess_counts": counts, "expected_points_counts": counts,
-        "white_counts": counts, "black_counts": counts})
+        "white_counts": {"best": 0, "excellent": 0, "good": 0, "inaccuracy": 0, "mistake": 0, "blunder": 2},
+        "black_counts": {"best": 1, "excellent": 0, "good": 0, "inaccuracy": 0, "mistake": 1, "blunder": 0}})
     .to_string()
 }
 
@@ -155,4 +156,15 @@ async fn mistakes_are_your_moves_from_kept_reviews() {
     assert_eq!(got["recent"][1]["accuracy"], 90.0);
     assert_eq!(got["recent"][2]["accuracy"], 40.0);
     assert_eq!(got["recent"][2]["their_accuracy"], 90.0);
+    // Your own moves' labels, from the side you played; none for an unkept review.
+    assert_eq!(got["recent"][0]["counts"], Value::Null);
+    assert_eq!(got["recent"][1]["counts"]["mistake"], 1);
+    assert_eq!(got["recent"][2]["counts"]["blunder"], 2);
+    // The final position, for the Home picture.
+    assert!(
+        got["recent"][2]["fen"]
+            .as_str()
+            .unwrap()
+            .starts_with("rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w")
+    );
 }
