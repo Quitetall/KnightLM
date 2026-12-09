@@ -186,6 +186,40 @@ pub fn move_number(ply: usize, start_fen: &str) -> String {
     }
 }
 
+/// An engine line (UCI moves from `fen`) as numbered SAN: "3… a6 4. Ba4 Nf6".
+/// `None` when a move is not legal where it is played.
+pub fn line_text(fen: &str, uci: &[String], variant: &str) -> Option<String> {
+    let mut board = brick_chess::Widget::new();
+    if variant != "standard" && !variant.is_empty() {
+        board.apply(brick_chess::Command::SetVariant {
+            variant: variant.to_owned(),
+        });
+    }
+    board.apply(brick_chess::Command::LoadFen {
+        fen: fen.to_owned(),
+    });
+    let mut out = Vec::with_capacity(uci.len());
+    for (ply, mv) in uci.iter().enumerate() {
+        let san = board
+            .apply(brick_chess::Command::Play {
+                san: None,
+                uci: Some(mv.clone()),
+            })
+            .into_iter()
+            .find_map(|event| match event {
+                brick_chess::Event::Move { san, .. } => Some(san),
+                _ => None,
+            })?;
+        let number = move_number(ply, fen);
+        if ply == 0 || number.ends_with('.') {
+            out.push(format!("{number} {san}"));
+        } else {
+            out.push(san);
+        }
+    }
+    Some(out.join(" "))
+}
+
 /// Rounds a winning chance to a whole percent, for sentences.
 pub fn pct(w: f64) -> String {
     format!("{:.0}%", w.clamp(0.0, 100.0))
@@ -204,6 +238,24 @@ pub fn turning_point(report: &GameReport) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_engine_line_reads_as_numbered_san() {
+        let fen = "r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3";
+        let line: Vec<String> = ["a7a6", "b5a4", "g8f6"].map(String::from).into();
+        assert_eq!(
+            super::line_text(fen, &line, "standard").as_deref(),
+            Some("3… a6 4. Ba4 Nf6")
+        );
+        let white = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        let opening: Vec<String> = ["e2e4", "e7e5"].map(String::from).into();
+        assert_eq!(
+            super::line_text(white, &opening, "standard").as_deref(),
+            Some("1. e4 e5")
+        );
+        let illegal: Vec<String> = ["e2e5"].map(String::from).into();
+        assert_eq!(super::line_text(white, &illegal, "standard"), None);
+    }
+
     use super::*;
     use crate::api::{AnalyzedMove, GameReport, LabelCounts};
 

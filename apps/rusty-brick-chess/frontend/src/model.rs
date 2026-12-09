@@ -669,8 +669,9 @@ pub fn eval_point(row: &api::EvalRow) -> (f64, f64) {
     } else {
         eval_value(row)
     };
-    let clamped = (white / 800.0).clamp(-1.0, 1.0);
-    (row.ply as f64, (1.0 - clamped) * 45.0 + 5.0)
+    // Plotted as White's winning chances, so a 6-pawn swing in a lost
+    // position looks as small as it is (the Lichess curve).
+    (row.ply as f64, 100.0 - win_pct(white as i32))
 }
 
 /// The assistant session the tab was last showing, if any.
