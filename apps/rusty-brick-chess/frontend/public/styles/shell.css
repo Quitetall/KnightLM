@@ -653,7 +653,7 @@ kbd {
 .study-meta { display: grid; gap: .5rem; margin-top: .9rem; border-top: 1px solid var(--line); padding-top: .8rem; }
 .study-description { min-height: 4rem; }
 
-@media (max-width: 1500px) {
+@media (max-width: 1100px) {
   .study-board-slot { grid-template-columns: minmax(0, 1fr); }
   .study-board-slot > * { grid-column: 1 !important; grid-row: auto !important; }
 }
@@ -736,3 +736,21 @@ kbd {
 .lib-table .row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lib-table .row > span:nth-child(1), .lib-table .row > span:nth-child(5) { font-variant-numeric: tabular-nums; }
 .lib-table .row > span:nth-child(5) { text-align: right; padding-right: .6rem; }
+
+/* Settings in cards, as in the mockup: what belongs together sits together. */
+.settings-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 1rem; max-width: 1200px; align-items: start; }
+.settings-card { display: flex; flex-direction: column; gap: .8rem; min-width: 0; padding: 1rem 1.1rem; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); }
+.settings-card > h3 { margin: 0; font-size: 1.05rem; }
+.settings-card.engine { grid-column: 1 / -1; }
+.settings-card.engine > :not(h3) { max-width: 640px; }
+/* One filled button per card (Save); the rest are quiet, as in the mockup. */
+.settings-card button { background: var(--raised); color: var(--ink); border: 1px solid var(--line-strong); }
+.settings-card > .row-btns > button:first-child { background: var(--act); color: var(--act-ink); border-color: var(--act-hi); }
+
+/* Study as in the mockup: studies, chapters and the study's notes on the left;
+   the board with its moves and the comment editor beside it. */
+.study-view { grid-template-columns: 250px minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
+.study-view > .study-notes { grid-column: 1; grid-row: 3; }
+.study-view > .study-boards { grid-column: 2; grid-row: 1 / 4; }
+.study-board-slot { grid-template-columns: minmax(0, 1fr) 320px; }
+@media (max-width: 1100px) { .study-board-slot { grid-template-columns: minmax(0, 1fr); } }
