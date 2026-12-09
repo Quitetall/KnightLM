@@ -144,6 +144,7 @@ def check_suite(suite, args, scratch, expected_assets):
             "cdp_home_you",
             "cdp_analysis_v2",
             "cdp_puzzles_v2",
+            "cdp_review_ai",
             "cdp_review",
             "cdp_sparring",
             "cdp_engine_match",

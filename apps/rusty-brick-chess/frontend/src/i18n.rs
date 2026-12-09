@@ -1387,6 +1387,59 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     ("review.coach", "Coach", "Entrenador"),
     ("review.moments", "Key moments", "Momentos clave"),
+    ("review.ai_title", "Ask the coach", "Pregunta al entrenador"),
+    ("review.ai_explain", "Explain {move}", "Explicar {move}"),
+    (
+        "review.ai_explain_pick",
+        "Pick a move to explain it",
+        "Elige una jugada para explicarla",
+    ),
+    (
+        "review.ai_explain_shown",
+        "Explain {move}.",
+        "Explica {move}.",
+    ),
+    (
+        "review.ai_explain_prompt",
+        "In this game, {side} chose {move}. The engine calls it: {label}. {side}'s chance to win went from {before}% to {after}%. In a few sentences, explain what the move does and why it earns that verdict.",
+        "En esta partida, {side} jugó {move}. El motor la califica: {label}. La probabilidad de ganar de {side} pasó del {before}% al {after}%. En pocas frases, explica qué hace la jugada y por qué merece esa calificación.",
+    ),
+    (
+        "review.ai_explain_best",
+        "The engine preferred {best}; say what that move achieves instead.",
+        "El motor prefería {best}; di qué consigue esa jugada.",
+    ),
+    (
+        "review.ai_context",
+        "We are reviewing a game, {white} against {black}. The moves up to this position: {moves}",
+        "Revisamos una partida, {white} contra {black}. Las jugadas hasta esta posición: {moves}",
+    ),
+    (
+        "review.ai_ask_label",
+        "Question about this position",
+        "Pregunta sobre esta posición",
+    ),
+    (
+        "review.ai_ask_placeholder",
+        "Ask about this position…",
+        "Pregunta sobre esta posición…",
+    ),
+    ("review.ai_ask", "Ask", "Preguntar"),
+    (
+        "review.ai_thinking",
+        "The coach is thinking…",
+        "El entrenador está pensando…",
+    ),
+    (
+        "review.ai_empty",
+        "the model sent no answer",
+        "el modelo no respondió",
+    ),
+    (
+        "review.ai_failed",
+        "The coach could not answer: {error}. Check the model in Settings.",
+        "El entrenador no pudo responder: {error}. Revisa el modelo en Ajustes.",
+    ),
     (
         "review.turned",
         "The game turned on {move}: {side}'s winning chances fell from {from} to {to}.",

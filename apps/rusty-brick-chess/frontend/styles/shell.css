@@ -680,3 +680,21 @@ kbd {
 .text-log { list-style: none; margin: 0; padding: .4rem .7rem; overflow-y: auto; min-height: 3rem; background: var(--sunk); border-radius: var(--radius-s); font-size: .9rem; color: var(--ink-2); }
 .text-log li { padding: .1rem 0; }
 .skip-link + .skip-link:focus { top: 2.4rem; }
+
+/* ---- Review: ask the coach (shown only with a model set up). ---- */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.review-ai { display: grid; gap: .55rem; margin-top: .9rem; padding-top: .8rem; border-top: 1px solid var(--line); }
+.review-ai h3 { margin: 0; font-size: 1rem; }
+.review-ai-turns { list-style: none; margin: 0; padding: 0; display: grid; gap: .45rem; max-height: 22rem; overflow-y: auto; }
+.review-ai-turns:empty { display: none; }
+.review-ai-turns li { padding: .5rem .7rem; border-radius: var(--radius-s); font-size: .9rem; line-height: 1.5; }
+.review-ai-turns li p { margin: 0 0 .4rem; }
+.review-ai-turns li p:last-child { margin: 0; }
+.review-ai-you { background: var(--raised); color: var(--ink); justify-self: end; max-width: 90%; }
+.review-ai-coach { background: var(--sunk); color: var(--ink-2); }
+.review-ai-busy { color: var(--muted); font-style: italic; }
+.review-ai-ask { display: flex; gap: .4rem; }
+.review-ai .btn { white-space: nowrap; }
+.review-ai-ask { flex-wrap: wrap; }
+.review-ai-ask input { flex: 1 1 8rem; }
+.review-ai-ask input { flex: 1; min-width: 0; background: var(--sunk); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-s); padding: .4rem .55rem; font: inherit; font-size: .88rem; }
