@@ -240,6 +240,11 @@ pub fn Board(
     let promo: RwSignal<Option<(usize, usize)>> = RwSignal::new(None);
     let status: RwSignal<String> = RwSignal::new(String::new());
     let fen_input: RwSignal<String> = RwSignal::new(String::new());
+    // Each board's FEN box needs its own id for its label.
+    let fen_id = BOARD_IDS.with(|n| {
+        n.set(n.get() + 1);
+        format!("board-fen-{}", n.get())
+    });
     let pgn_input: RwSignal<String> = RwSignal::new(String::new());
     let show_pgn: RwSignal<bool> = RwSignal::new(false);
     let moves_ref = NodeRef::<leptos::html::Div>::new();
@@ -1108,11 +1113,15 @@ pub fn Board(
         } else {
             format!("{diff}")
         };
+        // Rows with nothing captured stay out of sight (see `.cap-row.none`).
+        let row = |lost: bool| if lost { "cap-row" } else { "cap-row none" };
+        let (white_row, black_row) = (row(!white_lost.is_empty()), row(!black_lost.is_empty()));
+        let even = adv.is_empty();
         view! {
             <div class="captured">
-                <div class="cap-row"><span class="cap-side">{move || crate::i18n::t(&lang(), "board.white_lost")}</span><span inner_html=white_html></span></div>
-                <div class="cap-row"><span class="cap-side">{move || crate::i18n::t(&lang(), "board.black_lost")}</span><span inner_html=black_html></span></div>
-                <div class="cap-adv">"Material: " <b>{adv}</b></div>
+                <div class=white_row><span class="cap-side">{move || crate::i18n::t(&lang(), "board.white_lost")}</span><span inner_html=white_html></span></div>
+                <div class=black_row><span class="cap-side">{move || crate::i18n::t(&lang(), "board.black_lost")}</span><span inner_html=black_html></span></div>
+                <div class="cap-adv" hidden=even>{move || crate::i18n::t(&lang(), "board.material")} " " <b>{adv}</b></div>
             </div>
         }
     };
@@ -1419,20 +1428,42 @@ pub fn Board(
                 </div>
                 <div class="controls">
                     <button
+                        class="icon-btn"
                         on:click=move |_| do_prev()
                         title=move || crate::i18n::t(&lang(), "board.previous")
+                        aria-label=move || crate::i18n::t(&lang(), "board.previous")
                     >
-                        "◀"
+                        {crate::views::icons::icon("prev")}
                     </button>
                     <button
+                        class="icon-btn"
                         on:click=move |_| do_next()
                         title=move || crate::i18n::t(&lang(), "board.next")
+                        aria-label=move || crate::i18n::t(&lang(), "board.next")
                     >
-                        "▶"
+                        {crate::views::icons::icon("next")}
                     </button>
                     <button on:click=flip>{move || crate::i18n::t(&lang(), "board.flip")}</button>
                     <button on:click=reset>{move || crate::i18n::t(&lang(), "board.reset")}</button>
                 </div>
+                <label class="load-label" for=fen_id.clone()>{move || crate::i18n::t(&lang(), "board.position")}</label>
+                <div class="load">
+                    <input
+                        id=fen_id.clone()
+                        type="text"
+                        placeholder=move || crate::i18n::t(&lang(), "board.load_fen_ph")
+                        prop:value=move || fen_input.get()
+                        on:input=move |ev| fen_input.set(event_target_value(&ev))
+                    />
+                    <button on:click=load_fen>{move || crate::i18n::t(&lang(), "board.load")}</button>
+                </div>
+                <div class="fen-line">
+                    <code>{move || widget.with(|w| w.fen())}</code>
+                    <button class="link" on:click=copy_fen>{move || crate::i18n::t(&lang(), "board.copy")}</button>
+                </div>
+                // The board's look and a pasted game: used now and then, so folded away.
+                <details class="board-tools">
+                <summary>{move || crate::i18n::t(&lang(), "board.tools")}</summary>
                 <div class="selects">
                     <label>
                         {move || crate::i18n::t(&lang(), "board.theme")}
@@ -1465,15 +1496,6 @@ pub fn Board(
                         </select>
                     </label>
                 </div>
-                <div class="load">
-                    <input
-                        type="text"
-                        placeholder=move || crate::i18n::t(&lang(), "board.load_fen_ph")
-                        prop:value=move || fen_input.get()
-                        on:input=move |ev| fen_input.set(event_target_value(&ev))
-                    />
-                    <button on:click=load_fen>{move || crate::i18n::t(&lang(), "board.load")}</button>
-                </div>
                 <button class="link" on:click=move |_| show_pgn.update(|v| *v = !*v)>
                     {move || {
                         if show_pgn.get() {
@@ -1493,15 +1515,16 @@ pub fn Board(
                         <button on:click=load_pgn>{move || crate::i18n::t(&lang(), "board.load_pgn")}</button>
                     </div>
                 })}
-                <div class="fen-line">
-                    <code>{move || widget.with(|w| w.fen())}</code>
-                    <button class="link" on:click=copy_fen>"Copy"</button>
-                </div>
+                </details>
                 <div class="status" role="status" aria-live="polite">{move || status.get()}</div>
             </aside>
             })}
         </div>
     }
+}
+
+thread_local! {
+    static BOARD_IDS: Cell<u32> = const { Cell::new(0) };
 }
 
 const MIN_BOARD_PX: f64 = 240.0;
