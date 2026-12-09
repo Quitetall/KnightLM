@@ -763,6 +763,11 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("analysis.explain", "Explain plan", "Explicar el plan"),
     ("analysis.panes", "Analysis panels", "Paneles de análisis"),
     ("analysis.notes", "Notes", "Notas"),
+    (
+        "analysis.open_openings",
+        "Open in Openings",
+        "Abrir en Aperturas",
+    ),
     ("analysis.tools", "Tools", "Herramientas"),
     (
         "analysis.explorer_loading",

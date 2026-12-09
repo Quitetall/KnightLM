@@ -801,7 +801,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                         ctx.opening_fen.set(fen.get_untracked());
                         ctx.opening_mode.set("explorer".into());
                         ctx.switch_tab.run(Tab::Openings);
-                    }>{move || i18n::t(&language.get(), "openings.explorer")}</button>
+                    }>{move || i18n::t(&language.get(), "analysis.open_openings")}</button>
                 </div>
                 {move || {
                     let list = engine_results.get();

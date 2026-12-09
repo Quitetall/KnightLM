@@ -63,7 +63,7 @@ with sqlite3.connect(os.environ["RBC_DB"]) as db:
   await click('[data-open-view="analysis"]');
   await view("analysis");
   await click('[data-analysis-view="detailed"]');
-  await clickText(".detailed-analysis button","Explorer");
+  await clickText(".detailed-analysis button","Open in Openings");
   await view("openings");
   await clickText(".opening-shell .load button","Current board");
   await waitFor(()=>evaluate(`document.querySelector(${JSON.stringify(input)}).value === ${JSON.stringify(start)}`),"Analysis board did not transfer to Explorer");
