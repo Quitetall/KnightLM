@@ -77,7 +77,7 @@ withBrowser(async (ctx) => {
   })()`);
   assert.ok(off < 1.5, "arrows are " + off + "px off the board");
   await screenshot("review-blunder");
-  const right = await evaluate(`(() => { const r = document.querySelector(".review-graph").getBoundingClientRect(); return {x: r.right - 2, y: r.top + r.height / 2}; })()`);
+  const right = await evaluate(`(() => { const g = document.querySelector(".review-graph"); g.scrollIntoView({block: "center"}); const r = g.getBoundingClientRect(); return {x: r.right - 2, y: r.top + r.height / 2}; })()`);
   for (const type of ["mousePressed", "mouseReleased"]) await command("Input.dispatchMouseEvent", { type, ...right, button: "left", clickCount: 1 });
   await waitFor(async () => (await at()) === "4", "clicking the end of the graph did not go to the last move");
   assert.match(await text(".review-now"), /Qh4#/);

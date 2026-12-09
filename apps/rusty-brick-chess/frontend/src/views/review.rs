@@ -538,7 +538,202 @@ fn coach(rv: Review) -> impl IntoView {
                     }.into_any()
                 }
             }}
+            {move || (!rv.ctx.state.settings_model.get().trim().is_empty()).then(|| ai(rv))}
         </details>
+    }
+}
+
+/// The prompt behind "Explain this move", from the engine's verdict on it.
+fn explain_prompt(rv: Review, ply: usize) -> Option<(String, String, String)> {
+    let lang = rv.lang();
+    let report = rv.verdict.with(|v| {
+        v.as_ref()
+            .ok()
+            .and_then(|v| v.as_ref().map(|(r, _)| r.clone()))
+    })?;
+    let mv = report.moves.get(ply)?.clone();
+    rv.with_game(|g| {
+        let before = g.steps.get(ply)?.fen.clone();
+        let named = g.named(ply);
+        let side = g.name(white_to_move(&before), &lang);
+        let best = mv
+            .best_move
+            .as_deref()
+            .filter(|best| *best != mv.uci)
+            .and_then(|best| review::san_of(&before, best, &g.variant));
+        let label = i18n::t(&lang, &format!("review.label.{}", mv.lichess)).to_owned();
+        let mut prompt = i18n::tf(
+            &lang,
+            "review.ai_explain_prompt",
+            &[
+                ("move", named.clone()),
+                ("side", side),
+                ("label", label),
+                ("before", format!("{:.0}", mv.win_before)),
+                ("after", format!("{:.0}", mv.win_after)),
+            ],
+        );
+        if let Some(best) = best {
+            prompt.push(' ');
+            prompt.push_str(&i18n::tf(
+                &lang,
+                "review.ai_explain_best",
+                &[("best", best)],
+            ));
+        }
+        let shown = i18n::tf(&lang, "review.ai_explain_shown", &[("move", named)]);
+        Some((prompt, shown, before))
+    })
+    .flatten()
+}
+
+/// The answer of an assistant turn once it is stored: its text, or its error.
+/// Gives up after two minutes.
+async fn finished_turn(session: &str, turn: &str) -> Result<String, String> {
+    for _ in 0..240 {
+        gloo_timers::future::TimeoutFuture::new(500).await;
+        let turns = crate::ai_api::list_ai_turns(session).await?;
+        if let Some(found) = turns.into_iter().find(|t| t.id == turn) {
+            if let Some(error) = found
+                .error_json
+                .filter(|e| !e.trim().is_empty() && e != "null")
+            {
+                return Err(error);
+            }
+            if !found.content.trim().is_empty() {
+                return Ok(found.content);
+            }
+        }
+    }
+    Err("no answer after two minutes".into())
+}
+
+/// Ask the model about this game: "Explain this move" and questions of your
+/// own, through the assistant's provider, in one assistant session per review.
+/// Shown only when a model is set up in Settings.
+fn ai(rv: Review) -> impl IntoView {
+    let language = rv.ctx.state.language;
+    let tr = move |key: &'static str| move || i18n::t(&language.get(), key);
+    let session = StoredValue::new(None::<String>);
+    let turns = RwSignal::new(Vec::<(bool, String)>::new());
+    let busy = RwSignal::new(false);
+    let question = RwSignal::new(String::new());
+    let ask = move |prompt: String, shown: String, fen: String| {
+        if busy.get_untracked() {
+            return;
+        }
+        busy.set(true);
+        turns.update(|t| t.push((true, shown)));
+        spawn_local(async move {
+            let id = match session.get_value() {
+                Some(id) => Ok(id),
+                None => {
+                    let title = rv
+                        .with_game(|g| {
+                            format!("Review: {} – {}", g.name(true, "en"), g.name(false, "en"))
+                        })
+                        .unwrap_or_else(|| "Review".into());
+                    crate::ai_api::create_ai_session(&title, "chat", None, None)
+                        .await
+                        .map(|s| {
+                            session.set_value(Some(s.id.clone()));
+                            s.id
+                        })
+                }
+            };
+            let answer = match id {
+                Ok(id) => {
+                    match crate::ai_api::send_ai_message(&id, &prompt, Some(&fen), None, None).await
+                    {
+                        Ok(reply) => {
+                            match (reply.reply, reply.error, reply.assistant_turn) {
+                                (Some(text), _, _) if !text.trim().is_empty() => Ok(text),
+                                (_, Some(error), _) => Err(error),
+                                // The turn runs on: wait for it to be stored.
+                                (_, _, Some(turn)) => finished_turn(&id, &turn.id).await,
+                                _ => Err(i18n::t(&language.get_untracked(), "review.ai_empty")
+                                    .to_owned()),
+                            }
+                        }
+                        Err(error) => Err(error),
+                    }
+                }
+                Err(error) => Err(error),
+            };
+            let text = match answer {
+                Ok(text) => text,
+                Err(error) => i18n::tf(
+                    &language.get_untracked(),
+                    "review.ai_failed",
+                    &[("error", error)],
+                ),
+            };
+            turns.update(|t| t.push((false, text)));
+            busy.set(false);
+        });
+    };
+    let can_explain = move || {
+        rv.pos.get() > 0 && rv.line.with(Vec::is_empty) && matches!(rv.verdict.get(), Ok(Some(_)))
+    };
+    view! {
+        <section class="review-ai" aria-labelledby="review-ai-title">
+            <h3 id="review-ai-title" class="sr-only">{tr("review.ai_title")}</h3>
+            <ol class="review-ai-turns" aria-live="polite">
+                {move || turns.get().into_iter().map(|(you, text)| view! {
+                    <li class=if you { "review-ai-you" } else { "review-ai-coach" } inner_html=crate::markdown::render(&text)></li>
+                }).collect_view()}
+                {move || busy.get().then(|| view! { <li class="review-ai-coach review-ai-busy" role="status">{tr("review.ai_thinking")}</li> })}
+            </ol>
+            <form
+                class="review-ai-ask"
+                on:submit=move |ev| {
+                    ev.prevent_default();
+                    let text = question.get_untracked();
+                    if text.trim().is_empty() {
+                        return;
+                    }
+                    question.set(String::new());
+                    let fen = rv.with_game(|g| g.steps.get(rv.pos.get_untracked().min(g.plies())).map(|s| s.fen.clone())).flatten().unwrap_or_default();
+                    let lang = language.get_untracked();
+                    let context = rv.with_game(|g| {
+                        let pos = rv.pos.get_untracked().min(g.plies());
+                        let moves: Vec<String> = g.steps[1..=pos].iter().filter_map(|s| s.played.as_ref().map(|p| p.san.clone())).collect();
+                        i18n::tf(&lang, "review.ai_context", &[
+                            ("white", g.name(true, &lang)),
+                            ("black", g.name(false, &lang)),
+                            ("moves", moves.join(" ")),
+                        ])
+                    }).unwrap_or_default();
+                    ask(format!("{context}\n\n{}", text.trim()), text.trim().to_owned(), fen);
+                }
+            >
+                <button
+                    type="button"
+                    class="btn primary sm"
+                    data-review-ai="explain"
+                    disabled=move || !can_explain() || busy.get()
+                    on:click=move |_| {
+                        if let Some((prompt, shown, fen)) = explain_prompt(rv, rv.pos.get_untracked() - 1) {
+                            ask(prompt, shown, fen);
+                        }
+                    }
+                >
+                    {move || match rv.with_game(|g| rv.pos.get().checked_sub(1).map(|p| g.named(p.min(g.plies().saturating_sub(1))))).flatten() {
+                        Some(name) if can_explain() => i18n::tf(&language.get(), "review.ai_explain", &[("move", name)]),
+                        _ => i18n::t(&language.get(), "review.ai_explain_pick").to_owned(),
+                    }}
+                </button>
+                <label class="sr-only" for="review-ai-question">{tr("review.ai_ask_label")}</label>
+                <input
+                    id="review-ai-question"
+                    type="text"
+                    placeholder=tr("review.ai_ask_placeholder")
+                    prop:value=move || question.get()
+                    on:input=move |ev| question.set(event_target_value(&ev))
+                />
+                <button type="submit" class="btn sm" disabled=move || busy.get()>{tr("review.ai_ask")}</button>
+            </form>
+        </section>
     }
 }
 
