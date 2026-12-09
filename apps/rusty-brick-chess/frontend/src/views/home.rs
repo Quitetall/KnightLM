@@ -44,7 +44,6 @@ pub fn home(ctx: AppCtx) -> impl IntoView {
         profile,
         profile_name,
         profile_player,
-        stats,
         status,
         tab,
         ..
@@ -56,20 +55,69 @@ pub fn home(ctx: AppCtx) -> impl IntoView {
     let persist_settings = move || ctx.persist_settings.run(());
     let switch_tab = move |a| ctx.switch_tab.run(a);
     let unlink_account = move |a| ctx.unlink_account.run(a);
-    let stat = move |value: i64, label: &'static str| {
-        view! {
-            <div class="home-stat">
-                <div class="home-stat-value">{value}</div>
-                <div class="muted">{label}</div>
-            </div>
-        }
-    };
     view! {
         <section class="home">
-            <div class="panel destination-hub">
-                <h1>"Rusty Brick Chess"</h1>
-                {destinations(ctx, &[Tab::Play, Tab::Train, Tab::Workbench])}
+            {crate::views::you::your_chess(ctx)}
+                <div class="panel">
+                    <div class="panel-head"><h2>{move || i18n::t(&language.get(), "home.recent")}</h2></div>
+                    <div class="table">
+                        <div class="row head">
+                            <span>"ID"</span><span>"White"</span><span>"Black"</span>
+                            <span>"Result"</span><span>{move || i18n::t(&language.get(), "db.event")}</span>
+                        </div>
+                        {move || {
+                            home_recent
+                                .get()
+                                .into_iter()
+                                .map(|g| {
+                                    let summary = g.clone();
+                                    let title = format!("{} vs {} · {}", g.white, g.black, g.result);
+                                    view! {
+                                        <button
+                                            class="row game"
+                                            data-game-id=g.id.to_string()
+                                            on:click=move |_| {
+                                                open_game(summary.clone());
+                                                tab.set(Tab::Analysis);
+                                            }
+                                        >
+                                            <span>{g.id.to_string()}</span>
+                                            <span>{g.white}</span>
+                                            <span>{g.black}</span>
+                                            <span>{g.result}</span>
+                                            <span class="muted">{g.event.unwrap_or_default()}</span>
+                                            <span class="hidden-title">{title}</span>
+                                        </button>
+                                    }
+                                })
+                                .collect_view()
+                        }}
+                    </div>
+                    <div class="muted">
+                        {move || {
+                            if home_recent.get().is_empty() {
+                                i18n::t(&language.get(), "home.no_games")
+                            } else {
+                                ""
+                            }
+                        }}
+                    </div>
+                </div>
+
+            <div class="panel">
+                <div class="panel-head"><h2>{move || i18n::t(&language.get(), "home.quick")}</h2></div>
+                <div class="row-btns">
+                    <button on:click=move |_| switch_tab(Tab::Database)>{move || i18n::t(&language.get(), "home.import")}</button>
+                    <button on:click=move |_| new_workspace()>{move || i18n::t(&language.get(), "home.new_analysis")}</button>
+                    <button on:click=move |_| switch_tab(Tab::Puzzles)>{move || i18n::t(&language.get(), "home.solve")}</button>
+                    <button on:click=move |_| {
+                        ctx.opening_mode.set("repertoire".into());
+                        switch_tab(Tab::Openings);
+                    }>{move || i18n::t(&language.get(), "home.train")}</button>
+                    <button on:click=move |_| switch_tab(Tab::Settings)>{move || i18n::t(&language.get(), "nav.settings")}</button>
+                </div>
             </div>
+
             <details class="panel">
             <summary>{move || i18n::t(&language.get(), "home.profile_settings")}</summary>
             <div class="home-hero">
@@ -311,73 +359,6 @@ pub fn home(ctx: AppCtx) -> impl IntoView {
                     </div>
                 </div>
             </details>
-
-            <div class="home-stats">
-                {move || stat(stats.get().games, "games")}
-                {move || stat(stats.get().players, "players")}
-                {move || stat(stats.get().events, "events")}
-                {move || stat(stats.get().puzzles, "puzzles")}
-            </div>
-
-                <div class="panel">
-                    <div class="panel-head"><h2>{move || i18n::t(&language.get(), "home.recent")}</h2></div>
-                    <div class="table">
-                        <div class="row head">
-                            <span>"ID"</span><span>"White"</span><span>"Black"</span>
-                            <span>"Result"</span><span>{move || i18n::t(&language.get(), "db.event")}</span>
-                        </div>
-                        {move || {
-                            home_recent
-                                .get()
-                                .into_iter()
-                                .map(|g| {
-                                    let summary = g.clone();
-                                    let title = format!("{} vs {} · {}", g.white, g.black, g.result);
-                                    view! {
-                                        <button
-                                            class="row game"
-                                            data-game-id=g.id.to_string()
-                                            on:click=move |_| {
-                                                open_game(summary.clone());
-                                                tab.set(Tab::Analysis);
-                                            }
-                                        >
-                                            <span>{g.id.to_string()}</span>
-                                            <span>{g.white}</span>
-                                            <span>{g.black}</span>
-                                            <span>{g.result}</span>
-                                            <span class="muted">{g.event.unwrap_or_default()}</span>
-                                            <span class="hidden-title">{title}</span>
-                                        </button>
-                                    }
-                                })
-                                .collect_view()
-                        }}
-                    </div>
-                    <div class="muted">
-                        {move || {
-                            if home_recent.get().is_empty() {
-                                i18n::t(&language.get(), "home.no_games")
-                            } else {
-                                ""
-                            }
-                        }}
-                    </div>
-                </div>
-
-            <div class="panel">
-                <div class="panel-head"><h2>{move || i18n::t(&language.get(), "home.quick")}</h2></div>
-                <div class="row-btns">
-                    <button on:click=move |_| switch_tab(Tab::Database)>{move || i18n::t(&language.get(), "home.import")}</button>
-                    <button on:click=move |_| new_workspace()>{move || i18n::t(&language.get(), "home.new_analysis")}</button>
-                    <button on:click=move |_| switch_tab(Tab::Puzzles)>{move || i18n::t(&language.get(), "home.solve")}</button>
-                    <button on:click=move |_| {
-                        ctx.opening_mode.set("repertoire".into());
-                        switch_tab(Tab::Openings);
-                    }>{move || i18n::t(&language.get(), "home.train")}</button>
-                    <button on:click=move |_| switch_tab(Tab::Settings)>{move || i18n::t(&language.get(), "nav.settings")}</button>
-                </div>
-            </div>
         </section>
     }
 }

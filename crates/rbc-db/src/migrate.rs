@@ -4,7 +4,7 @@ use super::*;
 /// Additive migrations for databases created by older builds.
 /// Current schema version. Bump this and add a `migrate_vN` step for changes
 /// that `CREATE ... IF NOT EXISTS` cannot express.
-pub const SCHEMA_VERSION: i64 = 12;
+pub const SCHEMA_VERSION: i64 = 13;
 
 pub(crate) fn migrate(conn: &Connection) -> Result<()> {
     conn.execute_batch(
@@ -66,6 +66,10 @@ pub(crate) fn migrate(conn: &Connection) -> Result<()> {
     if version < 12 {
         migrate_v12(conn)?;
         version = 12;
+    }
+    if version < 13 {
+        migrate_v13(conn)?;
+        version = 13;
     }
     conn.execute(
         "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('version', ?1)",
@@ -398,6 +402,19 @@ pub(crate) fn migrate_v5(conn: &Connection) -> Result<()> {
 ///
 /// Lifecycle already says whether a study has versions; a lock says "do not
 /// change this", which is a different decision and can be taken at any time.
+/// v13: the latest engine review of each game, so accuracy and mistakes outlive
+/// the session that worked them out.
+pub(crate) fn migrate_v13(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS game_reviews (
+             game_id INTEGER PRIMARY KEY,
+             depth INTEGER NOT NULL,
+             report_json TEXT NOT NULL
+         );",
+    )?;
+    Ok(())
+}
+
 /// v12: the provider registry. A row names where a provider is and which secret
 /// it needs; the secret itself is never stored here. `key_ref` is a name to look
 /// up at call time - an environment variable, or a keyring entry.

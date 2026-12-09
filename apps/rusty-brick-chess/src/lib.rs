@@ -356,6 +356,7 @@ pub fn router(state: api::AppState) -> Router {
         .route("/api/analyze/lines", get(api::analyze_lines))
         .route("/api/games", get(api::list_games).post(api::import_game))
         .route("/api/profile", get(api::profile))
+        .route("/api/you", get(api::you))
         .route("/api/import/lichess", post(api::import_lichess))
         .route("/api/import/chesscom", post(api::import_chesscom))
         .route("/api/analyze/engines", get(api::analyze_engines))

@@ -212,6 +212,9 @@ pub async fn game_report(
     .await
     .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))??;
     state.db.save_evals(id, depth, &eval_rows)?;
+    state
+        .db
+        .save_review(id, depth, &serde_json::to_string(&report)?)?;
     Ok(Json(ReportResponse { report }))
 }
 
