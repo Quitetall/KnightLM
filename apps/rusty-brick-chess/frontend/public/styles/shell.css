@@ -476,3 +476,17 @@ kbd {
 .rep-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; padding: .55rem .7rem; border: 1px solid var(--line); border-radius: var(--radius-s); margin-bottom: .4rem; }
 .rep-row .rep-name { font-weight: 600; color: var(--ink); }
 .opening-shell .panel-head .chip.active { background: var(--act); color: var(--act-ink); border-color: transparent; }
+.opening-shell select, .puzzles-page select, .practice-controls select {
+  background: var(--sunk); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-s);
+  padding: .35rem .5rem; font: inherit; font-size: .85rem;
+}
+.puzzles-page input[type="number"] { background: var(--sunk); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-s); padding: .35rem .5rem; font: inherit; font-size: .85rem; }
+
+/* ---- Practice: the three ways to practise are tabs over one board. ---- */
+.practice-modes { gap: .15rem; border-bottom: 1px solid var(--line); }
+.practice-controls .practice-modes button.mode { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--ink-2); padding: .45rem .7rem; margin-bottom: -1px; font-weight: 600; }
+.practice-controls .practice-modes button.mode.active { color: var(--ink); border-bottom-color: var(--live); background: none; }
+.practice-row input, .practice-row select { border-radius: var(--radius-s); font-size: .85rem; }
+.practice-row button { border-radius: var(--radius-s); }
+.practice-board .engine-pane .panel-sub { text-transform: none; letter-spacing: 0; font-size: .85rem; font-weight: 600; }
+.practice-stats { font-family: var(--display); font-weight: var(--display-wt); font-stretch: calc(var(--display-wdth) * 1%); font-size: 1.3rem; color: var(--ink); }
