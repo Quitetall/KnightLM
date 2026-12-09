@@ -30,7 +30,7 @@ withBrowser(async (ctx) => {
       return response;
     };
   })()`);
-  const premoveSquares = () => evaluate(`[...document.querySelectorAll('.play-board svg.shapes rect')].filter(r => (r.getAttribute("style") || "").includes("--hl-pre")).length`);
+  const premoveSquares = () => evaluate(`document.querySelectorAll('.play-board [data-square][style*="--hl-pre"]').length`);
   const drawn = () => evaluate(`({arrows: document.querySelectorAll('.play-board svg.shapes line').length, circles: document.querySelectorAll('.play-board svg.shapes circle').length})`);
   const sans = async () => (await game(id)).moves.map(m => m.san);
   const center = sq => evaluate(`(() => { const r = document.querySelector('.play-board [data-square="${sq}"]').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()`);

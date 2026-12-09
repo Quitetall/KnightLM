@@ -102,6 +102,59 @@ pub(super) fn candidates(w: &Widget, from: usize, to: usize) -> Vec<String> {
         .collect()
 }
 
+/// The move a premove from `from` to `to` would be, as Chess.com and Lichess
+/// allow one while the other side thinks: the piece's own pattern with every
+/// other piece ignored, so a capture, a recapture onto a square your own piece
+/// stands on now, or an en passant square is fine; pawns take on either
+/// diagonal, and the king castles while it and that rook stand on their home
+/// squares. A pawn reaching the last rank becomes a queen. Whether the move is
+/// legal is checked when it is due.
+pub(crate) fn premove_uci(
+    board: &[Option<brick_chess::scene::PlacedPiece>; 64],
+    from: usize,
+    to: usize,
+) -> Option<String> {
+    let piece = (*board.get(from)?)?;
+    if from == to || to >= 64 {
+        return None;
+    }
+    let (ff, fr) = ((from % 8) as i32, (from / 8) as i32);
+    let (tf, tr) = ((to % 8) as i32, (to / 8) as i32);
+    let (df, dr) = (tf - ff, tr - fr);
+    let white = piece.color == Color::White;
+    let ahead = if white { 1 } else { -1 };
+    let reachable = match piece.kind {
+        Kind::Pawn => {
+            let start = if white { 1 } else { 6 };
+            (df == 0 && (dr == ahead || (fr == start && dr == 2 * ahead)))
+                || (df.abs() == 1 && dr == ahead)
+        }
+        Kind::Knight => matches!((df.abs(), dr.abs()), (1, 2) | (2, 1)),
+        Kind::Bishop => df.abs() == dr.abs(),
+        Kind::Rook => df == 0 || dr == 0,
+        Kind::Queen => df.abs() == dr.abs() || df == 0 || dr == 0,
+        Kind::King => {
+            let home = if white { 4 } else { 60 };
+            let rook_home = |at: usize| {
+                board[at].is_some_and(|p| p.kind == Kind::Rook && p.color == piece.color)
+            };
+            (df.abs() <= 1 && dr.abs() <= 1)
+                || (from == home && dr == 0 && df == 2 && rook_home(home + 3))
+                || (from == home && dr == 0 && df == -2 && rook_home(home - 4))
+        }
+    };
+    if !reachable {
+        return None;
+    }
+    let promotes = piece.kind == Kind::Pawn && tr == if white { 7 } else { 0 };
+    Some(format!(
+        "{}{}{}",
+        index_to_name(from),
+        index_to_name(to),
+        if promotes { "q" } else { "" }
+    ))
+}
+
 pub(super) fn is_promotion(cands: &[String]) -> bool {
     cands.iter().any(|m| m.len() > 4)
 }
@@ -158,4 +211,93 @@ pub(super) fn display_xy(square: &str, orientation: Orientation) -> Option<(f64,
         Orientation::White => (file, 7.0 - rank),
         Orientation::Black => (7.0 - file, rank),
     })
+}
+
+#[cfg(test)]
+mod premove_tests {
+    use super::premove_uci;
+    use brick_chess::scene::{Color, Kind, PlacedPiece, name_to_index};
+
+    fn board(pieces: &[(&str, Color, Kind)]) -> [Option<PlacedPiece>; 64] {
+        let mut board = [None; 64];
+        for (square, color, kind) in pieces {
+            board[name_to_index(square).unwrap()] = Some(PlacedPiece {
+                color: *color,
+                kind: *kind,
+            });
+        }
+        board
+    }
+    fn uci(board: &[Option<PlacedPiece>; 64], from: &str, to: &str) -> Option<String> {
+        premove_uci(
+            board,
+            name_to_index(from).unwrap(),
+            name_to_index(to).unwrap(),
+        )
+    }
+
+    #[test]
+    fn pawns_premove_captures_en_passant_and_promotion() {
+        let b = board(&[
+            ("e2", Color::White, Kind::Pawn),
+            ("e5", Color::White, Kind::Pawn),
+            ("b7", Color::White, Kind::Pawn),
+            ("d7", Color::Black, Kind::Pawn),
+        ]);
+        assert_eq!(uci(&b, "e2", "e4").as_deref(), Some("e2e4"));
+        assert_eq!(
+            uci(&b, "e2", "d3").as_deref(),
+            Some("e2d3"),
+            "a capture onto an empty square"
+        );
+        assert_eq!(
+            uci(&b, "e5", "d6").as_deref(),
+            Some("e5d6"),
+            "en passant after ...d5"
+        );
+        assert_eq!(uci(&b, "b7", "b8").as_deref(), Some("b7b8q"));
+        assert_eq!(uci(&b, "e5", "e7"), None, "two steps only from the start");
+        assert_eq!(uci(&b, "e2", "e1"), None, "pawns do not go back");
+        assert_eq!(uci(&b, "d7", "d5").as_deref(), Some("d7d5"));
+    }
+
+    #[test]
+    fn pieces_premove_through_and_onto_any_square_on_their_lines() {
+        let b = board(&[
+            ("c1", Color::White, Kind::Bishop),
+            ("d2", Color::White, Kind::Pawn),
+            ("g1", Color::White, Kind::Knight),
+            ("b1", Color::White, Kind::Knight),
+            ("a1", Color::White, Kind::Rook),
+        ]);
+        assert_eq!(
+            uci(&b, "c1", "h6").as_deref(),
+            Some("c1h6"),
+            "past its own pawn on d2"
+        );
+        assert_eq!(uci(&b, "g1", "e2").as_deref(), Some("g1e2"));
+        assert_eq!(
+            uci(&b, "b1", "d2").as_deref(),
+            Some("b1d2"),
+            "a recapture square your own pawn stands on"
+        );
+        assert_eq!(uci(&b, "g1", "g3"), None);
+        assert_eq!(uci(&b, "a1", "a8").as_deref(), Some("a1a8"));
+        assert_eq!(uci(&b, "a1", "b2"), None);
+    }
+
+    #[test]
+    fn the_king_castles_from_home_with_its_rook_there() {
+        let b = board(&[
+            ("e1", Color::White, Kind::King),
+            ("h1", Color::White, Kind::Rook),
+            ("e8", Color::Black, Kind::King),
+            ("a8", Color::Black, Kind::Rook),
+        ]);
+        assert_eq!(uci(&b, "e1", "g1").as_deref(), Some("e1g1"));
+        assert_eq!(uci(&b, "e1", "c1"), None, "no rook on a1");
+        assert_eq!(uci(&b, "e8", "c8").as_deref(), Some("e8c8"));
+        assert_eq!(uci(&b, "e1", "f2").as_deref(), Some("e1f2"));
+        assert_eq!(uci(&b, "e1", "e3"), None);
+    }
 }
