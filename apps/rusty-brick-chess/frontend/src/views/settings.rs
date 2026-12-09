@@ -182,6 +182,14 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                         }
                     />
                 </label>
+                <label class="checkline text-mode-toggle">
+                    <input
+                        type="checkbox"
+                        prop:checked=move || crate::views::text_mode::on().get()
+                        on:change=move |ev| crate::views::text_mode::set(event_target_checked(&ev))
+                    />
+                    {move || i18n::t(&language.get(), "text.setting")}
+                </label>
                 <div class="settings-row">
                     <label>
                         {move || i18n::t(&language.get(), "settings.look")}

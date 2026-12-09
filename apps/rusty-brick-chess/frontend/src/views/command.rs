@@ -18,6 +18,7 @@ enum Action {
     CloseTab,
     Shortcuts,
     Look(&'static str),
+    TextMode(bool),
     Move(String),
 }
 
@@ -102,6 +103,12 @@ fn items(ctx: AppCtx, query: &str) -> Vec<Item> {
         hint: "?".into(),
         action: Action::Shortcuts,
     });
+    let text_on = crate::views::text_mode::on().get_untracked();
+    all.push(Item {
+        label: t(if text_on { "text.off" } else { "text.on" }),
+        hint: act.clone(),
+        action: Action::TextMode(!text_on),
+    });
     for look in crate::look::LOOKS {
         all.push(Item {
             label: format!("{}: {}", t("settings.look"), t(&format!("look.{look}"))),
@@ -145,6 +152,12 @@ fn run(ctx: AppCtx, action: Action) {
             }
         }
         Action::Shortcuts => state.keys_open.set(true),
+        Action::TextMode(enabled) => {
+            crate::views::text_mode::set(enabled);
+            if enabled {
+                ctx.switch_tab.run(Tab::Analysis);
+            }
+        }
         Action::Look(look) => {
             state.ui_look.set(look.to_string());
             spawn_local(async move {

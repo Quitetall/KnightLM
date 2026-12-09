@@ -183,6 +183,8 @@ pub fn App() -> impl IntoView {
 
     Effect::new(move |_| look::apply(&state.ui_look.get()));
     colors::apply_saved();
+    // Text mode's signal lives as long as the app: create it here, under the root.
+    let _ = views::text_mode::on();
 
     Effect::new(move |_| {
         sound::configure(sound_enabled.get(), &sound_theme.get(), sound_volume.get());
@@ -840,6 +842,9 @@ pub fn App() -> impl IntoView {
 
     view! {
         <a class="skip-link" href="#app-main">{move || i18n::t(&language.get(), "a11y.skip")}</a>
+        {move || (views::text_mode::on().get() && tab.get() == Tab::Analysis).then(|| view! {
+            <a class="skip-link" href="#text-move">{move || i18n::t(&language.get(), "text.skip")}</a>
+        })}
         <div class="app">
             <aside class="sidebar">
                 <div class="brand">
@@ -995,7 +1000,10 @@ pub fn App() -> impl IntoView {
                     }.into_any(),
                     Tab::Tournaments => views::tournaments::tournaments(app_ctx).into_any(),
                     Tab::Database => database_view().into_any(),
-                    Tab::Analysis => analysis_view().into_any(),
+                    Tab::Analysis => view! {
+                        {move || views::text_mode::on().get().then(|| views::text_mode::panel(app_ctx))}
+                        {analysis_view()}
+                    }.into_any(),
                     Tab::Review => views::review::review(app_ctx).into_any(),
                     Tab::Assistant => assistant_view().into_any(),
                     Tab::Play => play_view().into_any(),
