@@ -56,14 +56,14 @@ overrides the LoRA targets. A finished run is never extended: retry under a new
 
 ## Dependencies and placement
 
-`Cargo.toml` pins `blut` to the published `=0.2.0-alpha.1` (the version
+`Cargo.toml` pins `blut` to the published `=0.3.0-alpha.1` (the version
 `blut-cookbook-standard` requires; lamu and lamquant still pin the older git rev
-`e1bb077`, whose types do not unify with it) and `blut-cookbook-standard` to the
-head of blut-cookbooks PR #3 (`agent/hf-trainer-image-text`).
+`e1bb077`, whose types do not unify with it) and `blut-cookbook-standard` to
+blut-cookbooks `main` at `d4e4306` (the merge of PR #8).
 
-**Re-pin `blut-backends` to the PR #3 merge commit on blut-cookbooks `main` once
-it lands** (the branch is deleted on merge); also update `STANDARD_REV_SHORT` in
-`src/runctx.rs` (a test checks it matches), then `cargo update -p blut-cookbook-standard`.
+To move to a newer standard cookbook, change `rev` in `Cargo.toml` to a merge
+commit on blut-cookbooks `main`, update `STANDARD_REV_SHORT` in `src/runctx.rs`
+(a test checks it matches), then `cargo update -p blut-cookbook-standard`.
 
 The crate lives here because `apps/*` is outside the KnightLM workspace (own
 `[workspace]` and `Cargo.lock`). It is symlinked into the blut-cookbooks tree as
