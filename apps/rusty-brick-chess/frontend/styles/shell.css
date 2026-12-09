@@ -490,3 +490,29 @@ kbd {
 .practice-row button { border-radius: var(--radius-s); }
 .practice-board .engine-pane .panel-sub { text-transform: none; letter-spacing: 0; font-size: .85rem; font-weight: 600; }
 .practice-stats { font-family: var(--display); font-weight: var(--display-wt); font-stretch: calc(var(--display-wdth) * 1%); font-size: 1.3rem; color: var(--ink); }
+
+/* ---- Library: the games, with the one under the pointer previewed beside them;
+   importing and managing databases fold away below. ---- */
+.library .panel-head h2 { font-family: var(--display); font-weight: var(--display-wt); font-stretch: calc(var(--display-wdth) * 1%); font-size: 1.6rem; }
+.lib-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; margin-top: .6rem; }
+@media (min-width: 1100px) {
+  .lib-main { grid-template-columns: minmax(0, 1fr) 320px; }
+  .lib-preview { position: sticky; top: 0; }
+}
+.lib-list { min-width: 0; display: flex; flex-direction: column; gap: .6rem; }
+.lib-list .table .row.game { border-radius: var(--radius-s); }
+.lib-list .table .row.game.previewed { background: var(--raised); box-shadow: inset 3px 0 0 var(--live); }
+.lib-list .table .row.head { text-transform: none; letter-spacing: 0; font-size: .8rem; font-weight: 600; }
+.lib-preview { display: flex; flex-direction: column; gap: .5rem; padding: .85rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.lib-preview h3 { margin: .2rem 0 0; font-size: 1rem; color: var(--ink); }
+.lib-preview p { margin: 0; font-size: .85rem; }
+.lib-preview .row-btns { margin-top: .2rem; }
+.lib-preview button.primary { background: var(--act); color: var(--act-ink); border-color: transparent; }
+.lib-tools { margin-top: .8rem; border-top: 1px solid var(--line); padding-top: .6rem; }
+.lib-tools > summary { cursor: pointer; font-weight: 600; color: var(--ink-2); padding: .2rem 0; }
+.lib-tools[open] > summary { margin-bottom: .6rem; }
+@media (max-width: 1099px) { .lib-preview { display: none; } }
+.library .filters label { text-transform: none; letter-spacing: 0; font-size: .8rem; }
+.library .filters input, .library .filters select, .library .load input, .library .load select {
+  background: var(--sunk); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-s); padding: .35rem .5rem; font: inherit; font-size: .85rem;
+}
