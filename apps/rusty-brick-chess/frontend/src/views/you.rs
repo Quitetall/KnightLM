@@ -25,17 +25,26 @@ const PUZZLES: usize = 3;
 /// Unfinished games looked at before giving up on finding one to resume.
 const LOOK_AT: usize = 3;
 
-type Solved = BTreeSet<(i64, usize)>;
+pub(crate) type Solved = BTreeSet<(i64, usize)>;
 
 fn storage() -> Option<web_sys::Storage> {
     web_sys::window().and_then(|w| w.local_storage().ok().flatten())
 }
 
-fn read_solved() -> Solved {
+pub(crate) fn read_solved() -> Solved {
     storage()
         .and_then(|s| s.get_item(SOLVED_KEY).ok().flatten())
         .and_then(|raw| serde_json::from_str(&raw).ok())
         .unwrap_or_default()
+}
+
+/// Remembers the solved set on this device; Home and Puzzles share it.
+pub(crate) fn save_solved(solved: &Solved) {
+    if let Some(storage) = storage()
+        && let Ok(raw) = serde_json::to_string(solved)
+    {
+        let _ = storage.set_item(SOLVED_KEY, &raw);
+    }
 }
 
 /// The study you last changed, and the chapter you were on.
@@ -459,17 +468,17 @@ fn puzzles(page: Page) -> impl IntoView {
     }
 }
 
-fn side(as_white: bool) -> &'static str {
+pub(crate) fn side(as_white: bool) -> &'static str {
     if as_white { "white" } else { "black" }
 }
 
 /// "18.Rh6" for the move you played.
-fn played(m: &YourMistake) -> String {
+pub(crate) fn played(m: &YourMistake) -> String {
     format!("{}{}", number(&m.fen), m.played)
 }
 
 /// The number of the move about to be made in a position: "18." or "18…".
-fn number(fen: &str) -> String {
+pub(crate) fn number(fen: &str) -> String {
     let n = fen.split_whitespace().nth(5).unwrap_or("1");
     let dots = if review::white_first(fen) { "." } else { "…" };
     format!("{n}{dots}")
@@ -524,11 +533,7 @@ fn solver(page: Page, mistake: YourMistake, left: Memo<Vec<YourMistake>>) -> imp
             page.solved.update(|solved| {
                 solved.insert(key);
             });
-            if let Some(storage) = storage()
-                && let Ok(raw) = page.solved.with_untracked(serde_json::to_string)
-            {
-                let _ = storage.set_item(SOLVED_KEY, &raw);
-            }
+            page.solved.with_untracked(save_solved);
         } else {
             state.set(Try::Wrong);
             let fen = fen.clone();
