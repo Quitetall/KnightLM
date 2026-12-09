@@ -4,14 +4,38 @@ use crate::views::AppCtx;
 use crate::views::AppState;
 use leptos::prelude::*;
 
+/// What each destination on a hub is for, under its name, and the icon it shows.
+fn about(tab: Tab) -> (&'static str, &'static str) {
+    match tab {
+        Tab::Puzzles => ("puzzles", "hub.puzzles_sub"),
+        Tab::Openings => ("openings", "newtab.openings_sub"),
+        Tab::Study => ("train", "hub.study_sub"),
+        Tab::Practice => ("play", "hub.practice_sub"),
+        Tab::Review => ("review", "newtab.review_sub"),
+        Tab::Analysis => ("analysis", "newtab.analysis_sub"),
+        Tab::Database => ("database", "newtab.library_sub"),
+        Tab::Engines => ("settings", "hub.engines_sub"),
+        Tab::Tournaments => ("play", "hub.tournaments_sub"),
+        Tab::Assistant => ("assistant", "hub.assistant_sub"),
+        Tab::Compare => ("analysis", "hub.compare_sub"),
+        Tab::Stats => ("review", "hub.stats_sub"),
+        _ => ("home", ""),
+    }
+}
+
 fn destinations(ctx: AppCtx, tabs: &'static [Tab]) -> impl IntoView {
     let language = ctx.language;
     view! {
-        <div class="destination-grid">
-            {tabs.iter().map(|&tab| view! {
-                <button data-open-view=tab_name(tab) on:click=move |_| ctx.switch_tab.run(tab)>
-                    {move || i18n::t(&language.get(), tab.label())}
-                </button>
+        <div class="destination-grid hub-cards">
+            {tabs.iter().map(|&tab| {
+                let (ico, sub) = about(tab);
+                view! {
+                    <button class="newtab-card" data-open-view=tab_name(tab) on:click=move |_| ctx.switch_tab.run(tab)>
+                        {crate::views::icons::icon(ico)}
+                        <span class="newtab-title">{move || i18n::t(&language.get(), tab.label())}</span>
+                        <span class="newtab-sub">{move || i18n::t(&language.get(), sub)}</span>
+                    </button>
+                }
             }).collect_view()}
         </div>
     }
