@@ -1018,6 +1018,18 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Táctica a tu nivel",
     ),
     ("newtab.review", "Review a game", "Revisar una partida"),
+    ("db.import_games", "Import games", "Importar partidas"),
+    (
+        "db.manage",
+        "Databases and collections",
+        "Bases de datos y colecciones",
+    ),
+    ("db.open_analysis", "Open in Analysis", "Abrir en Análisis"),
+    (
+        "db.preview_result",
+        "{result}, {n} moves",
+        "{result}, {n} jugadas",
+    ),
     (
         "hub.puzzles_sub",
         "Your own mistakes first, then tactics at your rating",
