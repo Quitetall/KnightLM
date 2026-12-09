@@ -276,7 +276,8 @@ fn last_hero(page: Page, game: YourGame) -> impl IntoView {
         "drawn" => "you.drew_with",
         _ => "you.unfinished_with",
     };
-    let title = format!("{} vs {}", game.white, game.black);
+    let names = [("white", game.white.clone()), ("black", game.black.clone())];
+    let title = move || page.tf("db.vs", &names);
     let opening = game.opening.clone();
     let YourGame {
         id,

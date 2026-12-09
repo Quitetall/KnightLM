@@ -304,9 +304,16 @@ fn review_game(ctx: AppCtx, id: i64) -> impl IntoView {
                     <aside class="review-side">
                         {coach(rv)}
                         {now(rv)}
-                        {sheet(rv)}
                         {numbers(rv)}
+                        {sheet(rv)}
                     </aside>
+                    // Asking the coach has a column of its own, as in the mockup.
+                    {move || (!rv.ctx.state.settings_model.get().trim().is_empty()).then(|| view! {
+                        <aside class="panel review-ask">
+                            <h2>{move || i18n::t(&language.get(), "review.ai_title")}</h2>
+                            {ai(rv)}
+                        </aside>
+                    })}
                 }
                 .into_any(),
             }}
@@ -538,7 +545,6 @@ fn coach(rv: Review) -> impl IntoView {
                     }.into_any()
                 }
             }}
-            {move || (!rv.ctx.state.settings_model.get().trim().is_empty()).then(|| ai(rv))}
         </details>
     }
 }
@@ -676,8 +682,7 @@ fn ai(rv: Review) -> impl IntoView {
         rv.pos.get() > 0 && rv.line.with(Vec::is_empty) && matches!(rv.verdict.get(), Ok(Some(_)))
     };
     view! {
-        <section class="review-ai" aria-labelledby="review-ai-title">
-            <h3 id="review-ai-title" class="sr-only">{tr("review.ai_title")}</h3>
+        <section class="review-ai">
             <ol class="review-ai-turns" aria-live="polite">
                 {move || turns.get().into_iter().map(|(you, text)| view! {
                     <li class=if you { "review-ai-you" } else { "review-ai-coach" } inner_html=crate::markdown::render(&text)></li>
@@ -868,6 +873,7 @@ fn numbers(rv: Review) -> impl IntoView {
                 g.white_first,
             )
         })?;
+        let (white_name, black_name) = (white.clone(), black.clone());
         let series = review::white_series(&report, white_first);
         let n = series.len().saturating_sub(1).max(1) as f64;
         let x = move |i: usize| i as f64 / n * 100.0;
@@ -917,16 +923,22 @@ fn numbers(rv: Review) -> impl IntoView {
                     {dots}
                     <span class="review-cursor" style=move || format!("left:{:.2}%", x(rv.pos.get())) aria-hidden="true"></span>
                 </div>
+                // Each side's accuracy, large, as on Home.
+                <dl class="home-acc review-acc">
+                    <div>
+                        <dt>{move || i18n::tf(&language.get(), "review.accuracy_of", &[("name", white_name.clone())])}</dt>
+                        <dd data-accuracy="white">{acc(report.white_accuracy)}</dd>
+                    </div>
+                    <div>
+                        <dt>{move || i18n::tf(&language.get(), "review.accuracy_of", &[("name", black_name.clone())])}</dt>
+                        <dd data-accuracy="black">{acc(report.black_accuracy)}</dd>
+                    </div>
+                </dl>
                 <table class="review-table">
                     <thead>
                         <tr><td></td><th scope="col">{white}</th><th scope="col">{black}</th></tr>
                     </thead>
                     <tbody>
-                        <tr class="review-acc">
-                            <th scope="row">{tr("review.accuracy")}</th>
-                            <td data-accuracy="white">{acc(report.white_accuracy)}</td>
-                            <td data-accuracy="black">{acc(report.black_accuracy)}</td>
-                        </tr>
                         {review::LABELS.iter().enumerate().map(|(i, label)| view! {
                             <tr data-label=*label>
                                 <th scope="row">

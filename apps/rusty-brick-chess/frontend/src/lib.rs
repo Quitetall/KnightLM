@@ -40,7 +40,6 @@ pub fn App() -> impl IntoView {
         keybinds,
         home_recent,
         accounts,
-        query,
         status,
         selected_pgn,
         game_detail,
@@ -871,6 +870,23 @@ pub fn App() -> impl IntoView {
                                     })}
                                     <span>{move || i18n::t(&language.get(), destination.label())}</span>
                                 </button>
+                                // The open hub lists its pages under it, as in the mockup.
+                                {move || (tab.get().destination() == destination && !hub_pages(destination).is_empty()).then(|| view! {
+                                    <ul class="subnav">
+                                        {hub_pages(destination).iter().map(|&page| view! {
+                                            <li>
+                                                <button
+                                                    class=move || if tab.get() == page { "subnav-item active" } else { "subnav-item" }
+                                                    aria-current=move || (tab.get() == page).then_some("page")
+                                                    data-subnav=tab_name(page)
+                                                    on:click=move |_| switch_tab(page)
+                                                >
+                                                    {move || i18n::t(&language.get(), page.label())}
+                                                </button>
+                                            </li>
+                                        }).collect_view()}
+                                    </ul>
+                                })}
                             }
                         })
                         .collect_view()}
@@ -938,20 +954,6 @@ pub fn App() -> impl IntoView {
             </aside>
             <main class="main" id="app-main" tabindex="-1" data-view=move || tab_name(tab.get())>
                 <header class="topbar">
-                    <Show when=move || tab.get() == Tab::Database>
-                    <input
-                        aria-label=move || i18n::t(&language.get(), "top.search_player")
-                        placeholder=move || i18n::t(&language.get(), "top.search_player")
-                        prop:value=move || query.get()
-                        on:input=move |ev| query.set(event_target_value(&ev))
-                        on:keydown=move |ev| {
-                            if ev.key() == i18n::t(&language.get(), "common.enter") { reload(); }
-                        }
-                    />
-                    <button on:click=move |_| reload()>
-                        {move || i18n::t(&language.get(), "top.search")}
-                    </button>
-                    </Show>
                     <span class="status" aria-live="polite">{move || status.get()}</span>
                 </header>
                 {move || {
@@ -1105,4 +1107,13 @@ fn global_keys(state: AppState) {
 pub fn start() {
     console_error_panic_hook::set_once();
     mount_to_body(|| view! { <App/> });
+}
+
+/// The pages a hub lists under it in the sidebar while it is open.
+fn hub_pages(hub: Tab) -> &'static [Tab] {
+    match hub {
+        Tab::Train => &[Tab::Puzzles, Tab::Study, Tab::Openings, Tab::Practice],
+        Tab::Workbench => &[Tab::Review, Tab::Analysis, Tab::Database],
+        _ => &[],
+    }
 }

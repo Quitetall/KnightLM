@@ -70,7 +70,7 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
   await clickText('.dbs:has(input[placeholder="New database…"]) button', "Create");
   await waitFor(() => evaluate(`document.querySelector(${JSON.stringify(dbSelector)})?.value && document.querySelector(${JSON.stringify(dbSelector)})?.value !== ${JSON.stringify(original)}`), "second database not selected");
   if (await seed([["Fifth","Profile Player","0-1","Second DB"]]) !== 1) throw new Error("second database fixture did not import");
-  await click(".topbar button");
+  await click(".lib-search button");
   await waitFor(() => evaluate('document.querySelector("[data-game-id]")?.textContent.includes("Fifth")'), "second game list not refreshed");
   await stats({Games:1,"White wins":0,Draws:0,"Black wins":1,Unfinished:0,Players:2,Events:1,Collections:0});
   await homeProfile();

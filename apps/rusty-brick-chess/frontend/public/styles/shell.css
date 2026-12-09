@@ -173,12 +173,13 @@ kbd {
 .review-badge.blunder { background: var(--b-blunder); }
 .review-try { font-size: .85rem; }
 .review-line { display: flex; align-items: center; justify-content: space-between; gap: .6rem; margin-top: .5rem; padding: .45rem .6rem; background: var(--sunk); border-radius: var(--radius-s); font-family: var(--num); font-size: .9rem; }
-.review-graph { position: relative; height: 96px; border-radius: var(--radius-s); background: var(--eval-b); cursor: pointer; overflow: hidden; }
+/* The graph as in the mockup: one line over a quiet ground, key moments as dots. */
+.review-graph { position: relative; height: 96px; border-radius: var(--radius-s); background: var(--sunk); cursor: pointer; overflow: hidden; }
 .review-graph svg { display: block; width: 100%; height: 100%; }
-.review-area { fill: var(--eval-w); opacity: .9; }
-.review-curve { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.review-area { display: none; }
+.review-curve { fill: none; stroke: var(--ink-2); stroke-width: 2; }
 .review-mid { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; opacity: .6; }
-.review-dot { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; border: 1.5px solid var(--eval-b); pointer-events: none; }
+.review-dot { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; border: 1.5px solid var(--sunk); pointer-events: none; }
 .review-dot.inaccuracy { background: var(--b-inacc); }
 .review-dot.mistake { background: var(--b-mistake); }
 .review-dot.blunder { background: var(--b-blunder); }
@@ -188,7 +189,8 @@ kbd {
 .review-table th[scope=row] { text-align: left; font-weight: 500; color: var(--ink-2); padding: .22rem 0; }
 .review-table th[scope=row] .review-badge { margin-right: .5rem; }
 .review-table td { text-align: right; font-family: var(--num); }
-.review-acc th, .review-acc td { font-size: 1.15rem; font-weight: 700; color: var(--ink); padding: .35rem 0 !important; }
+.review-acc { margin-top: .7rem; }
+.review-acc dt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .review-rule, .review-result { font-size: .78rem; color: var(--muted); }
 .review-sheet ol { list-style: none; margin: .5rem 0 0; padding: 0; max-height: 210px; overflow-y: auto; position: relative; }
 .review-sheet li { display: grid; grid-template-columns: 2.4rem 1fr 1fr; align-items: center; }
@@ -199,7 +201,15 @@ kbd {
 .review-san[aria-current] { background: var(--act); color: var(--act-ink); }
 .review-san[aria-current] .review-glyph { color: inherit; }
 .review-choose .btn { margin-top: 1rem; }
-@media (max-width: 900px) { .review { grid-template-columns: minmax(0, 1fr); } .review-stage { position: static; } }
+/* Three columns when there is room: board, review, and asking the coach. */
+.review-ask { margin: 0; padding: .85rem 1rem; }
+.review-ask h2 { margin: 0 0 .5rem; font-size: 1rem; }
+@media (min-width: 1260px) {
+  .review:has(> .review-ask) { grid-template-columns: minmax(0, 1fr) minmax(300px, 400px) minmax(260px, 340px); }
+  .review > .review-ask { position: sticky; top: 1rem; }
+}
+@media (max-width: 1259px) { .review > .review-ask { grid-column: 2; } }
+@media (max-width: 900px) { .review { grid-template-columns: minmax(0, 1fr); } .review-stage { position: static; } .review > .review-ask { grid-column: 1; } }
 
 /* ---- tab menu ---- */
 .ctx-scrim { position: fixed; inset: 0; z-index: 90; }
@@ -653,7 +663,7 @@ kbd {
 .study-meta { display: grid; gap: .5rem; margin-top: .9rem; border-top: 1px solid var(--line); padding-top: .8rem; }
 .study-description { min-height: 4rem; }
 
-@media (max-width: 1500px) {
+@media (max-width: 1100px) {
   .study-board-slot { grid-template-columns: minmax(0, 1fr); }
   .study-board-slot > * { grid-column: 1 !important; grid-row: auto !important; }
 }
@@ -725,3 +735,39 @@ kbd {
 .lib-empty p, .explorer-empty { margin: 0; }
 /* Study with no study open: only the list column. */
 .study-view > section:empty { display: none; }
+
+/* Library, as in the mockup: search in the header, filters folded, a plain table. */
+.lib-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem 1rem; }
+.lib-head .lib-search { margin-left: auto; display: flex; gap: .4rem; }
+.lib-search input { min-width: 16rem; padding: .45rem .7rem; border-radius: var(--radius-s); background: var(--sunk); color: var(--ink); border: 1px solid var(--line); }
+.lib-links button { font-size: .82rem; padding: .3rem .7rem; }
+.lib-filters > summary { cursor: pointer; font-size: .85rem; font-weight: 600; color: var(--ink-2); }
+.lib-table .row { grid-template-columns: 6.5rem minmax(0, 1.2fr) minmax(0, 1.2fr) 4.5rem 3.5rem minmax(0, 1fr); }
+.lib-table .row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-table .row > span:nth-child(1), .lib-table .row > span:nth-child(5) { font-variant-numeric: tabular-nums; }
+.lib-table .row > span:nth-child(5) { text-align: right; padding-right: .6rem; }
+
+/* Settings in cards, as in the mockup: what belongs together sits together. */
+.settings-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 1rem; max-width: 1200px; align-items: start; }
+.settings-card { display: flex; flex-direction: column; gap: .8rem; min-width: 0; padding: 1rem 1.1rem; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); }
+.settings-card > h3 { margin: 0; font-size: 1.05rem; }
+.settings-card.engine { grid-column: 1 / -1; }
+.settings-card.engine > :not(h3) { max-width: 640px; }
+/* One filled button per card (Save); the rest are quiet, as in the mockup. */
+.settings-card button { background: var(--raised); color: var(--ink); border: 1px solid var(--line-strong); }
+.settings-card > .row-btns > button:first-child { background: var(--act); color: var(--act-ink); border-color: var(--act-hi); }
+
+/* Study as in the mockup: studies, chapters and the study's notes on the left;
+   the board with its moves and the comment editor beside it. */
+.study-view { grid-template-columns: 250px minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
+.study-view > .study-notes { grid-column: 1; grid-row: 3; }
+.study-view > .study-boards { grid-column: 2; grid-row: 1 / 4; }
+.study-board-slot { grid-template-columns: minmax(0, 1fr) 320px; }
+@media (max-width: 1100px) { .study-board-slot { grid-template-columns: minmax(0, 1fr); } }
+
+/* The open hub's pages, indented under it in the sidebar (as in the mockup). */
+.subnav { list-style: none; margin: .15rem 0 .35rem; padding: 0 0 0 1.6rem; display: grid; gap: 1px; }
+.subnav-item { width: 100%; text-align: left; background: transparent; border: 0; color: var(--ink-2); font-size: .85rem; padding: .38rem .65rem; border-radius: var(--radius-s); cursor: pointer; }
+.subnav-item:hover { background: var(--raised); color: var(--ink); }
+.subnav-item.active { background: var(--raised); color: var(--ink); font-weight: 600; }
+.lib-table:not(:has(.row.game)) { display: none; }

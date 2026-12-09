@@ -14,7 +14,7 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
   await destination("workbench");
   await click('[data-open-view="database"]');
   await view("database");
-  await click(".topbar button");
+  await click(".lib-search button");
   await waitFor(() => evaluate(`!!document.querySelector('[data-game-id="${game}"]')`), "annotation game missing");
   await click(`[data-game-id="${game}"]`);
   await view("analysis");

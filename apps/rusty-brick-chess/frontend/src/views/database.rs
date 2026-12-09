@@ -82,7 +82,7 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
                 about.push(date);
             }
             about.push(i18n::tf(&lang, "db.preview_result", &[("result", g.result.clone()), ("n", moves.to_string())]));
-            let title = format!("{} – {}", g.white, g.black);
+            let title = i18n::tf(&lang, "db.vs", &[("white", g.white.clone()), ("black", g.black.clone())]);
             let (id, white, black) = (g.id, g.white.clone(), g.black.clone());
             let open = g.clone();
             view! {
@@ -111,11 +111,28 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
     };
     view! {
         <section class="panel library">
-            <div class="panel-head">
+            <div class="panel-head lib-head">
                 <h2>{move || i18n::t(&language.get(), "nav.library")}</h2>
-                <span class="muted">{move || format!("{} games", total.get())}</span>
+                <span class="muted">{move || {
+                    let n = total.get();
+                    if n == 1 { i18n::t(&language.get(), "db.count_1").to_string() } else { i18n::tf(&language.get(), "db.count", &[("n", n.to_string())]) }
+                }}</span>
+                // Search sits in the Library's own header, as in the mockup.
+                <form class="lib-search" role="search" on:submit=move |ev| {
+                    ev.prevent_default();
+                    reload();
+                }>
+                    <input
+                        type="search"
+                        aria-label=move || i18n::t(&language.get(), "top.search_player")
+                        placeholder=move || i18n::t(&language.get(), "top.search_player")
+                        prop:value=move || query.get()
+                        on:input=move |ev| query.set(event_target_value(&ev))
+                    />
+                    <button type="submit">{move || i18n::t(&language.get(), "top.search")}</button>
+                </form>
             </div>
-            <div class="row-btns">
+            <div class="row-btns lib-links">
                 <button on:click=move |_| ctx.switch_tab.run(Tab::Study)>
                     {move || i18n::t(&language.get(), "study.studies")}
                 </button>
@@ -132,6 +149,9 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
             </div>
             <div class="lib-main">
             <div class="lib-list">
+            // Filters and position search: there when wanted, folded otherwise.
+            <details class="lib-filters">
+            <summary>{move || i18n::t(&language.get(), "db.filters")}</summary>
             <div class="filters">
                 <label>
                     {move || i18n::t(&language.get(), "db.from")}
@@ -285,10 +305,15 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
                     {move || i18n::t(&language.get(), "db.clear_filters")}
                 </button>
             </div>
-            <div class="table">
+            </details>
+            <div class="table lib-table">
                 <div class="row head">
-                    <span>"#"</span><span>"White"</span><span>"Black"</span>
-                    <span>"Result"</span><span>{move || i18n::t(&language.get(), "db.event")}</span>
+                    <span>{move || i18n::t(&language.get(), "db.date")}</span>
+                    <span>{move || i18n::t(&language.get(), "db.white")}</span>
+                    <span>{move || i18n::t(&language.get(), "db.black")}</span>
+                    <span>{move || i18n::t(&language.get(), "db.result")}</span>
+                    <span>{move || i18n::t(&language.get(), "db.moves")}</span>
+                    <span>{move || i18n::t(&language.get(), "db.event")}</span>
                 </div>
                 {move || {
                     games
@@ -303,11 +328,12 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
                                     on:mouseenter={ let g = g.clone(); move |_| picked.set(Some(g.clone())) }
                                     on:focus={ let g = g.clone(); move |_| picked.set(Some(g.clone())) }
                                     on:click=move |_| open_game(clicked.clone())>
-                                    <span>{g.id.to_string()}</span>
+                                    <span>{short_date(g.date.as_deref())}</span>
                                     <span>{g.white.clone()}</span>
                                     <span>{g.black.clone()}</span>
                                     <span>{g.result.clone()}</span>
-                                    <span>{g.event.clone().unwrap_or_default()}</span>
+                                    <span>{((g.ply_count + 1) / 2).to_string()}</span>
+                                    <span>{g.event.clone().filter(|e| e != "?").unwrap_or_default()}</span>
                                 </button>
                             }
                         })
@@ -553,4 +579,25 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
         </section>
     }
     .into_any()
+}
+
+/// "2026.12.03" as "2026-12-03"; an unknown date ("????.??.??") as nothing.
+fn short_date(date: Option<&str>) -> String {
+    match date {
+        Some(d) if !d.starts_with('?') => d.replace('.', "-").replace("-??", ""),
+        _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_date;
+
+    #[test]
+    fn dates_read_plainly_and_unknown_ones_are_blank() {
+        assert_eq!(short_date(Some("2026.12.03")), "2026-12-03");
+        assert_eq!(short_date(Some("2026.12.??")), "2026-12");
+        assert_eq!(short_date(Some("????.??.??")), "");
+        assert_eq!(short_date(None), "");
+    }
 }

@@ -4,7 +4,7 @@ const { withBrowser, waitFor } = require("./browser");
 withBrowser(async ({ base, command, evaluate, click, view, destination, screenshot }) => {
     await view("home");
     await waitFor(() => evaluate(`document.querySelectorAll("[data-destination]").length === 5
-      && !document.querySelector(".topbar input") && !!document.querySelector(".workspaces")`), "unexpected launch shell");
+      && !document.querySelector(".lib-search input") && !!document.querySelector(".workspaces")`), "unexpected launch shell");
     await screenshot("home-desktop");
     await destination("play");
     await view("play");
@@ -17,7 +17,7 @@ withBrowser(async ({ base, command, evaluate, click, view, destination, screensh
         await click(`[data-open-view="${section}"]`);
         await view(section);
         await waitFor(() => evaluate(`document.querySelector('[aria-current="page"]')?.dataset.destination === ${JSON.stringify(group)}
-          && !!document.querySelector(".workspaces") && !!document.querySelector(".topbar input") === ${section === "database"}`),
+          && !!document.querySelector(".workspaces") && !!document.querySelector(".lib-search input") === ${section === "database"}`),
           "incorrect shell or search scope for " + section);
       }
     }
@@ -33,11 +33,12 @@ withBrowser(async ({ base, command, evaluate, click, view, destination, screensh
     })()`);
     if (!seeded) throw new Error("could not seed search fixture");
     const search = async (name, enter) => evaluate(`(() => {
-      const input = document.querySelector(".topbar input");
+      const input = document.querySelector(".lib-search input");
       input.value = ${JSON.stringify(name)};
       input.dispatchEvent(new Event("input", {bubbles:true}));
-      if (${enter}) input.dispatchEvent(new KeyboardEvent("keydown", {key:"Enter",bubbles:true}));
-      else document.querySelector(".topbar button").click();
+      // Enter submits the search form; a synthetic key event would not.
+      if (${enter}) input.form.requestSubmit();
+      else document.querySelector(".lib-search button").click();
     })()`);
     const matchingGame = () => evaluate(`[...document.querySelectorAll("[data-game-id]")].map(row => Number(row.dataset.gameId)).join(",") === "${seeded}"`);
     await search("ParityAlice", false);
