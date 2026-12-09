@@ -11,6 +11,7 @@ use leptos::task::spawn_local;
 
 use crate::api::{self, ChapterInfo, StudyInfo};
 use crate::i18n;
+use crate::views::study_moves::{self, Notes};
 
 thread_local! {
     /// The study to open when the page next loads, asked for from elsewhere.
@@ -44,6 +45,9 @@ pub fn StudyView(
     let board_ply = RwSignal::new(0usize);
     let goto_ply = RwSignal::new(None::<(u32, usize)>);
     let annotations = RwSignal::new(Vec::<String>::new());
+    // The selected board's content and revision, for comments, marks and shapes.
+    let move_notes = Notes::new(message);
+    let practising = RwSignal::new(false);
     // Bumped whenever the chapters reload. The board effect watches it as well as
     // the selection, because reloading a chapter can bring a new revision of a
     // board whose id has not changed.
@@ -156,6 +160,8 @@ pub fn StudyView(
                                 .collect()
                         })
                         .unwrap_or_default();
+                    move_notes.load(&loaded, content.clone());
+                    practising.set(false);
                     board_moves.set(moves);
                     board_arrows.set(shapes);
                     annotations.set(notes);
@@ -170,6 +176,37 @@ pub fn StudyView(
     });
 
     let t = move |key: &'static str| i18n::t(&language.get(), key);
+    // A published study, or a locked board, takes no notes: the server refuses them.
+    let notes_locked = move || {
+        open_study.with(|s| s.as_ref().is_some_and(|s| s.lifecycle == "published"))
+            || board.with(|b| {
+                b.as_ref()
+                    .is_some_and(|b| b.mutability == "locked" || b.lifecycle == "published")
+            })
+    };
+    // Finishing a practice run ticks the chapter, as the checkbox would.
+    let mark_practised = move || {
+        let (Some(study), Some(chapter), Some(board_id)) = (
+            open_study.get_untracked().map(|s| s.id),
+            active_chapter.get_untracked(),
+            active_board.get_untracked(),
+        ) else {
+            return;
+        };
+        let user = progress_user.get_untracked();
+        spawn_local(async move {
+            match api::set_study_progress(&study, &chapter, &board_id, &user, true).await {
+                Ok(()) => progress.update(|rows| {
+                    if let Some(row) = rows.iter_mut().find(|(c, _)| *c == chapter) {
+                        row.1 = true;
+                    } else {
+                        rows.push((chapter.clone(), true));
+                    }
+                }),
+                Err(error) => message.set(error),
+            }
+        });
+    };
 
     view! {
         <div class="study-view">
@@ -594,13 +631,38 @@ pub fn StudyView(
                                     Some(loaded) => {
                                         let pgn = crate::board::pgn_for(&loaded, &board_moves.get());
                                         let title = loaded.title.clone();
+                                        let start_fen = loaded.start_fen.clone();
+                                        let variant = loaded.variant.clone();
+                                        if practising.get() {
+                                            let on_done = Callback::new(move |_: (usize, usize)| {
+                                                mark_practised();
+                                            });
+                                            return study_moves::practice(
+                                                language,
+                                                board_moves,
+                                                Signal::derive(move || start_fen.clone()),
+                                                Signal::derive(move || variant.clone()),
+                                                move_notes,
+                                                on_done,
+                                            ).into_any();
+                                        }
                                         view! {
                                             <crate::board::Board
                                                 pgn=Signal::derive(move || pgn.clone())
                                                 title=Signal::derive(move || title.clone())
                                                 goto=Signal::derive(move || goto_ply.get())
                                                 on_ply=Callback::new(move |ply| board_ply.set(ply))
-                                                shapes=Signal::derive(move || board_arrows.get())
+                                                shapes=Signal::derive(move || {
+                                                    let mut shapes = board_arrows.get();
+                                                    shapes.extend(move_notes.content.with(|c| study_moves::shapes_at(c, board_ply.get())));
+                                                    shapes
+                                                })
+                                                on_shape=Callback::new(move |shape| {
+                                                    if !notes_locked() {
+                                                        let at = board_ply.get_untracked();
+                                                        move_notes.change(|c| study_moves::toggle_shape(c, at, shape));
+                                                    }
+                                                })
                                                 animate_last=Signal::derive(|| true)
                                                 animation_ms=Signal::derive(|| 120)
                                             />
@@ -615,32 +677,83 @@ pub fn StudyView(
                                         let moves = board_moves.get();
                                         moves.chunks(2).enumerate().map(|(row, pair)| {
                                             let number = row + 1;
+                                            let pair_len = pair.len();
                                             let white = pair.first().cloned().unwrap_or_default();
                                             let black = pair.get(1).cloned().unwrap_or_default();
                                             let white_ply = idx_of(&moves, row * 2);
                                             let black_ply = idx_of(&moves, row * 2 + 1);
+                                            let mark = move |index: usize| {
+                                                let (comment, nag) = move_notes.content.with(|c| study_moves::note(c, index));
+                                                view! {
+                                                    <span class="move-glyph" data-nag=nag.clone()>{nag.clone()}</span>
+                                                    <span class="move-has-comment" hidden=comment.is_empty() title=comment.clone()></span>
+                                                }
+                                            };
+                                            let white_index = row * 2;
+                                            let black_index = row * 2 + 1;
                                             view! {
                                                 <li class="move-row">
                                                     <span class="move-number">{format!("{number}.")}</span>
-                                                    <button
-                                                        class="move-san"
-                                                        on:click=move |_| goto_ply.set(Some(white_ply))
-                                                    >{white}</button>
-                                                    <button
-                                                        class="move-san"
-                                                        disabled=pair.len() == 1
-                                                        on:click=move |_| goto_ply.set(Some(black_ply))
-                                                    >{black}</button>
+                                                    <span class="move-cell">
+                                                        <button
+                                                            class="move-san"
+                                                            data-move-index=white_index
+                                                            aria-current=move || (board_ply.get() == white_index + 1).then_some("true")
+                                                            on:click=move |_| goto_ply.set(Some(white_ply))
+                                                        >{white}</button>
+                                                        {move || mark(white_index)}
+                                                    </span>
+                                                    <span class="move-cell">
+                                                        <button
+                                                            class="move-san"
+                                                            data-move-index=black_index
+                                                            aria-current=move || (board_ply.get() == black_index + 1).then_some("true")
+                                                            disabled=pair.len() == 1
+                                                            on:click=move |_| goto_ply.set(Some(black_ply))
+                                                        >{black}</button>
+                                                        {move || (pair_len == 2).then(|| mark(black_index))}
+                                                    </span>
                                                 </li>
                                             }
                                         }).collect_view()
                                     }}
                                 </ol>
-                                <ul class="annotation-rows">
-                                    {move || annotations.get().into_iter().map(|text| {
-                                        view! { <li class="annotation-row">{text}</li> }
-                                    }).collect_view()}
+                                {move || (!practising.get()).then(|| {
+                                    let start_fen = Signal::derive(move || board.with(|b| b.as_ref().map(|b| b.start_fen.clone()).unwrap_or_default()));
+                                    study_moves::editor(language, move_notes, board_moves, start_fen, board_ply, Signal::derive(notes_locked))
+                                })}
+                                <ul class="annotation-rows" aria-label=move || t("study.comments")>
+                                    {move || {
+                                        let moves = board_moves.get();
+                                        let start = board.with(|b| b.as_ref().map(|b| b.start_fen.clone()).unwrap_or_default());
+                                        move_notes.content.with(|c| {
+                                            c.get("annotations").and_then(|a| a.as_array()).cloned().unwrap_or_default()
+                                        }).into_iter().filter_map(|item| {
+                                            let index = item.get("ply")?.as_u64()? as usize;
+                                            let comment = item.get("comment")?.as_str()?.to_owned();
+                                            let label = moves.get(index).map(|san| study_moves::move_label(&start, index, san));
+                                            let target = idx_of(&moves, index);
+                                            Some(view! {
+                                                <li class="annotation-row">
+                                                    {label.map(|label| view! {
+                                                        <button type="button" class="link annotation-move"
+                                                            on:click=move |_| goto_ply.set(Some(target))>{label}</button>
+                                                    })}
+                                                    <span class="annotation-text">{comment}</span>
+                                                </li>
+                                            })
+                                        }).collect_view()
+                                    }}
                                 </ul>
+                                <button
+                                    type="button"
+                                    class="study-practise"
+                                    aria-pressed=move || practising.get().to_string()
+                                    disabled=move || board_moves.with(Vec::is_empty)
+                                    on:click=move |_| practising.update(|p| *p = !*p)
+                                >
+                                    {move || t(if practising.get() { "study.stop_practice" } else { "study.practise" })}
+                                </button>
                                 <button
                                     class="board-open"
                                     disabled=move || board.with(|loaded| loaded.as_ref().is_none_or(|loaded| active_board.get().as_deref() != Some(&loaded.id)))
