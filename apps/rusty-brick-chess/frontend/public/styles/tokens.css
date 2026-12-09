@@ -4,7 +4,8 @@
    adding a colour there. Chosen in the v2 prototype (2026-12-05). */
 
 /* The eval bar is White and Black in every look, as on a scoresheet. */
-:root { --eval-w: #f1f0ea; --eval-b: #26282b; --eval-edge: rgba(0, 0, 0, .35); }
+:root { --eval-w: #f1f0ea; --eval-b: #26282b; --eval-edge: rgba(0, 0, 0, .35);
+  --arrow-green: #4a9e4a; --arrow-red: #d44a4a; --arrow-blue: #4a7ad4; --arrow-yellow: #d4b84a; }
 
 /* ---------- B Deep water: the default. Night analysis room, dark only. ---------- */
 :root, :root[data-look=deep] {

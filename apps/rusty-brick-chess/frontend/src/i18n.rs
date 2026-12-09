@@ -1018,6 +1018,33 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Táctica a tu nivel",
     ),
     ("newtab.review", "Review a game", "Revisar una partida"),
+    (
+        "colors.title",
+        "Highlight and arrow colours",
+        "Colores de resaltado y flechas",
+    ),
+    (
+        "colors.hint",
+        "Each look has its own; a colour you pick here is used in every look.",
+        "Cada aspecto tiene los suyos; el color que elijas aquí se usa en todos.",
+    ),
+    ("colors.last", "Last move", "Última jugada"),
+    ("colors.selected", "Selected square", "Casilla seleccionada"),
+    ("colors.premove", "Premove", "Prejugada"),
+    ("colors.check", "Check", "Jaque"),
+    (
+        "colors.arrow_green",
+        "Arrow (no key held)",
+        "Flecha (sin tecla)",
+    ),
+    ("colors.arrow_red", "Arrow with Shift", "Flecha con Mayús"),
+    ("colors.arrow_blue", "Arrow with Alt", "Flecha con Alt"),
+    ("colors.arrow_yellow", "Arrow with Ctrl", "Flecha con Ctrl"),
+    (
+        "colors.reset",
+        "Use the look's colour",
+        "Usar el color del aspecto",
+    ),
     ("db.import_games", "Import games", "Importar partidas"),
     (
         "db.manage",

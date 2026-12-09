@@ -1137,7 +1137,7 @@ pub fn Board(
                                 y1=y1 + 0.5
                                 x2=x2 + 0.5
                                 y2=y2 + 0.5
-                                stroke=stroke
+                                style=format!("stroke: {stroke}")
                                 stroke-width="0.09"
                                 stroke-linecap="round"
                                 opacity="0.85"
@@ -1157,7 +1157,7 @@ pub fn Board(
                                 cy=cy + 0.5
                                 r="0.42"
                                 fill="none"
-                                stroke=stroke
+                                style=format!("stroke: {stroke}")
                                 stroke-width="0.07"
                                 opacity="0.85"
                             ></circle>
@@ -1179,7 +1179,8 @@ pub fn Board(
                             let (x, y) = display_xy(&sq, orientation)?;
                             Some(
                                 view! {
-                                    <rect x=x y=y width="1" height="1" fill=stroke opacity="0.22" style=token></rect>
+                                    <rect x=x y=y width="1" height="1" opacity="0.22"
+                                        style=if token.is_empty() { format!("fill: {stroke}") } else { token.to_owned() }></rect>
                                 }
                                 .into_any(),
                             )

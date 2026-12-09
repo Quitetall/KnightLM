@@ -140,12 +140,13 @@ pub(super) fn apply_play(w: &RwSignal<Widget>, uci: &str) -> Vec<brick_chess::Ev
     events
 }
 
+/// The CSS colour of a shape brush: a variable, so Settings can change it.
 pub(super) fn shape_color(name: &str) -> &'static str {
     match name.to_ascii_lowercase().as_str() {
-        "blue" => "#4a7ad4",
-        "red" => "#d44a4a",
-        "yellow" => "#d4b84a",
-        _ => "#4a9e4a",
+        "blue" => "var(--arrow-blue)",
+        "red" => "var(--arrow-red)",
+        "yellow" => "var(--arrow-yellow)",
+        _ => "var(--arrow-green)",
     }
 }
 

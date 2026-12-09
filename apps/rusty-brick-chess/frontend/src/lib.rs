@@ -17,6 +17,7 @@ use wasm_bindgen::closure::Closure;
 
 use board::Keybinds;
 
+mod colors;
 mod look;
 mod model;
 mod review;
@@ -181,6 +182,7 @@ pub fn App() -> impl IntoView {
     });
 
     Effect::new(move |_| look::apply(&state.ui_look.get()));
+    colors::apply_saved();
 
     Effect::new(move |_| {
         sound::configure(sound_enabled.get(), &sound_theme.get(), sound_volume.get());
