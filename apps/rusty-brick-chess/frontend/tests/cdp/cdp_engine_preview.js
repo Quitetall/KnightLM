@@ -155,7 +155,7 @@ withBrowser(async ({ evaluate, click, clickText, setField, destination, view, sc
   await destination("workbench");
   await click('[data-open-view="database"]');
   await view("database");
-  await click(".topbar button");
+  await click(".lib-search button");
   await waitFor(() => evaluate(`!!document.querySelector('[data-game-id="${variantId}"]')`), "variant game missing");
   await click(`[data-game-id="${variantId}"]`);
   await view("analysis");

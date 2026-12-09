@@ -40,7 +40,6 @@ pub fn App() -> impl IntoView {
         keybinds,
         home_recent,
         accounts,
-        query,
         status,
         selected_pgn,
         game_detail,
@@ -938,20 +937,6 @@ pub fn App() -> impl IntoView {
             </aside>
             <main class="main" id="app-main" tabindex="-1" data-view=move || tab_name(tab.get())>
                 <header class="topbar">
-                    <Show when=move || tab.get() == Tab::Database>
-                    <input
-                        aria-label=move || i18n::t(&language.get(), "top.search_player")
-                        placeholder=move || i18n::t(&language.get(), "top.search_player")
-                        prop:value=move || query.get()
-                        on:input=move |ev| query.set(event_target_value(&ev))
-                        on:keydown=move |ev| {
-                            if ev.key() == i18n::t(&language.get(), "common.enter") { reload(); }
-                        }
-                    />
-                    <button on:click=move |_| reload()>
-                        {move || i18n::t(&language.get(), "top.search")}
-                    </button>
-                    </Show>
                     <span class="status" aria-live="polite">{move || status.get()}</span>
                 </header>
                 {move || {

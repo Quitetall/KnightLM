@@ -725,3 +725,14 @@ kbd {
 .lib-empty p, .explorer-empty { margin: 0; }
 /* Study with no study open: only the list column. */
 .study-view > section:empty { display: none; }
+
+/* Library, as in the mockup: search in the header, filters folded, a plain table. */
+.lib-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem 1rem; }
+.lib-head .lib-search { margin-left: auto; display: flex; gap: .4rem; }
+.lib-search input { min-width: 16rem; padding: .45rem .7rem; border-radius: var(--radius-s); background: var(--sunk); color: var(--ink); border: 1px solid var(--line); }
+.lib-links button { font-size: .82rem; padding: .3rem .7rem; }
+.lib-filters > summary { cursor: pointer; font-size: .85rem; font-weight: 600; color: var(--ink-2); }
+.lib-table .row { grid-template-columns: 6.5rem minmax(0, 1.2fr) minmax(0, 1.2fr) 4.5rem 3.5rem minmax(0, 1fr); }
+.lib-table .row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-table .row > span:nth-child(1), .lib-table .row > span:nth-child(5) { font-variant-numeric: tabular-nums; }
+.lib-table .row > span:nth-child(5) { text-align: right; padding-right: .6rem; }
