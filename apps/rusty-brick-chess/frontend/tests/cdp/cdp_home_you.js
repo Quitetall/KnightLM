@@ -43,6 +43,17 @@ withBrowser(async (ctx) => {
   assert.ok(await has(".home-chart polyline"), "no accuracy line for two reviewed games");
   assert.match(await text('[data-home="openings"]'), /Barnes/, "your openings are missing");
 
+  // As in the mockup: with no game to resume, the lead card is your last game's
+  // board; Last game lists your moves' labels; puzzles sit three across; Home has
+  // no workspace tabs above it.
+  await waitFor(() => has('[data-home="last-hero"] .home-still [data-square]'), "the lead card does not show your last game");
+  assert.match(await text('[data-home="last-hero"]'), /lost to Bob/);
+  assert.ok(await has('[data-home="last-hero"] [data-home="review-last"]'), "no Review last game");
+  assert.match(await text('[data-home="last"] .home-counts'), /\d+ (best moves?|inaccurac(y|ies)), .*blunders?/);
+  const thirds = await evaluate(`(() => { const grid = document.querySelector(".home-puzzles .home-cards").getBoundingClientRect(); const card = document.querySelector(".home-puzzle").getBoundingClientRect(); return card.width / grid.width; })()`);
+  assert.ok(thirds > 0.28 && thirds < 0.36, "a puzzle is not a third of the row: " + thirds);
+  assert.equal(await evaluate('getComputedStyle(document.querySelector(".workspaces")).display'), "none", "the workspace tabs show on Home");
+
   // A mistake becomes a puzzle: a wrong move is taken back, the engine's move solves it.
   const you = await evaluate('fetch("/api/you").then(r => r.json())');
   const puzzle = you.mistakes.find(m => m.game_id === game);

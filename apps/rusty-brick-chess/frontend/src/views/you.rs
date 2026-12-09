@@ -10,7 +10,7 @@ use serde_json::Value;
 use wasm_bindgen::JsCast;
 
 use crate::ai_api;
-use crate::api::{self, You, YourGame, YourMistake};
+use crate::api::{self, Counts, You, YourGame, YourMistake};
 use crate::board::Board;
 use crate::i18n;
 use crate::model::Tab;
@@ -171,9 +171,18 @@ pub fn your_chess(ctx: AppCtx) -> impl IntoView {
             }
         });
     });
+    // The lead card follows your last game, not every reload of the page's data:
+    // rebuilding it (and its board) on an unchanged reload would loop.
+    let last = Memo::new(move |_| {
+        page.you.with(|you| {
+            you.as_ref()
+                .and_then(|you| you.as_ref().ok())
+                .and_then(|you| you.recent.first().cloned())
+        })
+    });
     view! {
         <h1 class="home-title">{move || page.tr("you.title")}</h1>
-        {move || hero(page)}
+        {move || hero(page, last.get())}
         {move || match page.you.get() {
             None => ().into_any(),
             Some(Err(error)) => view! { <p class="home-card" role="alert">{error}</p> }.into_any(),
@@ -186,9 +195,13 @@ pub fn your_chess(ctx: AppCtx) -> impl IntoView {
 }
 
 /// The game you left, or a way into a new one.
-fn hero(page: Page) -> AnyView {
+fn hero(page: Page, last: Option<YourGame>) -> AnyView {
     let ctx = page.ctx;
     let Some(game) = page.live.get() else {
+        // No game to resume: the last one you played, as the mockup's lead card.
+        if let Some(last) = last.filter(|game| game.fen.is_some()) {
+            return last_hero(page, last).into_any();
+        }
         return view! {
             <div class="home-card home-start">
                 <h2>{move || page.tr("you.start")}</h2>
@@ -245,6 +258,69 @@ fn hero(page: Page) -> AnyView {
         </div>
     }
     .into_any()
+}
+
+/// The lead card without a game to resume: your last game's final position,
+/// a way to review it and a way into a new one.
+fn last_hero(page: Page, game: YourGame) -> impl IntoView {
+    let ctx = page.ctx;
+    let them = if game.as_white {
+        &game.black
+    } else {
+        &game.white
+    }
+    .clone();
+    let outcome = match game.outcome.as_str() {
+        "won" => "you.won_against",
+        "lost" => "you.lost_to",
+        "drawn" => "you.drew_with",
+        _ => "you.unfinished_with",
+    };
+    let title = format!("{} vs {}", game.white, game.black);
+    let opening = game.opening.clone();
+    let YourGame {
+        id,
+        white,
+        black,
+        fen,
+        as_white,
+        ..
+    } = game;
+    view! {
+        <div class="home-card home-hero-game" data-home="last-hero">
+            {still_board(page, fen.unwrap_or_default(), side(as_white))}
+            <div>
+                <p class="muted">{move || page.tr("you.last")}</p>
+                <h2>{title}</h2>
+                <p>
+                    {move || page.tf(outcome, &[("name", them.clone())])}
+                    {opening.map(|name| format!(" {name}."))}
+                </p>
+                <div class="home-actions">
+                    <button class="btn primary" data-home="play" on:click=move |_| ctx.switch_tab.run(Tab::Play)>
+                        {move || page.tr("you.play")}
+                    </button>
+                    <button class="btn" data-home="review-last" on:click=move |_| page.review(id, &white, &black)>
+                        {move || page.tr("you.review_last")}
+                    </button>
+                </div>
+            </div>
+        </div>
+    }
+}
+
+/// "3 best moves, 1 inaccuracy, 0 mistakes, 0 blunders" for your moves.
+fn counts_line(page: Page, counts: &Counts) -> String {
+    let part = |n: usize, one: &'static str, many: &'static str| {
+        page.tf(if n == 1 { one } else { many }, &[("n", n.to_string())])
+    };
+    [
+        part(counts.best, "you.n_best_1", "you.n_best"),
+        part(counts.inaccuracy, "you.n_inaccuracy_1", "you.n_inaccuracy"),
+        part(counts.mistake, "you.n_mistake_1", "you.n_mistake"),
+        part(counts.blunder, "you.n_blunder_1", "you.n_blunder"),
+    ]
+    .join(", ")
 }
 
 /// A picture of a position: not a control, so nothing in it takes focus.
@@ -317,6 +393,7 @@ fn last_game(page: Page, game: YourGame) -> impl IntoView {
     let opponent = them.clone();
     let opening = game.opening.clone();
     let numbers = game.accuracy.zip(game.their_accuracy);
+    let counts = game.counts.as_ref().map(|c| counts_line(page, c));
     let YourGame {
         id, white, black, ..
     } = game;
@@ -332,6 +409,7 @@ fn last_game(page: Page, game: YourGame) -> impl IntoView {
                         <div><dt>{them}</dt><dd>{format!("{theirs:.0}")}</dd></div>
                     </dl>
                     <p class="muted">{move || page.tr("you.accuracy")}</p>
+                    {counts.clone().map(|line| view! { <p class="home-counts">{line}</p> })}
                 }
                 .into_any(),
                 None => view! { <p class="muted">{move || page.tr("you.unreviewed")}</p> }.into_any(),
@@ -413,11 +491,14 @@ fn study_card(page: Page, study: InStudy) -> impl IntoView {
         ("chapter", study.chapter),
     ];
     let id = study.id;
+    // How far through the study you are, as the mockup's bar.
+    let done = format!("width: {}%", study.at * 100 / study.of.max(1));
     view! {
         <article class="home-card" data-home="study">
             <h2>{move || page.tr("you.study")}</h2>
             <p>{study.title}</p>
             <p class="muted">{move || page.tf("you.chapter", &place)}</p>
+            <div class="home-progress" aria-hidden="true"><div style=done></div></div>
             <div class="home-actions">
                 <button
                     class="btn"

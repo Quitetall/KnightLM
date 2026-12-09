@@ -312,15 +312,24 @@ kbd {
 .home-card h2, .home-puzzles h2 { font-size: 1.05rem; }
 .home-card h3 { font-size: 1rem; }
 .home-puzzles { display: grid; gap: .75rem; }
-.home-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 1rem; }
+/* Three across, as in the mockup: a single puzzle keeps its third. */
+.home-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+@media (max-width: 1100px) { .home-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 700px) { .home-cards { grid-template-columns: minmax(0, 1fr); } }
+.home-counts { font-size: .9rem; color: var(--ink-2); }
+/* Home is not a board page: no workspace tabs above it (the mockup has none). */
+.main[data-view="home"] .workspaces { display: none; }
 .home-hero-game { grid-template-columns: minmax(200px, 320px) minmax(0, 1fr); gap: 1.5rem; align-items: center; }
 .home-hero-game > div:last-child { display: grid; gap: .6rem; }
 .home-hero-game h2, .home-start h2 { font-family: var(--display); font-weight: var(--display-wt); font-size: clamp(1.5rem, 2.6vw, 2.2rem); line-height: 1.15; overflow-wrap: anywhere; }
 .home-solver { grid-template-columns: minmax(240px, 460px) minmax(0, 1fr); }
 .home-still, .home-solver-board { --board-max: 100%; min-width: 0; }
 .home-still { pointer-events: none; }
-.home-puzzle { max-width: 420px; }
 .home-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .2rem; }
+/* In the cards below the lead one, the action spans the card, as in the mockup. */
+.home-cards > .home-card > .home-actions:last-child .btn { flex: 1; }
+.home-progress { height: 8px; background: var(--raised); border-radius: 4px; overflow: hidden; }
+.home-progress > div { height: 100%; background: var(--act); border-radius: 4px; }
 .home .btn {
   font: inherit; font-size: .9rem; padding: .45rem .85rem; border-radius: var(--radius-s); cursor: pointer;
   background: var(--raised); color: var(--ink); border: 1px solid var(--line);
