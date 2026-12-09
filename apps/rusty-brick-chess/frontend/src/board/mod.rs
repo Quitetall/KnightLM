@@ -53,6 +53,11 @@ pub fn Board(
     read_only: bool,
     #[prop(optional)] board_only: bool,
     #[prop(optional)] interaction_disabled: Option<Signal<bool>>,
+    /// While true, moves are premoves: any square the piece's pattern reaches
+    /// is taken (see `premove_uci`), nothing is played on the board, and
+    /// `on_move` hears the move with an empty SAN.
+    #[prop(optional)]
+    premove: Option<Signal<bool>>,
     #[prop(optional)] shapes: Option<Signal<Vec<Shape>>>,
     #[prop(optional)] on_shape: Option<Callback<Shape>>,
     #[prop(optional, into)] theme: Option<Signal<String>>,
@@ -103,6 +108,18 @@ pub fn Board(
     let move_cb = on_move;
     let input_disabled =
         move || read_only || interaction_disabled.is_some_and(|signal| signal.get_untracked());
+    let premoving = move || premove.is_some_and(|signal| signal.get_untracked());
+    // The moves from `from` to `to`: legal ones, or the premove while premoving.
+    let move_cands = move |from: usize, to: usize| -> Vec<String> {
+        if premoving() {
+            widget
+                .with_untracked(|w| premove_uci(&w.scene().board, from, to))
+                .into_iter()
+                .collect()
+        } else {
+            widget.with_untracked(|w| candidates(w, from, to))
+        }
+    };
 
     // The PGN this board last reported through `on_moves`. A parent that
     // stores it hands it back through `pgn`; that is not a new game to load.
@@ -228,6 +245,15 @@ pub fn Board(
     let moves_ref = NodeRef::<leptos::html::Div>::new();
     let board_ref = NodeRef::<Div>::new();
     let ghost_ref = NodeRef::<Div>::new();
+    // A board taken down mid-drag must not leave its floating piece behind: the
+    // renderer may hand the same element to the board that replaces it.
+    on_cleanup(move || {
+        if let Some(Some(ghost)) = ghost_ref.try_get_untracked()
+            && let Ok(ghost) = ghost.dyn_into::<web_sys::HtmlElement>()
+        {
+            let _ = ghost.style().set_property("display", "none");
+        }
+    });
     let promotion_ref = NodeRef::<Div>::new();
     let focus_square = move |idx: usize| {
         Timeout::new(0, move || {
@@ -287,8 +313,21 @@ pub fn Board(
         if input_disabled() {
             return;
         }
-        let cands = widget.with(|w| candidates(w, from, to));
+        let cands = move_cands(from, to);
         if cands.is_empty() {
+            return;
+        }
+        if premoving() {
+            // A premove is the parent's to queue and show.
+            widget.update(|w| {
+                w.apply(Command::Select {
+                    square: String::new(),
+                });
+            });
+            if let Some(cb) = move_cb {
+                let fen = widget.with_untracked(|w| w.fen());
+                cb.run((cands[0].clone(), String::new(), fen));
+            }
             return;
         }
         if is_promotion(&cands) {
@@ -379,13 +418,13 @@ pub fn Board(
             attempt(from, to);
             return;
         }
-        let cands = widget.with(|w| candidates(w, from, to));
+        let cands = move_cands(from, to);
         if cands.is_empty() {
             hide_ghost(&ghost_ref);
             drag_from.set(None);
             return;
         }
-        if is_promotion(&cands) {
+        if is_promotion(&cands) && !premoving() {
             hide_ghost(&ghost_ref);
             drag_from.set(None);
             promo.set(Some((from, to)));
@@ -577,7 +616,7 @@ pub fn Board(
             if moved {
                 match idx {
                     Some(to) if to != d.from => {
-                        if !widget.with(|w| candidates(w, d.from, to)).is_empty() {
+                        if !move_cands(d.from, to).is_empty() {
                             animate_move(d.from, to);
                         } else {
                             animate_back(d.from);
@@ -593,7 +632,12 @@ pub fn Board(
         }
         let Some(to) = idx else { return };
         if let Some(from) = widget.with(|w| w.selection().and_then(name_to_index)) {
-            if !widget.with(|w| candidates(w, from, to)).is_empty() {
+            let own = widget.with(|w| {
+                let turn = turn_color(w);
+                w.scene().board[to].is_some_and(|p| p.color == turn)
+            });
+            // Clicking another of your pieces picks it up, even where a premove could land.
+            if !(premoving() && own) && !move_cands(from, to).is_empty() {
                 animate_move(from, to);
             } else if widget.with(|w| w.scene().board[to].is_none()) {
                 widget.update(|w| {
@@ -842,13 +886,29 @@ pub fn Board(
     let cells = move || {
         let sc = widget.with(|w| w.scene());
         let dragging = drag_from.get();
+        // Square highlights tint the square itself, under the piece: drawn in
+        // the shapes layer they sat on top and washed the piece out.
+        let tints = shapes
+            .map(|s| s.get())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|shape| match shape {
+                Shape::Highlight { squares, color } => Some((squares, highlight_tint(&color))),
+                _ => None,
+            })
+            .flat_map(|(squares, tint)| squares.into_iter().map(move |sq| (sq, tint.clone())))
+            .collect::<std::collections::HashMap<String, String>>();
         (0..64)
             .map(|display| {
                 let idx = sc.square_at(display);
                 let piece = sc.board[idx];
                 let is_light = sc.is_light(display);
                 let selected = sc.selected == Some(idx);
-                let target = sc.targets.contains(&idx);
+                let target = if premove.is_some_and(|signal| signal.get()) {
+                    sc.selected.is_some_and(|from| premove_uci(&sc.board, from, idx).is_some())
+                } else {
+                    sc.targets.contains(&idx)
+                };
                 let last = sc.last_move.is_some_and(|(f, t)| f == idx || t == idx);
                 let dest = sc.last_move.is_some_and(|(_, t)| t == idx);
                 let check = sc.check == Some(idx);
@@ -901,9 +961,13 @@ pub fn Board(
                     Some(p) => format!("{}, {}", index_to_name(idx), piece_name(p.kind, p.color)),
                     None => format!("{}, empty", index_to_name(idx)),
                 };
+                let tint = tints
+                    .get(&index_to_name(idx))
+                    .map(|tint| format!("background-image: linear-gradient({tint}, {tint})"));
                 view! {
                     <button
                         class=class
+                        style=tint
                         data-square=index_to_name(idx)
                         aria-label=label
                         aria-pressed=if selected { "true" } else { "false" }
@@ -912,8 +976,13 @@ pub fn Board(
                                 return;
                             }
                             let from = widget.with_untracked(|w| w.selection().and_then(name_to_index));
+                            let own = widget.with_untracked(|w| {
+                                let turn = turn_color(w);
+                                w.scene().board[idx].is_some_and(|p| p.color == turn)
+                            });
                             if let Some(from) = from
-                                && !widget.with_untracked(|w| candidates(w, from, idx)).is_empty()
+                                && !(premoving() && own)
+                                && !move_cands(from, idx).is_empty()
                             {
                                 attempt(from, idx);
                             } else {
@@ -1125,7 +1194,12 @@ pub fn Board(
     };
 
     let shapes_layer = move || {
-        let list = shapes.map(|s| s.get()).unwrap_or_default();
+        let list = shapes
+            .map(|s| s.get())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|shape| !matches!(shape, Shape::Highlight { .. }))
+            .collect::<Vec<_>>();
         if list.is_empty() {
             return None;
         }
@@ -1172,29 +1246,8 @@ pub fn Board(
                         .into_any(),
                     )
                 }
-                Shape::Highlight { squares, color } => {
-                    let stroke = shape_color(&color);
-                    // "last" and "premove" take the look's own highlight colours.
-                    let token = match color.as_str() {
-                        "last" => "fill: var(--hl-last); opacity: 1",
-                        "premove" => "fill: var(--hl-pre); opacity: 1",
-                        _ => "",
-                    };
-                    let cells = squares
-                        .into_iter()
-                        .filter_map(|sq| {
-                            let (x, y) = display_xy(&sq, orientation)?;
-                            Some(
-                                view! {
-                                    <rect x=x y=y width="1" height="1" opacity="0.22"
-                                        style=if token.is_empty() { format!("fill: {stroke}") } else { token.to_owned() }></rect>
-                                }
-                                .into_any(),
-                            )
-                        })
-                        .collect_view();
-                    Some(view! { <g>{cells}</g> }.into_any())
-                }
+                // Drawn on the squares themselves (see `cells`).
+                Shape::Highlight { .. } => None,
             })
             .collect_view();
         Some(view! {
@@ -1479,4 +1532,17 @@ fn write_board_px(key: &str, px: Option<f64>) {
         Some(px) => storage.set_item(&item, &format!("{px:.0}")),
         None => storage.remove_item(&item),
     };
+}
+
+/// The colour a square highlight tints its square: the look's own last-move and
+/// premove colours, or a light wash of an arrow brush.
+fn highlight_tint(color: &str) -> String {
+    match color {
+        "last" => "var(--hl-last)".to_owned(),
+        "premove" => "var(--hl-pre)".to_owned(),
+        other => format!(
+            "color-mix(in srgb, {} 22%, transparent)",
+            shape_color(other)
+        ),
+    }
 }

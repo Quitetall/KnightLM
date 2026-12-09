@@ -891,12 +891,18 @@ pub fn play(ctx: AppCtx) -> impl IntoView {
         on_cleanup(move || handle.clear());
     }
 
+    let game_key = Memo::new(move |_| (play.detail.with(Option::is_some), play.selected.get()));
     view! {
         // data-match-id names the game on the board (empty in setup), for tests and tools.
         <section class="play play-screen" data-match-id=move || play.selected.get().unwrap_or_default()>
             <div class="play-stage">
                 {move || player_bar(play, true)}
-                {move || board(play)}
+                {move || {
+                    // A new board only for another game (or the setup): within a
+                    // game the board follows it through signals.
+                    let _ = game_key.get();
+                    untrack(move || board(play))
+                }}
                 {move || player_bar(play, false)}
             </div>
             <aside class="play-panel" aria-label=move || i18n::t(&language.get(), "nav.play")>
@@ -1015,34 +1021,127 @@ fn premove_fen(fen: &str, color: &str) -> Option<String> {
 }
 
 /// The board you premove on: the live position with you to move and every
-/// queued premove played on it, each followed by your turn again. The flag says
-/// whether another premove can be added; it cannot once a queued move gives
-/// check, since the side in check cannot be the one waiting. `None` when even
-/// the first premove board cannot be set up.
+/// queued premove shown on it, each followed by your turn again. A premove need
+/// not be legal yet (a capture of a piece that is not there, a castle through a
+/// square the other side attacks), so queued moves are shown by moving the
+/// pieces (`premove_shown`), not played. The flag says whether another premove
+/// can be added; it cannot once the board would not hold the position (your
+/// premove leaves the other king in check). `None` when even the first premove
+/// board cannot be set up.
 fn premove_board(fen: &str, color: &str, queue: &[String]) -> Option<(String, bool)> {
     let mut current = premove_fen(fen, color)?;
+    let them = if color == "black" { "white" } else { "black" };
     for uci in queue {
-        let mut board = brick_chess::Widget::new();
-        board.apply(brick_chess::Command::LoadFen {
-            fen: current.clone(),
-        });
-        let played = board
-            .apply(brick_chess::Command::Play {
-                san: None,
-                uci: Some(uci.clone()),
-            })
-            .iter()
-            .any(|event| matches!(event, brick_chess::Event::Move { .. }));
-        if !played {
-            return Some((current, true));
-        }
-        let after = board.fen();
+        let Some(after) = premove_shown(&current, uci) else {
+            return Some((current, false));
+        };
         match premove_fen(&after, color) {
             Some(next) => current = next,
-            None => return Some((after, false)),
+            // A check: shown with the other side to move, and the queue ends.
+            None => return Some((premove_fen(&after, them).unwrap_or(current), false)),
         }
     }
     Some((current, true))
+}
+
+/// `fen` with the pieces moved as `uci` would move them: the piece goes to its
+/// square (taking what stands there), a castling king brings its rook, a pawn
+/// taking en passant removes the pawn it passes, and a promotion names the new
+/// piece. The side to move is left for `premove_fen`.
+fn premove_shown(fen: &str, uci: &str) -> Option<String> {
+    let mut fields: Vec<String> = fen.split_whitespace().map(str::to_owned).collect();
+    let mut squares = [' '; 64];
+    for (row, rank) in fields.first()?.split('/').enumerate() {
+        let mut file = 0;
+        for c in rank.chars() {
+            if let Some(gap) = c.to_digit(10) {
+                file += gap as usize;
+            } else {
+                *squares.get_mut((7 - row) * 8 + file)? = c;
+                file += 1;
+            }
+        }
+    }
+    let square = |name: &str| brick_chess::scene::name_to_index(name);
+    let from = square(uci.get(0..2)?)?;
+    let to = square(uci.get(2..4)?)?;
+    let piece = squares[from];
+    if piece == ' ' {
+        return None;
+    }
+    let white = piece.is_ascii_uppercase();
+    let lower = piece.to_ascii_lowercase();
+    if lower == 'p' && from % 8 != to % 8 && squares[to] == ' ' {
+        // En passant: the pawn beside, if one of the other side's stands there.
+        let beside = from / 8 * 8 + to % 8;
+        let theirs = if white { 'p' } else { 'P' };
+        if squares[beside] == theirs {
+            squares[beside] = ' ';
+        }
+    }
+    if lower == 'k' && from / 8 == to / 8 && from.abs_diff(to) == 2 {
+        let (rook_from, rook_to) = if to > from {
+            (from + 3, from + 1)
+        } else {
+            (from - 4, from - 1)
+        };
+        squares[rook_to] = squares[rook_from];
+        squares[rook_from] = ' ';
+    }
+    squares[from] = ' ';
+    squares[to] = match uci.chars().nth(4) {
+        Some(promoted) if white => promoted.to_ascii_uppercase(),
+        Some(promoted) => promoted.to_ascii_lowercase(),
+        None => piece,
+    };
+    let mut placement = String::new();
+    for row in 0..8 {
+        let mut gap = 0;
+        for file in 0..8 {
+            match squares[(7 - row) * 8 + file] {
+                ' ' => gap += 1,
+                c => {
+                    if gap > 0 {
+                        placement.push_str(&gap.to_string());
+                        gap = 0;
+                    }
+                    placement.push(c);
+                }
+            }
+        }
+        if gap > 0 {
+            placement.push_str(&gap.to_string());
+        }
+        if row < 7 {
+            placement.push('/');
+        }
+    }
+    fields[0] = placement;
+    // Castling rights follow the pieces, as after a real move: a board will not
+    // hold a position whose rights name a king or rook that has left home.
+    if let Some(rights) = fields.get_mut(2) {
+        let mut kept: String = rights
+            .chars()
+            .filter(|right| {
+                let gone = match right {
+                    'K' => (white && lower == 'k') || [from, to].contains(&7),
+                    'Q' => (white && lower == 'k') || [from, to].contains(&0),
+                    'k' => (!white && lower == 'k') || [from, to].contains(&63),
+                    'q' => (!white && lower == 'k') || [from, to].contains(&56),
+                    _ => true,
+                };
+                !gone
+            })
+            .collect();
+        if kept.is_empty() {
+            kept.push('-');
+        }
+        *rights = kept;
+    }
+    if let Some(ep) = fields.get_mut(3) {
+        *ep = "-".to_owned();
+    }
+    Some(fields.join(" "))
 }
 
 /// ← → step through the game, Home and End jump to its ends (your keybinds),
@@ -1095,29 +1194,21 @@ fn play_keys(play: Play) {
     on_cleanup(move || handle.remove());
 }
 
-fn board(play: Play) -> impl IntoView {
-    let language = play.language;
-    let Some(payload) = play.detail.get() else {
-        let facing = if play.setup.color.get() == "black" {
-            "black"
-        } else {
-            "white"
-        };
-        return view! {
-            <div class="play-board">
-                <Board
-                    pgn=Signal::derive(String::new)
-                    load_fen=Signal::derive(move || Some((0, START_FEN.to_string(), "standard".into())))
-                    orientation=Signal::derive(move || facing.to_string())
-                    board_only=true
-                    resize_key="play"
-                    read_only=true
-                    lang=language.into()
-                />
-            </div>
-        }
-        .into_any();
-    };
+/// What the Play board shows for the game on screen: the position (with any
+/// queued premoves played on it), which way it faces, whether it takes moves
+/// and whether those are premoves, and the squares to highlight.
+#[derive(Clone, PartialEq)]
+struct BoardState {
+    fen: String,
+    facing: &'static str,
+    locked: bool,
+    premoving: bool,
+    last_move: Option<brick_chess::Shape>,
+    premove_marks: Vec<brick_chess::Shape>,
+}
+
+fn board_state(play: Play) -> Option<BoardState> {
+    let payload = play.detail.get()?;
     let moves = payload["moves"].as_array().map_or(0, Vec::len);
     let replay = play.replay_ply.get().filter(|ply| *ply < moves);
     let pgn = payload["pgn"].as_str().unwrap_or("").to_string();
@@ -1157,7 +1248,7 @@ fn board(play: Play) -> impl IntoView {
     let premove_state = premove_side.and_then(|you| premove_board(&fen, you, &queued));
     let premoving = premove_state.as_ref().is_some_and(|(_, more)| *more);
     let fen = premove_state.map_or(fen, |(board, _)| board);
-    let premove_marks: Vec<brick_chess::Shape> = queued
+    let premove_marks = queued
         .iter()
         .filter(|uci| uci.len() >= 4)
         .map(|uci| brick_chess::Shape::Highlight {
@@ -1165,13 +1256,53 @@ fn board(play: Play) -> impl IntoView {
             color: "premove".into(),
         })
         .collect();
-    let queued_count = queued.len();
+    let locked = !premoving && (read_only || play.busy.get());
+    Some(BoardState {
+        fen,
+        facing,
+        locked,
+        premoving,
+        last_move,
+        premove_marks,
+    })
+}
+
+/// The Play board. One board serves a whole game and follows it through
+/// signals, so a piece you are dragging when the other side's move arrives
+/// stays in your hand: dropped, it plays (or queues) as usual.
+fn board(play: Play) -> impl IntoView {
+    let language = play.language;
+    if play.detail.with_untracked(Option::is_none) {
+        let facing = if play.setup.color.get() == "black" {
+            "black"
+        } else {
+            "white"
+        };
+        return view! {
+            <div class="play-board">
+                <Board
+                    pgn=Signal::derive(String::new)
+                    load_fen=Signal::derive(move || Some((0, START_FEN.to_string(), "standard".into())))
+                    orientation=Signal::derive(move || facing.to_string())
+                    board_only=true
+                    resize_key="play"
+                    read_only=true
+                    lang=language.into()
+                />
+            </div>
+        }
+        .into_any();
+    }
+    let state = Memo::new(move |_| board_state(play));
+    let fen = Memo::new(move |_| state.with(|s| s.as_ref().map(|s| s.fen.clone())));
+    let premoving = move || state.with(|s| s.as_ref().is_some_and(|s| s.premoving));
+    let queued_count = move || play.premove.with(Vec::len);
     view! {
         <div class="play-board" class:premoving=premoving>
-            {(queued_count > 0).then(|| view! {
+            {move || (queued_count() > 0).then(|| view! {
                 <div class="premove-bar" role="status">
                     <span>
-                        {move || i18n::tf(&language.get(), "play.premoves", &[("count", queued_count.to_string())])}
+                        {move || i18n::tf(&language.get(), "play.premoves", &[("count", queued_count().to_string())])}
                     </span>
                     <button
                         type="button"
@@ -1185,15 +1316,20 @@ fn board(play: Play) -> impl IntoView {
             })}
             <Board
                 pgn=Signal::derive(String::new)
-                load_fen=Signal::derive(move || Some((0, fen.clone(), "standard".into())))
-                orientation=Signal::derive(move || facing.to_string())
+                load_fen=Signal::derive(move || fen.get().map(|fen| (0, fen, "standard".into())))
+                orientation=Signal::derive(move || {
+                    state.with(|s| s.as_ref().map_or("white", |s| s.facing)).to_string()
+                })
                 board_only=true
                 resize_key="play"
-                read_only=read_only && !premoving
-                interaction_disabled=Signal::derive(move || !premoving && play.busy.get())
+                interaction_disabled=Signal::derive(move || state.with(|s| s.as_ref().is_none_or(|s| s.locked)))
+                premove=Signal::derive(premoving)
                 shapes=Signal::derive(move || {
-                    let mut shapes: Vec<brick_chess::Shape> = last_move.clone().into_iter().collect();
-                    shapes.extend(premove_marks.clone());
+                    let mut shapes: Vec<brick_chess::Shape> = state.with(|s| {
+                        s.iter()
+                            .flat_map(|s| s.last_move.iter().chain(&s.premove_marks).cloned())
+                            .collect()
+                    });
                     shapes.extend(play.coach_marks.get());
                     shapes.extend(play.marks.get());
                     shapes
@@ -1217,7 +1353,7 @@ fn board(play: Play) -> impl IntoView {
                 })
                 on_move=Callback::new(move |(uci, _, _): (String, String, String)| {
                     play.marks.set(Vec::new());
-                    if premoving {
+                    if state.with_untracked(|s| s.as_ref().is_some_and(|s| s.premoving)) {
                         play.premove.update(|queue| queue.push(uci));
                     } else {
                         play.play_move(uci);
@@ -1822,5 +1958,50 @@ mod premove_tests {
         let (board, more) = premove_board(fen, "white", &["f1b5".to_string()]).unwrap();
         assert!(!more, "a third premove was allowed after a check");
         assert!(board.contains(" b "), "{board}");
+    }
+}
+
+#[cfg(test)]
+mod premove_shown_tests {
+    use super::{premove_board, premove_shown};
+
+    #[test]
+    fn a_premove_capture_is_shown_on_an_empty_square() {
+        let fen = "rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2";
+        let (board, more) = premove_board(fen, "white", &["f3d4".into()]).unwrap();
+        assert!(
+            board.starts_with("rnbqkbnr/pppp1ppp/8/4p3/3NP3/8/PPPP1PPP/RNBQKB1R w"),
+            "{board}"
+        );
+        assert!(more);
+    }
+
+    #[test]
+    fn castling_brings_the_rook_and_en_passant_takes_the_pawn() {
+        let castled = premove_shown("4k3/8/8/8/8/8/8/4K2R w K - 0 1", "e1g1").unwrap();
+        assert!(castled.starts_with("4k3/8/8/8/8/8/8/5RK1 "), "{castled}");
+        let ep = premove_shown("4k3/8/8/3pP3/8/8/8/4K3 w - - 0 1", "e5d6").unwrap();
+        assert!(ep.starts_with("4k3/8/3P4/8/8/8/8/4K3 "), "{ep}");
+        let promoted = premove_shown("4k3/1P6/8/8/8/8/8/4K3 w - - 0 1", "b7b8q").unwrap();
+        assert!(promoted.starts_with("1Q2k3/8/"), "{promoted}");
+    }
+
+    #[test]
+    fn a_castling_premove_shows_the_castled_king_and_rook() {
+        let fen = "rnbqkbnr/pppp1ppp/8/4p3/4P3/3P1N2/PPP1BPPP/RNBQK2R b KQkq - 1 4";
+        let (board, more) = premove_board(fen, "white", &["e1g1".into()]).unwrap();
+        assert!(
+            board.starts_with("rnbqkbnr/pppp1ppp/8/4p3/4P3/3P1N2/PPP1BPPP/RNBQ1RK1 w"),
+            "{board}"
+        );
+        assert!(more);
+    }
+
+    #[test]
+    fn a_premove_giving_check_ends_the_queue() {
+        // Qh5xf7+ would leave Black in check with White to move: no more premoves.
+        let fen = "rnbqkbnr/pppp1ppp/8/4p2Q/4P3/8/PPPP1PPP/RNB1KBNR b KQkq - 1 2";
+        let (_, more) = premove_board(fen, "white", &["h5f7".into()]).unwrap();
+        assert!(!more);
     }
 }
