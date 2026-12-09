@@ -23,7 +23,7 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
   await destination("workbench");
   await click('[data-open-view="database"]');
   await view("database");
-  await click(".topbar button");
+  await click(".lib-search button");
 
   const rows = () => evaluate('[...document.querySelectorAll("[data-game-id]")].map(row=>Number(row.dataset.gameId))');
   const expect = (expected, label) => waitFor(async () => (await rows()).join(",") === expected.join(","), label);

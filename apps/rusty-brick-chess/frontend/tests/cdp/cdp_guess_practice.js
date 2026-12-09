@@ -52,7 +52,7 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
   await destination("workbench");
   await click('[data-open-view="database"]');
   await view("database");
-  await click(".topbar button");
+  await click(".lib-search button");
   await waitFor(() => evaluate(`!!document.querySelector('[data-game-id="${alternate}"]')`), "second game not listed");
   await click(`[data-game-id="${alternate}"]`);
   await view("analysis");

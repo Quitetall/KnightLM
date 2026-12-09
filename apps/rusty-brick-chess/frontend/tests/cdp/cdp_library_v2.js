@@ -34,7 +34,7 @@ withBrowser(async ({ command, evaluate, click, destination, view, screenshot }) 
   await evaluate(`document.querySelector('[data-game-id="${ids[0]}"]').dispatchEvent(new MouseEvent("mouseenter")); true`);
   await waitFor(async () => (await previewed()) === String(ids[0]), "the first game is not previewed");
   await waitFor(() => evaluate('!!document.querySelector(\'.lib-preview [data-square="f7"] svg\') && !document.querySelector(\'.lib-preview [data-square="d1"] svg\')'), "the preview is not the final position");
-  assert.match(await evaluate('document.querySelector(".lib-preview").textContent'), /Ann – Bob.*Club night.*1-0, 4 moves/);
+  assert.match(await evaluate('document.querySelector(".lib-preview").textContent'), /Ann vs Bob.*Club night.*1-0, 4 moves/);
   await screenshot("library-preview");
 
   await click('.lib-preview [data-lib="analysis"]');
