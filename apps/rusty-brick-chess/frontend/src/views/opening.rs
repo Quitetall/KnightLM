@@ -7,6 +7,7 @@ use crate::i18n;
 use crate::model::*;
 use crate::views::AppCtx;
 use crate::views::AppState;
+use crate::views::play::seats::START_FEN;
 
 pub fn opening(ctx: AppCtx) -> impl IntoView {
     let AppCtx { opening_fen, .. } = ctx;
@@ -57,7 +58,47 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
             }
         });
     };
-    let explore = move |_| request_opening(opening_fen.get_untracked());
+    // The explorer's own board: playing a move on it (or clicking one in the
+    // table) explores the new position; exploring a typed FEN sets it up there.
+    let explore_pgn = RwSignal::new(String::new());
+    let explore_seq = RwSignal::new(1_u32);
+    let explore_load = RwSignal::new({
+        let start = opening_fen.get_untracked();
+        (!start.trim().is_empty()).then(|| (1_u32, start, "standard".to_owned()))
+    });
+    let explore_play = RwSignal::new(None::<(u32, String)>);
+    let show_fen = move |f: String| {
+        let n = explore_seq.get_untracked() + 1;
+        explore_seq.set(n);
+        explore_load.set(Some((n, f, "standard".to_owned())));
+    };
+    let on_explore_position = move |f: String| {
+        if opening_fen.get_untracked() != f {
+            opening_fen.set(f.clone());
+            request_opening(f);
+        }
+    };
+    let play_continuation = move |uci: String| {
+        let n = explore_seq.get_untracked() + 1;
+        explore_seq.set(n);
+        explore_play.set(Some((n, uci)));
+    };
+    // Open on what the board shows: the position you came with, or the start.
+    {
+        let start = opening_fen.get_untracked();
+        let start = if start.trim().is_empty() {
+            START_FEN.to_owned()
+        } else {
+            start
+        };
+        opening_fen.set(start.clone());
+        request_opening(start);
+    }
+    let explore = move |_| {
+        let f = opening_fen.get_untracked();
+        show_fen(f.clone());
+        request_opening(f);
+    };
     let explorer = move || {
         view! {
             <div class="load">
@@ -74,6 +115,7 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
                         let current = fen.get();
                         if !current.is_empty() {
                             opening_fen.set(current.clone());
+                            show_fen(current.clone());
                             request_opening(current);
                         }
                     }
@@ -102,9 +144,20 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
                                         .continuations
                                         .into_iter()
                                         .map(|c| {
+                                            // The result bar is drawn behind the row, so the
+                                            // cells stay the plain counts.
+                                            let total = (c.white + c.draw + c.black).max(1) as f64;
+                                            let pct = |x: i64| x as f64 * 100.0 / total;
+                                            let bar = format!("--w:{:.1}%;--d:{:.1}%", pct(c.white), pct(c.draw));
+                                            let uci = c.uci.clone();
+                                            let label = format!(
+                                                "{}: {:.0}% / {:.0}% / {:.0}%",
+                                                c.san, pct(c.white), pct(c.draw), pct(c.black),
+                                            );
                                             view! {
-                                                <div class="row">
-                                                    <span>{c.san}</span>
+                                                <div class="row" style=bar data-explorer-move=c.uci.clone()>
+                                                    <span><button type="button" class="explorer-move" title=label
+                                                        on:click=move |_| play_continuation(uci.clone())>{c.san}</button></span>
                                                     <span>{c.games.to_string()}</span>
                                                     <span>{c.white.to_string()}</span>
                                                     <span>{c.draw.to_string()}</span>
@@ -287,6 +340,23 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
                         }
                     })
             }}
+            <div class="opening-layout" data-mode=move || opening_mode.get()>
+            <div class="opening-board" hidden=move || opening_mode.get() != "explorer" || rep_card.with(Option::is_some)>
+                <Board
+                    pgn=explore_pgn
+                    title=Signal::derive(move || i18n::t(&language.get(), "openings.explorer").to_string())
+                    on_position=Callback::new(on_explore_position)
+                    load_fen=Signal::derive(move || explore_load.get())
+                    play=Signal::derive(move || explore_play.get())
+                    resize_key="openings"
+                    theme=Signal::derive(move || settings_theme.get())
+                    pieces=Signal::derive(move || settings_pieces.get())
+                    light_color=Signal::derive(move || settings_light.get())
+                    dark_color=Signal::derive(move || settings_dark.get())
+                    coords=Signal::derive(move || settings_coords.get())
+                    lang=Signal::derive(move || language.get())
+                />
+            </div>
             <section class="panel">
                 <div class="panel-head">
                     <h2>{move || i18n::t(&language.get(), "nav.openings")}</h2>
@@ -420,6 +490,7 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
                     }
                 }}
             </section>
+            </div>
         </div>
     }
     .into_any()
