@@ -1,0 +1,366 @@
+{
+ "hosts": [
+  {
+   "cases": {
+    "head-only": {
+     "steps": [
+      {
+       "grad_norm": 3.822545289993286,
+       "head_loss": 4.141712665557861,
+       "head_top1": 0.0,
+       "kind": "step",
+       "lm_loss": null,
+       "lr": 0.0025,
+       "step": 1,
+       "total": 5
+      },
+      {
+       "grad_norm": 3.7851033210754395,
+       "head_loss": 4.007878700892131,
+       "head_top1": 0.0,
+       "kind": "step",
+       "lm_loss": null,
+       "lr": 0.005,
+       "step": 2,
+       "total": 5
+      },
+      {
+       "grad_norm": 3.8083834648132324,
+       "head_loss": 4.064378023147583,
+       "head_top1": 0.0,
+       "kind": "step",
+       "lm_loss": null,
+       "lr": 0.003333333333333333,
+       "step": 3,
+       "total": 5
+      },
+      {
+       "grad_norm": 3.743528366088867,
+       "head_loss": 3.793010950088501,
+       "head_top1": 0.0,
+       "kind": "step",
+       "lm_loss": null,
+       "lr": 0.0016666666666666666,
+       "step": 4,
+       "total": 5
+      },
+      {
+       "grad_norm": 3.7617599964141846,
+       "head_loss": 3.7873154481252036,
+       "head_top1": 0.0,
+       "kind": "step",
+       "lm_loss": null,
+       "lr": 0.0,
+       "step": 5,
+       "total": 5
+      }
+     ],
+     "summary": {
+      "dropped_long": 0,
+      "first": {
+       "grad_norm": 3.822545289993286,
+       "head_loss": 4.141712665557861,
+       "head_top1": 0.0,
+       "lm_loss": null,
+       "lr": 0.0025,
+       "step": 1,
+       "total": 5
+      },
+      "head_parameters": 49248,
+      "last": {
+       "grad_norm": 3.7617599964141846,
+       "head_loss": 3.7873154481252036,
+       "head_top1": 0.0,
+       "lm_loss": null,
+       "lr": 0.0,
+       "step": 5,
+       "total": 5
+      },
+      "resumed_at_step": null,
+      "rows_consumed": 15,
+      "steps": 5,
+      "total_steps": 5,
+      "trainable_adapter_parameters": 0
+     },
+     "weights_sha256": "f77bcbe528610b4519bf86c82d06fd147db30e2a5d2ca152f29445b4451d55f0"
+    },
+    "joint": {
+     "steps": [
+      {
+       "grad_norm": 1.886398434638977,
+       "head_loss": 4.055899143218994,
+       "head_top1": 0.0,
+       "kind": "step",
+       "lm_loss": 5.767910154688825,
+       "lr": 0.02,
+       "step": 1,
+       "total": 5
+      },
+      {
+       "grad_norm": 2.2250168323516846,
+       "head_loss": 3.6076552073160806,
+       "head_top1": 0.0,
+       "kind": "step",
+       "lm_loss": 5.765955833144578,
+       "lr": 0.017071067811865476,
+       "step": 2,
+       "total": 5
+      },
+      {
+       "grad_norm": 1.9887449741363525,
+       "head_loss": 2.889289140701294,
+       "head_top1": 0.6666666666666666,
+       "kind": "step",
+       "lm_loss": 5.766032443068544,
+       "lr": 0.01,
+       "step": 3,
+       "total": 5
+      },
+      {
+       "grad_norm": 1.7511340379714966,
+       "head_loss": 2.5372382005055747,
+       "head_top1": 0.8333333333333334,
+       "kind": "step",
+       "lm_loss": 5.7668328285217285,
+       "lr": 0.0029289321881345253,
+       "step": 4,
+       "total": 5
+      },
+      {
+       "grad_norm": 1.7490514516830444,
+       "head_loss": 2.4418212175369263,
+       "head_top1": 0.6666666666666666,
+       "kind": "step",
+       "lm_loss": 5.7678243319193525,
+       "lr": 0.0,
+       "step": 5,
+       "total": 5
+      }
+     ],
+     "summary": {
+      "dropped_long": 40,
+      "first": {
+       "grad_norm": 1.886398434638977,
+       "head_loss": 4.055899143218994,
+       "head_top1": 0.0,
+       "lm_loss": 5.767910154688825,
+       "lr": 0.02,
+       "step": 1,
+       "total": 5
+      },
+      "head_parameters": 49248,
+      "last": {
+       "grad_norm": 1.7490514516830444,
+       "head_loss": 2.4418212175369263,
+       "head_top1": 0.6666666666666666,
+       "lm_loss": 5.7678243319193525,
+       "lr": 0.0,
+       "step": 5,
+       "total": 5
+      },
+      "resumed_at_step": null,
+      "rows_consumed": 70,
+      "steps": 5,
+      "total_steps": 5,
+      "trainable_adapter_parameters": 672
+     },
+     "weights_sha256": "3329093b31112fc07bafae77ea5bc5599901060f3e186d027422dfa94e993466"
+    }
+   },
+   "environment": {
+    "ATEN_CPU_CAPABILITY": "default",
+    "MKL_CBWR": "COMPATIBLE",
+    "MKL_NUM_THREADS": "1",
+    "OMP_NUM_THREADS": "1",
+    "cpu": "Intel(R) Core(TM) i9-14900K",
+    "machine": "x86_64",
+    "peft": "0.21.2",
+    "torch": "2.9.1+cpu",
+    "transformers": "5.5.3"
+   },
+   "fingerprint": "718fd9508515cde2344b83da5b763346144e43987d57c4f900426dc9fd28b40d",
+   "label": "Intel x86_64 (Core i9-14900K), native"
+  },
+  {
+   "cases": {
+    "head-only": {
+     "steps": [
+      {
+       "grad_norm": 3.822545289993286,
+       "head_loss": 4.141712665557861,
+       "head_top1": 0.0,
+       "kind": "step",
+       "lm_loss": null,
+       "lr": 0.0025,
+       "step": 1,
+       "total": 5
+      },
+      {
+       "grad_norm": 3.7851033210754395,
+       "head_loss": 4.007878700892131,
+       "head_top1": 0.0,
+       "kind": "step",
+       "lm_loss": null,
+       "lr": 0.005,
+       "step": 2,
+       "total": 5
+      },
+      {
+       "grad_norm": 3.8083834648132324,
+       "head_loss": 4.064378023147583,
+       "head_top1": 0.0,
+       "kind": "step",
+       "lm_loss": null,
+       "lr": 0.003333333333333333,
+       "step": 3,
+       "total": 5
+      },
+      {
+       "grad_norm": 3.743528366088867,
+       "head_loss": 3.793010950088501,
+       "head_top1": 0.0,
+       "kind": "step",
+       "lm_loss": null,
+       "lr": 0.0016666666666666666,
+       "step": 4,
+       "total": 5
+      },
+      {
+       "grad_norm": 3.7617599964141846,
+       "head_loss": 3.7873154481252036,
+       "head_top1": 0.0,
+       "kind": "step",
+       "lm_loss": null,
+       "lr": 0.0,
+       "step": 5,
+       "total": 5
+      }
+     ],
+     "summary": {
+      "dropped_long": 0,
+      "first": {
+       "grad_norm": 3.822545289993286,
+       "head_loss": 4.141712665557861,
+       "head_top1": 0.0,
+       "lm_loss": null,
+       "lr": 0.0025,
+       "step": 1,
+       "total": 5
+      },
+      "head_parameters": 49248,
+      "last": {
+       "grad_norm": 3.7617599964141846,
+       "head_loss": 3.7873154481252036,
+       "head_top1": 0.0,
+       "lm_loss": null,
+       "lr": 0.0,
+       "step": 5,
+       "total": 5
+      },
+      "resumed_at_step": null,
+      "rows_consumed": 15,
+      "steps": 5,
+      "total_steps": 5,
+      "trainable_adapter_parameters": 0
+     },
+     "weights_sha256": "a3b2688c5a2f5f1fc333608284a88ea01fe500b23f805d1c69c404a4421b7137"
+    },
+    "joint": {
+     "steps": [
+      {
+       "grad_norm": 1.886398434638977,
+       "head_loss": 4.055899143218994,
+       "head_top1": 0.0,
+       "kind": "step",
+       "lm_loss": 5.767910154688825,
+       "lr": 0.02,
+       "step": 1,
+       "total": 5
+      },
+      {
+       "grad_norm": 2.2250168323516846,
+       "head_loss": 3.6076552073160806,
+       "head_top1": 0.0,
+       "kind": "step",
+       "lm_loss": 5.765955833144578,
+       "lr": 0.017071067811865476,
+       "step": 2,
+       "total": 5
+      },
+      {
+       "grad_norm": 1.9887449741363525,
+       "head_loss": 2.889289140701294,
+       "head_top1": 0.6666666666666666,
+       "kind": "step",
+       "lm_loss": 5.766032443068544,
+       "lr": 0.01,
+       "step": 3,
+       "total": 5
+      },
+      {
+       "grad_norm": 1.7511341571807861,
+       "head_loss": 2.537238041559855,
+       "head_top1": 0.8333333333333334,
+       "kind": "step",
+       "lm_loss": 5.7668328285217285,
+       "lr": 0.0029289321881345253,
+       "step": 4,
+       "total": 5
+      },
+      {
+       "grad_norm": 1.7490514516830444,
+       "head_loss": 2.4418211778004966,
+       "head_top1": 0.6666666666666666,
+       "kind": "step",
+       "lm_loss": 5.7678243319193525,
+       "lr": 0.0,
+       "step": 5,
+       "total": 5
+      }
+     ],
+     "summary": {
+      "dropped_long": 40,
+      "first": {
+       "grad_norm": 1.886398434638977,
+       "head_loss": 4.055899143218994,
+       "head_top1": 0.0,
+       "lm_loss": 5.767910154688825,
+       "lr": 0.02,
+       "step": 1,
+       "total": 5
+      },
+      "head_parameters": 49248,
+      "last": {
+       "grad_norm": 1.7490514516830444,
+       "head_loss": 2.4418211778004966,
+       "head_top1": 0.6666666666666666,
+       "lm_loss": 5.7678243319193525,
+       "lr": 0.0,
+       "step": 5,
+       "total": 5
+      },
+      "resumed_at_step": null,
+      "rows_consumed": 70,
+      "steps": 5,
+      "total_steps": 5,
+      "trainable_adapter_parameters": 672
+     },
+     "weights_sha256": "6b7bca8539a4a1a489643313468c0c16fe57b4dfd0a50e0d1a9ad85e3d7639f8"
+    }
+   },
+   "environment": {
+    "ATEN_CPU_CAPABILITY": "default",
+    "MKL_CBWR": "COMPATIBLE",
+    "MKL_NUM_THREADS": "1",
+    "OMP_NUM_THREADS": "1",
+    "cpu": "AMD EPYC 7763 64-Core Processor",
+    "machine": "x86_64",
+    "peft": "0.21.2",
+    "torch": "2.9.1+cpu",
+    "transformers": "5.5.3"
+   },
+   "fingerprint": "5179edd7c9d71de4cd173aebf1702fa301b677618d47913d5198551846f93705",
+   "label": "AMD EPYC 7763 (GitHub runner, CI run 48343192639)"
+  }
+ ]
+}

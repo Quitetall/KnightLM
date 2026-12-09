@@ -25,13 +25,13 @@ other. Output (`out_dir`):
   train_summary.json
 """
 
-import json
-import math
 import time
 from contextlib import nullcontext
 from pathlib import Path
 
 from model import prompt as prompt_module
+from model.blut_train import common
+from model.blut_train.common import plan_steps
 from model.corpus.pipeline import sha256_file
 from model.corpus.render import render_completion
 from model.policy_head import agree, space
@@ -216,11 +216,6 @@ def make_batch(rows, processor, data, stub, mode, seq_len, device, pad_id):
     return batch
 
 
-def plan_steps(n_rows, epochs, batch_size, grad_accum, max_steps=None):
-    per_step = batch_size * grad_accum
-    return int(max_steps or epochs * (n_rows // per_step))
-
-
 def train_loop(model, head, processor, data, shards, cfg, emit, device="cpu"):
     """The joint (or head-only) optimisation loop. `model` is the (peft-wrapped, for joint) host.
 
@@ -228,12 +223,10 @@ def train_loop(model, head, processor, data, shards, cfg, emit, device="cpu"):
     lr_scheduler, max_grad_norm, seed, shuffle_buffer, max_steps, save_steps, snapshot (callable(step) or None),
     checkpoint_dir (a resume checkpoint is written there every save_steps steps; model/train/resume.py), resume
     (bool: continue from checkpoint_dir's checkpoint instead of starting). Returns a summary dict. The caller saves
-    the final adapter and head."""
+    the final adapter and head. The loop body (parameter groups, scheduler, windows, the step) is model/blut_train/."""
     import torch
-    import torch.nn.functional as F
-    from transformers import get_scheduler
 
-    from model.policy_head.head import mask_logits
+    from model.blut_train import head as head_steps
 
     mode = cfg["mode"]
     if mode not in MODES:
@@ -243,29 +236,22 @@ def train_loop(model, head, processor, data, shards, cfg, emit, device="cpu"):
     pad_id = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else tokenizer.eos_token_id
     stub = serve_stub(processor)
     head.to(device).train()
-    groups = [{"params": list(head.parameters()), "lr": cfg["lr"] * cfg["head_lr_mult"]}]
-    adapter = [p for p in model.parameters() if p.requires_grad] if joint else []
+    parts, adapter = head_steps.param_parts(model, head, cfg, joint)
     if joint:
         if not adapter:
             raise Refused("no trainable adapter parameters: joint mode needs a peft-wrapped host")
-        groups.append({"params": adapter, "lr": cfg["lr"]})
         model.train()
     else:
         model.eval()
         for p in model.parameters():
             p.requires_grad_(False)
-    optimizer = torch.optim.AdamW(groups)
+    optimizer = torch.optim.AdamW(common.build_param_groups(cfg["lr"], parts))
     n_rows = data.count_rows(shards)
     per_step = cfg["batch_size"] * cfg["grad_accum"]
     total = plan_steps(n_rows, cfg["epochs"], cfg["batch_size"], cfg["grad_accum"], cfg.get("max_steps"))
     if total < 1:
         raise Refused(f"{n_rows} rows x {cfg['epochs']} epochs is less than one step of {per_step} rows")
-    scheduler = get_scheduler(
-        cfg["lr_scheduler"],
-        optimizer,
-        num_warmup_steps=math.ceil(cfg["warmup_ratio"] * total),
-        num_training_steps=total,
-    )
+    scheduler = common.make_scheduler(optimizer, cfg["lr_scheduler"], cfg["warmup_ratio"], total)
     stream = data.RowStream(shards, cfg["seed"], cfg["shuffle_buffer"], cfg["epochs"])
     params = list(head.parameters()) + adapter
     dropped, step, last, start = 0, 0, {}, time.monotonic()
@@ -293,62 +279,17 @@ def train_loop(model, head, processor, data, shards, cfg, emit, device="cpu"):
         emit({"kind": "resumed", "step": step, "rows_consumed": stream.consumed})
     first = [p.detach().cpu().clone() for p in params]
 
-    def next_micro():
-        nonlocal dropped
-        while True:
-            rows = []
-            while len(rows) < cfg["batch_size"]:
-                line = stream.next_line()
-                if line is None:
-                    return None
-                rows.append(json.loads(line))
-            micro = make_batch(rows, processor, data, stub, mode, cfg["seq_len"], device, pad_id)
-            if micro["fits"]:
-                return micro
-            dropped += len(rows)
+    def build(rows):
+        return make_batch(rows, processor, data, stub, mode, cfg["seq_len"], device, pad_id)
 
     while step < total:
-        window = []
-        for _ in range(cfg["grad_accum"]):
-            micro = next_micro()
-            if micro is None:
-                break
-            window.append(micro)
+        window, skipped = common.next_window(stream, cfg["batch_size"], cfg["grad_accum"], build)
+        dropped += skipped
         if len(window) < cfg["grad_accum"]:
             break
-        n_tok = sum(m["lm_tokens"] for m in window)
-        n_row = sum(m["rows"] for m in window)
-        optimizer.zero_grad(set_to_none=True)
-        lm_sum = head_sum = hit = 0.0
-        for m in window:
-            ids, attn = m["read"]
-            raw = head_forward(model, head, ids, attn, train_host=joint)
-            masked = mask_logits(raw, m["mask"])
-            h_loss = F.cross_entropy(masked, m["target"])
-            loss = cfg["head_weight"] * h_loss * (m["rows"] / n_row)
-            head_sum += float(h_loss.detach()) * m["rows"]
-            hit += float((masked.argmax(-1) == m["target"]).sum())
-            if joint:
-                lm_loss = model(**m["lm"], use_cache=False).loss
-                loss = loss + lm_loss * (m["lm_tokens"] / n_tok)
-                lm_sum += float(lm_loss.detach()) * m["lm_tokens"]
-            if not torch.isfinite(loss):
-                raise RuntimeError(f"non-finite loss at step {step + 1}")
-            loss.backward()
-        norm = float(torch.nn.utils.clip_grad_norm_(params, cfg["max_grad_norm"], error_if_nonfinite=True))
-        optimizer.step()
-        scheduler.step()
+        metrics = head_steps.window_step(model, head, window, cfg, optimizer, scheduler, params, step)
         step += 1
-        last = {
-            "step": step,
-            "total": total,
-            "head_loss": head_sum / n_row,
-            "head_top1": hit / n_row,
-            "lm_loss": (lm_sum / n_tok) if joint else None,
-            "grad_norm": norm,
-            "lr": scheduler.get_last_lr()[0],
-            "seconds": round(time.monotonic() - start, 1),
-        }
+        last = {"step": step, "total": total, **metrics, "seconds": round(time.monotonic() - start, 1)}
         history.append(last)
         first_record = first_record or last
         if step == 1 or step % cfg.get("logging_steps", 10) == 0 or step == total:

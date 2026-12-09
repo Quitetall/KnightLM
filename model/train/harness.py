@@ -2,7 +2,8 @@
 
 The BLUT recipe (`model.train.run`) is checked against this module's `encode`, token for token, and
 the server builds its prompts with the same code. It was the trainer of the Lichess pilot
-(docs/model/history/pilot.md).
+(docs/model/history/pilot.md). Its loop body (batches, tensors, holdout loss, the step) is
+`model.blut_train.lm`.
 """
 
 import argparse
@@ -13,6 +14,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+from model.blut_train import lm
 from model.corpus.pipeline import read_corpus, sha256_file
 from model.prompt import user_chat
 
@@ -70,39 +72,13 @@ def train(args, train_rows, holdout_rows):
         ).to("cuda")
 
     def batches(examples):
-        for start in range(0, len(examples), args.batch_size):
-            yield examples[start : start + args.batch_size]
+        return lm.batches(examples, args.batch_size)
 
     def tensors(batch, *, generate=False):
-        sequences = [prefix if generate else ids for prefix, ids in batch]
-        width = max(map(len, sequences))
-        input_ids, attention_mask, labels = [], [], []
-        for (prefix, _), ids in zip(batch, sequences, strict=True):
-            pad = [tokenizer.pad_token_id] * (width - len(ids))
-            if generate:
-                input_ids.append(pad + ids)
-                attention_mask.append([0] * len(pad) + [1] * len(ids))
-            else:
-                input_ids.append(ids + pad)
-                attention_mask.append([1] * len(ids) + [0] * len(pad))
-                labels.append([-100] * len(prefix) + ids[len(prefix) :] + [-100] * len(pad))
-        values = {"input_ids": input_ids, "attention_mask": attention_mask}
-        if not generate:
-            values["labels"] = labels
-        return {key: torch.tensor(value, device="cuda") for key, value in values.items()}
+        return lm.tensors(batch, tokenizer.pad_token_id, "cuda", generate=generate)
 
-    @torch.inference_mode()
     def holdout_loss(model):
-        loss_sum, tokens = 0.0, 0
-        for batch in batches(holdout_examples):
-            inputs = tensors(batch)
-            count = int(inputs["labels"].ne(-100).sum())
-            loss_sum += float(model(**inputs, use_cache=False).loss) * count
-            tokens += count
-        loss = loss_sum / tokens
-        if not math.isfinite(loss):
-            raise RuntimeError("non-finite holdout loss")
-        return loss
+        return lm.holdout_loss(model, holdout_examples, args.batch_size, tokenizer.pad_token_id, "cuda")
 
     args.output.mkdir()
     config = lora_config()
@@ -118,15 +94,8 @@ def train(args, train_rows, holdout_rows):
     max_gradient = 0.0
     losses = []
     for step, batch in enumerate(batches(train_examples), 1):
-        optimizer.zero_grad(set_to_none=True)
-        loss = model(**tensors(batch), use_cache=False).loss
-        loss_value = float(loss.detach())
-        if not math.isfinite(loss_value):
-            raise RuntimeError(f"non-finite training loss at step {step}")
-        loss.backward()
-        norm = torch.nn.utils.clip_grad_norm_(parameters, max_norm=1.0, error_if_nonfinite=True)
-        max_gradient = max(max_gradient, float(norm))
-        optimizer.step()
+        loss_value, norm = lm.lm_step(model, optimizer, parameters, tensors(batch), step, max_norm=1.0)
+        max_gradient = max(max_gradient, norm)
         losses.append(loss_value)
         if step == 1 or step % 25 == 0 or step * args.batch_size >= len(train_examples):
             print(

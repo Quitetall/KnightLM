@@ -27,6 +27,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+from model.blut_train.common import plan_steps
 from model.corpus.pipeline import MANIFEST, read_corpus, sha256_file
 from model.prompt import CTOK_KINDS, PLAY_KINDS, play_prompt, qa_prompt, user_chat
 from model.train import segments
@@ -251,8 +252,10 @@ def trainer_encode_matches_harness(rows, data, processor, harness_encode, kind="
 
 
 def estimate(profile_key, profile, cfg, n_rows, lengths, measured_tps):
+    """The plan's numbers: optimizer steps (the same `plan_steps` as the move-head loop), checkpoints, token counts
+    of the sampled rows and, with a throughput, the hours."""
     per_step = cfg["batch_size"] * cfg["grad_accum"]
-    steps = cfg["max_steps"] or cfg["epochs"] * (n_rows // per_step)
+    steps = plan_steps(n_rows, cfg["epochs"], cfg["batch_size"], cfg["grad_accum"], cfg["max_steps"])
     out = {
         "rows": n_rows,
         "rows_per_step": per_step,

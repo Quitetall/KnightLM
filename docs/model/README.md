@@ -97,7 +97,9 @@ Each arm in `arms/` names the entry points below as its steps (`scripts/arm.py` 
 The GPU work of `model.train.run` happens in the BLUT recipe `knightlm_lora`
 ([`apps/blut-knightlm/`](../../apps/blut-knightlm/README.md)). `model/train/` also holds the pinned
 bases (`bases.py`), the CPU preflight (`preflight.py`), resume state (`resume.py`) and loss masks
-(`segments.py`). `model/tests/` holds shared fixtures and cross-module tests.
+(`segments.py`). `model/tests/` holds shared fixtures and cross-module tests. `model/blut_train/` holds the bodies of
+the training loops as functions BLUT's generic trainer can call; `model.blut_train.test_golden` pins what the move-head
+loop computes, bit for bit.
 
 ### 5. Evaluation (`model/eval/`)
 
