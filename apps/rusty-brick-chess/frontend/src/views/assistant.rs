@@ -722,7 +722,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
 
     view! {
         <section
-            class="analysis"
+            class="analysis assistant-page"
             style="grid-template-columns:220px minmax(0,1fr) 360px;gap:1rem;height:100%;min-height:0;"
         >
             <aside class="engine-pane" style="min-height:0;overflow:hidden;">

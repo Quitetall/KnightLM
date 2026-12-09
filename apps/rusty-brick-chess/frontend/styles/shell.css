@@ -516,3 +516,41 @@ kbd {
 .library .filters input, .library .filters select, .library .load input, .library .load select {
   background: var(--sunk); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-s); padding: .35rem .5rem; font: inherit; font-size: .85rem;
 }
+
+/* ---- Settings: highlight and arrow colours. ---- */
+.color-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: .4rem .9rem; margin: .3rem 0 .8rem; }
+.color-choice { display: flex; align-items: center; gap: .55rem; font-size: .85rem; color: var(--ink-2); flex-direction: row !important; text-transform: none !important; letter-spacing: 0 !important; }
+.color-choice input[type="color"] { width: 2.2rem; height: 1.6rem; padding: 0; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: none; cursor: pointer; }
+.color-choice .link { margin-left: auto; font-size: .78rem; }
+
+/* ---- Every page: headings in the look's display face, section labels in
+   sentence case, fields that match the look. ---- */
+.main > .panel > .panel-head h2, .main section > .panel-head h2, .main .panel > .panel-head h2 {
+  font-family: var(--display); font-weight: var(--display-wt); font-stretch: calc(var(--display-wdth) * 1%); font-size: 1.45rem; color: var(--ink);
+}
+.panel-sub { text-transform: none; letter-spacing: 0; font-size: .85rem; font-weight: 600; color: var(--muted); }
+.settings-form label:not(.checkline):not(.color-choice), .engine-fields label, .filters label { text-transform: none; letter-spacing: 0; font-size: .8rem; }
+.main .panel input[type="text"], .main .panel input[type="number"], .main .panel input[type="search"], .main .panel input[type="date"],
+.main .panel select, .main .panel textarea {
+  background: var(--sunk); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-s); font: inherit; font-size: .85rem;
+}
+.main .panel input:focus-visible, .main .panel select:focus-visible, .main .panel textarea:focus-visible { outline: 2px solid var(--live); outline-offset: 1px; }
+/* Defaults with no weight (:where), so every page's own rule still wins. */
+:where(.main .panel) :where(input:not([type]), input[type="text"], input[type="number"], input[type="search"], select, textarea) {
+  background: var(--sunk); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-s); padding: .38rem .55rem; font: inherit; font-size: .85rem;
+}
+:where(.main .panel) :where(button) {
+  padding: .42rem .75rem; background: var(--raised); color: var(--ink); border: 1px solid var(--line-strong); border-radius: var(--radius-s); font: inherit; font-size: .85rem; cursor: pointer;
+}
+:where(.main .panel) :where(button:disabled) { opacity: .5; cursor: default; }
+:where(.main .panel) :where(table) { border-collapse: collapse; width: 100%; font-size: .85rem; }
+:where(.main .panel) :where(th) { text-align: left; font-weight: 600; color: var(--muted); padding: .35rem .5rem; border-bottom: 1px solid var(--line); }
+:where(.main .panel) :where(td) { padding: .3rem .5rem; border-bottom: 1px solid var(--line); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.competition-view h3, .competition-view .leaderboard h2, .competition-view .tournaments h2 { font-size: 1.05rem; margin: 1.2rem 0 .5rem; }
+.tournament-form, .tournament-actions { display: flex; flex-wrap: wrap; gap: .45rem; margin-bottom: .5rem; }
+.tournament-create { background: var(--act) !important; color: var(--act-ink) !important; border-color: transparent !important; }
+.color-choice .link { background: none; border: 0; padding: 0; color: var(--ink-2); text-decoration: underline; font-size: .78rem; cursor: pointer; }
+.color-choice .link[hidden] { display: none; }
+/* Assistant: the board takes the middle column; its move list goes under it. */
+.assistant-page .board-pane .layout { grid-template-columns: minmax(0, 1fr) !important; max-width: 560px; margin-inline: auto; }
+.assistant-page .board-pane .panel-head h2 { font-size: 1.1rem; }
