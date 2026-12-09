@@ -18,6 +18,7 @@ pub mod settings;
 pub mod stats;
 pub mod study;
 pub mod study_moves;
+pub mod text_mode;
 pub mod tournaments;
 pub mod workspaces;
 pub mod you;

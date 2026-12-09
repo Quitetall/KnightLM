@@ -536,13 +536,13 @@ kbd {
 }
 .main .panel input:focus-visible, .main .panel select:focus-visible, .main .panel textarea:focus-visible { outline: 2px solid var(--live); outline-offset: 1px; }
 /* Defaults with no weight (:where), so every page's own rule still wins. */
-:where(.main .panel, .main .study-view) :where(input:not([type]), input[type="text"], input[type="number"], input[type="search"], select, textarea) {
+:where(.main .panel, .main .study-view, .main .text-mode) :where(input:not([type]), input[type="text"], input[type="number"], input[type="search"], select, textarea) {
   background: var(--sunk); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-s); padding: .38rem .55rem; font: inherit; font-size: .85rem;
 }
-:where(.main .panel, .main .study-view) :where(button) {
+:where(.main .panel, .main .study-view, .main .text-mode) :where(button) {
   padding: .42rem .75rem; background: var(--raised); color: var(--ink); border: 1px solid var(--line-strong); border-radius: var(--radius-s); font: inherit; font-size: .85rem; cursor: pointer;
 }
-:where(.main .panel, .main .study-view) :where(button:disabled) { opacity: .5; cursor: default; }
+:where(.main .panel, .main .study-view, .main .text-mode) :where(button:disabled) { opacity: .5; cursor: default; }
 :where(.main .panel) :where(table) { border-collapse: collapse; width: 100%; font-size: .85rem; }
 :where(.main .panel) :where(th) { text-align: left; font-weight: 600; color: var(--muted); padding: .35rem .5rem; border-bottom: 1px solid var(--line); }
 :where(.main .panel) :where(td) { padding: .3rem .5rem; border-bottom: 1px solid var(--line); color: var(--ink-2); font-variant-numeric: tabular-nums; }
@@ -666,3 +666,17 @@ kbd {
 .chapter-row > * { min-width: 0; }
 .notes-head { flex-wrap: wrap; }
 .study-meta label { display: grid; gap: .3rem; font-size: .85rem; color: var(--ink-2); }
+
+/* ---- Text mode: the Analysis board as text. ---- */
+.main > .text-mode {
+  flex: 0 0 auto; max-height: 40vh; display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); gap: .5rem;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: .9rem 1rem;
+}
+.text-mode h2 { margin: 0; font-size: 1.05rem; }
+.text-mode-form { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.text-mode-form label { font-size: .85rem; color: var(--ink-2); }
+.text-mode-form input { flex: 1 1 16rem; font-size: 1rem !important; }
+.text-mode-hint { margin: 0; font-size: .8rem; }
+.text-log { list-style: none; margin: 0; padding: .4rem .7rem; overflow-y: auto; min-height: 3rem; background: var(--sunk); border-radius: var(--radius-s); font-size: .9rem; color: var(--ink-2); }
+.text-log li { padding: .1rem 0; }
+.skip-link + .skip-link:focus { top: 2.4rem; }

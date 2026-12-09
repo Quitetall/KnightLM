@@ -3,7 +3,11 @@
 //! piece letters (`nf3`) when no pawn move reads the same.
 
 use knightlm_core::state::{castling_mode_for_fen, parse_variant_fen, variant_for_name};
-use shakmaty::{CastlingMode, san::San, uci::UciMove};
+use shakmaty::{
+    CastlingMode, Position,
+    san::{San, SanPlus},
+    uci::UciMove,
+};
 
 /// The UCI of the legal move `text` names in the position, or `None` when it
 /// names no legal move. `variant` is a variant name as the app stores it.
@@ -50,6 +54,26 @@ pub fn parse_move_text(fen: &str, variant: &str, text: &str) -> Option<String> {
     }
 }
 
+/// Every legal move in the position, in SAN with check marks, sorted. Empty
+/// when the FEN does not read.
+pub fn legal_sans(fen: &str, variant: &str) -> Vec<String> {
+    let mode = if variant.eq_ignore_ascii_case("chess960") {
+        CastlingMode::Chess960
+    } else {
+        castling_mode_for_fen(fen)
+    };
+    let Ok((pos, _)) = parse_variant_fen(fen, variant_for_name(variant), mode) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = pos
+        .legal_moves()
+        .into_iter()
+        .map(|mv| SanPlus::from_move(pos.clone(), mv).to_string())
+        .collect();
+    out.sort();
+    out
+}
+
 fn is_uci(s: &str) -> bool {
     let b = s.as_bytes();
     (b.len() == 4 || (b.len() == 5 && b"qrbn".contains(&b[4])))
@@ -61,7 +85,7 @@ fn is_uci(s: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_move_text;
+    use super::{legal_sans, parse_move_text};
 
     const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
     // White can castle both ways; the b2 pawn can take the knight on a3.
@@ -83,6 +107,15 @@ mod tests {
         assert_eq!(p(CASTLE, "0-0-0").as_deref(), Some("e1c1"));
         assert_eq!(p(PROMO, "e8=Q+").as_deref(), Some("e7e8q"));
         assert_eq!(p(PROMO, "e7e8n").as_deref(), Some("e7e8n"));
+    }
+
+    #[test]
+    fn lists_the_legal_moves_in_san() {
+        let start = legal_sans(START, "standard");
+        assert_eq!(start.len(), 20);
+        assert!(start.contains(&"Nf3".to_owned()) && start.contains(&"e4".to_owned()));
+        assert!(legal_sans(CASTLE, "standard").contains(&"O-O".to_owned()));
+        assert!(legal_sans("not a fen", "standard").is_empty());
     }
 
     #[test]
