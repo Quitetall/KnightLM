@@ -265,7 +265,9 @@ pub fn StudyView(
             <section class="study-chapters">
                 {move || match open_study.get() {
                     None => view! {
-                        <p class="study-empty">{t("study.pick")}</p>
+                        <p class="study-empty">
+                            {move || t(if studies.with(Vec::is_empty) { "study.none" } else { "study.pick" })}
+                        </p>
                     }.into_any(),
                     Some(study) => {
                         let study_id = study.id.clone();
@@ -770,6 +772,8 @@ pub fn StudyView(
                             </div>
                         }.into_any()
                     }
+                    // With no study open, the column stays empty and is hidden.
+                    _ if open_study.with(Option::is_none) => ().into_any(),
                     _ => view! { <p class="study-empty">{t("study.no_chapter")}</p> }.into_any(),
                 }}
             </section>
@@ -913,6 +917,8 @@ pub fn StudyView(
                             </div>
                         }.into_any()
                     }
+                    // With no study open, the column stays empty and is hidden.
+                    _ if open_study.with(Option::is_none) => ().into_any(),
                     _ => view! { <p class="study-empty">{t("study.no_chapter")}</p> }.into_any(),
                 }}
             </section>

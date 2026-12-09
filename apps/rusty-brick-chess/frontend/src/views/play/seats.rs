@@ -138,6 +138,27 @@ pub fn seat_name(seat: &Value) -> String {
     }
 }
 
+/// `pgn` with its White and Black tags set to the names the Play page shows
+/// ("Test bot", "KnightLM"), instead of the provider ids the server writes.
+pub fn with_seat_names(pgn: &str, payload: &Value) -> String {
+    let tag = |side: &str, name: String| {
+        let name = name.replace(['"', '\\'], "");
+        format!("[{side} \"{name}\"]")
+    };
+    pgn.lines()
+        .map(|line| {
+            if line.starts_with("[White \"") {
+                tag("White", seat_name(&payload["white"]))
+            } else if line.starts_with("[Black \"") {
+                tag("Black", seat_name(&payload["black"]))
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// The line under a seat's name: the engine's strength, the model's provider.
 pub fn seat_detail(seat: &Value) -> String {
     match seat["kind"].as_str() {
@@ -452,5 +473,16 @@ mod tests {
         local["turn"] = json!("black");
         assert_eq!(orientation(&local, false), "white");
         assert_eq!(orientation(&local, true), "black");
+    }
+
+    #[test]
+    fn a_saved_game_carries_the_names_play_shows() {
+        let payload = json!({"white": person("You"), "black": model_seat(BOT_PROVIDER, BOT_MODEL)});
+        let pgn = "[Event \"Assistant match\"]\n[White \"You\"]\n[Black \"local:rbc-test-bot/rbc-test-bot\"]\n[Result \"0-1\"]\n\n1. e4 e5 0-1";
+        let named = with_seat_names(pgn, &payload);
+        assert!(named.contains("[White \"You\"]"));
+        assert!(named.contains("[Black \"Test bot\"]"));
+        assert!(!named.contains("rbc-test-bot"));
+        assert!(named.ends_with("1. e4 e5 0-1"), "the moves are kept");
     }
 }
