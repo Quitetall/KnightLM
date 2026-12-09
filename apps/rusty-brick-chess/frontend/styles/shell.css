@@ -345,3 +345,60 @@ kbd {
 .home-wdl .d { background: var(--muted); color: var(--bg); }
 .home-wdl .l { background: var(--eval-b); color: var(--eval-w); }
 @media (max-width: 700px) { .home-hero-game, .home-solver { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---- Analysis (UI v2): the board, then one panel with tabs; the coach takes
+   a third column from 1600px (below that the board would shrink too far)
+   instead of covering the page. ---- */
+.analysis .engine-pane { gap: .6rem; padding: .85rem 1rem; }
+.analysis .engine-pane .panel-sub { text-transform: none; letter-spacing: 0; font-size: .85rem; font-weight: 600; color: var(--muted); margin-top: .6rem; }
+.analysis-mode { display: inline-flex; gap: 0; align-self: flex-start; border: 1px solid var(--line); border-radius: var(--radius-s); overflow: hidden; }
+.analysis .analysis-mode button { border: 0; border-radius: 0; background: transparent; color: var(--ink-2); padding: .35rem .8rem; }
+.analysis .analysis-mode button[aria-pressed="true"] { background: var(--act); color: var(--act-ink); }
+.an-tabs { display: flex; gap: .15rem; border-bottom: 1px solid var(--line); margin: .1rem 0 .2rem; }
+.analysis .an-tab { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--ink-2); padding: .45rem .7rem; margin-bottom: -1px; font-weight: 600; }
+.analysis .an-tab:hover { color: var(--ink); }
+.analysis .an-tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--live); }
+.an-pane[hidden] { display: none; }
+.an-pane:not([hidden]) { display: flex; flex-direction: column; gap: .6rem; }
+.an-pane + .an-pane:not([hidden]) { margin-top: .4rem; }
+.analysis .line { padding: .1rem 0; }
+.analysis .line .preview-engine-line { background: transparent; border-color: transparent; padding: .3rem .45rem; }
+.analysis .line .preview-engine-line:hover,
+.analysis .line .preview-engine-line:focus-visible { background: var(--raised); border-color: var(--line-strong); }
+.analysis .line-score { font-weight: 600; }
+.analysis .eval-graph { background: var(--surface); }
+.analysis .eval-svg { background: var(--eval-b); height: 96px; }
+.analysis .eval-svg .eval-cursor { stroke: var(--live); stroke-width: 1.5; }
+.analysis .eval-svg .eval-dot { fill: var(--live); }
+.explorer-name { margin: 0; font-weight: 600; color: var(--ink); }
+.explorer-table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+.explorer-table th { text-align: left; font-weight: 600; color: var(--muted); padding: .3rem .35rem; border-bottom: 1px solid var(--line); }
+.explorer-table td { padding: .25rem .35rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.explorer-table .num { text-align: right; font-family: var(--num); font-variant-numeric: tabular-nums; }
+.explorer-table tr:hover td { background: var(--raised); }
+.analysis .explorer-move { background: none; border: 0; padding: .1rem .2rem; font-weight: 700; color: var(--ink); }
+.analysis .explorer-move:hover { color: var(--live); }
+.wdl { display: flex; height: 1.15rem; min-width: 9rem; border-radius: 3px; overflow: hidden; font: 600 .68rem/1.15rem var(--num); }
+.wdl i { font-style: normal; text-align: center; overflow: hidden; white-space: nowrap; }
+.wdl .w { background: var(--eval-w); color: var(--eval-b); }
+.wdl .d { background: var(--muted); color: var(--bg); }
+.wdl .b { background: var(--eval-b); color: var(--eval-w); box-shadow: inset 0 0 0 1px var(--eval-edge); }
+/* The board keeps to the window's height; on a wide screen it sits against its
+   move list instead of floating in the middle of its column. */
+@media (min-width: 1001px) {
+  .analysis .recorded-board .board-wrap { margin-inline: auto 0 !important; }
+}
+/* Narrow: one scrolling column, board first. */
+@media (max-width: 1000px) {
+  .analysis { display: flex; flex-direction: column; overflow-y: auto; }
+  .analysis > * { flex: none; }
+  .analysis .board-pane { overflow: visible; }
+  .analysis .engine-pane { max-height: none; overflow: visible; }
+}
+@media (min-width: 1600px) {
+  .analysis[data-analysis-mode="detailed"]:has(> .engine-dock) { grid-template-columns: minmax(0, 1fr) 340px 360px; }
+  .analysis > .engine-dock {
+    position: static; width: auto; max-width: none; height: 100%; min-height: 0;
+    box-shadow: none; border: 1px solid var(--line); border-radius: 12px; z-index: auto;
+  }
+}

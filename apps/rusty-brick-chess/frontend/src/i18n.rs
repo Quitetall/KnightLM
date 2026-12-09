@@ -761,6 +761,41 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Consola del motor",
     ),
     ("analysis.explain", "Explain plan", "Explicar el plan"),
+    ("analysis.panes", "Analysis panels", "Paneles de análisis"),
+    ("analysis.notes", "Notes", "Notas"),
+    (
+        "analysis.open_openings",
+        "Open in Openings",
+        "Abrir en Aperturas",
+    ),
+    ("analysis.tools", "Tools", "Herramientas"),
+    (
+        "analysis.explorer_loading",
+        "Looking up this position…",
+        "Buscando esta posición…",
+    ),
+    (
+        "analysis.explorer_empty",
+        "No game in your database reaches this position.",
+        "Ninguna partida de tu base de datos llega a esta posición.",
+    ),
+    (
+        "analysis.explorer_empty_hint",
+        "Go back a few moves, or import more games in the Library.",
+        "Retrocede unas jugadas o importa más partidas en la Biblioteca.",
+    ),
+    ("analysis.explorer_move", "Move", "Jugada"),
+    ("analysis.explorer_games", "Games", "Partidas"),
+    (
+        "analysis.explorer_wdl",
+        "White / draw / Black",
+        "Blancas / tablas / Negras",
+    ),
+    (
+        "analysis.graph_hint",
+        "Point at the graph to read a move; click to go there.",
+        "Señala el gráfico para leer una jugada; haz clic para ir a ella.",
+    ),
     (
         "analysis.keep_up",
         "Keep up to current move",

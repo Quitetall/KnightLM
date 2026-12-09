@@ -210,13 +210,134 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
         is_detailed();
         preview.set(None);
     });
+    // The engine line under the pointer (or keyboard focus): its first moves
+    // are drawn on the board as numbered arrows, as Nibbler does.
+    let hover_line = RwSignal::new(Vec::<String>::new());
+    Effect::new(move |_| {
+        ctx.analysis_position.track();
+        hover_line.set(Vec::new());
+    });
+    let pane = RwSignal::new("engine");
+    let pane_tabs = move || {
+        let tab = move |name: &'static str, key: &'static str| {
+            view! {
+                <button type="button" role="tab" class="an-tab" data-pane-tab=name
+                    aria-selected=move || if pane.get() == name { "true" } else { "false" }
+                    on:click=move |_| pane.set(name)>
+                    {move || i18n::t(&language.get(), key)}
+                </button>
+            }
+        };
+        view! {
+            <div class="an-tabs" role="tablist" aria-label=move || i18n::t(&language.get(), "analysis.panes")>
+                {tab("engine", "settings.engine")}
+                {tab("explorer", "openings.explorer")}
+                {tab("notes", "analysis.notes")}
+                {tab("tools", "analysis.tools")}
+            </div>
+        }
+    };
+    // The opening explorer for the board's position, fetched while its tab is open.
+    let explored = RwSignal::new(None::<Result<api::Explorer, String>>);
+    let explore_seq = RwSignal::new(0_u64);
+    Effect::new(move |_| {
+        if pane.get() != "explorer" {
+            return;
+        }
+        let position = ctx.analysis_position.get();
+        let seq = explore_seq.get_untracked() + 1;
+        explore_seq.set(seq);
+        explored.set(None);
+        spawn_local(async move {
+            let result = api::explore(&position.fen, None).await;
+            if explore_seq.get_untracked() == seq {
+                explored.set(Some(result));
+            }
+        });
+    });
+    let explorer_pane = move || {
+        view! {
+            <div class="an-pane" data-pane="explorer" hidden=move || pane.get() != "explorer">
+                {move || match explored.get() {
+                    None => view! { <p class="muted">{i18n::t(&language.get(), "analysis.explorer_loading")}</p> }.into_any(),
+                    Some(Err(e)) => view! { <p class="muted">{e}</p> }.into_any(),
+                    Some(Ok(ex)) if ex.continuations.is_empty() => view! {
+                        <p>{i18n::t(&language.get(), "analysis.explorer_empty")}</p>
+                        <p class="muted">{i18n::t(&language.get(), "analysis.explorer_empty_hint")}</p>
+                    }.into_any(),
+                    Some(Ok(ex)) => {
+                        let lang = language.get();
+                        let name = ex.name.clone().map(|n| match ex.eco.clone() {
+                            Some(eco) => format!("{eco} {n}"),
+                            None => n,
+                        });
+                        view! {
+                            {name.map(|n| view! { <p class="explorer-name">{n}</p> })}
+                            <table class="explorer-table">
+                                <thead><tr>
+                                    <th scope="col">{i18n::t(&lang, "analysis.explorer_move")}</th>
+                                    <th scope="col" class="num">{i18n::t(&lang, "analysis.explorer_games")}</th>
+                                    <th scope="col">{i18n::t(&lang, "analysis.explorer_wdl")}</th>
+                                </tr></thead>
+                                <tbody>
+                                    {ex.continuations.into_iter().map(|c| {
+                                        let total = (c.white + c.draw + c.black).max(1) as f64;
+                                        let pct = |x: i64| (x as f64 * 100.0 / total).round();
+                                        let (w, d, b) = (pct(c.white), pct(c.draw), pct(c.black));
+                                        let uci = c.uci.clone();
+                                        let label = format!("{} {}: {w}% / {d}% / {b}%", c.san, c.games);
+                                        view! {
+                                            <tr data-explorer-move=c.uci.clone()>
+                                                <td>
+                                                    <button type="button" class="explorer-move" aria-label=label
+                                                        on:click=move |_| {
+                                                            let seq = ctx.state.play_seq.get_untracked() + 1;
+                                                            ctx.state.play_seq.set(seq);
+                                                            play_uci.set(Some((seq, uci.clone())));
+                                                        }>{c.san}</button>
+                                                </td>
+                                                <td class="num">{c.games}</td>
+                                                <td>
+                                                    <div class="wdl" aria-hidden="true">
+                                                        <i class="w" style=format!("width:{w}%")>{(w >= 12.0).then(|| format!("{w}%"))}</i>
+                                                        <i class="d" style=format!("width:{d}%")>{(d >= 12.0).then(|| format!("{d}%"))}</i>
+                                                        <i class="b" style=format!("width:{b}%")>{(b >= 12.0).then(|| format!("{b}%"))}</i>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        }
+                                    }).collect_view()}
+                                </tbody>
+                            </table>
+                        }.into_any()
+                    }
+                }}
+            </div>
+        }
+    };
     let preview_button = move |moves: Vec<String>| {
-        let label = moves.join(" ");
+        // Shown as numbered SAN from the position the line was computed for;
+        // the raw UCI only if it does not replay (a stale or odd line).
+        let label = {
+            let position = ctx.analysis_position.get_untracked();
+            crate::review::line_text(&position.fen, &moves, &position.variant)
+                .unwrap_or_else(|| moves.join(" "))
+        };
         let accessible_moves = label.clone();
         let selected_moves = moves.clone();
         view! {
             <button class="preview-engine-line" type="button"
                 disabled=moves.is_empty()
+                on:pointerenter={
+                    let moves = moves.clone();
+                    move |_| hover_line.set(moves.clone())
+                }
+                on:focus={
+                    let moves = moves.clone();
+                    move |_| hover_line.set(moves.clone())
+                }
+                on:pointerleave=move |_| hover_line.set(Vec::new())
+                on:blur=move |_| hover_line.set(Vec::new())
                 aria-label=move || format!("{} — {accessible_moves}", i18n::t(&language.get(), "analysis.preview_line"))
                 aria-pressed=move || if preview_active() && preview.with(|line| line.as_ref().is_some_and(|line| line.moves == selected_moves)) { "true" } else { "false" }
                 on:click=move |_| {
@@ -379,6 +500,18 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                     shapes=Signal::derive(move || {
                         let mut list = shapes.get();
                         list.extend(ai_shapes.get());
+                        let brushes = ["green", "blue", "green"];
+                        list.extend(hover_line.get().iter().take(3).zip(brushes).filter_map(|(uci, color)| {
+                            let b = uci.as_bytes();
+                            // A drop (P@e4) has no from-square to draw from.
+                            (b.len() >= 4 && b[0].is_ascii_lowercase() && b[1].is_ascii_digit()
+                                && b[2].is_ascii_lowercase() && b[3].is_ascii_digit())
+                            .then(|| brick_chess::Shape::Arrow {
+                                from: uci[..2].to_owned(),
+                                to: uci[2..4].to_owned(),
+                                color: color.into(),
+                            })
+                        }));
                         list
                     })
                     on_shape=Callback::new(move |s: brick_chess::Shape| {
@@ -466,6 +599,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                         let marker = hover.map(|h| {
                             (h as f64 * 100.0 / (n - 1.0), pts[h].1)
                         });
+                        let area = format!("0,100 {poly} 100,100");
                         let readout = hover.map(|h| {
                             let san = report
                                 .get()
@@ -477,7 +611,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                         });
                         view! {
                             <div class="eval-readout muted">
-                                {readout.unwrap_or_else(|| "hover the graph; click to jump".into())}
+                                {readout.unwrap_or_else(|| i18n::t(&language.get(), "analysis.graph_hint").into())}
                             </div>
                             <svg
                                 class="eval-svg"
@@ -513,13 +647,14 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                                     }
                                 }
                             >
-                                <line x1="0" y1="50" x2="100" y2="50" stroke="#31313c" stroke-width="0.5"></line>
-                                <polyline points=poly fill="none" stroke="#7fd18a" stroke-width="1.2"></polyline>
+                                <polygon class="review-area" points=area></polygon>
+                                <line class="review-mid" x1="0" y1="50" x2="100" y2="50" vector-effect="non-scaling-stroke"></line>
+                                <polyline class="review-curve" points=poly vector-effect="non-scaling-stroke"></polyline>
                                 {marker
                                     .map(|(x, y)| {
                                         view! {
-                                            <line x1=x y1="0" x2=x y2="100" stroke="#9a9aa8" stroke-width="0.4" stroke-dasharray="2,2"></line>
-                                            <circle cx=x cy=y r="1.6" fill="#7fd18a"></circle>
+                                            <line class="eval-cursor" x1=x y1="0" x2=x y2="100" vector-effect="non-scaling-stroke"></line>
+                                            <circle class="eval-dot" cx=x cy=y r="1.6"></circle>
                                         }
                                     })}
                             </svg>
@@ -560,7 +695,8 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                     </button>
                 </div>
                 <div class="detailed-analysis" hidden=move || !is_detailed()>
-                <div class="panel-head"><h2>{move || i18n::t(&language.get(), "settings.engine")}</h2></div>
+                {pane_tabs}
+                <div class="an-pane" data-pane="engine" hidden=move || pane.get() != "engine">
                 <div class="row-btns">
                     <label class="checkline">
                         <input
@@ -665,7 +801,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                         ctx.opening_fen.set(fen.get_untracked());
                         ctx.opening_mode.set("explorer".into());
                         ctx.switch_tab.run(Tab::Openings);
-                    }>{move || i18n::t(&language.get(), "openings.explorer")}</button>
+                    }>{move || i18n::t(&language.get(), "analysis.open_openings")}</button>
                 </div>
                 {move || {
                     let list = engine_results.get();
@@ -784,6 +920,9 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                             }
                         })
                 }}
+                </div>
+                {explorer_pane}
+                <div class="an-pane" data-pane="tools" hidden=move || pane.get() != "tools">
                 <div class="panel-sub">{move || i18n::t(&language.get(), "analysis.move_classification")}</div>
                 <div class="row-btns">
                     <button
@@ -947,6 +1086,8 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                 <div class="muted">
                     {move || i18n::t(&language.get(), "analysis.assistant_hint")}
                 </div>
+                </div>
+                <div class="an-pane" data-pane="notes" hidden=move || pane.get() != "notes">
                 <div class="panel-sub">{move || i18n::t(&language.get(), "analysis.game_tags")}</div>
                 <div class="row-btns">
                     <button on:click=move |_| show_tags.update(|v| *v = !*v)>
@@ -981,6 +1122,8 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                             }
                         })
                 }}
+                </div>
+                <div class="an-pane" data-pane="tools" hidden=move || pane.get() != "tools">
                 <div class="panel-sub">{move || i18n::t(&language.get(), "analysis.board_editor")}</div>
                 <div class="row-btns">
                     <button on:click=open_editor>
@@ -1182,6 +1325,8 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                         {move || i18n::t(&language.get(), "analysis.add_game")}
                     </button>
                 </div>
+                </div>
+                <div class="an-pane" data-pane="notes" hidden=move || pane.get() != "notes">
                 <div class="panel-sub">{move || i18n::t(&language.get(), "analysis.annotation")}</div>
                 <div class="ann-editor">
                     <input
@@ -1203,6 +1348,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                         <option value="6">"?!"</option>
                     </select>
                     <button on:click=save_annotation>{move || i18n::t(&language.get(), "common.save")}</button>
+                </div>
                 </div>
                 </div>
             </aside>
