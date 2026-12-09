@@ -666,14 +666,15 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                     </label>
                     <label>
                         {move || i18n::t(&language.get(), "settings.animation")}
-                        <input
-                            type="range"
-                            min="0"
-                            max="400"
-                            step="10"
-                            prop:value=move || piece_animation_ms.get().to_string()
-                            on:input=move |ev| piece_animation_ms.set(event_target_value(&ev).parse().unwrap_or(0))
-                        />
+                        <select
+                            class="animation-speed"
+                            prop:value=move || crate::look::animation_preset(piece_animation_ms.get()).to_string()
+                            on:change=move |ev| piece_animation_ms.set(event_target_value(&ev).parse().unwrap_or(0))
+                        >
+                            {crate::look::ANIMATION_SPEEDS.iter().map(|(ms, key)| view! {
+                                <option value=ms.to_string()>{move || i18n::t(&language.get(), key)}</option>
+                            }).collect_view()}
+                        </select>
                     </label>
                 </div>
                 <label class="checkline">

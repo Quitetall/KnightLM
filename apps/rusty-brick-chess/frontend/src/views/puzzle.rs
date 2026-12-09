@@ -399,8 +399,43 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
 enum Try {
     Waiting,
     Wrong,
+    /// The engine is checking a move that is not its own.
+    Checking,
     Found,
+    /// Not the engine's move, but as good as it for winning chances.
+    Close,
     Shown,
+}
+
+/// A move is accepted when it keeps the mover's winning chance within this many
+/// points of the engine's move (Lichess calls a smaller loss a good move).
+const CLOSE_ENOUGH: f64 = 5.0;
+
+/// Whether `mine` (the mover's winning chance after their move) is close enough
+/// to `best` (after the engine's move), both 0 to 100.
+fn close_enough(best: f64, mine: f64) -> bool {
+    best - mine <= CLOSE_ENOUGH
+}
+
+/// The winning chance, 0 to 100, of the side to move in an analysed position.
+fn mover_win(a: &api::Analysis) -> f64 {
+    match a.mate {
+        Some(m) if m > 0 => 100.0,
+        Some(_) => 0.0,
+        None => crate::model::win_pct(a.score_cp.unwrap_or(0)),
+    }
+}
+
+/// Whether the move that led from `root` to `after` is about as good as the
+/// engine's best in `root`. An engine failure counts as no.
+async fn near_best(root: &str, after: &str) -> bool {
+    let (Ok(best), Ok(reply)) = (
+        api::analyze(root, 12, "standard").await,
+        api::analyze(after, 12, "standard").await,
+    ) else {
+        return false;
+    };
+    close_enough(mover_win(&best), 100.0 - mover_win(&reply))
 }
 
 /// Puzzles from your own reviewed games: the positions where you went wrong,
@@ -486,7 +521,7 @@ impl Mine {
     }
 
     fn done(self) -> bool {
-        matches!(self.state.get(), Try::Found | Try::Shown)
+        matches!(self.state.get(), Try::Found | Try::Close | Try::Shown)
     }
 
     fn best(self) -> Option<(String, String)> {
@@ -515,6 +550,9 @@ impl Mine {
     }
 
     fn on_move(self, san: String, after: String) {
+        if self.state.get_untracked() == Try::Checking {
+            return;
+        }
         if self.done() {
             return;
         }
@@ -524,25 +562,55 @@ impl Mine {
         let best = review::san_of(&mistake.fen, &mistake.best, "standard").unwrap_or_default();
         // The check and mate marks may differ between the two spellings.
         let plain = |s: &str| s.trim_end_matches(['+', '#']).to_owned();
-        if plain(&san) == plain(&best) {
-            self.load.update(|l| l.1 = after);
-            self.state.set(Try::Found);
+        let key = (mistake.game_id, mistake.ply);
+        let solve = move |state: Try| {
+            self.state.set(state);
             self.solved.update(|solved| {
-                solved.insert((mistake.game_id, mistake.ply));
+                solved.insert(key);
             });
             self.solved.with_untracked(save_solved);
+        };
+        if plain(&san) == plain(&best) {
+            self.load.update(|l| l.1 = after);
+            solve(Try::Found);
+        } else if plain(&san) == plain(&mistake.played) {
+            // The move you made in the game is the one this puzzle is about.
+            self.missed(mistake.fen.clone());
         } else {
-            self.state.set(Try::Wrong);
-            let fen = mistake.fen.clone();
-            set_timeout(
-                move || {
-                    if self.state.try_get_untracked() == Some(Try::Wrong) {
-                        self.load.update(|l| *l = (l.0 + 1, fen));
-                    }
-                },
-                std::time::Duration::from_millis(500),
-            );
+            // Another move may be as good: ask the engine.
+            self.state.set(Try::Checking);
+            let root = mistake.fen.clone();
+            spawn_local(async move {
+                let close = near_best(&root, &after).await;
+                let still = self
+                    .current
+                    .try_get_untracked()
+                    .flatten()
+                    .is_some_and(|m| (m.game_id, m.ply) == key);
+                if !still {
+                    return;
+                }
+                if close {
+                    self.load.update(|l| l.1 = after);
+                    solve(Try::Close);
+                } else {
+                    self.missed(root);
+                }
+            });
         }
+    }
+
+    /// A wrong move: say so, then put the puzzle back.
+    fn missed(self, fen: String) {
+        self.state.set(Try::Wrong);
+        set_timeout(
+            move || {
+                if self.state.try_get_untracked() == Some(Try::Wrong) {
+                    self.load.update(|l| *l = (l.0 + 1, fen));
+                }
+            },
+            std::time::Duration::from_millis(500),
+        );
     }
 
     fn board(self) -> impl IntoView {
@@ -626,7 +694,9 @@ impl Mine {
                     match self.state.get() {
                         Try::Waiting => self.tf("you.puzzle_ask", &[("move", shown.clone())]),
                         Try::Wrong => self.tr("you.wrong").to_owned(),
+                        Try::Checking => self.tr("puzzles.checking").to_owned(),
                         Try::Found => self.tf("you.found", &[("move", answer)]),
+                        Try::Close => self.tf("puzzles.close", &[("move", answer)]),
                         Try::Shown => self.tf("you.shown", &[("move", answer)]),
                     }
                 };
@@ -634,7 +704,9 @@ impl Mine {
                     <div class="puzzle-now mine-now" data-state=move || match self.state.get() {
                         Try::Waiting => "waiting",
                         Try::Wrong => "wrong",
+                        Try::Checking => "checking",
                         Try::Found => "found",
+                        Try::Close => "close",
                         Try::Shown => "shown",
                     }>
                         <h2 class="puzzle-turn">{move || self.tr(to_move)}</h2>
@@ -675,5 +747,21 @@ impl Mine {
                 .into_any()
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::close_enough;
+
+    #[test]
+    fn a_move_within_five_points_of_the_best_is_close_enough() {
+        assert!(close_enough(60.0, 57.0));
+        assert!(close_enough(60.0, 55.0));
+        assert!(!close_enough(60.0, 54.0));
+        assert!(
+            close_enough(40.0, 45.0),
+            "better than the engine's line is fine"
+        );
     }
 }

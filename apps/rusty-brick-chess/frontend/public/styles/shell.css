@@ -698,3 +698,17 @@ kbd {
 .review-ai-ask { flex-wrap: wrap; }
 .review-ai-ask input { flex: 1 1 8rem; }
 .review-ai-ask input { flex: 1; min-width: 0; background: var(--sunk); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-s); padding: .4rem .55rem; font: inherit; font-size: .88rem; }
+
+/* ---- Everywhere: a visible focus ring for the keyboard, in the look's live
+   colour, and no motion when the system asks for less. ---- */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--live); outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important; scroll-behavior: auto !important;
+  }
+}
+.lib-empty, .explorer-empty { padding: 1.2rem 1rem; color: var(--ink-2); background: var(--sunk); border: 1px dashed var(--line-strong); border-radius: var(--radius-s); display: grid; gap: .6rem; justify-items: start; }
+.lib-empty p, .explorer-empty { margin: 0; }

@@ -45,12 +45,12 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
   await setField('.settings-form label:has(input[type=color]):nth-last-child(2) input[type=color]', "#365548");
   await checkbox("Coordinates", false);
   await checkbox("Animate the last move", true);
-  await setField('.settings-form input[type=range][max="400"]', "180");
+  await setField(".settings-form select.animation-speed", "200", "change");
   await clickText(".settings-form button", "Save");
   await waitFor(async () => {
     const saved = await settings();
     return saved.theme === "custom" && saved.board_light === "#d8c091" && saved.board_dark === "#365548"
-      && saved.show_coords === false && saved.animate_last_move === true && saved.piece_animation_ms === 180;
+      && saved.show_coords === false && saved.animate_last_move === true && saved.piece_animation_ms === 200;
   }, "board preferences did not persist");
   await command("Page.reload");
   await waitFor(() => evaluate('performance.getEntriesByType("navigation")[0]?.type === "reload" && !!document.querySelector(".settings-form")'), "settings did not reload");

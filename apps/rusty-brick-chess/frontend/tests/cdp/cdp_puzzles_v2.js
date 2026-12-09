@@ -63,7 +63,9 @@ withBrowser(async ({ command, evaluate, click, destination, view, screenshot }) 
     const p = await evaluate(`(() => { const el = document.querySelector('${board} [data-square="${name}"]'); el.scrollIntoView({block: "center"}); const r = el.getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()`);
     for (const type of ["mousePressed", "mouseReleased"]) await command("Input.dispatchMouseEvent", { type, ...p, button: "left", clickCount: 1 });
   };
-  const wrong = mistake.best === "h2h3" ? ["a2", "a3"] : ["h2", "h3"];
+  // The move you made in the game is always wrong (2.g4 allows mate).
+  assert.equal(mistake.played, "g4", "the puzzle is not about 2.g4");
+  const wrong = ["g2", "g4"];
   for (const sq of wrong) await square(sq);
   await waitFor(async () => (await state()) === "wrong", "a wrong move was not noticed");
   await waitFor(async () => (await piece(wrong[0])) && !(await piece(wrong[1])), "a wrong move was not taken back");

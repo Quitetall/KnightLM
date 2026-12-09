@@ -255,7 +255,14 @@ pub fn Board(
         }
     });
 
-    let anim_ms = move || animation_ms.map(|s| s.get()).unwrap_or(0).min(1000);
+    // The system's reduced-motion setting wins over any chosen speed.
+    let anim_ms = move || {
+        if crate::look::reduced_motion() {
+            0
+        } else {
+            animation_ms.map(|s| s.get()).unwrap_or(0).min(1000)
+        }
+    };
 
     // Keep the current move visible as the game advances.
     Effect::new(move |_| {

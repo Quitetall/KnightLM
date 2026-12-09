@@ -135,6 +135,9 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
                         view! {
                             <div class="opening">
                                 <div class="opening-name">{title}</div>
+                                {o.continuations.is_empty().then(|| view! {
+                                    <p class="explorer-empty">{move || i18n::t(&language.get(), "openings.empty")}</p>
+                                })}
                                 <div class="table open">
                                     <div class="row head">
                                         <span>{move || i18n::t(&language.get(), "db.move")}</span><span>{move || i18n::t(&language.get(), "db.games")}</span>

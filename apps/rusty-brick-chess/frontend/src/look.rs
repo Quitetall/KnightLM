@@ -29,3 +29,44 @@ pub fn apply(look: &str) {
         let _ = storage.set_item("rbc-look", look);
     }
 }
+
+/// The piece animation speeds Settings offers, in milliseconds, with their labels.
+pub const ANIMATION_SPEEDS: [(u32, &str); 4] = [
+    (0, "anim.off"),
+    (120, "anim.fast"),
+    (200, "anim.normal"),
+    (320, "anim.slow"),
+];
+
+/// The offered speed nearest to a stored one (older builds stored any value).
+pub fn animation_preset(ms: u32) -> u32 {
+    ANIMATION_SPEEDS
+        .iter()
+        .map(|(preset, _)| *preset)
+        .min_by_key(|preset| preset.abs_diff(ms))
+        .unwrap_or(0)
+}
+
+/// Whether the system asks for less motion.
+pub fn reduced_motion() -> bool {
+    web_sys::window()
+        .and_then(|w| {
+            w.match_media("(prefers-reduced-motion: reduce)")
+                .ok()
+                .flatten()
+        })
+        .is_some_and(|m| m.matches())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::animation_preset;
+
+    #[test]
+    fn a_stored_speed_shows_as_the_nearest_choice() {
+        assert_eq!(animation_preset(0), 0);
+        assert_eq!(animation_preset(180), 200);
+        assert_eq!(animation_preset(100), 120);
+        assert_eq!(animation_preset(400), 320);
+    }
+}
