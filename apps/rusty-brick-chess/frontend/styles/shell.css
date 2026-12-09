@@ -131,6 +131,8 @@ kbd {
 }
 .review .btn:hover { border-color: var(--line-strong); }
 .review .btn.primary { background: var(--act); color: var(--act-ink); border-color: transparent; }
+.review .btn:disabled { cursor: default; }
+.review .btn.primary:disabled { background: var(--raised); color: var(--muted); }
 .review .btn.quiet { background: transparent; border-color: transparent; color: var(--ink-2); }
 .review .review-moment { font-family: var(--num); }
 .review-stage .layout { margin-inline: auto; }
@@ -712,3 +714,5 @@ kbd {
 }
 .lib-empty, .explorer-empty { padding: 1.2rem 1rem; color: var(--ink-2); background: var(--sunk); border: 1px dashed var(--line-strong); border-radius: var(--radius-s); display: grid; gap: .6rem; justify-items: start; }
 .lib-empty p, .explorer-empty { margin: 0; }
+/* Study with no study open: only the list column. */
+.study-view > section:empty { display: none; }

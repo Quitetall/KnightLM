@@ -317,6 +317,11 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("study.studies", "Studies", "Estudios"),
     ("study.new", "New study", "Nuevo estudio"),
     (
+        "study.none",
+        "No studies yet. New study starts one with a first chapter.",
+        "Aún no hay estudios. Nuevo estudio crea uno con un primer capítulo.",
+    ),
+    (
         "study.pick",
         "Pick a study to open it.",
         "Elige un estudio para abrirlo.",

@@ -678,7 +678,7 @@ impl Play {
         let Some(payload) = self.detail.get_untracked() else {
             return;
         };
-        let pgn = payload["pgn"].as_str().unwrap_or("").to_string();
+        let pgn = seats::with_seat_names(payload["pgn"].as_str().unwrap_or(""), &payload);
         let ply = self
             .replay_ply
             .get_untracked()
