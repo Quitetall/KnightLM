@@ -563,8 +563,16 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("settings.group_general", "General", "General"),
     ("settings.group_look", "Look and board", "Aspecto y tablero"),
     ("settings.group_feel", "Moves and sound", "Jugadas y sonido"),
-    ("settings.group_access", "Accessibility and keys", "Accesibilidad y teclas"),
-    ("settings.group_engine", "Engines and models", "Motores y modelos"),
+    (
+        "settings.group_access",
+        "Accessibility and keys",
+        "Accesibilidad y teclas",
+    ),
+    (
+        "settings.group_engine",
+        "Engines and models",
+        "Motores y modelos",
+    ),
     ("settings.language", "Language", "Idioma"),
     ("settings.engines", "Engines", "Motores"),
     ("settings.sounds", "Sound", "Sonido"),
