@@ -1461,7 +1461,16 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     ("review.coach", "Coach", "Entrenador"),
     ("review.moments", "Key moments", "Momentos clave"),
-    ("review.ai_title", "Ask the coach", "Pregunta al entrenador"),
+    (
+        "review.ai_title",
+        "Ask about this game",
+        "Pregunta sobre esta partida",
+    ),
+    (
+        "review.accuracy_of",
+        "{name}'s accuracy",
+        "Precisión de {name}",
+    ),
     ("review.ai_explain", "Explain {move}", "Explicar {move}"),
     (
         "review.ai_explain_pick",

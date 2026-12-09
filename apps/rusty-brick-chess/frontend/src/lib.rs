@@ -870,6 +870,23 @@ pub fn App() -> impl IntoView {
                                     })}
                                     <span>{move || i18n::t(&language.get(), destination.label())}</span>
                                 </button>
+                                // The open hub lists its pages under it, as in the mockup.
+                                {move || (tab.get().destination() == destination && !hub_pages(destination).is_empty()).then(|| view! {
+                                    <ul class="subnav">
+                                        {hub_pages(destination).iter().map(|&page| view! {
+                                            <li>
+                                                <button
+                                                    class=move || if tab.get() == page { "subnav-item active" } else { "subnav-item" }
+                                                    aria-current=move || (tab.get() == page).then_some("page")
+                                                    data-subnav=tab_name(page)
+                                                    on:click=move |_| switch_tab(page)
+                                                >
+                                                    {move || i18n::t(&language.get(), page.label())}
+                                                </button>
+                                            </li>
+                                        }).collect_view()}
+                                    </ul>
+                                })}
                             }
                         })
                         .collect_view()}
@@ -1090,4 +1107,13 @@ fn global_keys(state: AppState) {
 pub fn start() {
     console_error_panic_hook::set_once();
     mount_to_body(|| view! { <App/> });
+}
+
+/// The pages a hub lists under it in the sidebar while it is open.
+fn hub_pages(hub: Tab) -> &'static [Tab] {
+    match hub {
+        Tab::Train => &[Tab::Puzzles, Tab::Study, Tab::Openings, Tab::Practice],
+        Tab::Workbench => &[Tab::Review, Tab::Analysis, Tab::Database],
+        _ => &[],
+    }
 }

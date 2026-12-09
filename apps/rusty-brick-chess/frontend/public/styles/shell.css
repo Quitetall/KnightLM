@@ -173,12 +173,13 @@ kbd {
 .review-badge.blunder { background: var(--b-blunder); }
 .review-try { font-size: .85rem; }
 .review-line { display: flex; align-items: center; justify-content: space-between; gap: .6rem; margin-top: .5rem; padding: .45rem .6rem; background: var(--sunk); border-radius: var(--radius-s); font-family: var(--num); font-size: .9rem; }
-.review-graph { position: relative; height: 96px; border-radius: var(--radius-s); background: var(--eval-b); cursor: pointer; overflow: hidden; }
+/* The graph as in the mockup: one line over a quiet ground, key moments as dots. */
+.review-graph { position: relative; height: 96px; border-radius: var(--radius-s); background: var(--sunk); cursor: pointer; overflow: hidden; }
 .review-graph svg { display: block; width: 100%; height: 100%; }
-.review-area { fill: var(--eval-w); opacity: .9; }
-.review-curve { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.review-area { display: none; }
+.review-curve { fill: none; stroke: var(--ink-2); stroke-width: 2; }
 .review-mid { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; opacity: .6; }
-.review-dot { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; border: 1.5px solid var(--eval-b); pointer-events: none; }
+.review-dot { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; border: 1.5px solid var(--sunk); pointer-events: none; }
 .review-dot.inaccuracy { background: var(--b-inacc); }
 .review-dot.mistake { background: var(--b-mistake); }
 .review-dot.blunder { background: var(--b-blunder); }
@@ -188,7 +189,8 @@ kbd {
 .review-table th[scope=row] { text-align: left; font-weight: 500; color: var(--ink-2); padding: .22rem 0; }
 .review-table th[scope=row] .review-badge { margin-right: .5rem; }
 .review-table td { text-align: right; font-family: var(--num); }
-.review-acc th, .review-acc td { font-size: 1.15rem; font-weight: 700; color: var(--ink); padding: .35rem 0 !important; }
+.review-acc { margin-top: .7rem; }
+.review-acc dt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .review-rule, .review-result { font-size: .78rem; color: var(--muted); }
 .review-sheet ol { list-style: none; margin: .5rem 0 0; padding: 0; max-height: 210px; overflow-y: auto; position: relative; }
 .review-sheet li { display: grid; grid-template-columns: 2.4rem 1fr 1fr; align-items: center; }
@@ -199,7 +201,15 @@ kbd {
 .review-san[aria-current] { background: var(--act); color: var(--act-ink); }
 .review-san[aria-current] .review-glyph { color: inherit; }
 .review-choose .btn { margin-top: 1rem; }
-@media (max-width: 900px) { .review { grid-template-columns: minmax(0, 1fr); } .review-stage { position: static; } }
+/* Three columns when there is room: board, review, and asking the coach. */
+.review-ask { margin: 0; padding: .85rem 1rem; }
+.review-ask h2 { margin: 0 0 .5rem; font-size: 1rem; }
+@media (min-width: 1260px) {
+  .review:has(> .review-ask) { grid-template-columns: minmax(0, 1fr) minmax(300px, 400px) minmax(260px, 340px); }
+  .review > .review-ask { position: sticky; top: 1rem; }
+}
+@media (max-width: 1259px) { .review > .review-ask { grid-column: 2; } }
+@media (max-width: 900px) { .review { grid-template-columns: minmax(0, 1fr); } .review-stage { position: static; } .review > .review-ask { grid-column: 1; } }
 
 /* ---- tab menu ---- */
 .ctx-scrim { position: fixed; inset: 0; z-index: 90; }
@@ -754,3 +764,10 @@ kbd {
 .study-view > .study-boards { grid-column: 2; grid-row: 1 / 4; }
 .study-board-slot { grid-template-columns: minmax(0, 1fr) 320px; }
 @media (max-width: 1100px) { .study-board-slot { grid-template-columns: minmax(0, 1fr); } }
+
+/* The open hub's pages, indented under it in the sidebar (as in the mockup). */
+.subnav { list-style: none; margin: .15rem 0 .35rem; padding: 0 0 0 1.6rem; display: grid; gap: 1px; }
+.subnav-item { width: 100%; text-align: left; background: transparent; border: 0; color: var(--ink-2); font-size: .85rem; padding: .38rem .65rem; border-radius: var(--radius-s); cursor: pointer; }
+.subnav-item:hover { background: var(--raised); color: var(--ink); }
+.subnav-item.active { background: var(--raised); color: var(--ink); font-weight: 600; }
+.lib-table:not(:has(.row.game)) { display: none; }
