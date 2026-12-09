@@ -617,7 +617,7 @@ kbd {
 .study-board-slot > :not(.layout):not(.study-practice-pane):not(.board-hint) { grid-column: 2; }
 .study-board-slot .layout { grid-template-columns: minmax(0, 1fr) !important; max-width: 620px; }
 .move-tree { display: grid; grid-template-columns: 2.2rem 1fr 1fr; gap: 1px 0; max-height: 18rem; overflow-y: auto; background: var(--sunk); border: 1px solid var(--line); border-radius: var(--radius-s); padding: .3rem; }
-.move-row { display: contents; }
+.move-tree > .move-row { display: contents; }
 .move-number { color: var(--muted); font-variant-numeric: tabular-nums; font-size: .8rem; padding: .25rem .3rem; text-align: right; }
 .move-cell { display: flex; align-items: center; gap: .2rem; min-width: 0; }
 .move-san { background: transparent !important; border: 0 !important; padding: .2rem .4rem !important; color: var(--ink) !important; font-weight: 600; border-radius: var(--radius-s) !important; }

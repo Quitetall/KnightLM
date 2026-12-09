@@ -707,3 +707,15 @@ body { overflow: hidden; }
 .board-wrap:hover .board-resize, .board-resize:focus-visible { opacity: 1; }
 .board-resize:focus-visible { outline: 2px solid var(--act); outline-offset: 1px; border-radius: 3px; }
 @media (prefers-reduced-motion: reduce) { .eval-fill { transition: none; } }
+
+/* The board's own panel (Analysis, Study): as quiet as the mockup's. */
+.panel .cap-row.none { display: none; }
+.panel .controls .icon-btn { display: inline-grid; place-items: center; width: 2.4rem; padding: .42rem 0; }
+.panel .controls .icon-btn svg { width: 1rem; height: 1rem; }
+.panel .load-label { font-size: .85rem; font-weight: 600; color: var(--ink-2); margin-bottom: -.5rem; }
+.panel .fen-line { display: flex; gap: .5rem; align-items: baseline; margin-top: -.4rem; }
+.panel .fen-line code { font-size: .72rem; color: var(--muted); overflow-wrap: anywhere; }
+.board-tools { display: grid; gap: .7rem; }
+.board-tools > summary { cursor: pointer; font-size: .85rem; font-weight: 600; color: var(--ink-2); }
+.board-tools[open] > summary { margin-bottom: .2rem; }
+.panel .load input { min-width: 0; }
