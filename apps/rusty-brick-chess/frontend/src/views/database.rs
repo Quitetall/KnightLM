@@ -53,6 +53,7 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
     // The game under the pointer (or focus): its last position and what to do
     // with it. The first game until you point at another.
     let picked = RwSignal::new(None::<api::GameSummary>);
+    let import_tools = NodeRef::<leptos::html::Details>::new();
     Effect::new(move |_| {
         let first = games.with(|g| g.first().cloned());
         let gone = picked.with_untracked(|p| {
@@ -313,10 +314,21 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
                         .collect_view()
                 }}
             </div>
+            {move || games.with(Vec::is_empty).then(|| view! {
+                <div class="lib-empty">
+                    <p>{move || i18n::t(&language.get(), "db.empty")}</p>
+                    <button type="button" class="btn primary sm" on:click=move |_| {
+                        if let Some(tools) = import_tools.get() {
+                            tools.set_open(true);
+                            tools.scroll_into_view();
+                        }
+                    }>{move || i18n::t(&language.get(), "db.import_games")}</button>
+                </div>
+            })}
             </div>
             {preview}
             </div>
-            <details class="lib-tools">
+            <details class="lib-tools" node_ref=import_tools>
                 <summary>{move || i18n::t(&language.get(), "db.import_games")}</summary>
             <div class="import">
                 <textarea

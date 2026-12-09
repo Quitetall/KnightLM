@@ -345,6 +345,11 @@ struct Play {
     saved: RwSignal<bool>,
     /// The Library game this one was saved as, so saving again adds no copy.
     saved_id: RwSignal<Option<i64>>,
+    /// A save on its way: another waits for it instead of importing twice.
+    saving: RwSignal<bool>,
+    /// The game this page last showed in progress. Only a game seen to finish
+    /// here is saved by itself; reopening an old one does not import it again.
+    live: RwSignal<Option<String>>,
     /// Wall-clock time, refreshed while a timed game runs.
     now: RwSignal<i64>,
     /// The game and ply a timeout was already reported for.
@@ -679,22 +684,29 @@ impl Play {
             .get_untracked()
             .unwrap_or_else(|| payload["moves"].as_array().map_or(0, Vec::len));
         let ctx = self.ctx;
-        let already = self.saved_id.get_untracked();
         let lang = self.language.get_untracked();
         spawn_local(async move {
-            let id = match already {
+            while self.saving.get_untracked() {
+                gloo_timers::future::TimeoutFuture::new(100).await;
+            }
+            let id = match self.saved_id.get_untracked() {
                 Some(id) => id,
-                None => match db_api::import_pgn_ids(&pgn).await {
-                    Ok(ids) if ids.is_empty() => {
-                        self.message.set("Nothing was saved.".into());
-                        return;
+                None => {
+                    self.saving.set(true);
+                    let imported = db_api::import_pgn_ids(&pgn).await;
+                    self.saving.set(false);
+                    match imported {
+                        Ok(ids) if ids.is_empty() => {
+                            self.message.set("Nothing was saved.".into());
+                            return;
+                        }
+                        Ok(ids) => ids[0],
+                        Err(error) => {
+                            self.message.set(plain(&error));
+                            return;
+                        }
                     }
-                    Ok(ids) => ids[0],
-                    Err(error) => {
-                        self.message.set(plain(&error));
-                        return;
-                    }
-                },
+                }
             };
             self.saved.set(true);
             self.saved_id.set(Some(id));
@@ -801,6 +813,8 @@ pub fn play(ctx: AppCtx) -> impl IntoView {
         marks: RwSignal::new(Vec::new()),
         saved: RwSignal::new(false),
         saved_id: RwSignal::new(None),
+        saving: RwSignal::new(false),
+        live: RwSignal::new(None),
         now: RwSignal::new(now_ms()),
         flagged: RwSignal::new(None),
     };
@@ -888,7 +902,10 @@ pub fn play(ctx: AppCtx) -> impl IntoView {
             <aside class="play-panel" aria-label=move || i18n::t(&language.get(), "nav.play")>
                 {move || match play.detail.get() {
                     None => setup_panel(play).into_any(),
-                    Some(payload) if payload["result"].is_null() => game_panel(play, payload).into_any(),
+                    Some(payload) if payload["result"].is_null() => {
+                        play.live.set(play.selected.get_untracked());
+                        game_panel(play, payload).into_any()
+                    }
                     Some(payload) => result_panel(play, payload).into_any(),
                 }}
             </aside>
@@ -1711,6 +1728,13 @@ fn result_panel(play: Play, payload: Value) -> impl IntoView {
     let plies = payload["moves"].as_array().map_or(0, Vec::len);
     let pgn = payload["pgn"].as_str().unwrap_or("").to_string();
     let tournament = payload["tournament"] == true;
+    // A finished game goes to the Library by itself; tournament games are kept
+    // by the tournament.
+    let seen_live = play.live.get_untracked().is_some()
+        && play.live.get_untracked() == play.selected.get_untracked();
+    if !tournament && plies > 0 && seen_live && !play.saved.get_untracked() {
+        play.save(Then::Stay);
+    }
     view! {
         <div class="play-result">
             <p class="result-head" role="status">{t(head)}</p>

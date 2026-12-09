@@ -192,8 +192,21 @@ shortcut or selecting KnightLM in Play. [KnightLM model map](../model/README.md)
 ## The tabs
 
 The sidebar has Home, Play, Train, Workbench and Settings (`frontend/src/model.rs`). Train opens
-Puzzles, Openings, Study and Practice; Workbench opens Analysis, Database, Engines, Tournaments,
-Assistant, Compare and Stats.
+Puzzles, Openings, Study and Practice; Workbench opens Analysis, Database (shown as Library),
+Engines, Tournaments, Assistant, Compare and Stats. A few things that are easy to miss:
+
+- **Keyboard.** `/` or Ctrl+K opens the command bar: go to a page, change the look, or type a
+  move for the Analysis board. `?` lists every shortcut.
+- **Text mode.** Turn it on in Settings or from the command bar. Analysis then gains a text
+  board, with a skip link to it: type a move, or ask `pieces`, `scan e`, `d5`, `legal` or
+  `help`. Answers and every move are read out from a live region.
+- **Review.** A game you finish in Play is saved to the Library. **Review** gives accuracy,
+  move labels and key moments. With a model URL set in Settings, the coach box can also
+  explain a move or answer a question.
+- **Study.** Each move takes a comment and a mark. Arrows drawn with a right-drag are kept with
+  their position. **Practise this line** asks you for the study's moves.
+- **Colours.** Settings → Highlight and arrow colours changes the last-move, selection, premove
+  and check highlights and the four arrow brushes for every look.
 
 ## Other commands
 

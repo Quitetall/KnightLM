@@ -123,12 +123,13 @@ withBrowser(async (ctx) => {
   await playMove("e2", "e4");
   await waitFor(async () => (await match(id)).moves.length >= 2 && (await status()) === "Your move"
     && await evaluate(`document.querySelector(".match-resign")?.disabled === false`), "the bot did not reply");
-  await click(".match-resign");
-  await waitFor(() => evaluate(`!!document.querySelector(".match-review")`), "no Review button on the finished game");
   const count = () => evaluate(`fetch("/api/games").then(r => r.json()).then(g => (g.games || g).length)`);
   const before = await count();
-  await click(".match-save");
-  await waitFor(() => evaluate(`document.querySelector(".match-save")?.disabled`), "the game was not saved");
+  await click(".match-resign");
+  await waitFor(() => evaluate(`!!document.querySelector(".match-review")`), "no Review button on the finished game");
+  // A finished game saves itself; the button says so.
+  await waitFor(() => evaluate(`document.querySelector(".match-save")?.disabled`), "the finished game did not save itself");
+  await waitFor(async () => (await count()) === before + 1, "the finished game is not in the Library");
   await click(".match-review");
   await waitFor(() => evaluate(`!!document.querySelector(".review .review-sheet [data-ply='2']")`), "Play did not open the review");
   await waitFor(() => evaluate(`!!document.querySelector('[data-accuracy="white"]')`), "the Play game got no verdict");
