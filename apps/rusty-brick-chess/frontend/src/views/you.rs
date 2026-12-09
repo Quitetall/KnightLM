@@ -276,7 +276,7 @@ fn last_hero(page: Page, game: YourGame) -> impl IntoView {
         "drawn" => "you.drew_with",
         _ => "you.unfinished_with",
     };
-    let title = format!("{} – {}", game.white, game.black);
+    let title = format!("{} vs {}", game.white, game.black);
     let opening = game.opening.clone();
     let YourGame {
         id,
@@ -491,11 +491,14 @@ fn study_card(page: Page, study: InStudy) -> impl IntoView {
         ("chapter", study.chapter),
     ];
     let id = study.id;
+    // How far through the study you are, as the mockup's bar.
+    let done = format!("width: {}%", study.at * 100 / study.of.max(1));
     view! {
         <article class="home-card" data-home="study">
             <h2>{move || page.tr("you.study")}</h2>
             <p>{study.title}</p>
             <p class="muted">{move || page.tf("you.chapter", &place)}</p>
+            <div class="home-progress" aria-hidden="true"><div style=done></div></div>
             <div class="home-actions">
                 <button
                     class="btn"

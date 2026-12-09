@@ -326,6 +326,10 @@ kbd {
 .home-still, .home-solver-board { --board-max: 100%; min-width: 0; }
 .home-still { pointer-events: none; }
 .home-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .2rem; }
+/* In the cards below the lead one, the action spans the card, as in the mockup. */
+.home-cards > .home-card > .home-actions:last-child .btn { flex: 1; }
+.home-progress { height: 8px; background: var(--raised); border-radius: 4px; overflow: hidden; }
+.home-progress > div { height: 100%; background: var(--act); border-radius: 4px; }
 .home .btn {
   font: inherit; font-size: .9rem; padding: .45rem .85rem; border-radius: var(--radius-s); cursor: pointer;
   background: var(--raised); color: var(--ink); border: 1px solid var(--line);
