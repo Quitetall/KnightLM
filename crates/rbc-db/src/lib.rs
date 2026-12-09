@@ -1094,7 +1094,13 @@ impl Db {
     pub fn delete_game(&self, id: i64) -> Result<bool> {
         let mut conn = self.conn.lock().expect("db lock");
         let tx = conn.transaction()?;
-        for table in ["positions", "annotations", "evals", "collection_games"] {
+        for table in [
+            "positions",
+            "annotations",
+            "evals",
+            "game_reviews",
+            "collection_games",
+        ] {
             tx.execute(
                 &format!("DELETE FROM {table} WHERE game_id = ?1"),
                 params![id],
@@ -1148,7 +1154,7 @@ impl Db {
             "UPDATE games SET moves = ?2, movetext = ?3, ply_count = ?4 WHERE id = ?1",
             params![id, sans.join(" "), movetext, sans.len() as i64],
         )?;
-        for table in ["positions", "evals", "annotations"] {
+        for table in ["positions", "evals", "game_reviews", "annotations"] {
             tx.execute(
                 &format!("DELETE FROM {table} WHERE game_id = ?1"),
                 params![id],

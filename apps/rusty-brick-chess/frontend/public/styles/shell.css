@@ -297,3 +297,51 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   .ws-icon { transition: none; }
 }
+
+/* ---- Home: your chess ---- */
+.home > * { flex: none; width: 100%; max-width: 1240px; }
+.home-title {
+  margin: .4rem 0 0; font-family: var(--display); font-weight: var(--display-wt);
+  font-stretch: calc(var(--display-wdth) * 1%); font-size: clamp(1.8rem, 3vw, 2.4rem); letter-spacing: -.01em;
+}
+.home-card { display: grid; gap: .6rem; align-content: start; padding: 1rem 1.1rem; min-width: 0; background: var(--surface); border-radius: var(--radius); }
+:root[data-look=informator] .home-card { border: 1.5px solid var(--ink); }
+.home-card p, .home-card h2, .home-card h3, .home-puzzles h2 { margin: 0; }
+.home-card h2, .home-puzzles h2 { font-size: 1.05rem; }
+.home-card h3 { font-size: 1rem; }
+.home-puzzles { display: grid; gap: .75rem; }
+.home-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 1rem; }
+.home-hero-game { grid-template-columns: minmax(200px, 320px) minmax(0, 1fr); gap: 1.5rem; align-items: center; }
+.home-hero-game > div:last-child { display: grid; gap: .6rem; }
+.home-hero-game h2, .home-start h2 { font-family: var(--display); font-weight: var(--display-wt); font-size: clamp(1.5rem, 2.6vw, 2.2rem); line-height: 1.15; overflow-wrap: anywhere; }
+.home-solver { grid-template-columns: minmax(240px, 460px) minmax(0, 1fr); }
+.home-still, .home-solver-board { --board-max: 100%; min-width: 0; }
+.home-still { pointer-events: none; }
+.home-puzzle { max-width: 420px; }
+.home-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .2rem; }
+.home .btn {
+  font: inherit; font-size: .9rem; padding: .45rem .85rem; border-radius: var(--radius-s); cursor: pointer;
+  background: var(--raised); color: var(--ink); border: 1px solid var(--line);
+}
+.home .btn:hover { border-color: var(--line-strong); }
+.home .btn.primary { background: var(--act); color: var(--act-ink); border-color: transparent; }
+.home-acc { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; margin: 0; }
+.home-acc div { padding: .6rem .75rem; background: var(--bg); border-radius: var(--radius-s); }
+.home-acc dt { color: var(--muted); font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-acc dd { margin: 0; font: 700 1.7rem/1.1 var(--num); }
+.home-record { display: flex; flex-wrap: wrap; gap: .3rem 1rem; }
+.home-record b { font: 700 1.7rem/1.1 var(--num); }
+.home-chart { width: 100%; height: 56px; }
+.home-chart polyline { stroke: var(--act); stroke-width: 2.5; stroke-linejoin: round; }
+.home-scroll { overflow-x: auto; }
+.home-table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.home-table th, .home-table td { padding: .5rem; text-align: left; border-bottom: 1px solid var(--line); }
+.home-table thead th { color: var(--muted); font-weight: 600; }
+.home-table tbody th { font-weight: 500; }
+.home-table .r { text-align: right; font-variant-numeric: tabular-nums; }
+.home-wdl { display: flex; min-width: 120px; max-width: 220px; height: 16px; border-radius: 3px; overflow: hidden; border: 1px solid var(--line-strong); font: 600 .68rem/14px var(--num); }
+.home-wdl i { flex: 1 1 0; min-width: 1.1em; font-style: normal; text-align: center; }
+.home-wdl .w { background: var(--eval-w); color: var(--eval-b); }
+.home-wdl .d { background: var(--muted); color: var(--bg); }
+.home-wdl .l { background: var(--eval-b); color: var(--eval-w); }
+@media (max-width: 700px) { .home-hero-game, .home-solver { grid-template-columns: minmax(0, 1fr); } }

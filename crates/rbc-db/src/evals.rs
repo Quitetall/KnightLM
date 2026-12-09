@@ -1,6 +1,7 @@
 //! Per-game evals and editable PGN tags.
 
 use super::*;
+use rusqlite::OptionalExtension;
 
 /// Editable PGN tags. Only the fields present are written.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -36,6 +37,29 @@ pub struct EvalRow {
 }
 
 impl Db {
+    /// Keep a game's review (a report as JSON), replacing an earlier one.
+    pub fn save_review(&self, game_id: i64, depth: u32, report_json: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("db lock");
+        conn.execute(
+            "INSERT OR REPLACE INTO game_reviews (game_id, depth, report_json)
+             SELECT id, ?2, ?3 FROM games WHERE id = ?1",
+            params![game_id, depth, report_json],
+        )?;
+        Ok(())
+    }
+
+    /// A game's kept review, as JSON.
+    pub fn review(&self, game_id: i64) -> Result<Option<String>> {
+        let conn = self.conn.lock().expect("db lock");
+        Ok(conn
+            .query_row(
+                "SELECT report_json FROM game_reviews WHERE game_id = ?1",
+                params![game_id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     pub fn save_evals(
         &self,
         game_id: i64,

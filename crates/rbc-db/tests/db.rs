@@ -784,3 +784,20 @@ fn ai_session_budget_survives_a_reopen_of_the_row() {
     assert_eq!(reloaded.token_budget, Some(500));
     assert_eq!(reloaded.tokens_used, 120);
 }
+
+#[test]
+fn a_review_is_kept_until_its_game_changes() {
+    let db = Db::open_memory().unwrap();
+    let id = db.import_pgn(PGN, None).unwrap()[0];
+    assert!(db.review(id).unwrap().is_none());
+    db.save_review(id, 8, "{}").unwrap();
+    db.save_review(id, 12, r#"{"a":1}"#).unwrap();
+    assert_eq!(db.review(id).unwrap().as_deref(), Some(r#"{"a":1}"#));
+    db.update_moves(id, "e4 e5").unwrap();
+    assert!(db.review(id).unwrap().is_none(), "the moves changed");
+    db.save_review(id, 8, "{}").unwrap();
+    db.delete_game(id).unwrap();
+    assert!(db.review(id).unwrap().is_none(), "the game is gone");
+    db.save_review(id, 8, "{}").unwrap();
+    assert!(db.review(id).unwrap().is_none(), "no such game");
+}

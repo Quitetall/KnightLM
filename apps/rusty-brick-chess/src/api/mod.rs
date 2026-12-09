@@ -36,6 +36,7 @@ mod puzzles;
 mod repertoire;
 mod settings;
 mod vision;
+mod you;
 
 pub use accounts::*;
 pub use analysis::*;
@@ -50,6 +51,7 @@ pub use puzzles::*;
 pub use repertoire::*;
 pub use settings::*;
 pub use vision::*;
+pub use you::*;
 
 #[derive(Clone)]
 pub struct AppState {

@@ -295,11 +295,8 @@ nav { display: flex; flex-direction: column; gap: .25rem; }
 .account-actions { display: flex; gap: .8rem; align-items: center; flex-wrap: wrap; }
 .account-actions label { display: flex; gap: .35rem; align-items: center; font-size: .72rem; color: var(--muted); }
 .account-actions input { width: 5rem; padding: .3rem .4rem; border-radius: 6px; background: var(--sunk); color: var(--text); border: 1px solid var(--line); }
-.home-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .7rem; }
-.home-stat { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: .8rem 1rem; }
-.home-stat-value { font-size: 1.5rem; font-weight: 700; }
-.home-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
-.home .row.game { grid-template-columns: 2.4rem 1fr 1fr .6rem 1.1fr; }
+.home .row { grid-template-columns: 2.4rem minmax(0, 1fr) minmax(0, 1fr) 4.5rem minmax(0, 1.1fr); }
+.home .row span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .home .hidden-title { display: none; }
 .profile-card { display: flex; flex-direction: column; gap: .15rem; margin-top: .6rem; padding: .7rem .8rem; background: var(--sunk); border: 1px solid var(--line); border-radius: 9px; }
 .profile-name { font-weight: 700; }
@@ -510,7 +507,6 @@ body { overflow: hidden; }
 }
 @media (max-width: 1000px) {
   .app { grid-template-columns: 1fr; }
-  .home-grid, .home-stats { grid-template-columns: 1fr; }
   .sidebar { flex-direction: row; flex-wrap: wrap; }
   nav { flex-direction: row; }
   .analysis { grid-template-columns: 1fr; }

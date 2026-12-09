@@ -12,6 +12,16 @@ use leptos::task::spawn_local;
 use crate::api::{self, ChapterInfo, StudyInfo};
 use crate::i18n;
 
+thread_local! {
+    /// The study to open when the page next loads, asked for from elsewhere.
+    static OPEN_NEXT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Open this study the next time the Study page loads.
+pub fn open_next(id: &str) {
+    OPEN_NEXT.with(|next| *next.borrow_mut() = Some(id.to_owned()));
+}
+
 #[component]
 pub fn StudyView(
     /// The language signal, so labels follow the rest of the app.
@@ -93,6 +103,16 @@ pub fn StudyView(
     };
 
     reload_studies();
+    if let Some(id) = OPEN_NEXT.with(|next| next.borrow_mut().take()) {
+        spawn_local(async move {
+            if let Ok(list) = api::list_studies().await
+                && let Some(study) = list.into_iter().find(|s| s.id == id)
+            {
+                open_study.set(Some(study));
+                load_chapters(id);
+            }
+        });
+    }
 
     // The middle column follows the selected board. One effect keeps the board,
     // its moves, its shapes and its annotations together, so the tree and the

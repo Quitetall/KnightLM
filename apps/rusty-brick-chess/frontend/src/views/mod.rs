@@ -19,5 +19,6 @@ pub mod stats;
 pub mod study;
 pub mod tournaments;
 pub mod workspaces;
+pub mod you;
 pub use app_ctx::AppCtx;
 pub use app_state::AppState;

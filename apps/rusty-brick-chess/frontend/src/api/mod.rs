@@ -13,6 +13,7 @@ mod puzzles;
 mod repertoire;
 mod settings;
 mod studies;
+mod you;
 
 pub use accounts::*;
 pub use analysis::*;
@@ -24,6 +25,7 @@ pub use puzzles::*;
 pub use repertoire::*;
 pub use settings::*;
 pub use studies::*;
+pub use you::*;
 
 fn encode(s: &str) -> String {
     let mut out = String::new();
