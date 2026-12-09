@@ -29,7 +29,9 @@ is main 6009414's loop (CI on a branch that has not changed the loop yet), save 
 User-mode emulation of an AMD CPU (qemu-x86_64 -cpu EPYC-Milan-v1) does not do: it takes MKL's AMD code paths but
 computed final weights that GitHub's AMD runner did not.
 
-Nothing here says anything about chess strength.
+The other tests pin the factored pieces on their own: the step plan, parameter groups, reading micro-batches and
+windows off a stream (torch-free), and the language-model pieces of the CUDA-only reference trainer
+(`model.blut_train.lm`) on a tiny CPU model. Nothing here says anything about chess strength.
 """
 
 import argparse
@@ -42,7 +44,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
+from model.blut_train import common
 from model.policy_head import test_joint as J
 from model.serve import test_head as T
 from model.tests import fake_backend
@@ -271,6 +275,128 @@ class JointGolden(unittest.TestCase):
                         for key in ("head_loss", "lm_loss", "grad_norm"):
                             if x[key] is not None:
                                 self.assertAlmostEqual(x[key], y[key], delta=1e-4 * abs(x[key]))
+
+
+class Stream:
+    """A row stream like `RowStream`: JSON lines, then None."""
+
+    def __init__(self, rows):
+        self.lines = [json.dumps(r) + "\n" for r in rows]
+
+    def next_line(self):
+        return self.lines.pop(0) if self.lines else None
+
+
+def build_short(rows):
+    """A micro-batch that fits when every row's n is below 5."""
+    return {"ns": [r["n"] for r in rows], "fits": all(r["n"] < 5 for r in rows)}
+
+
+class CommonTests(unittest.TestCase):
+    def test_the_step_plan(self):
+        from model.policy_head import joint
+
+        self.assertEqual(common.plan_steps(10, 2, 2, 2), 4)  # 2 epochs x (10 // 4) whole steps
+        self.assertEqual(common.plan_steps(10, 2, 2, 2, max_steps=7), 7)
+        self.assertEqual(common.plan_steps(3, 1, 2, 2), 0)
+        self.assertIs(joint.plan_steps, common.plan_steps)  # model.encoder.task calls it through joint
+
+    def test_parameter_groups_keep_their_order_and_multipliers(self):
+        groups = common.build_param_groups(0.1, [(iter(["h1", "h2"]), 10.0), ([], None), (["a"], None)])
+        self.assertEqual(groups, [{"params": ["h1", "h2"], "lr": 0.1 * 10.0}, {"params": ["a"], "lr": 0.1}])
+
+    def test_a_micro_batch_that_does_not_fit_is_dropped_whole_and_counted(self):
+        stream = Stream([{"n": 1}, {"n": 9}, {"n": 2}, {"n": 3}, {"n": 4}])
+        self.assertEqual(common.next_micro(stream, 2, build_short), ({"ns": [2, 3], "fits": True}, 2))
+        self.assertEqual(common.next_micro(stream, 2, build_short), (None, 0))  # one row left: not a micro-batch
+
+    def test_a_window_is_short_only_when_the_stream_ends(self):
+        rows = [{"n": n} for n in (1, 2, 7, 1, 3, 4, 1)]
+        stream = Stream(rows)
+        window, dropped = common.next_window(stream, 2, 2, build_short)
+        self.assertEqual(([m["ns"] for m in window], dropped), ([[1, 2], [3, 4]], 2))
+        window, dropped = common.next_window(stream, 2, 2, build_short)
+        self.assertEqual((window, dropped), ([], 0))
+
+
+@unittest.skipIf(torch is None, "torch, numpy or peft not installed")
+class LanguageModelTests(unittest.TestCase):
+    """`model.blut_train.lm`, the loop body of the CUDA-only reference trainer, on a tiny CPU model."""
+
+    def tiny(self, seed=0):
+        from torch import nn
+
+        class TinyLM(nn.Module):
+            def __init__(self):
+                super().__init__()
+                torch.manual_seed(seed)
+                self.embed, self.out = nn.Embedding(16, 8), nn.Linear(8, 16)
+
+            def forward(self, input_ids, attention_mask, labels=None, use_cache=None):
+                logits = self.out(self.embed(input_ids))
+                loss = torch.nn.functional.cross_entropy(logits.view(-1, 16), labels.view(-1), ignore_index=-100)
+                return SimpleNamespace(loss=loss, logits=logits)
+
+        return TinyLM()
+
+    EXAMPLES = [([1, 2], [1, 2, 3, 4, 5]), ([6], [6, 7]), ([8, 9, 10], [8, 9, 10, 11, 12, 13])]
+
+    def test_training_tensors_pad_right_and_carry_loss_on_the_completion_only(self):
+        from model.blut_train import lm
+
+        got = lm.tensors(self.EXAMPLES[:2], 0, "cpu")
+        self.assertEqual(got["input_ids"].tolist(), [[1, 2, 3, 4, 5], [6, 7, 0, 0, 0]])
+        self.assertEqual(got["attention_mask"].tolist(), [[1, 1, 1, 1, 1], [1, 1, 0, 0, 0]])
+        self.assertEqual(got["labels"].tolist(), [[-100, -100, 3, 4, 5], [-100, 7, -100, -100, -100]])
+        prompts = lm.tensors(self.EXAMPLES[:2], 0, "cpu", generate=True)
+        self.assertEqual(set(prompts), {"input_ids", "attention_mask"})
+        self.assertEqual(prompts["input_ids"].tolist(), [[1, 2], [0, 6]])
+        self.assertEqual(prompts["attention_mask"].tolist(), [[1, 1], [0, 1]])
+        self.assertEqual([len(b) for b in lm.batches(self.EXAMPLES, 2)], [2, 1])
+
+    def test_the_holdout_loss_is_token_weighted(self):
+        from model.blut_train import lm
+
+        model = self.tiny()
+        whole = lm.holdout_loss(model, self.EXAMPLES, 3, 0, "cpu")  # one batch: the mean over all 7 loss tokens
+        per_row = lm.holdout_loss(model, self.EXAMPLES, 1, 0, "cpu")  # three batches of 3, 1 and 3 loss tokens
+        self.assertAlmostEqual(per_row, whole, places=5)
+        means = [float(model(**lm.tensors([e], 0, "cpu")).loss.detach()) for e in self.EXAMPLES]
+        self.assertNotAlmostEqual(per_row, sum(means) / len(means), places=3)  # not the plain mean of batch means
+
+    def test_a_step_trains_and_a_non_finite_loss_names_its_step(self):
+        from model.blut_train import lm
+
+        model = self.tiny()
+        params = list(model.parameters())
+        before = [p.detach().clone() for p in params]
+        inputs = lm.tensors(self.EXAMPLES, 0, "cpu")
+        expected = float(model(**inputs).loss.detach())
+        optimizer = torch.optim.AdamW(params, lr=0.01)
+        loss, norm = lm.lm_step(model, optimizer, params, inputs, 1, max_norm=1.0)
+        self.assertEqual(loss, expected)
+        self.assertGreater(norm, 0.0)
+        self.assertTrue(any(not torch.equal(a, p) for a, p in zip(before, params)))
+        with torch.no_grad():
+            model.out.bias.fill_(float("nan"))
+        with self.assertRaisesRegex(RuntimeError, "non-finite training loss at step 7"):
+            lm.lm_step(model, optimizer, params, inputs, 7)
+
+
+@unittest.skipIf(torch is None, "torch, numpy or peft not installed")
+class HeadStepTests(T.HostCase):
+    def test_window_totals_and_the_head_only_parameter_parts(self):
+        from model.blut_train import head as head_steps
+        from model.policy_head.head import MoveHead
+
+        window = [{"rows": 2, "lm_tokens": 30}, {"rows": 1, "lm_tokens": 12}]
+        self.assertEqual(head_steps.window_totals(window), (3, 42))
+        host, head = self.host(), MoveHead(self.HIDDEN)
+        parts, adapter = head_steps.param_parts(host, head, {"head_lr_mult": 4.0}, joint=False)
+        self.assertEqual(adapter, [])
+        groups = common.build_param_groups(0.5, parts)
+        self.assertEqual([g["lr"] for g in groups], [2.0])
+        self.assertEqual(groups[0]["params"], list(head.parameters()))
 
 
 def main():
