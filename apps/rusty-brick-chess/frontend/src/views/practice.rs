@@ -61,11 +61,13 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
     view! {
         <section class="practice">
             <div class="panel practice-controls">
-                <div class="row-btns">
+                <div class="row-btns practice-modes" role="tablist" aria-label=move || i18n::t(&language.get(), "nav.practice")>
                     <button
                         class=move || {
                             if practice_mode.get() == "guess" { "mode active" } else { "mode" }
                         }
+                        role="tab"
+                        aria-selected=move || if practice_mode.get() == "guess" { "true" } else { "false" }
                         on:click=move |_| practice_mode.set("guess".into())
                     >
                         {move || i18n::t(&language.get(), "practice.guess")}
@@ -74,6 +76,8 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
                         class=move || {
                             if practice_mode.get() == "spar" { "mode active" } else { "mode" }
                         }
+                        role="tab"
+                        aria-selected=move || if practice_mode.get() == "spar" { "true" } else { "false" }
                         on:click=move |_| practice_mode.set("spar".into())
                     >
                         {move || i18n::t(&language.get(), "practice.spar")}
@@ -82,6 +86,8 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
                         class=move || {
                             if practice_mode.get() == "engine" { "mode active" } else { "mode" }
                         }
+                        role="tab"
+                        aria-selected=move || if practice_mode.get() == "engine" { "true" } else { "false" }
                         on:click=move |_| practice_mode.set("engine".into())
                     >
                         {move || i18n::t(&language.get(), "practice.match")}
