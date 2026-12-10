@@ -167,6 +167,7 @@ impl Engine {
     }
 
     fn send(&mut self, cmd: &str) -> Result<()> {
+        one_line(cmd)?;
         self.stdin
             .write_all(cmd.as_bytes())
             .context("write to engine")?;
@@ -443,6 +444,31 @@ impl Drop for Engine {
     fn drop(&mut self) {
         let _ = self.send("quit");
         let _ = self.child.wait();
+    }
+}
+
+/// A UCI command is one line. Text from a request (a FEN, an option value)
+/// that carried a line break would otherwise become a second command of its
+/// own (`setoption name Debug Log File value /any/path` writes anywhere), so
+/// every command sent to an engine is checked here.
+pub fn one_line(cmd: &str) -> Result<()> {
+    ensure!(
+        !cmd.chars().any(|c| c.is_control()),
+        "refused an engine command containing a line break or control character"
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod one_line_tests {
+    use super::one_line;
+
+    #[test]
+    fn a_command_with_a_line_break_is_refused() {
+        assert!(one_line("position fen 8/8/8/8/8/8/8/K6k w - - 0 1").is_ok());
+        assert!(one_line("position fen x\nsetoption name Debug Log File value /tmp/x").is_err());
+        assert!(one_line("position fen x\rquit").is_err());
+        assert!(one_line("go depth 5\u{0}").is_err());
     }
 }
 
