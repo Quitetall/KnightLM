@@ -15,6 +15,7 @@ mod lamu_runtime;
 pub mod launch_guard;
 mod mcp;
 pub mod model_runtime;
+pub mod net;
 pub mod pieces;
 mod provider_api;
 mod providers;

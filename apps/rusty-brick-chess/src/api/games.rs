@@ -35,38 +35,19 @@ pub async fn profile(
         limit: Some(q.limit.unwrap_or(12).clamp(1, 100)),
         ..Default::default()
     };
-    let all = state.db.query(&rbc_db::GameQuery {
-        player: Some(name.clone()),
-        limit: Some(100_000),
-        ..Default::default()
-    })?;
+    let record = state.db.player_record(&name)?;
     let mut out = Profile {
         name,
-        games: all.total,
-        as_white: 0,
-        as_black: 0,
-        wins: 0,
-        draws: 0,
-        losses: 0,
-        unfinished: 0,
+        games: record.games as _,
+        as_white: record.as_white as _,
+        as_black: record.as_black as _,
+        wins: record.wins as _,
+        draws: record.draws as _,
+        losses: record.losses as _,
+        unfinished: record.unfinished as _,
         score_pct: 0.0,
         recent: state.db.query(&query)?.games,
     };
-    for game in &all.games {
-        let white = game.white.eq_ignore_ascii_case(&out.name);
-        if white {
-            out.as_white += 1;
-        } else if game.black.eq_ignore_ascii_case(&out.name) {
-            out.as_black += 1;
-        }
-        match game.result.as_str() {
-            "1-0" if white => out.wins += 1,
-            "0-1" if !white => out.wins += 1,
-            "1/2-1/2" => out.draws += 1,
-            "*" => out.unfinished += 1,
-            _ => out.losses += 1,
-        }
-    }
     let decided = out.wins + out.draws + out.losses;
     if decided > 0 {
         out.score_pct = (out.wins as f32 + out.draws as f32 * 0.5) / decided as f32 * 100.0;

@@ -8,7 +8,6 @@
 //! `lichess_token`; `migrate_plaintext_token` moves it into the keyring.
 
 use anyhow::{Context, Result, bail};
-use std::time::Duration;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
 pub struct Profile {
@@ -30,11 +29,7 @@ pub struct Account {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(30)))
-        .user_agent("RustyBrickChess/0.1 (local chess app)")
-        .build()
-        .into()
+    crate::net::agent(crate::net::ARCHIVE)
 }
 
 fn get_json(url: &str, token: Option<&str>) -> Result<serde_json::Value> {

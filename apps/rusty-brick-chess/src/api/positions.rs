@@ -88,7 +88,7 @@ fn parse_lichess_explorer(body: &str) -> Option<rbc_db::Explorer> {
 }
 
 fn fetch_lichess_explorer(fen: &str, source: &str, token: Option<&str>) -> anyhow::Result<String> {
-    let encoded = fen.replace(' ', "%20");
+    let encoded = crate::net::url_component(fen);
     let url = if source == "masters" {
         format!("https://explorer.lichess.ovh/masters?fen={encoded}&moves=12")
     } else {
@@ -96,7 +96,7 @@ fn fetch_lichess_explorer(fen: &str, source: &str, token: Option<&str>) -> anyho
             "https://explorer.lichess.ovh/lichess?fen={encoded}&speeds=blitz,rapid,classical&ratings=1600,1800,2000,2200&moves=12"
         )
     };
-    let agent = ureq::Agent::new_with_defaults();
+    let agent = crate::net::agent(crate::net::LOOKUP);
     let mut request = agent.get(&url).header("Accept", "application/json");
     if let Some(token) = token {
         request = request.header("Authorization", &format!("Bearer {token}"));

@@ -466,27 +466,14 @@ pub struct CloudQuery {
     pub fen: String,
 }
 
-fn url_component(value: &str) -> String {
-    let mut out = String::new();
-    for byte in value.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(byte as char)
-            }
-            _ => out.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    out
-}
-
 /// Lichess cloud evaluation for a position (no key required).
 pub async fn cloud_eval(Query(q): Query<CloudQuery>) -> Result<Json<serde_json::Value>, ApiError> {
     let url = format!(
         "https://lichess.org/api/cloud-eval?fen={}&multiPv=1",
-        url_component(q.fen.trim())
+        crate::net::url_component(q.fen.trim())
     );
     let value = tokio::task::spawn_blocking(move || -> anyhow::Result<serde_json::Value> {
-        let agent = ureq::Agent::new_with_defaults();
+        let agent = crate::net::agent(crate::net::LOOKUP);
         match agent.get(&url).call() {
             Ok(mut response) => Ok(response.body_mut().read_json::<serde_json::Value>()?),
             Err(ureq::Error::StatusCode(404)) => Ok(serde_json::json!({ "available": false })),
