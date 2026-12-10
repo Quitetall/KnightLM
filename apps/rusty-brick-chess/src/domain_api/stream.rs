@@ -14,10 +14,23 @@ pub struct StreamQuery {
 /// `Last-Event-ID` and only receives what it missed. Events are read from the
 /// stored log rather than pushed from the running turn, which means a client
 /// that connects late, or reconnects after a drop, sees exactly the same stream.
+/// Where a stream starts: after the later of `?after=` and the browser's
+/// `Last-Event-ID`. An `EventSource` reconnects to the URL it was opened with,
+/// so `?after=` alone replayed everything since the first connect and the
+/// client showed the turn's text twice.
+fn resume_cursor(after: Option<u64>, headers: &axum::http::HeaderMap) -> u64 {
+    let last_seen = headers
+        .get("last-event-id")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<u64>().ok());
+    after.unwrap_or(0).max(last_seen.unwrap_or(0))
+}
+
 pub async fn stream_ai_session(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Query(query): Query<StreamQuery>,
+    headers: axum::http::HeaderMap,
 ) -> Result<Sse<impl tokio_stream::Stream<Item = Result<Event, std::convert::Infallible>>>, ApiError>
 {
     if state.db.ai_session(&id)?.is_none() {
@@ -25,7 +38,7 @@ pub async fn stream_ai_session(
     }
     let db = state.db.clone();
     let (sender, receiver) = tokio::sync::mpsc::channel(64);
-    let mut cursor = query.after.unwrap_or(0);
+    let mut cursor = resume_cursor(query.after, &headers);
 
     tokio::spawn(async move {
         use rbc_ai::events::{EventLog, StreamKey};
@@ -76,4 +89,20 @@ pub async fn stream_ai_session(
         Sse::new(tokio_stream::wrappers::ReceiverStream::new(receiver))
             .keep_alive(KeepAlive::default()),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resume_cursor;
+
+    #[test]
+    fn a_reconnect_resumes_after_the_last_event_seen() {
+        let mut headers = axum::http::HeaderMap::new();
+        assert_eq!(resume_cursor(Some(5), &headers), 5);
+        headers.insert("last-event-id", "42".parse().unwrap());
+        assert_eq!(resume_cursor(Some(5), &headers), 42);
+        assert_eq!(resume_cursor(None, &headers), 42);
+        headers.insert("last-event-id", "junk".parse().unwrap());
+        assert_eq!(resume_cursor(Some(5), &headers), 5);
+    }
 }
