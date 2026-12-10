@@ -228,11 +228,70 @@ pub async fn send_ai_turn(
     Path(id): Path<String>,
     Json(body): Json<SendAiTurn>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    // The turn runs to its end in its own task. A request whose client goes
+    // away (a closed tab, a reload) is dropped by the server; run inline, the
+    // model's answer was then never stored and the session showed a question
+    // with no reply. Now the answer is stored and shown next time.
+    tokio::spawn(run_ai_turn(state, id, body))
+        .await
+        .map_err(|error| ApiError::Internal(anyhow::anyhow!(error)))?
+}
+
+/// The one running turn of a session, and the token `POST /cancel` stops it
+/// with. Claiming refuses a second turn while one runs (their tokens would
+/// overwrite each other, and the first to finish removed the other's); the
+/// slot frees itself however the turn ends.
+struct TurnSlot {
+    registry: TurnRegistry,
+    key: String,
+}
+
+type TurnRegistry = std::sync::Arc<
+    std::sync::Mutex<std::collections::HashMap<String, rbc_ai::provider::Cancellation>>,
+>;
+
+impl TurnSlot {
+    fn claim(
+        registry: &TurnRegistry,
+        key: &str,
+        cancel: rbc_ai::provider::Cancellation,
+    ) -> Result<Self, ApiError> {
+        let mut map = registry.lock().expect("turn registry");
+        if map.contains_key(key) {
+            return Err(ApiError::Conflict(
+                "A reply is already being written in this session. Wait for it, or stop it first."
+                    .into(),
+            ));
+        }
+        map.insert(key.to_owned(), cancel);
+        Ok(Self {
+            registry: registry.clone(),
+            key: key.to_owned(),
+        })
+    }
+}
+
+impl Drop for TurnSlot {
+    fn drop(&mut self) {
+        if let Ok(mut map) = self.registry.lock() {
+            map.remove(&self.key);
+        }
+    }
+}
+
+async fn run_ai_turn(
+    state: AppState,
+    id: String,
+    body: SendAiTurn,
+) -> Result<Json<serde_json::Value>, ApiError> {
     use rbc_ai::agent::{AgentLoop, TurnContext, TurnPlan};
     use rbc_ai::policy::PermissionProfile;
     use rbc_ai::protocol::{ModelRef, SessionMode};
 
     let session = state.db.ai_session(&id)?.ok_or(ApiError::NotFound)?;
+    // One token per running turn; `POST /cancel` finds it in the registry.
+    let cancel = rbc_ai::provider::Cancellation::new();
+    let slot = TurnSlot::claim(&state.turn_cancels, &id, cancel.clone())?;
     // A session can carry its own ceiling. A spent budget refuses the turn with
     // a reason instead of half-running it.
     if !state.db.ai_session_has_budget(&id)? {
@@ -350,15 +409,7 @@ pub async fn send_ai_turn(
     let db_for_turn = state.db.clone();
     let engine_path = settings.engine_path.clone();
     let plan_for_turn = plan.clone();
-    // One token per running turn; `POST /cancel` finds it here.
-    let cancel = rbc_ai::provider::Cancellation::new();
     let cancel_for_turn = cancel.clone();
-    let session_key = id.clone();
-    state
-        .turn_cancels
-        .lock()
-        .expect("turn registry")
-        .insert(session_key.clone(), cancel.clone());
     let outcome =
         tokio::task::spawn_blocking(move || -> Result<rbc_ai::agent::AgentOutcome, String> {
             let config = rbc_ai::provider::ProviderConfig::openai_compatible(
@@ -411,11 +462,7 @@ pub async fn send_ai_turn(
         .await
         .map_err(|error| ApiError::Internal(anyhow::anyhow!(error)))?;
     // The turn is over, whatever it returned: nothing can cancel it now.
-    state
-        .turn_cancels
-        .lock()
-        .expect("turn registry")
-        .remove(&session_key);
+    drop(slot);
 
     let outcome = match outcome {
         Ok(outcome) => outcome,
@@ -612,4 +659,29 @@ pub async fn replay_ai_turn(
         "tokens": compiled.tokens,
         "sections": compiled.sections,
     })))
+}
+
+#[cfg(test)]
+mod turn_slot_tests {
+    use super::*;
+
+    #[test]
+    fn a_session_runs_one_turn_at_a_time_and_its_slot_frees_itself() {
+        let registry = TurnRegistry::default();
+        let first = rbc_ai::provider::Cancellation::new();
+        let slot = TurnSlot::claim(&registry, "s", first.clone()).expect("first turn");
+        assert!(matches!(
+            TurnSlot::claim(&registry, "s", rbc_ai::provider::Cancellation::new()),
+            Err(ApiError::Conflict(_))
+        ));
+        // Another session is not blocked.
+        let other = TurnSlot::claim(&registry, "t", rbc_ai::provider::Cancellation::new());
+        assert!(other.is_ok());
+        // The registered token is the first turn's, so cancel reaches it.
+        registry.lock().unwrap()["s"].cancel();
+        assert!(first.is_cancelled());
+        drop(slot);
+        assert!(!registry.lock().unwrap().contains_key("s"));
+        assert!(TurnSlot::claim(&registry, "s", rbc_ai::provider::Cancellation::new()).is_ok());
+    }
 }
