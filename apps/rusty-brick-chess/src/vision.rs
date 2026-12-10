@@ -52,7 +52,7 @@ pub fn status(data_dir: &Path) -> ModelStatus {
 }
 
 pub fn download(data_dir: &Path) -> Result<ModelStatus> {
-    let agent = ureq::Agent::new_with_defaults();
+    let agent = crate::net::agent(crate::net::DOWNLOAD);
     let mut response = agent.get(URL).call().context("download vision model")?;
     let bytes = response
         .body_mut()

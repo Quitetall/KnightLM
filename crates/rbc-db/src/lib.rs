@@ -32,6 +32,18 @@ mod tree;
 pub use evals::{EvalRow, GameTags};
 pub use explorer::{Continuation, Explorer, Opening, classify_opening};
 pub use migrate::SCHEMA_VERSION;
+
+/// A player's results over all their stored games.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct PlayerRecord {
+    pub games: i64,
+    pub as_white: i64,
+    pub as_black: i64,
+    pub wins: i64,
+    pub draws: i64,
+    pub losses: i64,
+    pub unfinished: i64,
+}
 pub use puzzles::{Puzzle, PuzzleAttempt};
 pub use repertoire::{Repertoire, RepertoireCard};
 
@@ -392,10 +404,22 @@ impl Db {
         if games.is_empty() {
             anyhow::bail!("no games in PGN");
         }
-        let mut ids = Vec::new();
-        for game in games {
-            ids.push(self.import_one(game, collection, true)?);
-        }
+        // Strict: every game is checked before any is written, and they are
+        // stored together, so one illegal game leaves the database as it was.
+        let prepared = games
+            .into_iter()
+            .map(prepare_import)
+            .collect::<Result<Vec<_>>>()?;
+        let ids = {
+            let mut conn = self.conn.lock().expect("db lock");
+            let tx = conn.savepoint()?;
+            let ids = prepared
+                .iter()
+                .map(|game| store_import(&tx, game, collection, true))
+                .collect::<Result<Vec<_>>>()?;
+            tx.commit()?;
+            ids
+        };
         self.build_catalogs()?;
         Ok(ids)
     }
@@ -588,104 +612,167 @@ impl Db {
         Ok(())
     }
 
+    /// Store one game, all or nothing: the game row, its position index and
+    /// its collection link are written together or not at all.
     fn import_one(
         &self,
         game: knightlm_notation::pgn::PgnGame,
         collection: Option<i64>,
         index_positions_wanted: bool,
     ) -> Result<i64> {
-        let tags = &game.tags;
-        let variant = normalize_variant(tags.get("Variant").map(String::as_str));
-        let replayable = matches!(
-            variant.as_str(),
-            "standard"
-                | "chess960"
-                | "atomic"
-                | "antichess"
-                | "kingofthehill"
-                | "3check"
-                | "crazyhouse"
-                | "racingkings"
-                | "horde"
-        );
-        let record = if replayable {
-            Some(
-                knightlm_notation::reader::to_game_record(&game, "import", "pending")
-                    .context("invalid game")?,
-            )
-        } else {
-            None
-        };
-        let tag = |k: &str| tags.get(k).cloned();
-        let elo = |k: &str| tags.get(k).and_then(|v| v.trim().parse::<i32>().ok());
-        let san: Vec<String> = game.movetext.iter().map(|n| n.san.clone()).collect();
-        let movetext_json = serde_json::to_string(&game.movetext)?;
-        let initial_fen = record
-            .as_ref()
-            .map(|r| r.initial_fen.clone())
-            .unwrap_or_else(|| {
-                tags.get("FEN")
-                    .cloned()
-                    .map(|fen| {
-                        if fen.split_whitespace().count() == 4 {
-                            format!("{fen} 0 1")
-                        } else {
-                            fen
-                        }
-                    })
-                    .unwrap_or_else(|| START_FEN.to_owned())
-            });
-        let variant_value = (variant != "standard").then(|| variant.clone());
-        let result = game.result.clone().unwrap_or_else(|| "*".into());
-        let other: BTreeMap<String, String> = tags
-            .iter()
-            .filter(|(k, _)| !STANDARD_TAGS.contains(&k.as_str()))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        let other_json = if other.is_empty() {
-            None
-        } else {
-            Some(serde_json::to_string(&other)?)
-        };
-        let conn = self.conn.lock().expect("db lock");
-        conn.execute(
-            "INSERT INTO games
-             (event, site, date, round, white, white_elo, black, black_elo,
-              result, fen, moves, movetext, ply_count, time_control, other, variant)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
-            params![
-                tag("Event"),
-                tag("Site"),
-                tag("Date"),
-                tag("Round"),
-                tag("White").unwrap_or_else(|| "?".into()),
-                elo("WhiteElo"),
-                tag("Black").unwrap_or_else(|| "?".into()),
-                elo("BlackElo"),
-                result,
-                initial_fen,
-                san.join(" "),
-                movetext_json,
-                san.len() as i64,
-                tag("TimeControl"),
-                other_json,
-                variant_value,
-            ],
-        )
-        .context("insert game")?;
-        let id = conn.last_insert_rowid();
-        if let Some(record) = record.as_ref().filter(|_| index_positions_wanted) {
-            index_positions(&conn, id, &record.initial_fen, &record.moves, &variant)?;
-        }
-        if let Some(cid) = collection {
-            conn.execute(
-                "INSERT OR IGNORE INTO collection_games (collection_id, game_id) VALUES (?1, ?2)",
-                params![cid, id],
-            )?;
-        }
+        let prepared = prepare_import(game)?;
+        let mut conn = self.conn.lock().expect("db lock");
+        let tx = conn.savepoint()?;
+        let id = store_import(&tx, &prepared, collection, index_positions_wanted)?;
+        tx.commit()?;
         Ok(id)
     }
+}
 
+/// A parsed game checked and turned into the values one `games` row needs.
+/// Nothing is written yet, so a strict import can check every game first.
+struct PreparedImport {
+    record: Option<knightlm_core::state::GameRecord>,
+    variant: String,
+    event: Option<String>,
+    site: Option<String>,
+    date: Option<String>,
+    round: Option<String>,
+    white: String,
+    white_elo: Option<i32>,
+    black: String,
+    black_elo: Option<i32>,
+    result: String,
+    initial_fen: String,
+    moves: String,
+    movetext_json: String,
+    ply_count: i64,
+    time_control: Option<String>,
+    other_json: Option<String>,
+    variant_value: Option<String>,
+}
+
+fn prepare_import(game: knightlm_notation::pgn::PgnGame) -> Result<PreparedImport> {
+    let tags = &game.tags;
+    let variant = normalize_variant(tags.get("Variant").map(String::as_str));
+    let replayable = matches!(
+        variant.as_str(),
+        "standard"
+            | "chess960"
+            | "atomic"
+            | "antichess"
+            | "kingofthehill"
+            | "3check"
+            | "crazyhouse"
+            | "racingkings"
+            | "horde"
+    );
+    let record = if replayable {
+        Some(
+            knightlm_notation::reader::to_game_record(&game, "import", "pending")
+                .context("invalid game")?,
+        )
+    } else {
+        None
+    };
+    let tag = |k: &str| tags.get(k).cloned();
+    let elo = |k: &str| tags.get(k).and_then(|v| v.trim().parse::<i32>().ok());
+    let san: Vec<String> = game.movetext.iter().map(|n| n.san.clone()).collect();
+    let movetext_json = serde_json::to_string(&game.movetext)?;
+    let initial_fen = record
+        .as_ref()
+        .map(|r| r.initial_fen.clone())
+        .unwrap_or_else(|| {
+            tags.get("FEN")
+                .cloned()
+                .map(|fen| {
+                    if fen.split_whitespace().count() == 4 {
+                        format!("{fen} 0 1")
+                    } else {
+                        fen
+                    }
+                })
+                .unwrap_or_else(|| START_FEN.to_owned())
+        });
+    let variant_value = (variant != "standard").then(|| variant.clone());
+    let result = game.result.clone().unwrap_or_else(|| "*".into());
+    let other: BTreeMap<String, String> = tags
+        .iter()
+        .filter(|(k, _)| !STANDARD_TAGS.contains(&k.as_str()))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let other_json = if other.is_empty() {
+        None
+    } else {
+        Some(serde_json::to_string(&other)?)
+    };
+    Ok(PreparedImport {
+        event: tag("Event"),
+        site: tag("Site"),
+        date: tag("Date"),
+        round: tag("Round"),
+        white: tag("White").unwrap_or_else(|| "?".into()),
+        white_elo: elo("WhiteElo"),
+        black: tag("Black").unwrap_or_else(|| "?".into()),
+        black_elo: elo("BlackElo"),
+        result,
+        initial_fen,
+        moves: san.join(" "),
+        movetext_json,
+        ply_count: san.len() as i64,
+        time_control: tag("TimeControl"),
+        other_json,
+        variant_value,
+        record,
+        variant,
+    })
+}
+
+fn store_import(
+    conn: &Connection,
+    p: &PreparedImport,
+    collection: Option<i64>,
+    index_positions_wanted: bool,
+) -> Result<i64> {
+    conn.execute(
+        "INSERT INTO games
+         (event, site, date, round, white, white_elo, black, black_elo,
+          result, fen, moves, movetext, ply_count, time_control, other, variant)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
+        params![
+            p.event,
+            p.site,
+            p.date,
+            p.round,
+            p.white,
+            p.white_elo,
+            p.black,
+            p.black_elo,
+            p.result,
+            p.initial_fen,
+            p.moves,
+            p.movetext_json,
+            p.ply_count,
+            p.time_control,
+            p.other_json,
+            p.variant_value,
+        ],
+    )
+    .context("insert game")?;
+    let id = conn.last_insert_rowid();
+    if let Some(record) = p.record.as_ref().filter(|_| index_positions_wanted) {
+        index_positions(conn, id, &record.initial_fen, &record.moves, &p.variant)?;
+    }
+    if let Some(cid) = collection {
+        conn.execute(
+            "INSERT OR IGNORE INTO collection_games (collection_id, game_id) VALUES (?1, ?2)",
+            params![cid, id],
+        )?;
+    }
+    Ok(id)
+}
+
+impl Db {
     pub fn query(&self, q: &GameQuery) -> Result<QueryResponse> {
         let mut filters: Vec<String> = Vec::new();
         let mut args: Vec<Value> = Vec::new();
@@ -786,6 +873,37 @@ impl Db {
     pub fn get(&self, id: i64) -> Result<Option<Game>> {
         let conn = self.conn.lock().expect("db lock");
         get_game(&conn, id)
+    }
+
+    /// One player's record over every game they played, counted in SQL (a
+    /// listing is capped, a record must not be).
+    pub fn player_record(&self, name: &str) -> Result<PlayerRecord> {
+        let conn = self.conn.lock().expect("db lock");
+        Ok(conn.query_row(
+            "SELECT COUNT(*),
+                    COALESCE(SUM(white = ?1), 0),
+                    COALESCE(SUM(white <> ?1), 0),
+                    COALESCE(SUM((white = ?1 AND result = '1-0') OR (white <> ?1 AND result = '0-1')), 0),
+                    COALESCE(SUM(result = '1/2-1/2'), 0),
+                    COALESCE(SUM(result = '*'), 0)
+             FROM games WHERE white = ?1 OR black = ?1",
+            params![name],
+            |row| {
+                let games: i64 = row.get(0)?;
+                let wins: i64 = row.get(3)?;
+                let draws: i64 = row.get(4)?;
+                let unfinished: i64 = row.get(5)?;
+                Ok(PlayerRecord {
+                    games,
+                    as_white: row.get(1)?,
+                    as_black: row.get(2)?,
+                    wins,
+                    draws,
+                    losses: games - wins - draws - unfinished,
+                    unfinished,
+                })
+            },
+        )?)
     }
 
     pub fn count(&self) -> Result<i64> {

@@ -100,7 +100,7 @@ fn fetch_lichess_pgn(username: &str, max: u32, token: Option<&str>) -> anyhow::R
         "https://lichess.org/api/games/user/{username}?max={}&pgnInJson=false&clocks=false&evals=false",
         max.clamp(1, 200)
     );
-    let agent = ureq::Agent::new_with_defaults();
+    let agent = crate::net::agent(crate::net::ARCHIVE);
     let mut request = agent.get(&url).header("Accept", "application/x-chess-pgn");
     if let Some(token) = token {
         request = request.header("Authorization", &format!("Bearer {token}"));
@@ -110,7 +110,7 @@ fn fetch_lichess_pgn(username: &str, max: u32, token: Option<&str>) -> anyhow::R
 }
 
 fn fetch_chesscom_pgn(username: &str, months: u32) -> anyhow::Result<String> {
-    let agent = ureq::Agent::new_with_defaults();
+    let agent = crate::net::agent(crate::net::ARCHIVE);
     let archives_url = format!("https://api.chess.com/pub/player/{username}/games/archives");
     let mut resp = agent.get(&archives_url).call()?;
     let v: serde_json::Value = resp.body_mut().read_json()?;

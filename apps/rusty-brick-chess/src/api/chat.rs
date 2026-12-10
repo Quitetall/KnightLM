@@ -424,7 +424,7 @@ pub(crate) fn chat_with_tools(
     db: Option<Db>,
     target_board: Option<String>,
 ) -> anyhow::Result<ChatReply> {
-    let agent = ureq::Agent::new_with_defaults();
+    let agent = crate::net::agent(crate::net::MODEL);
     let tools = chat_tools();
     let mut messages = vec![
         serde_json::json!({

@@ -6,75 +6,54 @@ use super::*;
 /// that `CREATE ... IF NOT EXISTS` cannot express.
 pub const SCHEMA_VERSION: i64 = 13;
 
+/// One schema step: brings the database from the version before it to its own.
+type MigrationStep = fn(&Connection) -> Result<()>;
+
 pub(crate) fn migrate(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS schema_meta (
              key TEXT PRIMARY KEY, value TEXT NOT NULL
          ) WITHOUT ROWID;",
     )?;
-    let mut version: i64 = conn
+    let version: i64 = conn
         .query_row(
             "SELECT CAST(value AS INTEGER) FROM schema_meta WHERE key = 'version'",
             [],
             |row| row.get(0),
         )
         .unwrap_or(0);
-    if version < 1 {
-        migrate_v1(conn)?;
-        version = 1;
+    // Each step commits together with the version it reaches, so a step that
+    // fails leaves the database at the last finished step, and the next start
+    // runs only what is left. (Recording the version once at the end re-ran
+    // every step after a failure: v4 then cleared saved sessions again.)
+    let steps: [(i64, MigrationStep); 13] = [
+        (1, migrate_v1),
+        (2, migrate_v2),
+        (3, migrate_v3),
+        (4, migrate_v4),
+        (5, migrate_v5),
+        (6, migrate_v6),
+        (7, migrate_v7),
+        (8, migrate_v8),
+        (9, migrate_v9),
+        (10, migrate_v10),
+        (11, migrate_v11),
+        (12, migrate_v12),
+        (13, migrate_v13),
+    ];
+    debug_assert_eq!(steps.last().map(|(v, _)| *v), Some(SCHEMA_VERSION));
+    for (target, step) in steps {
+        if version >= target {
+            continue;
+        }
+        let tx = conn.unchecked_transaction()?;
+        step(&tx).with_context(|| format!("schema migration to v{target}"))?;
+        tx.execute(
+            "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('version', ?1)",
+            params![target.to_string()],
+        )?;
+        tx.commit()?;
     }
-    if version < 2 {
-        migrate_v2(conn)?;
-        version = 2;
-    }
-    if version < 3 {
-        migrate_v3(conn)?;
-        version = 3;
-    }
-    if version < 4 {
-        migrate_v4(conn)?;
-        version = 4;
-    }
-    if version < 5 {
-        migrate_v5(conn)?;
-        version = 5;
-    }
-    if version < 6 {
-        migrate_v6(conn)?;
-        version = 6;
-    }
-    if version < 7 {
-        migrate_v7(conn)?;
-        version = 7;
-    }
-    if version < 8 {
-        migrate_v8(conn)?;
-        version = 8;
-    }
-    if version < 9 {
-        migrate_v9(conn)?;
-        version = 9;
-    }
-    if version < 10 {
-        migrate_v10(conn)?;
-        version = 10;
-    }
-    if version < 11 {
-        migrate_v11(conn)?;
-        version = 11;
-    }
-    if version < 12 {
-        migrate_v12(conn)?;
-        version = 12;
-    }
-    if version < 13 {
-        migrate_v13(conn)?;
-        version = 13;
-    }
-    conn.execute(
-        "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('version', ?1)",
-        params![version.to_string()],
-    )?;
     Ok(())
 }
 
