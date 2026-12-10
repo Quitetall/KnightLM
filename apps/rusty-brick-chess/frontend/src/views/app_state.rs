@@ -269,6 +269,9 @@ pub struct AppState {
     pub session_write: RwSignal<u64>,
     pub pending_settings: RwSignal<Option<api::Settings>>,
     pub saving_settings: RwSignal<bool>,
+    /// Settings came from the server. Until they do, the signals hold
+    /// defaults, and saving them would overwrite the saved settings.
+    pub settings_loaded: RwSignal<bool>,
     pub chat_request: RwSignal<u64>,
     pub engine_reply_seq: RwSignal<u64>,
     /// The assistant session whose target the board strip marks.
@@ -523,6 +526,7 @@ impl AppState {
             session_write: RwSignal::new(0_u64),
             pending_settings: RwSignal::new(None::<api::Settings>),
             saving_settings: RwSignal::new(false),
+            settings_loaded: RwSignal::new(false),
             chat_request: RwSignal::new(0_u64),
             engine_reply_seq: RwSignal::new(0_u64),
             ai_session_id: RwSignal::new(read_active_ai_session()),

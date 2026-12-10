@@ -143,7 +143,15 @@ pub fn App() -> impl IntoView {
 
     Effect::new(move |_| {
         spawn_local(async move {
-            if let Ok(s) = api::get_settings().await {
+            let loaded = api::with_retries(api::get_settings).await;
+            if let Err(error) = &loaded {
+                let lang = language.get_untracked();
+                status.set(format!(
+                    "{} ({error})",
+                    i18n::t(&lang, "status.settings_unloaded")
+                ));
+            }
+            if let Ok(s) = loaded {
                 settings_engine.set(s.engine_path.unwrap_or_default());
                 settings_model.set(s.model_url.unwrap_or_default());
                 settings_depth.set(s.depth);
@@ -171,6 +179,7 @@ pub fn App() -> impl IntoView {
                     keybinds.set(binds);
                 }
                 engines.set(s.engines);
+                state.settings_loaded.set(true);
             }
         });
     });
@@ -342,7 +351,14 @@ pub fn App() -> impl IntoView {
         spawn_local(async move {
             TimeoutFuture::new(350).await;
             if session_write.get_untracked() == write {
-                let _ = api::save_session(&client, &raw).await;
+                // Kept in this browser either way; say when the server copy
+                // (what another window or the desktop app opens) is behind.
+                if let Err(error) = api::save_session(&client, &raw).await {
+                    status.set(format!(
+                        "{} ({error})",
+                        i18n::t(&language.get_untracked(), "status.session_save_failed")
+                    ));
+                }
             }
         });
     });
@@ -421,16 +437,25 @@ pub fn App() -> impl IntoView {
         }
         let client = client_for_restore.clone();
         spawn_local(async move {
-            match api::load_session(&client).await {
+            let loaded = api::with_retries(|| api::load_session(&client)).await;
+            match loaded {
                 Ok(Some(raw)) => match serde_json::from_str::<Session>(&raw) {
                     Ok(session) => {
                         apply_session(session);
                         session_restored.set(true);
                     }
-                    Err(error) => status.set(error.to_string()),
+                    Err(error) => status.set(format!(
+                        "{} ({error})",
+                        i18n::t(&language.get_untracked(), "status.session_unloaded")
+                    )),
                 },
                 Ok(None) => session_restored.set(true),
-                Err(error) => status.set(error),
+                // Saving stays off: the saved boards are kept, not overwritten
+                // by this visit's empty ones.
+                Err(error) => status.set(format!(
+                    "{} ({error})",
+                    i18n::t(&language.get_untracked(), "status.session_unloaded")
+                )),
             }
         });
     });

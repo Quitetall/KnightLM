@@ -74,6 +74,29 @@ pub(crate) async fn json_or_error<T: for<'de> Deserialize<'de>>(
     resp.json().await.map_err(|e| e.to_string())
 }
 
+/// Run `attempt` until it succeeds, up to five times, waiting 0.5, 1, 2 and
+/// 4 s between tries: for loads the app cannot start well without (settings,
+/// the saved session) while the server may still be starting up.
+pub async fn with_retries<T, F, Fut>(mut attempt: F) -> Result<T, String>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    let mut wait_ms = 500;
+    let mut tries = 1;
+    loop {
+        match attempt().await {
+            Ok(value) => return Ok(value),
+            Err(error) if tries >= 5 => return Err(error),
+            Err(_) => {
+                gloo_timers::future::TimeoutFuture::new(wait_ms).await;
+                wait_ms *= 2;
+                tries += 1;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::error_text;

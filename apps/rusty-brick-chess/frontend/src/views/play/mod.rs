@@ -253,7 +253,9 @@ impl Models {
         let (chat, coach) = (self.chat_on.get_untracked(), self.coach_seat());
         // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
-            let _ = db_api::save_chat_seats(chat, coach).await;
+            if let Err(error) = db_api::save_chat_seats(chat, coach).await {
+                let _ = self.lamu_status.try_set(plain(&error));
+            }
         });
     }
 
