@@ -37,9 +37,14 @@ struct Server {
 fn main() {
     let app = tauri::Builder::default()
         // A second launch (menu, icon, or `.pgn` double click) focuses the
-        // running app and hands it the files.
+        // running app and hands it the files; with `--web` it opens a browser
+        // tab on the running app instead.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            focus_main(app);
+            if wants_web(argv.iter().skip(1)) {
+                open_in_browser(app);
+            } else {
+                focus_main(app);
+            }
             open_paths(app, pgn_args(argv.iter().skip(1)));
         }))
         .plugin(tauri_plugin_window_state::Builder::default().build())
@@ -66,6 +71,9 @@ fn main() {
             build_menu(app.handle())?;
             quit_on_signal(app.handle().clone());
             open_paths(app.handle(), pgn_args(std::env::args().skip(1)));
+            if wants_web(std::env::args().skip(1)) {
+                open_in_browser(app.handle());
+            }
             Ok(())
         })
         .on_menu_event(|app, event| match event.id().0.as_str() {
@@ -77,6 +85,7 @@ fn main() {
             "open_db" => open_database(app),
             "choose_engine" => choose_engine(app),
             "new_window" => open_window(app),
+            "open_browser" => open_in_browser(app),
             "reload" => {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.eval("window.location.reload()");
@@ -333,6 +342,32 @@ fn open_window(app: &AppHandle) {
     let _ = build_window(app, &label, 1200.0, 850.0, &url);
 }
 
+/// The launch flag that opens the running app in the system browser.
+const WEB_FLAG: &str = "--web";
+
+fn wants_web<I, S>(args: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    args.into_iter().any(|arg| arg.as_ref() == WEB_FLAG)
+}
+
+/// A browser tab onto the same running server (same database and engine).
+/// The tab trades the launch token for its own cookie, like a window does.
+fn open_in_browser(app: &AppHandle) {
+    let Some(server) = app.try_state::<Server>() else {
+        return;
+    };
+    let url = format!(
+        "http://127.0.0.1:{}/?{TOKEN_PARAM}={}",
+        server.port, server.token
+    );
+    if let Err(error) = app.opener().open_url(&url, None::<&str>) {
+        notify(app, &format!("could not open a browser: {error}"));
+    }
+}
+
 fn focus_main(app: &AppHandle) {
     let window = app
         .get_webview_window("main")
@@ -362,6 +397,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
     let new_window = MenuItemBuilder::with_id("new_window", "New window")
         .accelerator("CmdOrCtrl+N")
         .build(app)?;
+    let browser = MenuItemBuilder::with_id("open_browser", "Open in browser").build(app)?;
     let reload = MenuItemBuilder::with_id("reload", "Reload")
         .accelerator("CmdOrCtrl+R")
         .build(app)?;
@@ -402,6 +438,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
         .build()?;
     let view = SubmenuBuilder::new(app, "View")
         .item(&new_window)
+        .item(&browser)
         .separator()
         .item(&reload)
         .item(&PredefinedMenuItem::fullscreen(app, None)?)
@@ -554,4 +591,22 @@ fn pick_file(app: &AppHandle, label: &str, extensions: &[&str]) -> Option<PathBu
     dialog
         .blocking_pick_file()
         .and_then(|file| file.as_path().map(Path::to_path_buf))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_exact_web_flag_opens_a_browser() {
+        assert!(wants_web(["--web"]));
+        assert!(wants_web(["game.pgn", "--web"]));
+        assert!(!wants_web(Vec::<String>::new()));
+        assert!(!wants_web(["--website", "web", "-web"]));
+    }
+
+    #[test]
+    fn the_web_flag_is_not_a_pgn_path() {
+        assert!(pgn_args(["--web"]).is_empty());
+    }
 }

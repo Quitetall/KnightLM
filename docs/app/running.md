@@ -61,7 +61,10 @@ just rbc-desktop-bundle   # .deb and .AppImage under src-tauri/target/release/bu
 ```
 
 The window talks to an in-process server on a random loopback port, protected
-by a per-launch token, so other local programs cannot call the API. Details,
+by a per-launch token, so other local programs cannot call the API.
+**View → Open in browser**, or launching the app with `--web` (a second launch hands the
+flag to the running app), opens the same running app in the system browser: one server,
+one database, window and tab side by side. Details,
 data locations and Stockfish discovery are in the
 [app README](../../apps/rusty-brick-chess/README.md#desktop-tauri). Only Linux
 has been run by hand (the bundle carries the model server code as a `model-runtime`
