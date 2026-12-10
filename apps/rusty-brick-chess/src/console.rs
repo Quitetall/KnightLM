@@ -79,6 +79,7 @@ impl Console {
     }
 
     fn send(&mut self, command: &str) -> Result<()> {
+        knightlm_engine::one_line(command)?;
         self.stdin
             .write_all(command.as_bytes())
             .context("write to engine")?;

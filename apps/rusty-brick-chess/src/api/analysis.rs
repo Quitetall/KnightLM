@@ -264,21 +264,6 @@ pub struct EngineMove {
     pub game_over: Option<String>,
 }
 
-fn game_over_for(fen: &str) -> Option<String> {
-    let (pos, _) = knightlm_core::state::parse_chess(fen).ok()?;
-    if pos.is_checkmate() {
-        Some("checkmate".into())
-    } else if pos.is_stalemate() {
-        Some("stalemate".into())
-    } else if pos.is_insufficient_material() {
-        Some("insufficient material".into())
-    } else if pos.legal_moves().is_empty() {
-        Some("no legal moves".into())
-    } else {
-        None
-    }
-}
-
 /// One move from a specific configured engine (engine-vs-engine matches).
 pub async fn analyze_engine(
     State(state): State<AppState>,

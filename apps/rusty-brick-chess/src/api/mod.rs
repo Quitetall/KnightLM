@@ -206,12 +206,56 @@ fn engine_options(
     }
 }
 
+/// Every position headed for an engine passes here first. A FEN is one short
+/// line (the engine wrapper also refuses line breaks); a standard or Chess960
+/// FEN must parse, and a finished game is said plainly instead of failing
+/// inside the engine with "no best move".
+fn check_position(fen: &str, variant: &str) -> Result<(), ApiError> {
+    if fen.trim().is_empty() || fen.len() > 256 || fen.chars().any(|c| c.is_control()) {
+        return Err(ApiError::BadRequest("That is not a valid FEN.".into()));
+    }
+    if matches!(variant, "standard" | "chess960") {
+        let Ok((pos, _)) = knightlm_core::state::parse_chess(fen) else {
+            return Err(ApiError::BadRequest("That is not a valid FEN.".into()));
+        };
+        // Checkmate or stalemate: the engine has no move to give.
+        if pos.legal_moves().is_empty() {
+            let reason = if pos.is_checkmate() {
+                "checkmate"
+            } else {
+                "stalemate"
+            };
+            return Err(ApiError::BadRequest(format!(
+                "The game is over ({reason}): there is nothing to analyse."
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Why no move can be played in this position, if none can.
+pub(super) fn game_over_for(fen: &str) -> Option<String> {
+    let (pos, _) = knightlm_core::state::parse_chess(fen).ok()?;
+    if pos.is_checkmate() {
+        Some("checkmate".into())
+    } else if pos.is_stalemate() {
+        Some("stalemate".into())
+    } else if pos.is_insufficient_material() {
+        Some("insufficient material".into())
+    } else if pos.legal_moves().is_empty() {
+        Some("no legal moves".into())
+    } else {
+        None
+    }
+}
+
 fn engine_for(
     settings: &SettingsResponse,
     fen: &str,
     variant: &str,
 ) -> Result<(String, knightlm_engine::EngineOptions), ApiError> {
     let canonical = canonical_variant(variant);
+    check_position(fen, &canonical)?;
     let path = if variant_uci(&canonical).is_some() {
         settings
             .variant_engine_path
