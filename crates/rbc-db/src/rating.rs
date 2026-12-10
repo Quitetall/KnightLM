@@ -228,9 +228,12 @@ impl Db {
 
     /// Drop the cache and the ledger; the staging table is the history.
     pub fn clear_ratings(&self) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let guard = self.conn.lock().expect("db lock");
+        // One transaction: these writes land together or not at all.
+        let conn = guard.unchecked_transaction()?;
         conn.execute("DELETE FROM ratings", [])?;
         conn.execute("DELETE FROM rating_ledger", [])?;
+        conn.commit()?;
         Ok(())
     }
 }

@@ -93,3 +93,79 @@ fn a_partial_search_returns_at_most_the_newest_500_games() {
     assert_eq!(hits.len(), 500);
     assert_eq!(hits[0].id, *ids.iter().max().unwrap());
 }
+
+/// Replacing an annotation deletes the old one and inserts the new one; if
+/// the insert fails, the old one must still be there.
+#[test]
+fn a_failed_annotation_replace_keeps_the_old_annotation() {
+    let db = Db::open_memory().expect("db");
+    let id = db
+        .import_pgn("[Result \"*\"]\n\n1. e4 e5 *\n", None)
+        .unwrap()[0];
+    let note = |comment: &str| rbc_db::AnnotationInput {
+        game_id: id,
+        ply: 1,
+        path: Some("0".into()),
+        comment: Some(comment.into()),
+        nag: None,
+        shapes: None,
+    };
+    db.add_annotation(&note("first")).unwrap();
+    db.connection_for_test()
+        .execute_batch(
+            "CREATE TRIGGER refuse BEFORE INSERT ON annotations
+             BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        )
+        .unwrap();
+    assert!(db.add_annotation(&note("second")).is_err());
+    let kept = db.annotations(id).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].comment.as_deref(), Some("first"));
+}
+
+/// A function in this crate that writes more than once does it in one
+/// transaction (or savepoint), so a failure part-way leaves nothing behind.
+#[test]
+fn every_multi_write_function_uses_a_transaction() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut offenders = Vec::new();
+    for entry in std::fs::read_dir(&src).unwrap().flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        // Unit tests at the end of a file are not the crate's writes.
+        let text = text.split("#[cfg(test)]").next().unwrap_or_default();
+        let lines: Vec<&str> = text.lines().collect();
+        let starts: Vec<usize> = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| {
+                let t = l.trim_start();
+                t.starts_with("fn ") || t.starts_with("pub fn ") || t.starts_with("pub(crate) fn ")
+            })
+            .map(|(i, _)| i)
+            .collect();
+        for (k, &start) in starts.iter().enumerate() {
+            let end = starts.get(k + 1).copied().unwrap_or(lines.len());
+            let body = lines[start..end].join("\n");
+            // Schema steps run inside migrate()'s per-step transaction.
+            if lines[start].contains("fn migrate_v") || body.contains("#[test]") {
+                continue;
+            }
+            let writes = body.matches(".execute(").count();
+            let atomic = ["transaction", "savepoint", "conn: &Connection", "tx: &"]
+                .iter()
+                .any(|m| body.contains(m));
+            if writes >= 2 && !atomic {
+                offenders.push(format!("{}:{}", path.display(), start + 1));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "wrap these writes in a transaction:\n{}",
+        offenders.join("\n")
+    );
+}

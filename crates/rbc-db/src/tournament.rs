@@ -101,7 +101,9 @@ impl Db {
 
     /// Replace a tournament's projected standings.
     pub fn save_standings(&self, tournament_id: &str, rows: &[StandingRow]) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let guard = self.conn.lock().expect("db lock");
+        // One transaction: these writes land together or not at all.
+        let conn = guard.unchecked_transaction()?;
         conn.execute(
             "DELETE FROM tournament_standings WHERE tournament_id = ?1",
             params![tournament_id],
@@ -122,6 +124,7 @@ impl Db {
                 ],
             )?;
         }
+        conn.commit()?;
         Ok(())
     }
 
