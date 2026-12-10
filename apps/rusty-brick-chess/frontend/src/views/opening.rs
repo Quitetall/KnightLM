@@ -72,7 +72,16 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
         explore_seq.set(n);
         explore_load.set(Some((n, f, "standard".to_owned())));
     };
+    // The board reports its position after every load, even a refused one
+    // (an invalid FEN leaves it where it was). Only a change of position is
+    // news; otherwise a bad FEN's error is overwritten by a re-explore of the
+    // old position.
+    let board_fen = StoredValue::new(String::new());
     let on_explore_position = move |f: String| {
+        if board_fen.with_value(|seen| *seen == f) {
+            return;
+        }
+        board_fen.set_value(f.clone());
         if opening_fen.get_untracked() != f {
             opening_fen.set(f.clone());
             request_opening(f);

@@ -300,24 +300,76 @@ fn review_game(ctx: AppCtx, id: i64) -> impl IntoView {
                 None => view! { <p class="muted review-wait" role="status">{move || i18n::t(&language.get(), "review.opening")}</p> }.into_any(),
                 Some(Err(error)) => view! { <p class="review-wait" role="alert">{error}</p> }.into_any(),
                 Some(Ok(_)) => view! {
-                    <div class="review-stage">{stage(rv)}</div>
-                    <aside class="review-side">
-                        {coach(rv)}
-                        {now(rv)}
-                        {numbers(rv)}
-                        {sheet(rv)}
-                    </aside>
-                    // Asking the coach has a column of its own, as in the mockup.
-                    {move || (!rv.ctx.state.settings_model.get().trim().is_empty()).then(|| view! {
-                        <aside class="panel review-ask">
-                            <h2>{move || i18n::t(&language.get(), "review.ai_title")}</h2>
-                            {ai(rv)}
-                        </aside>
-                    })}
+                    <div class="review-stage">{stage(rv)}{graph(rv)}</div>
+                    {side(rv)}
                 }
                 .into_any(),
             }}
         </section>
+    }
+}
+
+/// The side pane: the move on the board stays on top; below it, tabs keep the
+/// pane no taller than the board. Hidden panes stay mounted, so a question
+/// to the coach survives a look at the moves.
+fn side(rv: Review) -> impl IntoView {
+    let language = rv.ctx.state.language;
+    let pane = RwSignal::new("overview");
+    let has_ai = move || !rv.ctx.state.settings_model.get().trim().is_empty();
+    let tab = move |id: &'static str, key: &'static str| {
+        view! {
+            <button
+                type="button"
+                role="tab"
+                class="review-tab"
+                id=format!("review-tab-{id}")
+                data-review-tab=id
+                aria-controls=format!("review-pane-{id}")
+                aria-selected=move || (pane.get() == id).to_string()
+                on:click=move |_| pane.set(id)
+            >
+                {move || i18n::t(&language.get(), key)}
+            </button>
+        }
+    };
+    let panel = move |id: &'static str| {
+        (
+            format!("review-pane-{id}"),
+            format!("review-tab-{id}"),
+            move || pane.get() != id,
+        )
+    };
+    let (overview_id, overview_by, overview_hidden) = panel("overview");
+    let (moves_id, moves_by, moves_hidden) = panel("moves");
+    let (ask_id, ask_by, ask_hidden) = panel("ask");
+    // Leaving Ask when the model is switched off.
+    Effect::new(move |_| {
+        if !has_ai() && pane.get_untracked() == "ask" {
+            pane.set("overview");
+        }
+    });
+    view! {
+        <aside class="review-side">
+            {now(rv)}
+            <div class="review-tabs" role="tablist" aria-label=move || i18n::t(&language.get(), "review.side")>
+                {tab("overview", "review.tab_overview")}
+                {tab("moves", "review.moves")}
+                {move || has_ai().then(|| tab("ask", "review.tab_ask"))}
+            </div>
+            <div class="review-pane" role="tabpanel" id=overview_id aria-labelledby=overview_by hidden=overview_hidden>
+                {coach(rv)}
+                {numbers(rv)}
+            </div>
+            <div class="review-pane" role="tabpanel" id=moves_id aria-labelledby=moves_by hidden=moves_hidden>
+                {sheet(rv)}
+            </div>
+            {move || has_ai().then(|| view! {
+                <div class="review-pane review-ask panel" role="tabpanel" id=ask_id.clone() aria-labelledby=ask_by.clone() hidden=ask_hidden>
+                    <h2>{move || i18n::t(&language.get(), "review.ai_title")}</h2>
+                    {ai(rv)}
+                </div>
+            })}
+        </aside>
     }
 }
 
@@ -861,19 +913,13 @@ fn label_key(label: &str) -> &'static str {
 }
 
 /// The winning-chances graph, both accuracies and the count of each label.
-fn numbers(rv: Review) -> impl IntoView {
+/// The win-chance graph under the board; a click jumps to that move.
+fn graph(rv: Review) -> impl IntoView {
     let language = rv.ctx.state.language;
     let tr = move |key: &'static str| move || i18n::t(&language.get(), key);
     move || {
         let (report, _) = rv.verdict.get().ok().flatten()?;
-        let (white, black, white_first) = rv.with_game(|g| {
-            (
-                g.name(true, &rv.lang()),
-                g.name(false, &rv.lang()),
-                g.white_first,
-            )
-        })?;
-        let (white_name, black_name) = (white.clone(), black.clone());
+        let white_first = rv.with_game(|g| g.white_first)?;
         let series = review::white_series(&report, white_first);
         let n = series.len().saturating_sub(1).max(1) as f64;
         let x = move |i: usize| i as f64 / n * 100.0;
@@ -909,11 +955,8 @@ fn numbers(rv: Review) -> impl IntoView {
                 rv.go((at * n).round() as usize);
             }
         };
-        let w_counts = review::tally(&report.white_counts);
-        let b_counts = review::tally(&report.black_counts);
-        let acc = |a: Option<f64>| a.map_or("–".to_string(), review::pct);
         Some(view! {
-            <section class="panel review-numbers">
+            <div class="review-graph-wrap">
                 <div class="review-graph" role="img" aria-label=tr("review.graph") title=tr("review.graph") on:click=jump>
                     <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
                         <polygon class="review-area" points=area></polygon>
@@ -923,6 +966,24 @@ fn numbers(rv: Review) -> impl IntoView {
                     {dots}
                     <span class="review-cursor" style=move || format!("left:{:.2}%", x(rv.pos.get())) aria-hidden="true"></span>
                 </div>
+            </div>
+        })
+    }
+}
+
+fn numbers(rv: Review) -> impl IntoView {
+    let language = rv.ctx.state.language;
+    let tr = move |key: &'static str| move || i18n::t(&language.get(), key);
+    move || {
+        let (report, _) = rv.verdict.get().ok().flatten()?;
+        let (white, black) =
+            rv.with_game(|g| (g.name(true, &rv.lang()), g.name(false, &rv.lang())))?;
+        let (white_name, black_name) = (white.clone(), black.clone());
+        let w_counts = review::tally(&report.white_counts);
+        let b_counts = review::tally(&report.black_counts);
+        let acc = |a: Option<f64>| a.map_or("–".to_string(), review::pct);
+        Some(view! {
+            <section class="panel review-numbers">
                 // Each side's accuracy, large, as on Home.
                 <dl class="home-acc review-acc">
                     <div>

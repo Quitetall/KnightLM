@@ -927,6 +927,22 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("common.import", "Import", "Importar"),
     ("common.pause", "Pause", "Pausa"),
     ("common.rename", "Rename", "Renombrar"),
+    ("common.dismiss", "Dismiss", "Descartar"),
+    (
+        "notice.upgraded",
+        "Database upgraded",
+        "Base de datos actualizada",
+    ),
+    (
+        "notice.upgraded_body",
+        "Tabs from {count} older sessions were set aside, so you start with a fresh set of tabs.",
+        "Las pestañas de {count} sesiones anteriores se guardaron aparte, así que empiezas con pestañas nuevas.",
+    ),
+    (
+        "notice.upgraded_body_1",
+        "Tabs from 1 older session were set aside, so you start with a fresh set of tabs.",
+        "Las pestañas de 1 sesión anterior se guardaron aparte, así que empiezas con pestañas nuevas.",
+    ),
     ("common.reset", "Reset", "Reiniciar"),
     ("common.white", "White", "Blancas"),
     ("common.black", "Black", "Negras"),
@@ -1435,6 +1451,9 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Revisión: {white} contra {black}",
     ),
     ("review.tab_named", "Review: {title}", "Revisión: {title}"),
+    ("review.side", "Review details", "Detalles de la revisión"),
+    ("review.tab_overview", "Overview", "Resumen"),
+    ("review.tab_ask", "Ask", "Preguntar"),
     ("review.pick", "Review a game", "Revisar una partida"),
     (
         "review.pick_sub",

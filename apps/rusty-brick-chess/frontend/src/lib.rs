@@ -284,9 +284,8 @@ pub fn App() -> impl IntoView {
             }
             if let Ok((reset, legacy)) = api::session_notice().await {
                 if reset {
-                    reset_notice.set(format!(
-                        "This database was updated and {legacy} older session(s) were set aside as legacy_sessions."
-                    ));
+                    // Holds the count; the banner words it in the current language.
+                    reset_notice.set(legacy.to_string());
                 }
                 if let Some(storage) =
                     web_sys::window().and_then(|window| window.local_storage().ok().flatten())
@@ -957,12 +956,34 @@ pub fn App() -> impl IntoView {
                     <span class="status" aria-live="polite">{move || status.get()}</span>
                 </header>
                 {move || {
-                    let notice = reset_notice.get();
-                    (!notice.is_empty()).then(|| view! {
-                        <div class="session-notice" role="status">
-                            <span>{notice}</span>
-                            <button on:click=move |_| reset_notice.set(String::new())>"×"</button>
-                        </div>
+                    let count = reset_notice.get();
+                    (!count.is_empty()).then(|| {
+                        let lang = language.get();
+                        let body = if count == "1" {
+                            i18n::t(&lang, "notice.upgraded_body_1").to_owned()
+                        } else {
+                            i18n::tf(&lang, "notice.upgraded_body", &[("count", count)])
+                        };
+                        view! {
+                            <div class="session-notice app-notice" role="status">
+                                <span class="app-notice-icon" aria-hidden="true">
+                                    {views::icons::icon("info")}
+                                </span>
+                                <p class="app-notice-text">
+                                    <strong>{i18n::t(&lang, "notice.upgraded")}</strong>
+                                    " "
+                                    <span>{body}</span>
+                                </p>
+                                <button
+                                    class="app-notice-close"
+                                    aria-label=i18n::t(&lang, "common.dismiss")
+                                    title=i18n::t(&lang, "common.dismiss")
+                                    on:click=move |_| reset_notice.set(String::new())
+                                >
+                                    {views::icons::icon("close")}
+                                </button>
+                            </div>
+                        }
                     })
                 }}
                 {views::workspaces::workspaces_bar(app_ctx)}

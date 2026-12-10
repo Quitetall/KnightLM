@@ -15,6 +15,15 @@ mod settings;
 mod studies;
 mod you;
 
+/// A failed request's body as words for a person: the server's
+/// `{"error": "..."}` message when it sent one, else the body as it came.
+pub fn error_text(body: String) -> String {
+    serde_json::from_str::<serde_json::Value>(&body)
+        .ok()
+        .and_then(|value| value.get("error")?.as_str().map(str::to_owned))
+        .unwrap_or(body)
+}
+
 pub use accounts::*;
 pub use analysis::*;
 pub use boards::*;
@@ -48,4 +57,19 @@ async fn json_or_error<T: for<'de> Deserialize<'de>>(
         return Err(resp.text().await.unwrap_or_default());
     }
     resp.json().await.map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::error_text;
+
+    #[test]
+    fn error_text_unwraps_the_server_message() {
+        assert_eq!(
+            error_text(r#"{"error":"No chess engine found."}"#.into()),
+            "No chess engine found."
+        );
+        assert_eq!(error_text("plain failure".into()), "plain failure");
+        assert_eq!(error_text(r#"{"other":1}"#.into()), r#"{"other":1}"#);
+    }
 }

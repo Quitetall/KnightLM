@@ -57,6 +57,24 @@ withBrowser(async (ctx) => {
   assert.ok(await accuracy("black") >= 80, "delivering mate hurt Black's accuracy: " + await accuracy("black"));
   assert.ok(await accuracy("white") < await accuracy("black"), "White's blunder did not show in the accuracy");
   assert.match(await text(".review-coach"), /2\.g4/, "the coach did not name the turning point");
+
+  // The side pane: the move on top, Overview / Moves tabs below, never taller
+  // than the window; the graph sits under the board.
+  const side = await evaluate(`(() => {
+    const s = document.querySelector(".review-side").getBoundingClientRect();
+    const pane = id => !document.getElementById("review-pane-" + id)?.hidden;
+    return {bottom: s.bottom, vh: innerHeight, tabs: [...document.querySelectorAll(".review-tab")].map(t => t.dataset.reviewTab),
+      overview: pane("overview"), moves: pane("moves"), graphUnderBoard: !!document.querySelector(".review-stage .review-graph")};
+  })()`);
+  // Ask joins them only when a model is set up in Settings.
+  assert.deepEqual(side.tabs.slice(0, 2), ["overview", "moves"], "side tabs: " + side.tabs);
+  assert.ok(side.overview && !side.moves, "Overview is not the open tab");
+  assert.ok(side.bottom <= side.vh + 1, "the side pane runs past the window: " + side.bottom + " > " + side.vh);
+  assert.ok(side.graphUnderBoard, "the graph is not under the board");
+  await screenshot("review-overview");
+  await click('[data-review-tab="moves"]');
+  await waitFor(() => evaluate(`!document.getElementById("review-pane-moves").hidden && document.getElementById("review-pane-overview").hidden`), "the Moves tab did not open");
+  await screenshot("review-moves");
   assert.equal(await at(), "0", "the review did not start at the beginning");
 
   // Stepping: keys, the scoresheet, a key moment, the graph.

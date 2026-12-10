@@ -41,6 +41,7 @@ fn path(name: &str) -> &'static str {
         "new" => r#"<path d="M12 5v14M5 12h14"/>"#,
         "search" => r#"<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>"#,
         "close" => r#"<path d="M7 7l10 10M17 7L7 17"/>"#,
+        "info" => r#"<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>"#,
         _ => r#"<rect x="5" y="5" width="14" height="14" rx="2"/>"#,
     }
 }

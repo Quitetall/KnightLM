@@ -149,6 +149,9 @@ pub fn workspaces_bar(ctx: AppCtx) -> impl IntoView {
                                             prop:value=move || rename_text.get()
                                             on:input=move |ev| rename_text.set(event_target_value(&ev))
                                             on:change=move |_| commit_rename()
+                                            // Clicking away saves too; Escape clears the
+                                            // rename first, so its blur saves nothing.
+                                            on:blur=move |_| commit_rename()
                                             on:keydown=move |ev| {
                                                 if ev.key() == i18n::t(&language.get(), "common.enter") {
                                                     commit_rename();
