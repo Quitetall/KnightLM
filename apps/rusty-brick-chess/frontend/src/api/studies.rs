@@ -323,11 +323,7 @@ pub async fn set_study_progress(
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if resp.ok() {
-        Ok(())
-    } else {
-        Err(resp.text().await.unwrap_or_default())
-    }
+    checked(resp).await.map(|_| ())
 }
 
 /// The studies currently being compared, if any.

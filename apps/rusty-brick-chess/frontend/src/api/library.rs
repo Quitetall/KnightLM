@@ -15,9 +15,7 @@ pub async fn collections() -> Result<Vec<Collection>, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -28,9 +26,7 @@ pub async fn create_collection(name: &str) -> Result<Collection, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -39,11 +35,7 @@ pub async fn add_to_collection(collection_id: i64, game_id: i64) -> Result<(), S
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if resp.ok() {
-        Ok(())
-    } else {
-        Err(resp.text().await.unwrap_or_default())
-    }
+    checked(resp).await.map(|_| ())
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -58,9 +50,7 @@ pub async fn databases() -> Result<Vec<DatabaseInfo>, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -71,11 +61,7 @@ pub async fn create_database(name: &str) -> Result<(), String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if resp.ok() {
-        Ok(())
-    } else {
-        Err(resp.text().await.unwrap_or_default())
-    }
+    checked(resp).await.map(|_| ())
 }
 
 pub async fn switch_database(name: &str) -> Result<(), String> {
@@ -85,11 +71,7 @@ pub async fn switch_database(name: &str) -> Result<(), String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if resp.ok() {
-        Ok(())
-    } else {
-        Err(resp.text().await.unwrap_or_default())
-    }
+    checked(resp).await.map(|_| ())
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -112,9 +94,7 @@ pub async fn stats() -> Result<Stats, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -125,9 +105,7 @@ pub async fn import_lichess(username: &str, max: u32) -> Result<(usize, usize), 
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     let v: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
     Ok((
         v["imported"].as_u64().unwrap_or(0) as usize,
@@ -142,9 +120,7 @@ pub async fn import_chesscom(username: &str, months: u32) -> Result<(usize, usiz
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     let v: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
     Ok((
         v["imported"].as_u64().unwrap_or(0) as usize,
@@ -159,11 +135,7 @@ pub async fn rename_collection(id: i64, name: &str) -> Result<(), String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if resp.ok() {
-        Ok(())
-    } else {
-        Err(resp.text().await.unwrap_or_default())
-    }
+    checked(resp).await.map(|_| ())
 }
 
 pub async fn delete_collection(id: i64) -> Result<(), String> {
@@ -171,9 +143,5 @@ pub async fn delete_collection(id: i64) -> Result<(), String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if resp.ok() {
-        Ok(())
-    } else {
-        Err(resp.text().await.unwrap_or_default())
-    }
+    checked(resp).await.map(|_| ())
 }

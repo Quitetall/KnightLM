@@ -145,17 +145,18 @@ pub fn Board(
         });
     }
 
-    // Report the current FEN upward for the engine panel.
+    // Report the current FEN upward for the engine panel. Every widget update
+    // (a theme change, a refused FEN) touches the widget, so the reports go
+    // through memos: a parent hears about a position only when it changes.
     if let Some(cb) = on_position {
-        Effect::new(move |_| {
-            let fen = widget.with(|w| w.fen());
-            cb.run(fen);
-        });
+        let fen = Memo::new(move |_| widget.with(|w| w.fen()));
+        Effect::new(move |_| cb.run(fen.get()));
     }
 
     if let Some(cb) = on_variant {
+        let variant = Memo::new(move |_| widget.with(|w| w.variant().to_owned()));
         Effect::new(move |_| {
-            let variant = widget.with(|w| w.variant().to_owned());
+            let variant = variant.get();
             cb.run(if variant == "chess" {
                 "standard".into()
             } else {

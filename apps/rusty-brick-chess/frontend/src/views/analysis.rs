@@ -1455,7 +1455,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                                 prop:value=move || console_cmd.get()
                                 on:input=move |ev| console_cmd.set(event_target_value(&ev))
                                 on:keydown=move |ev| {
-                                    if ev.key() == i18n::t(&language.get(), "common.enter") {
+                                    if ev.key() == "Enter" {
                                         console_send();
                                     }
                                 }

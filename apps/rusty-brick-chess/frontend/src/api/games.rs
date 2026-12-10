@@ -53,9 +53,7 @@ async fn game_by_id<T: serde::de::DeserializeOwned>(id: i64) -> Result<T, String
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -85,11 +83,7 @@ pub async fn delete_game(id: i64) -> Result<(), String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if resp.ok() {
-        Ok(())
-    } else {
-        Err(resp.text().await.unwrap_or_default())
-    }
+    checked(resp).await.map(|_| ())
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -106,9 +100,7 @@ pub async fn evals(id: i64, depth: Option<u32>) -> Result<Vec<EvalRow>, String> 
         None => format!("/api/games/{id}/evals"),
     };
     let resp = Request::get(&url).send().await.map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -165,9 +157,7 @@ pub async fn list_games(filters: &Filters) -> Result<(Vec<GameSummary>, i64), St
         url.push_str(&format!("&sort={}", encode(filters.sort.trim())));
     }
     let resp = Request::get(&url).send().await.map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(format!("HTTP {}", resp.status()));
-    }
+    let resp = checked(resp).await?;
     let r: QueryResponse = resp.json().await.map_err(|e| e.to_string())?;
     Ok((r.games, r.total))
 }
@@ -187,9 +177,7 @@ pub async fn import_pgn_ids(pgn: &str) -> Result<Vec<i64>, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     let result: Imported = resp.json().await.map_err(|e| e.to_string())?;
     Ok(result.imported)
 }
@@ -210,9 +198,7 @@ pub async fn annotations(game_id: i64) -> Result<Vec<Annotation>, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -237,9 +223,7 @@ pub async fn add_annotation(
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    checked(resp).await?;
     Ok(())
 }
 
@@ -261,9 +245,7 @@ pub async fn players() -> Result<Vec<PlayerRow>, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -272,9 +254,7 @@ pub async fn events() -> Result<Vec<EventRow>, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -291,9 +271,7 @@ pub async fn search_position(
     .send()
     .await
     .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -304,9 +282,7 @@ pub async fn save_tags(id: i64, tags: serde_json::Value) -> Result<GameDetail, S
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -317,9 +293,7 @@ pub async fn update_moves(id: i64, moves: &str) -> Result<GameDetail, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -330,9 +304,7 @@ pub async fn truncate_moves(id: i64, ply: usize) -> Result<GameDetail, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -341,9 +313,7 @@ pub async fn game_pgn_text(id: i64) -> Result<String, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.text().await.map_err(|e| e.to_string())
 }
 
@@ -354,9 +324,7 @@ pub async fn update_tree(id: i64, pgn: &str) -> Result<GameDetail, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -367,9 +335,7 @@ pub async fn delete_tree_node(id: i64, path: &str) -> Result<GameDetail, String>
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -380,9 +346,7 @@ pub async fn promote_variation(id: i64, path: &str) -> Result<GameDetail, String
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -398,9 +362,7 @@ pub async fn add_tree_move(
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     let v: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
     let game: GameDetail = serde_json::from_value(v["game"].clone()).map_err(|e| e.to_string())?;
     Ok((game, v["path"].as_str().unwrap_or_default().to_owned()))

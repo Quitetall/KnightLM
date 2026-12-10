@@ -19,9 +19,7 @@ pub async fn analyze(fen: &str, depth: u32, variant: &str) -> Result<Analysis, S
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -48,9 +46,7 @@ pub async fn explore(fen: &str, source: Option<&str>) -> Result<Explorer, String
         url.push_str(&format!("&source={}", encode(source)));
     }
     let resp = Request::get(&url).send().await.map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -101,9 +97,7 @@ pub async fn game_report(id: i64, depth: u32) -> Result<GameReport, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(error_text(resp.text().await.unwrap_or_default()));
-    }
+    let resp = checked(resp).await?;
     let r: ReportResponse = resp.json().await.map_err(|e| e.to_string())?;
     Ok(r.report)
 }
@@ -132,9 +126,7 @@ pub async fn engine_lines(
     .send()
     .await
     .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -145,9 +137,7 @@ pub async fn chat(fen: &str, message: &str) -> Result<ChatReply, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     let r: ChatReply = resp.json().await.map_err(|e| e.to_string())?;
     Ok(r)
 }
@@ -210,9 +200,7 @@ pub async fn console_start(path: Option<&str>) -> Result<ConsoleStatus, String> 
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -223,9 +211,7 @@ pub async fn console_command(command: &str, wait_ms: u64) -> Result<Vec<String>,
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     #[derive(Deserialize)]
     struct Output {
         output: Vec<String>,
@@ -259,9 +245,7 @@ pub async fn tablebase(fen: &str, variant: &str) -> Result<Tablebase, String> {
     .send()
     .await
     .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -287,9 +271,7 @@ pub async fn analyze_engines(
     .send()
     .await
     .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -309,9 +291,7 @@ pub async fn analyze_engine(fen: &str, depth: u32, engine: &str) -> Result<Engin
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -331,9 +311,7 @@ pub async fn cloud_eval(fen: &str) -> Result<CloudEval, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     let value: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
     if value.get("available").and_then(|v| v.as_bool()) == Some(false) {
         return Ok(CloudEval::default());

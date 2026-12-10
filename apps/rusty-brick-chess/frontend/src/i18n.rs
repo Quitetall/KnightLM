@@ -1129,7 +1129,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Segundos de incremento",
     ),
     ("common.active", "Active", "Activo"),
-    ("common.enter", "Enter", "Intro"),
     ("common.use", "Use", "Usar"),
     ("a11y.skip", "Skip to content", "Saltar al contenido"),
     ("ws.label", "Workspaces", "Espacios"),
@@ -2426,6 +2425,53 @@ mod tests {
     /// crash - it is a blank label or an empty banner, which is exactly the kind
     /// of thing nobody notices until a screenshot looks odd. This scans the view
     /// sources for the literals they pass to `i18n::t` and `tf`.
+    /// Every source file, so a new view cannot forget a key: any literal that
+    /// starts like a known key family (`"review.`, `"common.` ...) must be a key.
+    /// A missing key would render as an empty string.
+    #[test]
+    fn every_key_shaped_literal_in_the_sources_is_a_key() {
+        let families: std::collections::BTreeSet<&str> = STRINGS
+            .iter()
+            .filter_map(|(key, _, _)| key.split_once('.').map(|(family, _)| family))
+            .collect();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![root];
+        let mut missing: Vec<String> = Vec::new();
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).expect("read src") {
+                let path = entry.expect("entry").path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|ext| ext != "rs") || path.ends_with("i18n.rs") {
+                    continue;
+                }
+                let source = std::fs::read_to_string(&path).expect("read source");
+                for piece in source.split('"').skip(1).step_by(2) {
+                    let Some((family, rest)) = piece.split_once('.') else {
+                        continue;
+                    };
+                    if families.contains(family)
+                        && !rest.is_empty()
+                        && piece.chars().all(|c| {
+                            c.is_ascii_lowercase() || c.is_ascii_digit() || "._".contains(c)
+                        })
+                        && !STRINGS.iter().any(|(known, _, _)| *known == piece)
+                    {
+                        let file = path
+                            .strip_prefix(env!("CARGO_MANIFEST_DIR"))
+                            .unwrap_or(&path);
+                        missing.push(format!("{} in {}", piece, file.display()));
+                    }
+                }
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        assert!(missing.is_empty(), "keys with no string: {missing:#?}");
+    }
+
     #[test]
     fn every_key_the_views_ask_for_exists() {
         let sources = [

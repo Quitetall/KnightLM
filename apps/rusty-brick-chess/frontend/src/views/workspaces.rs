@@ -153,7 +153,7 @@ pub fn workspaces_bar(ctx: AppCtx) -> impl IntoView {
                                             // rename first, so its blur saves nothing.
                                             on:blur=move |_| commit_rename()
                                             on:keydown=move |ev| {
-                                                if ev.key() == i18n::t(&language.get(), "common.enter") {
+                                                if ev.key() == "Enter" {
                                                     commit_rename();
                                                     focus_tab(key);
                                                 } else if ev.key() == "Escape" {

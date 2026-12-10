@@ -21,6 +21,8 @@ mod colors;
 mod look;
 mod model;
 mod review;
+#[cfg(test)]
+mod source_rules;
 use model::*;
 use views::AppState;
 

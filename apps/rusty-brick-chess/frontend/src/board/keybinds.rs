@@ -1,7 +1,10 @@
 //! Rebindable navigation keys.
 
 /// Rebinding-friendly navigation keys (Settings -> Keybinds).
+/// A binding missing from saved settings keeps its default instead of
+/// discarding every custom binding.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Keybinds {
     pub previous: String,
     pub next: String,
