@@ -56,6 +56,10 @@ with sqlite3.connect(os.environ["RBC_DB"]) as db:
   await evaluate("window.lastOpening = null");
   await clickText(".opening-shell .load button","Explore");
   await waitFor(()=>evaluate('window.lastOpening?.ok === false'),"invalid FEN did not report failure");
+  // The refused FEN leaves the board where it was; that must not re-explore the
+  // old position over the error.
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  assert.equal(await evaluate('window.lastOpening?.ok'), false, "the old position was explored again over the invalid FEN's error");
   assert.equal(await evaluate('document.querySelectorAll(".opening .row:not(.head)").length'),0,"failed explorer retained stale continuations");
   await setField(input,"8/8/8/8/8/2k5/5R2/7K w - - 0 1");
   assert.deepEqual((await explore("local")).continuations,[]);
