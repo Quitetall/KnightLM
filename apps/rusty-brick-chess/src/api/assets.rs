@@ -50,13 +50,18 @@ mod custom_sound_tests {
     }
 }
 
+/// The largest custom sound accepted.
+pub const MAX_SOUND_BYTES: usize = 8 * 1024 * 1024;
+
 pub async fn upload_sound(
     State(state): State<AppState>,
     Path(name): Path<String>,
     Json(body): Json<SoundUpload>,
 ) -> Result<StatusCode, ApiError> {
     let Some(name) = custom_sound_stem(&name) else {
-        return Err(ApiError::Internal(anyhow::anyhow!("invalid sound name")));
+        return Err(ApiError::BadRequest(
+            "That is not a valid sound name.".into(),
+        ));
     };
     let payload = body
         .data
@@ -66,9 +71,11 @@ pub async fn upload_sound(
     use base64::Engine;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(payload)
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!("invalid audio: {e}")))?;
-    if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
-        return Err(ApiError::Internal(anyhow::anyhow!("invalid audio size")));
+        .map_err(|_| ApiError::BadRequest("The sound file could not be read.".into()))?;
+    if bytes.is_empty() || bytes.len() > MAX_SOUND_BYTES {
+        return Err(ApiError::BadRequest(
+            "A sound must be a non-empty file of at most 8 MiB.".into(),
+        ));
     }
     let dir = sound_dir(&state);
     std::fs::create_dir_all(&dir)?;

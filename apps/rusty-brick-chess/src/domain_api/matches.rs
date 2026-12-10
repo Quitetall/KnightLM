@@ -96,18 +96,7 @@ pub async fn play_match_move(
         game.apply(&body.mv)
             .map_err(|error| ApiError::BadRequest(error.to_string()))?;
     }
-    let finished = game.result().is_some();
-    let snapshot = game.snapshot();
-    let result_json = game.result().map(serde_json::to_string).transpose()?;
-    let termination = game.result().map(|result| result.termination.clone());
-    state.db.save_ai_match(
-        &id,
-        &serde_json::to_string(&snapshot)?,
-        &game.pgn(),
-        result_json.as_deref(),
-        termination.as_deref(),
-        finished,
-    )?;
+    save_match_after(&state, &id, &row.state_json, &game)?;
     Ok(Json(match_payload(&id, &game)))
 }
 
@@ -142,7 +131,7 @@ pub async fn engine_match_move(
         game.apply(&mv)
     }
     .map_err(|error| ApiError::Internal(anyhow::anyhow!("engine move {mv}: {error}")))?;
-    save_match_after(&state, &id, &game)?;
+    save_match_after(&state, &id, &row.state_json, &game)?;
     Ok(Json(match_payload(&id, &game)))
 }
 
@@ -170,7 +159,7 @@ pub async fn draw_match(
     if !game.agree_draw() {
         return Err(ApiError::BadRequest("the game is over".into()));
     }
-    save_match_after(&state, &id, &game)?;
+    save_match_after(&state, &id, &row.state_json, &game)?;
     Ok(Json(match_payload(&id, &game)))
 }
 
@@ -187,7 +176,7 @@ pub async fn tick_match(
     let mut game = Match::from_snapshot(snapshot)?;
     if game.clock().is_some() && game.result().is_none() {
         game.tick(now_ms());
-        save_match_after(&state, &id, &game)?;
+        save_match_after(&state, &id, &row.state_json, &game)?;
     }
     Ok(Json(match_payload(&id, &game)))
 }
@@ -248,18 +237,33 @@ pub(super) fn play_policy(game: &Match) -> rbc_ai::play::PlayPolicy {
     }
 }
 
-pub(super) fn save_match_after(state: &AppState, id: &str, game: &Match) -> Result<(), ApiError> {
+/// Save `game`, computed from the stored state `read`, unless the match
+/// changed in the meantime: then nothing is written and the caller gets a 409
+/// instead of silently undoing the other change.
+pub(super) fn save_match_after(
+    state: &AppState,
+    id: &str,
+    read: &str,
+    game: &Match,
+) -> Result<(), ApiError> {
     let result_json = game.result().map(serde_json::to_string).transpose()?;
     let termination = game.result().map(|result| result.termination.clone());
-    state.db.save_ai_match(
+    let saved = state.db.save_ai_match_if(
         id,
+        read,
         &serde_json::to_string(&game.snapshot())?,
         &game.pgn(),
         result_json.as_deref(),
         termination.as_deref(),
         game.result().is_some(),
     )?;
-    Ok(())
+    if saved {
+        Ok(())
+    } else {
+        Err(ApiError::Conflict(
+            "The game changed while this move was being made, so it was not saved. Reload the game.".into(),
+        ))
+    }
 }
 
 #[derive(Deserialize)]

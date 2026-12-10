@@ -2000,6 +2000,43 @@ impl Db {
         self.ai_match(id)?
             .with_context(|| format!("AI match {id} not found"))
     }
+
+    /// Save a match only if it still holds `read_state`, the state this
+    /// change was computed from. A handler that awaits an engine or a model
+    /// between reading and saving would otherwise overwrite whatever happened
+    /// meanwhile (a resignation, a takeback, the same move from another tab).
+    /// Returns false, writing nothing, when the match has changed.
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_ai_match_if(
+        &self,
+        id: &str,
+        read_state: &str,
+        state_json: &str,
+        pgn: &str,
+        result_json: Option<&str>,
+        termination: Option<&str>,
+        ended: bool,
+    ) -> Result<bool> {
+        let conn = self.conn.lock().expect("db lock");
+        let changed = conn.execute(
+            &format!(
+                "UPDATE ai_matches SET state_json = ?1, pgn = ?2, result_json = ?3,
+                 termination = ?4,
+                 ended = CASE WHEN ?5 THEN COALESCE(ended, {NOW}) ELSE NULL END
+                 WHERE id = ?6 AND state_json = ?7"
+            ),
+            params![
+                state_json,
+                pgn,
+                result_json,
+                termination,
+                ended as i64,
+                id,
+                read_state
+            ],
+        )?;
+        Ok(changed == 1)
+    }
 }
 
 fn a_i64(value: bool) -> i64 {

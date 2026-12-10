@@ -175,7 +175,7 @@ pub async fn tournament_action(
                             match watch_match_steps(&state, game, 1).await {
                                 Ok((played, _)) => {
                                     game = played;
-                                    save_match_after(&state, &match_id, &game)?;
+                                    save_match_after(&state, &match_id, &row.state_json, &game)?;
                                     advanced += 1;
                                 }
                                 Err(error) => {

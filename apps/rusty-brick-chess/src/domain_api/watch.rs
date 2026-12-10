@@ -118,7 +118,7 @@ pub async fn watch_step(
         .unwrap_or(1)
         .clamp(1, 20);
     let (game, steps) = watch_match_steps(&state, game, plies).await?;
-    save_match_after(&state, &id, &game)?;
+    save_match_after(&state, &id, &row.state_json, &game)?;
     Ok(Json(serde_json::json!({
         "match": match_payload(&id, &game),
         "steps": steps,
@@ -192,7 +192,7 @@ pub async fn watch_pause(
     let mut game = Match::from_snapshot(snapshot)?;
     let changed = game.pause();
     if changed {
-        save_match_after(&state, &id, &game)?;
+        save_match_after(&state, &id, &row.state_json, &game)?;
     }
     Ok(Json(serde_json::json!({
         "paused": game.is_paused(),
@@ -209,7 +209,7 @@ pub async fn watch_resume(
     let mut game = Match::from_snapshot(snapshot)?;
     let changed = game.resume();
     if changed {
-        save_match_after(&state, &id, &game)?;
+        save_match_after(&state, &id, &row.state_json, &game)?;
     }
     Ok(Json(serde_json::json!({
         "paused": game.is_paused(),
@@ -233,7 +233,7 @@ pub async fn watch_reset(
             "this match could not be reset".to_string(),
         ));
     }
-    save_match_after(&state, &id, &game)?;
+    save_match_after(&state, &id, &row.state_json, &game)?;
     Ok(Json(
         serde_json::json!({ "match": match_payload(&id, &game) }),
     ))

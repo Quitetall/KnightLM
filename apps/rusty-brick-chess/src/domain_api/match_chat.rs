@@ -246,7 +246,7 @@ pub async fn model_match_move(
     .map_err(ApiError::BadRequest)?;
 
     let (game, played, vote, harness_report) = playing;
-    save_match_after(&state, &id, &game)?;
+    save_match_after(&state, &id, &row.state_json, &game)?;
     // The chat after this turn: the coach's reply joins the history, then it is
     // rolled again so the client can send it back next time.
     let chat = harness_report
@@ -296,7 +296,7 @@ pub async fn takeback_match_move(
     let taken = game
         .takeback()
         .ok_or_else(|| ApiError::BadRequest("there is no move to take back".to_string()))?;
-    save_match_after(&state, &id, &game)?;
+    save_match_after(&state, &id, &row.state_json, &game)?;
     Ok(Json(serde_json::json!({
         "match": match_payload(&id, &game),
         "taken_back": taken,

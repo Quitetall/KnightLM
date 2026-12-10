@@ -84,6 +84,8 @@ pub enum ApiError {
     Unavailable(&'static str),
     /// A remote service refused or failed the request; the message is safe to show.
     Upstream(String),
+    /// The thing changed since the caller read it; reload and try again.
+    Conflict(String),
     Internal(anyhow::Error),
 }
 
@@ -99,6 +101,7 @@ impl IntoResponse for ApiError {
             ),
             ApiError::Unavailable(m) => (StatusCode::SERVICE_UNAVAILABLE, m.to_owned()),
             ApiError::Upstream(m) => (StatusCode::BAD_GATEWAY, m),
+            ApiError::Conflict(m) => (StatusCode::CONFLICT, m),
             ApiError::Internal(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
         };
         (status, Json(serde_json::json!({ "error": message }))).into_response()

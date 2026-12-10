@@ -90,7 +90,11 @@ pub fn router(state: api::AppState) -> Router {
         .route("/api/databases/switch", post(api::switch_database))
         .route(
             "/api/sounds/custom/{name}",
-            get(api::custom_sound).post(api::upload_sound),
+            // A sound may be 8 MiB; sent as base64 JSON that is ~11 MiB, past
+            // axum's 2 MiB default, which refused it with a bare 413.
+            get(api::custom_sound)
+                .post(api::upload_sound)
+                .layer(axum::extract::DefaultBodyLimit::max(12 * 1024 * 1024)),
         )
         .route("/api/accounts", get(api::accounts))
         .route("/api/session", get(api::get_session).put(api::put_session))

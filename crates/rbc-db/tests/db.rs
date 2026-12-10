@@ -801,3 +801,69 @@ fn a_review_is_kept_until_its_game_changes() {
     db.save_review(id, 8, "{}").unwrap();
     assert!(db.review(id).unwrap().is_none(), "no such game");
 }
+
+/// A change computed from a state that has since moved on is refused, so an
+/// engine move that took seconds cannot undo a resignation made meanwhile.
+#[test]
+fn an_ai_match_save_from_a_stale_read_is_refused() {
+    let db = Db::open_memory().unwrap();
+    let game = db
+        .create_ai_match(
+            None,
+            r#"{"kind":"human","name":"A"}"#,
+            r#"{"kind":"human","name":"B"}"#,
+            r#"{"max_plies":300}"#,
+        )
+        .unwrap();
+    let read = game.state_json.clone();
+    // Someone else resigns while the engine is thinking.
+    assert!(
+        db.save_ai_match_if(
+            &game.id,
+            &read,
+            r#"{"resigned":true}"#,
+            "1-0",
+            None,
+            Some("resignation"),
+            true
+        )
+        .unwrap()
+    );
+    // The engine's move, computed from the old state, must not land.
+    assert!(
+        !db.save_ai_match_if(
+            &game.id,
+            &read,
+            r#"{"moved":true}"#,
+            "1. e4",
+            None,
+            None,
+            false
+        )
+        .unwrap()
+    );
+    let now = db.ai_match(&game.id).unwrap().unwrap();
+    assert_eq!(now.state_json, r#"{"resigned":true}"#);
+    assert_eq!(now.termination.as_deref(), Some("resignation"));
+}
+
+/// The client's figure for a stored puzzle is ignored, and an absurd one for
+/// an unknown puzzle neither overflows nor moves the rating by more than K.
+#[test]
+fn a_puzzle_attempt_trusts_the_stored_rating_not_the_caller() {
+    let db = Db::open_memory().unwrap();
+    let p = db
+        .next_puzzle(Some(1500), None)
+        .unwrap()
+        .expect("a seeded puzzle");
+    let honest = {
+        let db = Db::open_memory().unwrap();
+        db.record_puzzle_attempt(&p.id, p.rating, true).unwrap().1
+    };
+    let (_, inflated) = db.record_puzzle_attempt(&p.id, i32::MAX, true).unwrap();
+    assert_eq!(inflated, honest);
+    let (before, after) = db
+        .record_puzzle_attempt("not-stored", i32::MIN, false)
+        .unwrap();
+    assert!((before - after).abs() <= 32);
+}
