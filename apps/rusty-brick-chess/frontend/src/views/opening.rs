@@ -1,3 +1,4 @@
+use crate::latest::spawn_in_view;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -47,7 +48,7 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
         opening.set(None);
         let src = opening_source.get_untracked();
         let source = (src != "local").then_some(src);
-        spawn_local(async move {
+        spawn_in_view(async move {
             let result = api::explore(&f, source.as_deref()).await;
             if opening_request.get_untracked() != request {
                 return;
@@ -183,7 +184,7 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
     let load_card = move |id: i64| {
         rep_id.set(id);
         rep_feedback.set(String::new());
-        spawn_local(async move {
+        spawn_in_view(async move {
             match api::next_repertoire_card(id).await {
                 Ok(Some(card)) => {
                     rep_board.set(line_pgn(&card.fen, &[], "standard"));
@@ -206,6 +207,7 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
             return;
         }
         let color = rep_color.get_untracked();
+        // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
             match api::create_repertoire(name.trim(), &color).await {
                 Ok(r) => {
@@ -226,6 +228,7 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
     };
 
     let delete_rep = move |id: i64| {
+        // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
             match api::delete_repertoire(id).await {
                 Ok(()) => {
@@ -246,6 +249,7 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
         if pgn.trim().is_empty() {
             return;
         }
+        // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
             match api::import_repertoire_pgn(id, &pgn).await {
                 Ok(n) => {
@@ -273,6 +277,7 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
         }
         let correct = uci == card.uci;
         let expected = card.san.clone();
+        // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
             match api::review_repertoire_card(card.id, correct).await {
                 Ok(updated) => {

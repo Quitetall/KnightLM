@@ -1,6 +1,7 @@
 use crate::api;
 use crate::board::Keybinds;
 use crate::i18n;
+use crate::latest::spawn_in_view;
 use crate::views::AppCtx;
 use crate::views::AppState;
 use gloo_timers::callback::Timeout;
@@ -100,7 +101,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
     let local_endpoints = RwSignal::new(Vec::<api::LocalEndpoint>::new());
 
     let load_providers = move || {
-        spawn_local(async move {
+        spawn_in_view(async move {
             match api::list_providers().await {
                 Ok(list) => providers.set(list),
                 Err(error) => provider_status.set(error),
@@ -111,6 +112,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
 
     let scan_local = move || {
         provider_status.set("scanning…".to_string());
+        // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
             match api::scan_local_providers().await {
                 Ok(found) => {
@@ -161,6 +163,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                 on:change=move |ev| {
                                     let look = event_target_value(&ev);
                                     ui_look.set(look.clone());
+                                    // Outlives the view: a write is finished even if the view closes.
                                     spawn_local(async move {
                                         let _ = api::save_ui_look(&look).await;
                                     });
@@ -289,6 +292,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                                         class="link"
                                                         on:click=move |_| {
                                                             let name = name_for_delete.clone();
+                                                            // Outlives the view: a write is finished even if the view closes.
                                                             spawn_local(async move {
                                                                 match api::delete_piece_set(&name).await {
                                                                     Ok(list) => {
@@ -806,6 +810,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                         <button class="provider-test" on:click=move |_| {
                                             let id = id_test.clone();
                                             provider_busy.set(true);
+                                            // Outlives the view: a write is finished even if the view closes.
                                             spawn_local(async move {
                                                 match api::test_provider(&id).await {
                                                     Ok(value) => provider_status.set(
@@ -831,6 +836,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                         }>{move || i18n::t(&language.get(), "settings.test")}</button>
                                         <button class="provider-refresh" on:click=move |_| {
                                             let id = id_models.clone();
+                                            // Outlives the view: a write is finished even if the view closes.
                                             spawn_local(async move {
                                                 match api::refresh_provider_models(&id).await {
                                                     Ok(_) => load_providers(),
@@ -840,6 +846,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                         }>{move || i18n::t(&language.get(), "settings.fetch_models")}</button>
                                         <button class="provider-delete" on:click=move |_| {
                                             let id = id_remove.clone();
+                                            // Outlives the view: a write is finished even if the view closes.
                                             spawn_local(async move {
                                                 match api::delete_provider(&id).await {
                                                     Ok(()) => load_providers(),
@@ -886,6 +893,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                             let url = new_provider_url.get_untracked();
                             let key = new_provider_key.get_untracked();
                             let key = if key.trim().is_empty() { None } else { Some(key) };
+                            // Outlives the view: a write is finished even if the view closes.
                             spawn_local(async move {
                                 match api::add_provider(&label, &url, key.as_deref()).await {
                                     Ok(_) => {
@@ -900,6 +908,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                             });
                         }>{move || i18n::t(&language.get(), "settings.add_provider")}</button>
                         <button class="provider-preset-knightlm" on:click=move |_| {
+                            // Outlives the view: a write is finished even if the view closes.
                             spawn_local(async move {
                                 match api::add_provider_preset("knightlm").await {
                                     Ok(_) => {
@@ -928,6 +937,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                         <button class="local-add" on:click=move |_| {
                                             let label = add_label.clone();
                                             let url = add_url.clone();
+                                            // Outlives the view: a write is finished even if the view closes.
                                             spawn_local(async move {
                                                 match api::add_provider(&label, &url, None).await {
                                                     Ok(_) => load_providers(),

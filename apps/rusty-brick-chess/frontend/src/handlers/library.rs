@@ -524,11 +524,20 @@ pub(crate) fn classify(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
         reporting.set(true);
         spawn_local(async move {
             let depth = settings_depth.get_untracked();
-            match api::game_report(id, depth).await {
+            let answer = api::game_report(id, depth).await;
+            // A report for a game you have since left belongs to that game:
+            // shown here, "Annotate game" would write it into this one.
+            if selected_game_id.get_untracked() != Some(id) {
+                reporting.set(false);
+                return;
+            }
+            match answer {
                 Ok(r) => {
                     report.set(Some(r));
                     reporting.set(false);
-                    if let Ok(e) = api::evals(id, None).await {
+                    if let Ok(e) = api::evals(id, None).await
+                        && selected_game_id.get_untracked() == Some(id)
+                    {
                         evals.set(e);
                     }
                 }
