@@ -130,11 +130,18 @@ pub(crate) fn adopt_detail(s: AppState) -> impl Fn(api::GameDetail) + Copy + 'st
         selected_moves,
         selected_pgn,
         selected_title,
+        selected_game_id,
         tree_current,
         tree_ply,
         ..
     } = s;
     move |d: api::GameDetail| {
+        // A tree edit's answer for a game you have since left is not this
+        // game's tree: adopting it would show A's moves on B and send B's id
+        // with A's paths on the next edit.
+        if selected_game_id.get_untracked() != Some(d.id) {
+            return;
+        }
         let sans: Vec<String> = d.moves.split_whitespace().map(str::to_owned).collect();
         selected_pgn.set(line_pgn(
             &d.fen,
@@ -415,7 +422,9 @@ pub(crate) fn save_annotation(s: AppState) -> impl Fn(MouseEvent) + Copy + 'stat
             match api::add_annotation(id, ply, Some(path), comment, nag, shapes_json).await {
                 Ok(()) => {
                     status.set(i18n::t(&language.get(), "status.m01").into());
-                    if let Ok(a) = api::annotations(id).await {
+                    if let Ok(a) = api::annotations(id).await
+                        && selected_game_id.get_untracked() == Some(id)
+                    {
                         annotations.set(a);
                     }
                 }

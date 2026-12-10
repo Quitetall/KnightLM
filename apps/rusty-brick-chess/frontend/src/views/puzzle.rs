@@ -1,6 +1,7 @@
 use crate::api;
 use crate::board::Board;
 use crate::i18n;
+use crate::latest::spawn_in_view;
 use crate::model::*;
 use crate::review;
 use crate::views::AppCtx;
@@ -40,7 +41,7 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
         let theme = puzzle_theme.get_untracked();
         let theme = if theme.is_empty() { None } else { Some(theme) };
         let rating = puzzle_rating.get_untracked();
-        spawn_local(async move {
+        spawn_in_view(async move {
             match api::next_puzzle(Some(rating), theme.as_deref()).await {
                 Ok(Some(p)) => {
                     let ucis: Vec<String> = p.moves.split_whitespace().map(str::to_owned).collect();
@@ -112,6 +113,7 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
                 let rating = p.rating;
                 if !puzzle_recorded.get_untracked() {
                     puzzle_recorded.set(true);
+                    // Outlives the view: a write is finished even if the view closes.
                     spawn_local(async move {
                         if let Ok((before, after)) = api::puzzle_attempt(&id, rating, true).await {
                             puzzle_delta.set(Some((before, after)));
@@ -131,6 +133,7 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
             let rating = p.rating;
             if !puzzle_recorded.get_untracked() {
                 puzzle_recorded.set(true);
+                // Outlives the view: a write is finished even if the view closes.
                 spawn_local(async move {
                     if let Ok((before, after)) = api::puzzle_attempt(&id, rating, false).await {
                         puzzle_delta.set(Some((before, after)));
@@ -374,6 +377,7 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
                     if csv.trim().is_empty() {
                         return;
                     }
+                    // Outlives the view: a write is finished even if the view closes.
                     spawn_local(async move {
                         match api::import_puzzles(&csv).await {
                             Ok(n) => {
@@ -486,7 +490,7 @@ impl Mine {
             let player = ctx.state.profile_player.get();
             asked.update_value(|n| *n += 1);
             let request = asked.get_value();
-            spawn_local(async move {
+            spawn_in_view(async move {
                 let result = api::you(player.trim()).await;
                 if asked.try_get_value() == Some(request) {
                     let _ = you.try_set(Some(result));
@@ -580,7 +584,7 @@ impl Mine {
             // Another move may be as good: ask the engine.
             self.state.set(Try::Checking);
             let root = mistake.fen.clone();
-            spawn_local(async move {
+            spawn_in_view(async move {
                 let close = near_best(&root, &after).await;
                 let still = self
                     .current

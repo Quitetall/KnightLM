@@ -18,6 +18,7 @@ use wasm_bindgen::closure::Closure;
 use board::Keybinds;
 
 mod colors;
+mod latest;
 mod look;
 mod model;
 mod review;

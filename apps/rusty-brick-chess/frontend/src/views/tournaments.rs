@@ -1,6 +1,7 @@
 //! The Tournaments page: model tournaments, their pairings and standings, and the
 //! leaderboard across every rated game.
 
+use crate::latest::spawn_in_view;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -24,7 +25,7 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
     let tour_busy = RwSignal::new(false);
 
     let reload_board = move || {
-        spawn_local(async move {
+        spawn_in_view(async move {
             if let Ok(rows) = ai_api::leaderboard().await {
                 board_rows.set(rows);
             }
@@ -34,7 +35,7 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
         });
     };
     let reload_tournaments = move || {
-        spawn_local(async move {
+        spawn_in_view(async move {
             if let Ok(list) = ai_api::list_tournaments().await {
                 tournaments.set(list);
             }
@@ -42,7 +43,7 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
     };
 
     let load_tournament = move |id: String| {
-        spawn_local(async move {
+        spawn_in_view(async move {
             let detail = ai_api::tournament_detail(&id).await;
             if tournament_id.get_untracked().as_deref() == Some(&id) {
                 match detail {
@@ -60,9 +61,10 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
             return;
         };
         tour_busy.set(true);
+        // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
             let response = ai_api::tournament_action(&id, action).await;
-            if tournament_id.get_untracked().as_deref() == Some(&id) {
+            if tournament_id.try_get_untracked().flatten().as_deref() == Some(&id) {
                 match response {
                     Ok(value) => {
                         let status = value["status"].as_str().unwrap_or_default();
@@ -219,6 +221,7 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
                                         .map(str::to_string)
                                         .collect();
                                     let log = tour_log;
+                                    // Outlives the view: a write is finished even if the view closes.
                                     spawn_local(async move {
                                         match ai_api::create_tournament(&name, &format, &competitors).await {
                                             Ok(value) => {
@@ -247,6 +250,7 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
                             </button>
                             <button class="tournament-export" on:click=move |_| {
                                 if let Some(id) = tournament_id.get_untracked() {
+                                    // Outlives the view: a write is finished even if the view closes.
                                     spawn_local(async move {
                                         match ai_api::tournament_pgn(&id).await {
                                             Ok(pgn) => crate::model::download_pgn("match.pgn", &pgn),

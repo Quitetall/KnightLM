@@ -6,6 +6,7 @@
 //! the model, not from here: a published study refuses writes in the repository,
 //! and duplicating a chapter shares its boards rather than cloning them.
 
+use crate::latest::spawn_in_view;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -58,7 +59,7 @@ pub fn StudyView(
     let progress_user = RwSignal::new("you".to_string());
 
     let reload_studies = move || {
-        spawn_local(async move {
+        spawn_in_view(async move {
             if let Ok(list) = api::list_studies().await {
                 studies.set(list);
             }
@@ -68,6 +69,7 @@ pub fn StudyView(
     let load_chapters = move |study_id: String| {
         let user = progress_user.get_untracked();
         let study_for_progress = study_id.clone();
+        // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
             if let Ok(rows) = api::study_progress(&study_for_progress, &user).await {
                 progress.set(
@@ -77,7 +79,7 @@ pub fn StudyView(
                 );
             }
         });
-        spawn_local(async move {
+        spawn_in_view(async move {
             match api::list_chapters(&study_id).await {
                 Ok(list) => {
                     // Keep the selection if it still exists; otherwise take the first.
@@ -108,7 +110,7 @@ pub fn StudyView(
 
     reload_studies();
     if let Some(id) = OPEN_NEXT.with(|next| next.borrow_mut().take()) {
-        spawn_local(async move {
+        spawn_in_view(async move {
             if let Ok(list) = api::list_studies().await
                 && let Some(study) = list.into_iter().find(|s| s.id == id)
             {
@@ -130,7 +132,7 @@ pub fn StudyView(
             annotations.set(Vec::new());
             return;
         };
-        spawn_local(async move {
+        spawn_in_view(async move {
             match api::get_board(&id).await {
                 Ok(loaded) if active_board.get_untracked().as_deref() == Some(&id) => {
                     let content: serde_json::Value = serde_json::from_str(&loaded.content_json)
@@ -194,6 +196,7 @@ pub fn StudyView(
             return;
         };
         let user = progress_user.get_untracked();
+        // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
             match api::set_study_progress(&study, &chapter, &board_id, &user, true).await {
                 Ok(()) => progress.update(|rows| {
@@ -216,6 +219,7 @@ pub fn StudyView(
                     <button
                         class="study-new"
                         on:click=move |_| {
+                            // Outlives the view: a write is finished even if the view closes.
                             spawn_local(async move {
                                 match api::create_study("New study", "").await {
                                     Ok(study) => {
@@ -284,6 +288,7 @@ pub fn StudyView(
                                         move |event| {
                                         let title = event_target_value(&event);
                                         let id = id.clone();
+                                        // Outlives the view: a write is finished even if the view closes.
                                         spawn_local(async move {
                                             match api::update_study(&id, Some(&title), None).await {
                                                 Ok(updated) => open_study.set(Some(updated)),
@@ -328,6 +333,7 @@ pub fn StudyView(
                                             let title = new_chapter.get_untracked();
                                             let title = if title.trim().is_empty() { "Chapter".to_string() } else { title };
                                             let id = (*study_id).clone();
+                                            // Outlives the view: a write is finished even if the view closes.
                                             spawn_local(async move {
                                                 match api::create_chapter(&id, &title, "").await {
                                                     Ok(_) => {
@@ -421,6 +427,7 @@ pub fn StudyView(
                                                                 let chapter_id = chapter_id.clone();
                                                                 let board = board.clone();
                                                                 let user = progress_user.get_untracked();
+                                                                // Outlives the view: a write is finished even if the view closes.
                                                                 spawn_local(async move {
                                                                     match api::set_study_progress(
                                                                         &study_id,
@@ -467,6 +474,7 @@ pub fn StudyView(
                                                                         ids.swap(at, at - 1);
                                                                     }
                                                                 let study_id = study_id.clone();
+                                                                // Outlives the view: a write is finished even if the view closes.
                                                                 spawn_local(async move {
                                                                     match api::reorder_chapters(&study_id, &ids).await {
                                                                         Ok(_) => load_chapters(study_id),
@@ -495,6 +503,7 @@ pub fn StudyView(
                                                                         ids.swap(at, at + 1);
                                                                     }
                                                                 let study_id = study_id.clone();
+                                                                // Outlives the view: a write is finished even if the view closes.
                                                                 spawn_local(async move {
                                                                     match api::reorder_chapters(&study_id, &ids).await {
                                                                         Ok(_) => load_chapters(study_id),
@@ -513,6 +522,7 @@ pub fn StudyView(
                                                                 event.stop_propagation();
                                                                 let study_id = study_id.clone();
                                                                 let id = id_dup.clone();
+                                                                // Outlives the view: a write is finished even if the view closes.
                                                                 spawn_local(async move {
                                                                     match api::duplicate_chapter(&study_id, &id).await {
                                                                         Ok(_) => load_chapters(study_id),
@@ -531,6 +541,7 @@ pub fn StudyView(
                                                                 event.stop_propagation();
                                                                 let study_id = study_id.clone();
                                                                 let id = id_del.clone();
+                                                                // Outlives the view: a write is finished even if the view closes.
                                                                 spawn_local(async move {
                                                                     match api::delete_chapter(&study_id, &id).await {
                                                                         Ok(_) => load_chapters(study_id),
@@ -596,6 +607,7 @@ pub fn StudyView(
                                         move |_| {
                                             let study_id = study_id.clone();
                                             let chapter_id = chapter_id.clone();
+                                            // Outlives the view: a write is finished even if the view closes.
                                             spawn_local(async move {
                                                 match api::add_chapter_board(&study_id, &chapter_id, "Board", None).await {
                                                     Ok(_) => load_chapters(study_id),
@@ -618,6 +630,7 @@ pub fn StudyView(
                                             };
                                             let study_id = study_id.clone();
                                             let chapter_id = chapter_id.clone();
+                                            // Outlives the view: a write is finished even if the view closes.
                                             spawn_local(async move {
                                                 match api::set_chapter_primary(&study_id, &chapter_id, &board_id).await {
                                                     Ok(_) => load_chapters(study_id),
@@ -803,6 +816,7 @@ pub fn StudyView(
                                             let text = notes.get_untracked();
                                             let study_id = study_id.clone();
                                             let chapter_save = chapter_save.clone();
+                                            // Outlives the view: a write is finished even if the view closes.
                                             spawn_local(async move {
                                                 match api::update_chapter(&study_id, &chapter_save, None, Some(&text)).await {
                                                     Ok(_) => message.set("saved".to_string()),
@@ -846,6 +860,7 @@ pub fn StudyView(
                                         on:change=move |event| {
                                             let description = event_target_value(&event);
                                             let id = study_id_for(&open_study);
+                                            // Outlives the view: a write is finished even if the view closes.
                                             spawn_local(async move {
                                                 if let Some(id) = id {
                                                     match api::update_study(&id, None, Some(&description)).await {
@@ -878,6 +893,7 @@ pub fn StudyView(
                                                     .map(str::to_string)
                                                     .collect();
                                                 let id = id.clone();
+                                                // Outlives the view: a write is finished even if the view closes.
                                                 spawn_local(async move {
                                                     if let Err(error) = api::update_study_tags(&id, &tags).await {
                                                         message.set(error);
@@ -896,6 +912,7 @@ pub fn StudyView(
                                         };
                                         let id = study.id.clone();
                                         let version = study.current_version;
+                                        // Outlives the view: a write is finished even if the view closes.
                                         spawn_local(async move {
                                             match api::publish_study(&id, version).await {
                                                 Ok(published) => {

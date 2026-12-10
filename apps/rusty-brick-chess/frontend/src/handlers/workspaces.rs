@@ -540,20 +540,11 @@ pub(crate) fn activate_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
         tb_result.set(None);
         tb_status.set(String::new());
         add_collection.set(0);
+        game_detail.set(None);
         if let Some(id) = ws.game_id {
-            spawn_local(async move {
-                if let Ok(a) = api::annotations(id).await {
-                    annotations.set(a);
-                }
-                if let Ok(d) = api::get_game(id).await {
-                    game_detail.set(Some(d));
-                }
-                if let Ok(e) = api::evals(id, None).await {
-                    evals.set(e);
-                }
-            });
+            load_game_extras(s, id);
         } else {
-            game_detail.set(None);
+            s.game_load.cancel();
         }
         tab.set(Tab::Analysis);
     }
@@ -1142,19 +1133,10 @@ pub(crate) fn open_game_at(s: AppState) -> impl Fn((api::GameSummary, usize)) + 
         tb_result.set(None);
         tb_status.set(String::new());
         goto_sig.set(Some((goto_seq.get_untracked() + 1, ply)));
-        let id = g.id;
         add_collection.set(0);
-        spawn_local(async move {
-            if let Ok(a) = api::annotations(id).await {
-                annotations.set(a);
-            }
-            if let Ok(d) = api::get_game(id).await {
-                game_detail.set(Some(d));
-            }
-            if let Ok(e) = api::evals(id, None).await {
-                evals.set(e);
-            }
-        });
+        annotations.set(Vec::new());
+        game_detail.set(None);
+        load_game_extras(s, g.id);
         tab.set(Tab::Analysis);
     }
 }
@@ -1375,4 +1357,38 @@ pub(crate) fn resolve_close(s: AppState) -> impl Fn(&'static str) + Copy + 'stat
             _ => {}
         }
     }
+}
+
+/// The open game's annotations, details and evals. Opening another game
+/// before these arrive makes them stale, so game A's data never lands on B.
+pub(crate) fn load_game_extras(s: AppState, id: i64) {
+    let ticket = s.game_load.ticket();
+    let AppState {
+        annotations,
+        game_detail,
+        evals,
+        ..
+    } = s;
+    spawn_local(async move {
+        let found = api::annotations(id).await;
+        if !ticket.current() {
+            return;
+        }
+        if let Ok(a) = found {
+            annotations.set(a);
+        }
+        let detail = api::get_game(id).await;
+        if !ticket.current() {
+            return;
+        }
+        if let Ok(d) = detail {
+            game_detail.set(Some(d));
+        }
+        let found = api::evals(id, None).await;
+        if ticket.current()
+            && let Ok(e) = found
+        {
+            evals.set(e);
+        }
+    });
 }

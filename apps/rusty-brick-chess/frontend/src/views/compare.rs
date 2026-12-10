@@ -4,6 +4,7 @@
 //! sees as a compact directory, so the question you ask about a comparison is
 //! about the comparison you are looking at.
 
+use crate::latest::spawn_in_view;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -34,6 +35,7 @@ pub fn CompareView(
     let focused_pair = RwSignal::new(None::<(String, String, usize)>);
 
     let load_scope = move || {
+        // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
             if let Ok(scope) = api::compare_scope().await
                 && scope.get("active").and_then(|a| a.as_bool()) == Some(true)
@@ -55,7 +57,7 @@ pub fn CompareView(
         });
     };
 
-    spawn_local(async move {
+    spawn_in_view(async move {
         if let Ok(list) = api::list_studies().await {
             studies.set(list);
         }
@@ -67,6 +69,7 @@ pub fn CompareView(
             message.set("pick two studies".to_string());
             return;
         };
+        // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
             match api::set_compare_scope(&l, &r).await {
                 Ok(_) => {
@@ -159,6 +162,7 @@ pub fn CompareView(
                             message.set("compare something first".to_string());
                             return;
                         };
+                        // Outlives the view: a write is finished even if the view closes.
                         spawn_local(async move {
                             match api::compare_markdown(&l, &r, "you").await {
                                 Ok(markdown) => download_markdown(&markdown),
@@ -209,6 +213,7 @@ pub fn CompareView(
                             <button
                                 class="scope-clear"
                                 on:click=move |_| {
+                                    // Outlives the view: a write is finished even if the view closes.
                                     spawn_local(async move {
                                         let _ = api::clear_compare_scope().await;
                                         active_scope.set(None);

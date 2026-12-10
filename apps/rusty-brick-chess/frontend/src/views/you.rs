@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::latest::spawn_in_view;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::Value;
@@ -92,7 +93,7 @@ impl Page {
     }
 
     fn load_live(self) {
-        spawn_local(async move {
+        spawn_in_view(async move {
             let Ok(rows) = ai_api::list_ai_matches().await else {
                 return;
             };
@@ -120,6 +121,7 @@ impl Page {
     }
 
     fn load_study(self) {
+        // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
             let Ok(studies) = api::list_studies().await else {
                 return;
@@ -164,7 +166,7 @@ pub fn your_chess(ctx: AppCtx) -> impl IntoView {
         let player = ctx.state.profile_player.get();
         asked.update_value(|n| *n += 1);
         let request = asked.get_value();
-        spawn_local(async move {
+        spawn_in_view(async move {
             let you = api::you(player.trim()).await;
             if asked.try_get_value() == Some(request) {
                 let _ = page.you.try_set(Some(you));

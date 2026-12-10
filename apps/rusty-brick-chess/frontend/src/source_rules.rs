@@ -106,3 +106,35 @@ fn keys_are_never_compared_with_translations() {
         offenders.join("\n")
     );
 }
+
+/// A view's async work is cancelled with the view (`spawn_in_view`), so it
+/// can never read the view's signals after they are gone; that read panics
+/// and takes the whole app down. A task that must finish anyway (a write) uses
+/// `spawn_local`, says so with an "Outlives the view" comment just above, and
+/// checks an `alive()` ticket or uses `try_` reads after each await.
+#[test]
+fn view_tasks_are_cancelled_with_their_view_or_say_why_not() {
+    let mut files = Vec::new();
+    rust_sources(&root().join("src/views"), &mut files);
+    let mut offenders = Vec::new();
+    for path in files {
+        let text = std::fs::read_to_string(&path).expect("read source");
+        let lines: Vec<&str> = text.lines().collect();
+        for (n, line) in lines.iter().enumerate() {
+            if !line.contains("spawn_local(") {
+                continue;
+            }
+            let said = lines[n.saturating_sub(3)..n]
+                .iter()
+                .any(|above| above.contains("Outlives the view"));
+            if !said {
+                offenders.push(format!("{}:{}", path.display(), n + 1));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "use spawn_in_view, or mark the task \"Outlives the view\":\n{}",
+        offenders.join("\n")
+    );
+}

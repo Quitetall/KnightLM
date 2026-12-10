@@ -2,8 +2,8 @@
 //! is on this computer, getting it (about 1.4 GB), and starting it for a game.
 //! Talks to `/api/knightlm/runtime/...`; every failure becomes a sentence.
 
+use crate::latest::spawn_in_view;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 use serde_json::Value;
 
 use crate::i18n;
@@ -77,7 +77,7 @@ impl Runtime {
             return;
         }
         self.polling.set(true);
-        spawn_local(async move {
+        spawn_in_view(async move {
             loop {
                 match runtime_call("GET", "/api/knightlm/runtime").await {
                     Ok(value) => {
@@ -100,7 +100,7 @@ impl Runtime {
 
     pub fn install(self) {
         self.error.set(String::new());
-        spawn_local(async move {
+        spawn_in_view(async move {
             match runtime_call("POST", "/api/knightlm/runtime/install").await {
                 Ok(value) => self.status.set(value),
                 Err(error) => self.error.set(plain(&error)),

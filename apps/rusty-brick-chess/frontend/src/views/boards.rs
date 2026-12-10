@@ -136,6 +136,7 @@ pub fn boards_bar(ctx: AppCtx) -> impl IntoView {
                     else {
                         return;
                     };
+                    // Outlives the view: a write is finished even if the view closes.
                     spawn_local(async move {
                         if ai_api::set_ai_target(&session, Some(&board)).await.is_ok() {
                             ai_target_board.set(Some(board));

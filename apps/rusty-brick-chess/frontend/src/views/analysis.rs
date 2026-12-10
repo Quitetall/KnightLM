@@ -1,6 +1,7 @@
 use crate::api;
 use crate::board::Board;
 use crate::i18n;
+use crate::latest::spawn_in_view;
 use crate::model::*;
 use crate::views::AppCtx;
 use crate::views::AppState;
@@ -248,7 +249,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
         let seq = explore_seq.get_untracked() + 1;
         explore_seq.set(seq);
         explored.set(None);
-        spawn_local(async move {
+        spawn_in_view(async move {
             let result = api::explore(&position.fen, None).await;
             if explore_seq.get_untracked() == seq {
                 explored.set(Some(result));
@@ -1261,6 +1262,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                         on:click=move |_| {
                             if !edit_moves_open.get_untracked()
                                 && let Some(id) = selected_game_id.get_untracked() {
+                                    // Outlives the view: a write is finished even if the view closes.
                                     spawn_local(async move {
                                         if let Ok(text) = api::game_pgn_text(id).await {
                                             moves_text.set(text);

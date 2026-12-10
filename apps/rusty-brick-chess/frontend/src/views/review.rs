@@ -9,6 +9,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use crate::latest::spawn_in_view;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -205,7 +206,7 @@ impl Review {
     fn load(self) {
         let depth = self.ctx.state.settings_depth.get_untracked().clamp(1, 20);
         self.verdict.set(Ok(None));
-        spawn_local(async move {
+        spawn_in_view(async move {
             let game = match api::get_game(self.id).await {
                 Ok(d) => {
                     let sans: Vec<String> = d.moves.split_whitespace().map(str::to_owned).collect();
@@ -268,7 +269,7 @@ impl Review {
             return;
         };
         let moves = self.line.with_untracked(Vec::len);
-        spawn_local(async move {
+        spawn_in_view(async move {
             if let Ok(a) = api::analyze(&fen, 14, &variant).await
                 && self.line.try_with_untracked(Vec::len) == Some(moves)
             {
@@ -682,6 +683,7 @@ fn ai(rv: Review) -> impl IntoView {
         }
         busy.set(true);
         turns.update(|t| t.push((true, shown)));
+        // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
             let id = match session.get_value() {
                 Some(id) => Ok(id),

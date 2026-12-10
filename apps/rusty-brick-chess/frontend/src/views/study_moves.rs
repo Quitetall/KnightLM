@@ -169,23 +169,32 @@ impl Notes {
             return;
         };
         self.saving.set_value(true);
+        // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
+            // The save finishes after the editor closes; the editor's state
+            // may be gone by then, so every read is a try_ read.
             loop {
-                self.again.set_value(false);
-                let body = self.content.with_untracked(Value::to_string);
-                match api::update_board(&id, self.revision.get_untracked(), &body).await {
+                let _ = self.again.try_set_value(false);
+                let (Some(body), Some(revision)) = (
+                    self.content.try_with_untracked(Value::to_string),
+                    self.revision.try_get_untracked(),
+                ) else {
+                    break;
+                };
+                match api::update_board(&id, revision, &body).await {
                     Ok(saved) => self.revision.set(saved.revision),
                     Err(error) => {
                         self.message.set(error);
                         break;
                     }
                 }
-                if !self.again.get_value() || self.board_id.get_untracked().as_deref() != Some(&id)
+                if !self.again.try_get_value().unwrap_or(false)
+                    || self.board_id.try_get_untracked().flatten().as_deref() != Some(&id)
                 {
                     break;
                 }
             }
-            self.saving.set_value(false);
+            let _ = self.saving.try_set_value(false);
         });
     }
 }

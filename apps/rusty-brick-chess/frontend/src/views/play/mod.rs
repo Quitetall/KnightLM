@@ -9,6 +9,7 @@
 mod knightlm;
 pub mod seats;
 
+use crate::latest::spawn_in_view;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{Value, json};
@@ -146,6 +147,7 @@ impl Models {
 
     fn scan(self) {
         self.scanning.set(true);
+        // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
             if let Ok(endpoints) = db_api::scan_local_providers().await {
                 let responding: Vec<_> = endpoints.into_iter().filter(|e| e.responding).collect();
@@ -171,7 +173,7 @@ impl Models {
 
     fn load(self) {
         self.scan();
-        spawn_local(async move {
+        spawn_in_view(async move {
             if let Ok(list) = db_api::list_providers().await {
                 self.registered.set(
                     list.into_iter()
@@ -249,6 +251,7 @@ impl Models {
 
     fn save_chat(self) {
         let (chat, coach) = (self.chat_on.get_untracked(), self.coach_seat());
+        // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
             let _ = db_api::save_chat_seats(chat, coach).await;
         });
@@ -273,6 +276,7 @@ impl Models {
         } else {
             format!("Unloading {LAMU_KNIGHTLM}…")
         });
+        // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
             match ai_api::manage_lamu_model(action, LAMU_KNIGHTLM).await {
                 Ok(()) if action == "load" => {
@@ -318,6 +322,9 @@ impl Models {
 #[derive(Clone, Copy)]
 struct Play {
     ctx: AppCtx,
+    /// Current while the Play view exists; async work checks it before
+    /// touching the view again (its signals are gone once you leave).
+    alive: crate::latest::Ticket,
     language: RwSignal<String>,
     setup: Setup,
     models: Models,
@@ -362,7 +369,7 @@ impl Play {
     }
 
     fn reload_list(self) {
-        spawn_local(async move {
+        spawn_in_view(async move {
             if let Ok(list) = ai_api::list_ai_matches().await {
                 self.matches.set(list);
             }
@@ -377,7 +384,7 @@ impl Play {
     }
 
     fn load_detail(self, id: String) {
-        spawn_local(async move {
+        spawn_in_view(async move {
             match ai_api::get_ai_match(&id).await {
                 Ok(value) => self.show(&id, value),
                 Err(error) => self.message.set(plain(&error)),
@@ -435,6 +442,9 @@ impl Play {
     /// one person. Watched games (two models) are stepped by hand instead.
     async fn drive(self, id: String) {
         loop {
+            if !self.alive.current() {
+                return;
+            }
             let Some(payload) = self.detail.get_untracked() else {
                 return;
             };
@@ -451,6 +461,9 @@ impl Play {
                 json!({})
             };
             let reply = ai_api::match_action(&id, route, body).await;
+            if !self.alive.current() {
+                return;
+            }
             self.busy.set(false);
             match reply {
                 Ok(reply) => {
@@ -480,8 +493,12 @@ impl Play {
         }
         self.busy.set(true);
         self.clear_game_state();
+        // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
             let created = ai_api::create_ai_match(config.clone()).await;
+            if !self.alive.current() {
+                return;
+            }
             self.busy.set(false);
             match created {
                 Ok(value) => {
@@ -520,7 +537,7 @@ impl Play {
                 let default_model = self.ctx.state.settings_model.get_untracked();
                 self.busy.set(true);
                 self.message.set(String::new());
-                spawn_local(async move {
+                spawn_in_view(async move {
                     let seat = self.models.seat_for(&key, &default_model).await;
                     self.busy.set(false);
                     match seat {
@@ -539,7 +556,7 @@ impl Play {
     fn watch(self) {
         let key = self.setup.ai.get_untracked();
         let default_model = self.ctx.state.settings_model.get_untracked();
-        spawn_local(async move {
+        spawn_in_view(async move {
             match self.models.seat_for(&key, &default_model).await {
                 Ok(seat) => {
                     let mut config = match_config(Opponent::Ai, seat.clone(), "white", "none");
@@ -556,8 +573,12 @@ impl Play {
         self.replay_ply.set(None);
         self.busy.set(true);
         self.message.set(String::new());
+        // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
             let reply = ai_api::match_action(&id, "move", json!({"mv": uci})).await;
+            if !self.alive.current() {
+                return;
+            }
             self.busy.set(false);
             match reply {
                 Ok(value) => {
@@ -581,8 +602,12 @@ impl Play {
         }
         self.busy.set(true);
         self.message.set(String::new());
+        // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
             let reply = ai_api::match_action(&id, action, body).await;
+            if !self.alive.current() {
+                return;
+            }
             self.busy.set(false);
             match reply {
                 Ok(value) => {
@@ -611,10 +636,15 @@ impl Play {
         let twice = your_color(&payload).is_some_and(|you| payload["turn"] == you) && plies >= 2;
         self.busy.set(true);
         self.message.set(String::new());
+        // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
             let mut last = None;
             for _ in 0..if twice { 2 } else { 1 } {
-                match ai_api::match_action(&id, "takeback", json!({})).await {
+                let reply = ai_api::match_action(&id, "takeback", json!({})).await;
+                if !self.alive.current() {
+                    return;
+                }
+                match reply {
                     Ok(value) => last = value.get("match").cloned(),
                     Err(error) => {
                         self.message.set(plain(&error));
@@ -685,11 +715,15 @@ impl Play {
             .unwrap_or_else(|| payload["moves"].as_array().map_or(0, Vec::len));
         let ctx = self.ctx;
         let lang = self.language.get_untracked();
+        // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
-            while self.saving.get_untracked() {
+            // Saving finishes after you leave Play, so reads here may find the
+            // view's signals gone: try_ reads, and writes to gone signals are
+            // dropped.
+            while self.saving.try_get_untracked().unwrap_or(false) {
                 gloo_timers::future::TimeoutFuture::new(100).await;
             }
-            let id = match self.saved_id.get_untracked() {
+            let id = match self.saved_id.try_get_untracked().flatten() {
                 Some(id) => id,
                 None => {
                     self.saving.set(true);
@@ -740,6 +774,7 @@ impl Play {
             .coach_seat()
             .map(|(provider, model)| json!({"provider": provider, "model": model}));
         let body = json!({"message": text, "coach": coach, "summary": summary, "history": history});
+        // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
             match ai_api::match_action(&id, "chat", body).await {
                 Ok(value) => {
@@ -779,6 +814,7 @@ impl Play {
             return;
         }
         self.flagged.set(Some((id.clone(), plies)));
+        // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
             if let Ok(value) = ai_api::match_action(&id, "tick", json!({})).await {
                 self.show(&id, value);
@@ -792,6 +828,7 @@ pub fn play(ctx: AppCtx) -> impl IntoView {
     let language = ctx.state.language;
     let play = Play {
         ctx,
+        alive: crate::latest::alive(),
         language,
         setup: Setup::load(),
         models: Models::new(),
@@ -1779,7 +1816,7 @@ fn game_panel(play: Play, payload: Value) -> impl IntoView {
                         on:click=move |_| {
                             let Some(id) = play.id() else { return };
                             play.message.set(String::new());
-                            spawn_local(play.drive(id));
+                            spawn_in_view(play.drive(id));
                         }>{t("play.ask_move")}</button>
                 })}
                 {(!watching && !tournament).then(|| view! {
