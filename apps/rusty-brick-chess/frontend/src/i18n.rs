@@ -1924,6 +1924,21 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("status.m22", "report exported", "informe exportado"),
     ("status.m23", "saved", "guardado"),
     (
+        "status.settings_unloaded",
+        "Settings could not be loaded, so changes are not saved. Reload the app to try again.",
+        "No se pudieron cargar los ajustes, así que los cambios no se guardan. Recarga la aplicación para intentarlo de nuevo.",
+    ),
+    (
+        "status.session_save_failed",
+        "Your open boards could not be saved to the app; this browser still has them.",
+        "No se pudieron guardar tus tableros abiertos en la aplicación; este navegador aún los tiene.",
+    ),
+    (
+        "status.session_unloaded",
+        "Your open boards could not be restored. They are kept as they were, and this visit's boards are not saved. Reload the app to try again.",
+        "No se pudieron restaurar tus tableros abiertos. Se conservan como estaban y los de esta visita no se guardan. Recarga la aplicación para intentarlo de nuevo.",
+    ),
+    (
         "status.m24",
         "select a move first",
         "selecciona una jugada primero",

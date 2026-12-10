@@ -165,7 +165,9 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                     ui_look.set(look.clone());
                                     // Outlives the view: a write is finished even if the view closes.
                                     spawn_local(async move {
-                                        let _ = api::save_ui_look(&look).await;
+                                        if let Err(error) = api::save_ui_look(&look).await {
+                                            settings_status.set(error);
+                                        }
                                     });
                                 }
                             >

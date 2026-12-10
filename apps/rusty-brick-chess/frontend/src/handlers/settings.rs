@@ -22,6 +22,7 @@ pub(crate) fn persist_settings(s: AppState) -> impl Fn() + Copy + 'static {
         profile_player,
         puzzle_rating,
         saving_settings,
+        settings_loaded,
         settings_coords,
         settings_dark,
         settings_depth,
@@ -43,6 +44,11 @@ pub(crate) fn persist_settings(s: AppState) -> impl Fn() + Copy + 'static {
         ..
     } = s;
     move || {
+        if !settings_loaded.get_untracked() {
+            settings_status
+                .set(i18n::t(&language.get_untracked(), "status.settings_unloaded").into());
+            return;
+        }
         let settings = api::Settings {
             engine_path: {
                 let v = settings_engine.get_untracked();
@@ -256,8 +262,59 @@ pub(crate) fn upload_piece_set(s: AppState) -> impl Fn(leptos::ev::Event) + Copy
             "status.d37",
             &[("total", total.to_string())],
         ));
+        // Every file counts as done once, however it ends (read, failed, or
+        // never started), so the upload always finishes instead of staying
+        // busy because one file could not be read.
+        let finish: std::rc::Rc<dyn Fn()> = {
+            let collected = collected.clone();
+            let pending = pending.clone();
+            let name = name.clone();
+            std::rc::Rc::new(move || {
+                let ready = {
+                    let mut left = pending.borrow_mut();
+                    *left = left.saturating_sub(1);
+                    *left == 0
+                };
+                if !ready {
+                    return;
+                }
+                let files = collected.borrow().clone();
+                let missing: Vec<&str> =
+                    ["K", "Q", "R", "B", "N", "P", "k", "q", "r", "b", "n", "p"]
+                        .into_iter()
+                        .filter(|code| !files.contains_key(*code))
+                        .collect();
+                if !missing.is_empty() {
+                    piece_set_msg.set(i18n::tf(
+                        &language.get_untracked(),
+                        "status.d38",
+                        &[("list", missing.join(", "))],
+                    ));
+                    piece_upload_busy.set(false);
+                    return;
+                }
+                let upload_name = name.clone();
+                spawn_local(async move {
+                    match api::upload_piece_set(&upload_name, &files).await {
+                        Ok(list) => {
+                            custom_sets.set(list);
+                            settings_pieces.set(format!("custom:{upload_name}"));
+                            persist_settings();
+                            piece_set_msg.set(i18n::tf(
+                                &language.get_untracked(),
+                                "status.d31",
+                                &[("name", upload_name.clone())],
+                            ));
+                        }
+                        Err(error) => piece_set_msg.set(error),
+                    }
+                    piece_upload_busy.set(false);
+                });
+            })
+        };
         for index in 0..total {
             let Some(file) = files.get(index) else {
+                finish();
                 continue;
             };
             let filename = file.name();
@@ -283,63 +340,27 @@ pub(crate) fn upload_piece_set(s: AppState) -> impl Fn(leptos::ev::Event) + Copy
             }
             .to_owned();
             let Ok(reader) = web_sys::FileReader::new() else {
+                finish();
                 continue;
             };
             let reader_for_load = reader.clone();
             let collected = collected.clone();
-            let pending = pending.clone();
-            let name = name.clone();
-            let code = code.clone();
-            let onload = Closure::<dyn FnMut()>::new(move || {
+            let finish_here = finish.clone();
+            // loadend fires after a read succeeds and after it fails.
+            let onloadend = Closure::<dyn FnMut()>::new(move || {
                 if let Ok(result) = reader_for_load.result()
                     && let Some(text) = result.as_string()
                 {
                     collected.borrow_mut().insert(code.clone(), text);
                 }
-                let ready = {
-                    let mut left = pending.borrow_mut();
-                    *left = left.saturating_sub(1);
-                    *left == 0
-                };
-                if !ready {
-                    return;
-                }
-                let files = collected.borrow().clone();
-                let missing: Vec<&str> =
-                    ["K", "Q", "R", "B", "N", "P", "k", "q", "r", "b", "n", "p"]
-                        .into_iter()
-                        .filter(|code| !files.contains_key(*code))
-                        .collect();
-                if !missing.is_empty() {
-                    piece_set_msg.set(i18n::tf(
-                        &language.get(),
-                        "status.d38",
-                        &[("list", missing.join(", "))],
-                    ));
-                    piece_upload_busy.set(false);
-                    return;
-                }
-                let upload_name = name.clone();
-                spawn_local(async move {
-                    match api::upload_piece_set(&upload_name, &files).await {
-                        Ok(list) => {
-                            custom_sets.set(list);
-                            settings_pieces.set(format!("custom:{upload_name}"));
-                            persist_settings();
-                            piece_set_msg.set(i18n::tf(
-                                &language.get(),
-                                "status.d31",
-                                &[("name", upload_name.clone())],
-                            ));
-                        }
-                        Err(error) => piece_set_msg.set(error),
-                    }
-                    piece_upload_busy.set(false);
-                });
+                finish_here();
             });
-            reader.set_onload(Some(onload.as_ref().unchecked_ref()));
-            let _ = reader.read_as_text(&file);
-            onload.forget();
+            reader.set_onloadend(Some(onloadend.as_ref().unchecked_ref()));
+            if reader.read_as_text(&file).is_err() {
+                reader.set_onloadend(None);
+                finish();
+            }
+            onloadend.forget();
         }
         input.set_value("");
     }

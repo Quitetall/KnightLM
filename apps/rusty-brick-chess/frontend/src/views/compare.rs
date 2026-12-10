@@ -215,7 +215,12 @@ pub fn CompareView(
                                 on:click=move |_| {
                                     // Outlives the view: a write is finished even if the view closes.
                                     spawn_local(async move {
-                                        let _ = api::clear_compare_scope().await;
+                                        // Clear only what the server cleared, or the
+                                        // scope would come back on the next visit.
+                                        if let Err(error) = api::clear_compare_scope().await {
+                                            message.set(error);
+                                            return;
+                                        }
                                         active_scope.set(None);
                                         report.set(None);
                                         left.set(None);

@@ -1596,7 +1596,9 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                     // stream closes when the turn reports done.
                                     // Outlives the view: a write is finished even if the view closes.
                                     spawn_local(async move {
-                                        let _ = ai_api::cancel_ai_turn(&id).await;
+                                        if let Err(error_text) = ai_api::cancel_ai_turn(&id).await {
+                                            let _ = error.try_set(error_text);
+                                        }
                                     });
                                 }
                             } else {

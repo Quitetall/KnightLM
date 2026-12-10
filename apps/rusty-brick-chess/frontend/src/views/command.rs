@@ -162,7 +162,9 @@ fn run(ctx: AppCtx, action: Action) {
             state.ui_look.set(look.to_string());
             // Outlives the view: a write is finished even if the view closes.
             spawn_local(async move {
-                let _ = crate::api::save_ui_look(look).await;
+                if let Err(error) = crate::api::save_ui_look(look).await {
+                    state.status.set(error);
+                }
             });
         }
         Action::Move(text) => {
