@@ -151,6 +151,12 @@ pub(crate) fn reload_boards(s: AppState) -> impl Fn(u32, String) + Copy + 'stati
 }
 
 // The server workspace behind a local one, created on first use.
+thread_local! {
+    /// Tabs whose server workspace is being created right now.
+    static CREATING: std::cell::RefCell<std::collections::HashSet<u32>> =
+        std::cell::RefCell::new(std::collections::HashSet::new());
+}
+
 pub(crate) fn ensure_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
     let AppState {
         boards_busy,
@@ -171,11 +177,18 @@ pub(crate) fn ensure_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
             reload_boards(key, server_id);
             return;
         }
+        // Opening a board twice before the server answers must not create
+        // two server workspaces for one tab.
+        if !CREATING.with(|keys| keys.borrow_mut().insert(key)) {
+            return;
+        }
         boards_busy.set(true);
         let title = ws.title.clone();
         let kind = ws.kind.clone();
         spawn_local(async move {
-            match api::create_workspace(&title, &kind).await {
+            let created = api::create_workspace(&title, &kind).await;
+            CREATING.with(|keys| keys.borrow_mut().remove(&key));
+            match created {
                 Ok(info) => {
                     let server_id = info.id.clone();
                     workspaces.update(|all| {
