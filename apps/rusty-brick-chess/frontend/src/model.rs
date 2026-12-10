@@ -152,6 +152,10 @@ fn default_mutable() -> String {
     "mutable".into()
 }
 
+fn default_variant() -> String {
+    "standard".into()
+}
+
 fn default_draft() -> String {
     "draft".into()
 }
@@ -162,11 +166,19 @@ pub struct Workspace {
     #[serde(default = "default_workspace_kind")]
     pub kind: String,
     pub game_id: Option<i64>,
+    // Saved sessions outlive the code that wrote them: every field but the
+    // key has a default, so a session from an older version restores.
+    #[serde(default)]
     pub title: String,
+    #[serde(default)]
     pub pgn: String,
+    #[serde(default)]
     pub ply: usize,
+    #[serde(default = "default_variant")]
     pub variant: String,
+    #[serde(default)]
     pub preview_only: bool,
+    #[serde(default)]
     pub moves: Vec<String>,
     #[serde(default)]
     pub boards: Vec<BoardRef>,
@@ -697,6 +709,21 @@ pub fn write_active_ai_session(id: Option<&str>) {
 
 #[cfg(test)]
 mod eval_bar_tests {
+
+    #[test]
+    fn saved_data_from_an_older_version_still_loads() {
+        let ws: super::Workspace =
+            serde_json::from_str(r#"{"key": 3, "game_id": null}"#).expect("old tab");
+        assert_eq!(
+            (ws.key, ws.variant.as_str(), ws.moves.len()),
+            (3, "standard", 0)
+        );
+        let keys: crate::board::Keybinds =
+            serde_json::from_str(r#"{"flip": "x"}"#).expect("old keys");
+        assert_eq!(keys.flip, "x");
+        assert_eq!(keys.next, crate::board::Keybinds::default().next);
+    }
+
     use super::{eval_bar, win_pct};
 
     #[test]

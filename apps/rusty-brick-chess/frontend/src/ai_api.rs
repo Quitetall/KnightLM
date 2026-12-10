@@ -4,6 +4,8 @@
 //! `apps/rusty-brick-chess/src/domain_api.rs`.
 
 use gloo_net::http::Request;
+
+use crate::api::{checked, json_or_error};
 use serde::Deserialize;
 
 /// A named assistant conversation (`GET /api/ai/sessions`).
@@ -158,19 +160,12 @@ pub struct AiCompiledContext {
     pub sha256: String,
 }
 
-async fn decode<T: for<'de> Deserialize<'de>>(resp: gloo_net::http::Response) -> Result<T, String> {
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
-    resp.json().await.map_err(|e| e.to_string())
-}
-
 pub async fn list_ai_sessions() -> Result<Vec<AiSessionInfo>, String> {
     let resp = Request::get("/api/ai/sessions")
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    decode(resp).await
+    json_or_error(resp).await
 }
 
 pub async fn create_ai_session(
@@ -190,7 +185,7 @@ pub async fn create_ai_session(
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    decode(resp).await
+    json_or_error(resp).await
 }
 
 pub async fn get_ai_session(id: &str) -> Result<AiSessionInfo, String> {
@@ -198,7 +193,7 @@ pub async fn get_ai_session(id: &str) -> Result<AiSessionInfo, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    decode(resp).await
+    json_or_error(resp).await
 }
 
 pub async fn rename_ai_session(id: &str, title: &str) -> Result<AiSessionInfo, String> {
@@ -208,7 +203,7 @@ pub async fn rename_ai_session(id: &str, title: &str) -> Result<AiSessionInfo, S
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    decode(resp).await
+    json_or_error(resp).await
 }
 
 pub async fn archive_ai_session(id: &str) -> Result<(), String> {
@@ -216,11 +211,7 @@ pub async fn archive_ai_session(id: &str) -> Result<(), String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if resp.ok() {
-        Ok(())
-    } else {
-        Err(resp.text().await.unwrap_or_default())
-    }
+    checked(resp).await.map(|_| ())
 }
 
 pub async fn set_ai_target(id: &str, board_id: Option<&str>) -> Result<AiSessionInfo, String> {
@@ -230,7 +221,7 @@ pub async fn set_ai_target(id: &str, board_id: Option<&str>) -> Result<AiSession
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    decode(resp).await
+    json_or_error(resp).await
 }
 
 pub async fn list_ai_turns(id: &str) -> Result<Vec<AiTurnInfo>, String> {
@@ -238,7 +229,7 @@ pub async fn list_ai_turns(id: &str) -> Result<Vec<AiTurnInfo>, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    decode(resp).await
+    json_or_error(resp).await
 }
 
 pub async fn send_ai_message(
@@ -261,7 +252,7 @@ pub async fn send_ai_message(
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    decode(resp).await
+    json_or_error(resp).await
 }
 
 pub async fn compile_context(
@@ -281,7 +272,7 @@ pub async fn compile_context(
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    decode(resp).await
+    json_or_error(resp).await
 }
 
 /// Stop the turn running in a session.
@@ -293,6 +284,7 @@ pub async fn cancel_ai_turn(id: &str) -> Result<bool, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
+    let resp = checked(resp).await?;
     let body = resp.text().await.map_err(|e| e.to_string())?;
     let value: serde_json::Value = serde_json::from_str(&body).map_err(|_| {
         if body.is_empty() {
@@ -322,6 +314,7 @@ pub async fn replay_ai_turn(id: &str, seq: i64, fen: &str) -> Result<serde_json:
         .send()
         .await
         .map_err(|e| e.to_string())?;
+    let resp = checked(resp).await?;
     let body = resp.text().await.map_err(|e| e.to_string())?;
     serde_json::from_str(&body).map_err(|_| body)
 }
@@ -353,6 +346,7 @@ pub async fn list_approvals() -> Result<Vec<ApprovalInfo>, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
+    let resp = checked(resp).await?;
     let body = resp.text().await.map_err(|e| e.to_string())?;
     let value: serde_json::Value = serde_json::from_str(&body).map_err(|_| body.clone())?;
     serde_json::from_value(
@@ -371,6 +365,7 @@ pub async fn resolve_approval(id: &str, approve: bool) -> Result<serde_json::Val
         .send()
         .await
         .map_err(|e| e.to_string())?;
+    let resp = checked(resp).await?;
     let body = resp.text().await.map_err(|e| e.to_string())?;
     let value: serde_json::Value = match serde_json::from_str(&body) {
         Ok(value) => value,
@@ -390,6 +385,7 @@ pub async fn set_ai_permissions(id: &str, in_app: &[String], mcp: &[String]) -> 
         .send()
         .await
         .map_err(|e| e.to_string())?;
+    let resp = checked(resp).await?;
     let body = resp.text().await.map_err(|e| e.to_string())?;
     match serde_json::from_str::<serde_json::Value>(&body) {
         Ok(value) if value.get("error").is_none() => Ok(()),
@@ -410,6 +406,7 @@ pub async fn list_ai_matches() -> Result<Vec<serde_json::Value>, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
+    let resp = checked(resp).await?;
     let body = resp.text().await.map_err(|e| e.to_string())?;
     serde_json::from_str(&body).map_err(|_| body)
 }
@@ -420,6 +417,7 @@ pub async fn get_ai_match(id: &str) -> Result<serde_json::Value, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
+    let resp = checked(resp).await?;
     let body = resp.text().await.map_err(|e| e.to_string())?;
     serde_json::from_str(&body).map_err(|_| body)
 }
@@ -431,14 +429,7 @@ pub async fn manage_lamu_model(action: &str, model: &str) -> Result<(), String> 
         .send()
         .await
         .map_err(|error| error.to_string())?;
-    if response.ok() {
-        return Ok(());
-    }
-    let body: serde_json::Value = response.json().await.map_err(|error| error.to_string())?;
-    Err(body["error"]
-        .as_str()
-        .unwrap_or("LAMU refused the request")
-        .to_owned())
+    checked(response).await.map(|_| ())
 }
 
 /// Create a match from a config.
@@ -449,6 +440,7 @@ pub async fn create_ai_match(config: serde_json::Value) -> Result<serde_json::Va
         .send()
         .await
         .map_err(|e| e.to_string())?;
+    let resp = checked(resp).await?;
     let body = resp.text().await.map_err(|e| e.to_string())?;
     match serde_json::from_str::<serde_json::Value>(&body) {
         Ok(value) if value.get("error").is_none() => Ok(value),
@@ -516,6 +508,7 @@ pub async fn leaderboard() -> Result<Vec<LeaderboardRow>, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
+    let resp = checked(resp).await?;
     let body = resp.text().await.map_err(|e| e.to_string())?;
     serde_json::from_str(&body).map_err(|_| body)
 }
@@ -525,6 +518,7 @@ pub async fn metrics() -> Result<Vec<ModelMetrics>, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
+    let resp = checked(resp).await?;
     let body = resp.text().await.map_err(|e| e.to_string())?;
     serde_json::from_str(&body).map_err(|_| body)
 }
@@ -534,6 +528,7 @@ pub async fn list_tournaments() -> Result<Vec<serde_json::Value>, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
+    let resp = checked(resp).await?;
     let body = resp.text().await.map_err(|e| e.to_string())?;
     serde_json::from_str(&body).map_err(|_| body)
 }
@@ -593,6 +588,7 @@ pub async fn tournament_detail(id: &str) -> Result<serde_json::Value, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
+    let resp = checked(resp).await?;
     let body = resp.text().await.map_err(|e| e.to_string())?;
     serde_json::from_str(&body).map_err(|_| body)
 }
@@ -602,8 +598,6 @@ pub async fn tournament_pgn(id: &str) -> Result<String, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.text().await.map_err(|e| e.to_string())
 }

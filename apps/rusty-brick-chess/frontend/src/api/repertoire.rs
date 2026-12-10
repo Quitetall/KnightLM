@@ -31,9 +31,7 @@ pub async fn repertoires() -> Result<Vec<Repertoire>, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -44,9 +42,7 @@ pub async fn create_repertoire(name: &str, color: &str) -> Result<Repertoire, St
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -55,11 +51,7 @@ pub async fn delete_repertoire(id: i64) -> Result<(), String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if resp.ok() {
-        Ok(())
-    } else {
-        Err(resp.text().await.unwrap_or_default())
-    }
+    checked(resp).await.map(|_| ())
 }
 
 pub async fn import_repertoire_pgn(id: i64, pgn: &str) -> Result<usize, String> {
@@ -69,9 +61,7 @@ pub async fn import_repertoire_pgn(id: i64, pgn: &str) -> Result<usize, String> 
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     let v: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
     Ok(v["imported"].as_u64().unwrap_or(0) as usize)
 }
@@ -81,9 +71,7 @@ pub async fn next_repertoire_card(id: i64) -> Result<Option<RepertoireCard>, Str
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -94,9 +82,7 @@ pub async fn review_repertoire_card(card_id: i64, correct: bool) -> Result<Reper
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -107,9 +93,7 @@ pub async fn import_repertoire_game(repertoire_id: i64, game_id: i64) -> Result<
     .send()
     .await
     .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     let v: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
     Ok(v["imported"].as_u64().unwrap_or(0) as usize)
 }

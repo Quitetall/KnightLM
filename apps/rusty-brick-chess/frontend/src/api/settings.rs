@@ -85,11 +85,7 @@ pub async fn save_ui_look(look: &str) -> Result<(), String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if resp.ok() {
-        Ok(())
-    } else {
-        Err(resp.text().await.unwrap_or_default())
-    }
+    checked(resp).await.map(|_| ())
 }
 
 pub async fn get_settings() -> Result<Settings, String> {
@@ -97,9 +93,7 @@ pub async fn get_settings() -> Result<Settings, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -135,9 +129,7 @@ pub async fn save_settings(settings: &Settings) -> Result<Settings, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -158,9 +150,7 @@ pub async fn vision_status() -> Result<VisionStatus, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -169,9 +159,7 @@ pub async fn download_vision() -> Result<VisionStatus, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -191,9 +179,7 @@ pub async fn recognize_image(image: &str) -> Result<VisionResult, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -204,11 +190,7 @@ pub async fn upload_sound(name: &str, data_url: &str) -> Result<(), String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if resp.ok() {
-        Ok(())
-    } else {
-        Err(resp.text().await.unwrap_or_default())
-    }
+    checked(resp).await.map(|_| ())
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -230,9 +212,7 @@ pub async fn profile(player: &str) -> Result<Profile, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -261,9 +241,7 @@ pub async fn piece_sets() -> Result<Vec<PieceSetInfo>, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -277,9 +255,7 @@ pub async fn upload_piece_set(
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -288,9 +264,7 @@ pub async fn delete_piece_set(name: &str) -> Result<Vec<PieceSetInfo>, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -312,9 +286,7 @@ pub async fn load_session(client: &str) -> Result<Option<String>, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     let value: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
     Ok(value["payload"].as_str().map(str::to_owned))
 }
@@ -326,9 +298,5 @@ pub async fn save_session(client: &str, payload: &str) -> Result<(), String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if resp.ok() {
-        Ok(())
-    } else {
-        Err(resp.text().await.unwrap_or_default())
-    }
+    checked(resp).await.map(|_| ())
 }

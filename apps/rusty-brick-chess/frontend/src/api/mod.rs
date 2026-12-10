@@ -15,6 +15,23 @@ mod settings;
 mod studies;
 mod you;
 
+/// The response of a request that reached the server and succeeded, or the
+/// failure as words for a person: the server's `{"error": ...}` message, its
+/// plain-text body, or the status when the body is empty. Every request goes
+/// through here, so no screen shows a raw JSON error body.
+pub async fn checked(resp: gloo_net::http::Response) -> Result<gloo_net::http::Response, String> {
+    if resp.ok() {
+        return Ok(resp);
+    }
+    let status = resp.status();
+    let text = error_text(resp.text().await.unwrap_or_default());
+    Err(if text.trim().is_empty() {
+        format!("The request failed (HTTP {status}).")
+    } else {
+        text
+    })
+}
+
 /// A failed request's body as words for a person: the server's
 /// `{"error": "..."}` message when it sent one, else the body as it came.
 pub fn error_text(body: String) -> String {
@@ -50,12 +67,10 @@ fn encode(s: &str) -> String {
     out
 }
 
-async fn json_or_error<T: for<'de> Deserialize<'de>>(
+pub(crate) async fn json_or_error<T: for<'de> Deserialize<'de>>(
     resp: gloo_net::http::Response,
 ) -> Result<T, String> {
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 

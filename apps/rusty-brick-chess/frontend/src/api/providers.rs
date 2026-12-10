@@ -38,9 +38,7 @@ pub struct ProviderList {
 async fn provider_decode<T: for<'de> serde::Deserialize<'de>>(
     resp: gloo_net::http::Response,
 ) -> Result<T, String> {
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json::<T>().await.map_err(|e| e.to_string())
 }
 
@@ -125,11 +123,7 @@ pub async fn delete_provider(id: &str) -> Result<(), String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if resp.ok() {
-        Ok(())
-    } else {
-        Err(resp.text().await.unwrap_or_default())
-    }
+    checked(resp).await.map(|_| ())
 }
 
 /// Test and refresh in one call: what the settings page's Test button wants.

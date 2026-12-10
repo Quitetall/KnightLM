@@ -25,14 +25,9 @@ async fn runtime_call(method: &str, path: &str) -> Result<Value, String> {
         gloo_net::http::Request::get(path)
     };
     let response = request.send().await.map_err(|e| e.to_string())?;
-    let ok = response.ok();
+    let response = crate::api::checked(response).await?;
     let text = response.text().await.map_err(|e| e.to_string())?;
-    let value = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
-    if ok {
-        Ok(value)
-    } else {
-        Err(value["error"].as_str().unwrap_or("").to_string())
-    }
+    Ok(serde_json::from_str::<Value>(&text).unwrap_or(Value::Null))
 }
 
 fn mb(bytes: u64) -> String {

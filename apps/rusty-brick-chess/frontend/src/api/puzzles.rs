@@ -27,9 +27,7 @@ pub async fn next_puzzle(
         url.push_str(&format!("{sep}theme={}", encode(theme)));
     }
     let resp = Request::get(&url).send().await.map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -44,9 +42,7 @@ pub async fn puzzle_themes() -> Result<Vec<ThemeCount>, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -65,9 +61,7 @@ pub async fn puzzle_attempt(
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     let v: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
     Ok((
         v["rating_before"].as_i64().unwrap_or(0) as i32,
@@ -82,9 +76,7 @@ pub async fn import_puzzles(csv: &str) -> Result<usize, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     #[derive(Deserialize)]
     struct Imported {
         imported: usize,
@@ -108,8 +100,6 @@ pub async fn puzzle_attempts(limit: u32) -> Result<Vec<PuzzleAttempt>, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }

@@ -26,9 +26,7 @@ pub async fn accounts() -> Result<Vec<AccountState>, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -47,9 +45,7 @@ pub async fn link_account(
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -60,9 +56,7 @@ pub async fn unlink_account(provider: &str) -> Result<Vec<AccountState>, String>
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     resp.json().await.map_err(|e| e.to_string())
 }
 
@@ -73,9 +67,7 @@ pub async fn import_account(provider: &str, max: u32) -> Result<usize, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
-    }
+    let resp = checked(resp).await?;
     let value: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
     Ok(value["imported"].as_u64().unwrap_or(0) as usize)
 }
