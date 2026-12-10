@@ -118,7 +118,7 @@ kbd {
 /* ---- game review ---- */
 .review {
   display: grid; gap: 1.4rem; align-items: start;
-  grid-template-columns: minmax(0, 1fr) minmax(320px, 420px);
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 480px);
 }
 /* The board stays put while the side column scrolls. */
 .review-stage {
@@ -143,7 +143,21 @@ kbd {
 .review-seat.black { background: var(--eval-b); }
 .review-steps { display: flex; justify-content: center; gap: .4rem; margin-top: .35rem; }
 .review-steps .btn { display: inline-flex; align-items: center; gap: .35rem; }
-.review-side { display: grid; gap: .8rem; min-width: 0; }
+.review-side {
+  display: flex; flex-direction: column; gap: .6rem; min-width: 0;
+  position: sticky; top: 1rem; max-height: calc(100dvh - 8.5rem);
+}
+/* Tabs keep the side pane no taller than the screen; the open pane scrolls. */
+.review-tabs { display: flex; gap: .25rem; border-bottom: 1px solid var(--line); flex: none; }
+.review-tab {
+  font: inherit; font-weight: 600; font-size: .92rem; padding: .5rem .85rem; margin-bottom: -1px;
+  background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted); cursor: pointer;
+}
+.review-tab:hover { color: var(--ink); }
+.review-tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--act); }
+.review-pane { display: grid; gap: .8rem; align-content: start; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.review-pane[hidden] { display: none; }
+.review-now { flex: none; }
 .review-side .panel { margin: 0; padding: .85rem 1rem; }
 .review-side h2 { margin: 0; font-size: 1rem; }
 .review-side h3 { margin: .7rem 0 .35rem; font-size: .85rem; color: var(--muted); font-weight: 600; }
@@ -174,7 +188,8 @@ kbd {
 .review-try { font-size: .85rem; }
 .review-line { display: flex; align-items: center; justify-content: space-between; gap: .6rem; margin-top: .5rem; padding: .45rem .6rem; background: var(--sunk); border-radius: var(--radius-s); font-family: var(--num); font-size: .9rem; }
 /* The graph as in the mockup: one line over a quiet ground, key moments as dots. */
-.review-graph { position: relative; height: 96px; border-radius: var(--radius-s); background: var(--sunk); cursor: pointer; overflow: hidden; }
+.review-graph-wrap { margin-top: .7rem; }
+.review-graph { position: relative; height: 80px; border-radius: var(--radius-s); background: var(--sunk); cursor: pointer; overflow: hidden; }
 .review-graph svg { display: block; width: 100%; height: 100%; }
 .review-area { display: none; }
 .review-curve { fill: none; stroke: var(--ink-2); stroke-width: 2; }
@@ -192,7 +207,7 @@ kbd {
 .review-acc { margin-top: .7rem; }
 .review-acc dt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .review-rule, .review-result { font-size: .78rem; color: var(--muted); }
-.review-sheet ol { list-style: none; margin: .5rem 0 0; padding: 0; max-height: 210px; overflow-y: auto; position: relative; }
+.review-sheet ol { list-style: none; margin: .5rem 0 0; padding: 0; position: relative; }
 .review-sheet li { display: grid; grid-template-columns: 2.4rem 1fr 1fr; align-items: center; }
 .review-no { color: var(--muted); font-family: var(--num); font-size: .85rem; }
 .review-gap { padding: .2rem .5rem; color: var(--muted); }
@@ -201,15 +216,15 @@ kbd {
 .review-san[aria-current] { background: var(--act); color: var(--act-ink); }
 .review-san[aria-current] .review-glyph { color: inherit; }
 .review-choose .btn { margin-top: 1rem; }
-/* Three columns when there is room: board, review, and asking the coach. */
-.review-ask { margin: 0; padding: .85rem 1rem; }
+/* Asking the coach is a tab of the side pane. */
+.review-ask { align-content: start; }
 .review-ask h2 { margin: 0 0 .5rem; font-size: 1rem; }
-@media (min-width: 1260px) {
-  .review:has(> .review-ask) { grid-template-columns: minmax(0, 1fr) minmax(300px, 400px) minmax(260px, 340px); }
-  .review > .review-ask { position: sticky; top: 1rem; }
+@media (max-width: 900px) {
+  .review { grid-template-columns: minmax(0, 1fr); }
+  .review-stage, .review-side { position: static; }
+  .review-side { max-height: none; }
+  .review-pane { overflow: visible; }
 }
-@media (max-width: 1259px) { .review > .review-ask { grid-column: 2; } }
-@media (max-width: 900px) { .review { grid-template-columns: minmax(0, 1fr); } .review-stage { position: static; } .review > .review-ask { grid-column: 1; } }
 
 /* ---- tab menu ---- */
 .ctx-scrim { position: fixed; inset: 0; z-index: 90; }
@@ -771,3 +786,28 @@ kbd {
 .subnav-item:hover { background: var(--raised); color: var(--ink); }
 .subnav-item.active { background: var(--raised); color: var(--ink); font-weight: 600; }
 .lib-table:not(:has(.row.game)) { display: none; }
+
+/* App notices (database upgrade and similar one-off news): a banner across
+   the top of the page, above the tabs, that names what happened. */
+.app-notice {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .85rem;
+  margin: .5rem 1rem .25rem; padding: .7rem .75rem .7rem 1rem;
+  background: var(--raised); color: var(--ink);
+  border: 1px solid var(--line-strong); border-left: 4px solid var(--act);
+  border-radius: var(--radius-s);
+  box-shadow: 0 6px 18px -12px rgba(0, 0, 0, .55);
+  animation: app-notice-in .22s ease-out;
+}
+.app-notice-icon { display: grid; place-items: center; color: var(--act); }
+.app-notice-icon svg { width: 22px; height: 22px; }
+.app-notice-text { margin: 0; line-height: 1.45; color: var(--ink-2); }
+.app-notice-text strong { color: var(--ink); font-weight: 650; margin-right: .35rem; }
+.app-notice-close {
+  display: grid; place-items: center; width: 2rem; height: 2rem; padding: 0;
+  background: transparent; color: var(--muted); border: 0; border-radius: var(--radius-s); cursor: pointer;
+}
+.app-notice-close:hover { background: var(--surface); color: var(--ink); }
+.app-notice-close svg { width: 16px; height: 16px; }
+@keyframes app-notice-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .app-notice { animation: none; } }
+.review-pane > .review-sheet > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

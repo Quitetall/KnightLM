@@ -102,7 +102,7 @@ pub async fn game_report(id: i64, depth: u32) -> Result<GameReport, String> {
         .await
         .map_err(|e| e.to_string())?;
     if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
+        return Err(error_text(resp.text().await.unwrap_or_default()));
     }
     let r: ReportResponse = resp.json().await.map_err(|e| e.to_string())?;
     Ok(r.report)

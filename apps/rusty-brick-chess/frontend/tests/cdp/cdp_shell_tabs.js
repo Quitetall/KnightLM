@@ -73,6 +73,25 @@ withBrowser(async ({ base, command, evaluate, click, view, screenshot }) => {
   await evaluate(`(() => { const i = document.querySelector(".ws-rename"); i.value = "Typed line"; i.dispatchEvent(new Event("input", {bubbles: true})); i.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true})); })()`);
   await waitFor(async () => (await tabs()).includes("Typed line"), "F2 rename did not save");
 
+  // Clicking away from a rename saves it, no Enter needed.
+  await evaluate(`document.querySelector(".ws-tab.active .ws-name").focus()`);
+  await key("F2");
+  await waitFor(() => evaluate(`document.activeElement?.classList.contains("ws-rename")`), "F2 did not start the second rename");
+  await evaluate(`(() => { const i = document.querySelector(".ws-rename"); i.value = "Clicked away"; i.dispatchEvent(new Event("input", {bubbles: true})); i.blur(); })()`);
+  await waitFor(async () => (await tabs()).includes("Clicked away") && !(await evaluate(`!!document.querySelector(".ws-rename")`)), "clicking away did not save the rename");
+  // Escape still cancels: the blur that follows saves nothing.
+  await evaluate(`document.querySelector(".ws-tab.active .ws-name").focus()`);
+  await key("F2");
+  await waitFor(() => evaluate(`document.activeElement?.classList.contains("ws-rename")`), "F2 did not start the third rename");
+  await evaluate(`(() => { const i = document.querySelector(".ws-rename"); i.value = "Not kept"; i.dispatchEvent(new Event("input", {bubbles: true})); i.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true})); })()`);
+  await waitFor(async () => !(await evaluate(`!!document.querySelector(".ws-rename")`)), "Escape did not end the rename");
+  assert.ok(!(await tabs()).includes("Not kept") && (await tabs()).includes("Clicked away"), "Escape saved the rename");
+  await evaluate(`document.querySelector(".ws-tab.active .ws-name").focus()`);
+  await key("F2");
+  await waitFor(() => evaluate(`document.activeElement?.classList.contains("ws-rename")`), "F2 did not start the last rename");
+  await evaluate(`(() => { const i = document.querySelector(".ws-rename"); i.value = "Typed line"; i.dispatchEvent(new Event("input", {bubbles: true})); i.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true})); })()`);
+  await waitFor(async () => (await tabs()).includes("Typed line"), "renaming back did not save");
+
   // Alt+1 and Alt+9 pick tabs by position; middle-click closes.
   await key("1", { altKey: true });
   await view("puzzles");

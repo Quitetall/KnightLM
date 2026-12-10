@@ -95,7 +95,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     && JSON.stringify(titlesReload) === JSON.stringify(titlesBefore)
     && JSON.stringify(titlesClear) === JSON.stringify(titlesBefore)
     && !!restoredClient
-    && /legacy_sessions/.test(noticeFirst) && noticeSecond === "";
+    && /Database upgraded/.test(noticeFirst) && /older session/.test(noticeFirst) && noticeSecond === "";
   console.log(ok ? "AI_SESSION_PASS" : "AI_SESSION_FAIL");
   ws.close(); chrome.kill(); process.exit(ok ? 0 : 1);
 })().catch((e) => { console.error(e); process.exit(1); });
