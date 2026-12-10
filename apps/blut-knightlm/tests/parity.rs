@@ -213,7 +213,11 @@ async fn train_model_trains_the_move_head_as_the_standalone_loop_does() {
         ],
     );
     let native = read_json(&case.join("native.json"));
-    assert_eq!(native["steps"].as_array().map(Vec::len), Some(8), "{native}");
+    assert_eq!(
+        native["steps"].as_array().map(Vec::len),
+        Some(8),
+        "{native}"
+    );
 
     // The code the stage runs, hashed into the arguments: the `model` package,
     // the tool schemas its prompts read, and this crate's payload.
