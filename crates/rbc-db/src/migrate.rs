@@ -6,6 +6,9 @@ use super::*;
 /// that `CREATE ... IF NOT EXISTS` cannot express.
 pub const SCHEMA_VERSION: i64 = 13;
 
+/// One schema step: brings the database from the version before it to its own.
+type MigrationStep = fn(&Connection) -> Result<()>;
+
 pub(crate) fn migrate(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS schema_meta (
@@ -23,7 +26,7 @@ pub(crate) fn migrate(conn: &Connection) -> Result<()> {
     // fails leaves the database at the last finished step, and the next start
     // runs only what is left. (Recording the version once at the end re-ran
     // every step after a failure: v4 then cleared saved sessions again.)
-    let steps: [(i64, fn(&Connection) -> Result<()>); 13] = [
+    let steps: [(i64, MigrationStep); 13] = [
         (1, migrate_v1),
         (2, migrate_v2),
         (3, migrate_v3),
