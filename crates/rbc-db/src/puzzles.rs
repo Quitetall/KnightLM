@@ -157,27 +157,47 @@ impl Db {
 
     /// Record a puzzle result and update the local rating with a standard Elo
     /// step (K = 32, clamped to 400..3000). Returns (before, after).
+    ///
+    /// A stored puzzle's own rating is used; the caller's figure counts only
+    /// for a puzzle this database does not hold, clamped to a sane range. The
+    /// read and the write happen under one lock, so two attempts at once
+    /// cannot both start from the same rating.
     pub fn record_puzzle_attempt(
         &self,
         puzzle_id: &str,
         puzzle_rating: i32,
         solved: bool,
     ) -> Result<(i32, i32)> {
-        let before = self.puzzle_rating()?;
-        let expected = 1.0 / (1.0 + 10f64.powf((puzzle_rating - before) as f64 / 400.0));
-        let score = if solved { 1.0 } else { 0.0 };
-        let after = (before as f64 + 32.0 * (score - expected)).round() as i32;
-        let after = after.clamp(400, 3000);
-        let conn = self.conn.lock().expect("db lock");
-        conn.execute(
+        let mut conn = self.conn.lock().expect("db lock");
+        let tx = conn.transaction()?;
+        let before: i32 = tx
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'puzzle_rating'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1500);
+        let stored: Option<i32> = tx
+            .query_row(
+                "SELECT rating FROM puzzles WHERE id = ?1",
+                params![puzzle_id],
+                |row| row.get(0),
+            )
+            .ok();
+        let opponent = stored.unwrap_or(puzzle_rating).clamp(100, 3500);
+        let after = elo_step(before, opponent, solved);
+        tx.execute(
             "INSERT INTO puzzle_attempts (puzzle_id, solved, rating_before, rating_after)
              VALUES (?1, ?2, ?3, ?4)",
             params![puzzle_id, solved, before, after],
         )?;
-        conn.execute(
+        tx.execute(
             "INSERT OR REPLACE INTO settings (key, value) VALUES ('puzzle_rating', ?1)",
             params![after.to_string()],
         )?;
+        tx.commit()?;
         Ok((before, after))
     }
 
@@ -240,4 +260,12 @@ pub(crate) fn moves_to_san(fen: &str, moves: &str) -> String {
         }
     }
     out.join(" ")
+}
+
+/// One Elo step (K = 32) against `opponent`, kept within 400..3000. Done in
+/// floating point from i32 inputs, so no rating can overflow it.
+fn elo_step(before: i32, opponent: i32, solved: bool) -> i32 {
+    let expected = 1.0 / (1.0 + 10f64.powf((f64::from(opponent) - f64::from(before)) / 400.0));
+    let score = if solved { 1.0 } else { 0.0 };
+    ((f64::from(before) + 32.0 * (score - expected)).round() as i32).clamp(400, 3000)
 }
