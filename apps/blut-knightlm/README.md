@@ -59,11 +59,32 @@ overrides the LoRA targets. A finished run is never extended: retry under a new
 `Cargo.toml` pins `blut` to the published `=0.3.0-alpha.1` (the version
 `blut-cookbook-standard` requires; lamu and lamquant still pin the older git rev
 `e1bb077`, whose types do not unify with it) and `blut-cookbook-standard` to
-blut-cookbooks `main` at `d4e4306` (the merge of PR #8).
+blut-cookbooks `main` at `0e05c5d` (the merge of PR #12, after the trainer
+track's #10, #11, #13 and #14). The tests also use `blut-cookbook-core` (its
+`train_model` stage) from the same rev, so the graph holds one `blut`
+(`cargo tree -i blut`).
 
-To move to a newer standard cookbook, change `rev` in `Cargo.toml` to a merge
-commit on blut-cookbooks `main`, update `STANDARD_REV_SHORT` in `src/runctx.rs`
-(a test checks it matches), then `cargo update -p blut-cookbook-standard`.
+To move to a newer standard cookbook, change both `rev`s in `Cargo.toml` to a
+merge commit on blut-cookbooks `main`, update `STANDARD_REV_SHORT` in
+`src/runctx.rs` (a test checks it matches), then `cargo update -p
+blut-cookbook-standard`, in the same commit.
+
+`build.rs` stamps the build's identity (`identity()`: the last commit that
+touched this crate, the repository's `model/` package or the tool schemas its
+prompts read, and a digest of uncommitted changes there), which the binary
+folds into every stage cache key.
+
+## Move-head training through `train_model`
+
+`python/knightlm_blut/joint.py` holds the ingredients that run the move-head loop
+(arm S1, `model.policy_head.joint`) under the standard `train_model` stage: the
+model, loss, step and collate, built on `model/blut_train`, with a stock `adamw`
+(the head's `lr_mult`) and the `per_step` scheduler. `train_model_args` turns the
+loop's config into the stage's arguments. `model.blut_train.test_parity` checks
+that the trainer trains as the loop does, step for step, and `tests/parity.rs`
+does it through the stage itself (it needs a Python with torch, transformers and
+peft: `KNIGHTLM_TORCH_PYTHON`, else it skips; `KNIGHTLM_REQUIRE_TORCH_PARITY=1`
+makes the skip a failure).
 
 The crate lives here because `apps/*` is outside the KnightLM workspace (own
 `[workspace]` and `Cargo.lock`). It is symlinked into the blut-cookbooks tree as
