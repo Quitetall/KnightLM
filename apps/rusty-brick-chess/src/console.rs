@@ -55,15 +55,21 @@ impl Console {
         };
         console.send("uci")?;
         let deadline = Instant::now() + Duration::from_secs(5);
+        let mut answered = false;
         while Instant::now() < deadline {
             if let Ok(line) = console.lines.recv_timeout(Duration::from_millis(100)) {
                 if let Some(name) = line.strip_prefix("id name ") {
                     console.name = name.trim().to_owned();
                 }
                 if line.trim() == "uciok" {
+                    answered = true;
                     break;
                 }
             }
+        }
+        if !answered {
+            console.stop();
+            anyhow::bail!("That program did not answer as a UCI engine (no uciok within 5 s).");
         }
         console.send("isready")?;
         // Drain the handshake's readyok so the first user command starts clean.
@@ -110,9 +116,18 @@ impl Console {
         Ok(out)
     }
 
-    pub fn stop(mut self) {
+    /// Quit the engine (killed if it does not exit within the grace time).
+    pub fn stop(self) {
+        drop(self);
+    }
+}
+
+impl Drop for Console {
+    /// The console's engine never outlives it: replaced, stopped, or with the
+    /// server shutting down.
+    fn drop(&mut self) {
         let _ = self.send("quit");
-        let _ = self.child.wait();
+        knightlm_engine::reap(&mut self.child, knightlm_engine::QUIT_GRACE);
     }
 }
 
@@ -200,7 +215,7 @@ pub fn probe(path: &str) -> EngineInfo {
         }
     }
     let _ = stdin.write_all(b"quit\n");
-    let _ = child.wait();
+    knightlm_engine::reap(&mut child, knightlm_engine::QUIT_GRACE);
     if !info.ok && info.error.is_none() {
         info.error = Some("engine did not answer uci".into());
     }
@@ -272,4 +287,32 @@ pub fn require_path(path: &str) -> Result<()> {
         bail!("no engine path configured");
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod lifecycle_tests {
+    use std::time::{Duration, Instant};
+
+    /// A program that is not an engine (it ignores `uci` and `quit`) is
+    /// refused, and refusing it does not hang: it is killed after the grace.
+    #[test]
+    fn a_program_that_is_not_an_engine_is_refused_without_hanging() {
+        let started = Instant::now();
+        let error = super::Console::spawn("/bin/cat")
+            .err()
+            .expect("cat was accepted as an engine");
+        assert!(
+            error.to_string().contains("did not answer as a UCI engine"),
+            "{error}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(15));
+    }
+
+    #[test]
+    fn probing_a_program_that_ignores_quit_returns() {
+        let started = Instant::now();
+        let info = super::probe("/bin/cat");
+        assert!(!info.ok);
+        assert!(started.elapsed() < Duration::from_secs(15));
+    }
 }

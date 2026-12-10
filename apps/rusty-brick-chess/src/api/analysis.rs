@@ -593,10 +593,15 @@ pub async fn console_stop(
 pub async fn console_status(
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let guard = state.console.lock().expect("console lock");
-    let (running, name) = match guard.as_ref() {
-        Some(console) => (true, console.name.clone()),
-        None => (false, String::new()),
+    // A console command holds the lock for up to 30 s on a blocking thread;
+    // waiting for it here would stall an async worker. Busy means running.
+    let (running, name) = match state.console.try_lock() {
+        Ok(guard) => match guard.as_ref() {
+            Some(console) => (true, console.name.clone()),
+            None => (false, String::new()),
+        },
+        Err(std::sync::TryLockError::WouldBlock) => (true, String::new()),
+        Err(std::sync::TryLockError::Poisoned(_)) => (false, String::new()),
     };
     Ok(Json(
         serde_json::json!({ "running": running, "name": name }),

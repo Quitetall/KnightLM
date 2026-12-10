@@ -443,8 +443,29 @@ impl Engine {
 impl Drop for Engine {
     fn drop(&mut self) {
         let _ = self.send("quit");
-        let _ = self.child.wait();
+        reap(&mut self.child, QUIT_GRACE);
     }
+}
+
+/// How long an engine gets to exit after `quit` before it is killed.
+pub const QUIT_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Wait up to `grace` for a child to exit, then kill it. An engine that
+/// ignores `quit` (busy, hung, or not an engine at all) would otherwise
+/// block whoever drops it forever: a request thread, or server shutdown.
+pub fn reap(child: &mut std::process::Child, grace: std::time::Duration) {
+    let deadline = std::time::Instant::now() + grace;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            _ => break,
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// A UCI command is one line. Text from a request (a FEN, an option value)
