@@ -91,11 +91,28 @@ struct Detection {
     h: f32,
 }
 
+/// Decode an uploaded picture within fixed bounds. A few kilobytes of PNG can
+/// declare a 50000 x 50000 image; decoding it unbounded would try to allocate
+/// gigabytes. A board photo or screenshot needs nothing like that.
+fn decode_limited(bytes: &[u8]) -> Result<image::DynamicImage> {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .context("read image")?;
+    reader.limits(limits);
+    reader
+        .decode()
+        .context("decode image (at most 8192 x 8192)")
+}
+
 pub fn recognize(model: &Path, image_bytes: &[u8]) -> Result<Recognition> {
     if !model.exists() {
         bail!("vision model is not installed");
     }
-    let image = image::load_from_memory(image_bytes).context("decode image")?;
+    let image = decode_limited(image_bytes)?;
     let (input, scale, pad_x, pad_y) = letterbox(&image);
 
     let model = tract_onnx::onnx()
@@ -364,4 +381,54 @@ fn iou(a: &Detection, b: &Detection) -> f32 {
     let inter = ix * iy;
     let union = a.w * a.h + b.w * b.h - inter;
     if union <= 0.0 { 0.0 } else { inter / union }
+}
+
+#[cfg(test)]
+mod decode_tests {
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for &byte in bytes {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+
+    #[test]
+    fn a_picture_declaring_huge_dimensions_is_refused_before_decoding() {
+        // A valid 1x1 PNG whose header claims 50000 x 50000.
+        let mut png = Vec::new();
+        image::ImageEncoder::write_image(
+            image::codecs::png::PngEncoder::new(&mut png),
+            &[0, 0, 0],
+            1,
+            1,
+            image::ExtendedColorType::Rgb8,
+        )
+        .unwrap();
+        png[16..20].copy_from_slice(&50_000u32.to_be_bytes());
+        png[20..24].copy_from_slice(&50_000u32.to_be_bytes());
+        // Keep the header's checksum valid, so only the size can refuse it.
+        let crc = crc32(&png[12..29]);
+        png[29..33].copy_from_slice(&crc.to_be_bytes());
+        let error = super::decode_limited(&png).expect_err("a 50000 x 50000 image was decoded");
+        assert!(format!("{error:#}").contains("limit"), "{error:#}");
+        // A normal small picture still decodes.
+        let mut ok = Vec::new();
+        image::ImageEncoder::write_image(
+            image::codecs::png::PngEncoder::new(&mut ok),
+            &[0u8; 12],
+            2,
+            2,
+            image::ExtendedColorType::Rgb8,
+        )
+        .unwrap();
+        assert!(super::decode_limited(&ok).is_ok());
+    }
 }
