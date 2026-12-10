@@ -308,6 +308,12 @@ server and frontend. It uses Tauri's own mechanisms:
 - **Server.** Starts the axum server in-process on a free loopback port
   (`RBC_PORT` pins one), waits for `/api/health`, then opens a native window
   on it. The browser build and the desktop build run identical code.
+- **Open in browser.** View → Open in browser, or `--web` on the command line
+  (also on a second launch, through single-instance), opens
+  `/?rbc_token=...` in the system browser. The tab trades the token for its own
+  cookie, so window and tab share the one server and database. The token
+  appears in that tab's URL and history until it redirects, and in the
+  browser's command line; it dies with the app.
 - **Per-launch token.** Every launch mints a random token. The server refuses
   any request without it (`401`), so other local processes cannot use the
   API. The window opens `/?rbc_token=...` once and gets an `HttpOnly;
