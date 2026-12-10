@@ -1,6 +1,9 @@
 //! Position keys and position search.
 use super::*;
 
+/// The most games a position search returns (the newest ones).
+const SEARCH_LIMIT: usize = 500;
+
 impl Db {
     /// Games whose move sequence reaches the given position (4- or 6-field FEN).
     /// Exact position search within a variant.
@@ -63,11 +66,17 @@ impl Db {
         let rows = stmt.query_map([], |row| {
             Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
         })?;
+        // The newest 500 matching games, like the exact searches: an empty
+        // board with one king matches nearly every game, and loading them all
+        // built a response of the whole database.
         let mut ids = std::collections::BTreeSet::new();
         for row in rows {
             let (id, key) = row?;
             if board_contains(&key, &required) {
                 ids.insert(id);
+                if ids.len() > SEARCH_LIMIT {
+                    ids.pop_first();
+                }
             }
         }
         let mut games = Vec::new();

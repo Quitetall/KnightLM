@@ -81,3 +81,15 @@ fn a_players_record_counts_every_game_not_one_page() {
         (200, 200, 200, 0)
     );
 }
+
+#[test]
+fn a_partial_search_returns_at_most_the_newest_500_games() {
+    let db = Db::open_memory().expect("db");
+    let pgn: String = (0..520).map(|_| "[Result \"*\"]\n\n1. e4 *\n\n").collect();
+    let ids = db.import_pgn(&pgn, None).unwrap();
+    let hits = db
+        .search_position_partial("4k3/8/8/8/8/8/8/4K3 w - - 0 1")
+        .unwrap();
+    assert_eq!(hits.len(), 500);
+    assert_eq!(hits[0].id, *ids.iter().max().unwrap());
+}
