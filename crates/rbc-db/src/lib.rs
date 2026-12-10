@@ -1105,7 +1105,9 @@ impl Db {
     /// One annotation per node: saving again replaces the previous one.
     /// A node is identified by its tree path when given, otherwise by ply.
     pub fn add_annotation(&self, input: &AnnotationInput) -> Result<i64> {
-        let conn = self.conn.lock().expect("db lock");
+        let guard = self.conn.lock().expect("db lock");
+        // One transaction: these writes land together or not at all.
+        let conn = guard.unchecked_transaction()?;
         match input.path.as_deref().filter(|p| !p.is_empty()) {
             Some(path) => conn.execute(
                 "DELETE FROM annotations WHERE game_id = ?1 AND path = ?2",
@@ -1129,7 +1131,9 @@ impl Db {
                 input.shapes
             ],
         )?;
-        Ok(conn.last_insert_rowid())
+        let id = conn.last_insert_rowid();
+        conn.commit()?;
+        Ok(id)
     }
 
     pub fn annotations(&self, game_id: i64) -> Result<Vec<Annotation>> {
