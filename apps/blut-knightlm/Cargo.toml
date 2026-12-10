@@ -27,10 +27,12 @@ path = "src/main.rs"
 # blut-cookbooks would link two different `blut` crates whose Stage and Recipe
 # types do not unify. One engine only: whatever blut-cookbook-standard resolves.
 blut = { version = "=0.3.0-alpha.1", default-features = false }
-# STANDARD COOKBOOK: the merge commit of blut-cookbooks PR #8 on `main` (engine 0.3.0-alpha.1, Rust 1.100).
+# STANDARD COOKBOOK: the merge commit of blut-cookbooks PR #12 on `main`, which holds the trainer
+# track's CB-1 to CB-4 (#11 trainer contract v2, #13 per-step scheduler, #14 grad_accum windows and
+# max_steps, #10 param-group lr_mult, #12 image-text inputs). Engine 0.3.0-alpha.1, Rust 1.100.
 # Earlier: PR #3 added arch = "image_text"; PR #5 added `trainable_token_indices` for an
-# extended-vocabulary base (arms T1/T3).
-blut-backends = { package = "blut-cookbook-standard", git = "https://github.com/Quitetall/blut-cookbooks.git", rev = "d4e4306f926f0ead01d8d8290fbe4c6c73488f59" }
+# extended-vocabulary base (arms T1/T3); PR #8 moved to blut 0.3.0-alpha.1.
+blut-backends = { package = "blut-cookbook-standard", git = "https://github.com/Quitetall/blut-cookbooks.git", rev = "0e05c5d41ba1d9a6bd36ceac27e4f3288ad047d1" }
 tokio = { version = "1", features = ["full"] }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
@@ -41,3 +43,6 @@ sha2 = "0.11"
 
 [dev-dependencies]
 tempfile = "3"
+# The generic trainer stage (`train_model`) that tests/parity.rs drives end to end. The same
+# blut-cookbooks rev as blut-backends, so the graph keeps one `blut` (`cargo tree -i blut`).
+blut-cookbook-core = { git = "https://github.com/Quitetall/blut-cookbooks.git", rev = "0e05c5d41ba1d9a6bd36ceac27e4f3288ad047d1" }
