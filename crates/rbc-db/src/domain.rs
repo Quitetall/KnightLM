@@ -385,7 +385,9 @@ impl Db {
         active_board_id: Option<Option<&str>>,
     ) -> Result<Workspace> {
         {
-            let conn = self.conn.lock().expect("db lock");
+            let guard = self.conn.lock().expect("db lock");
+            // One transaction: these writes land together or not at all.
+            let conn = guard.unchecked_transaction()?;
             if let Some(title) = title {
                 conn.execute(
                     "UPDATE workspaces SET title = ?1, updated = CAST(strftime('%s','now') AS INTEGER)
@@ -400,6 +402,7 @@ impl Db {
                     params![active, id],
                 )?;
             }
+            conn.commit()?;
         }
         self.workspace(id)?
             .with_context(|| format!("workspace {id} not found"))
@@ -469,7 +472,9 @@ impl Db {
     ) -> std::result::Result<Board, BoardWriteError> {
         let next;
         {
-            let conn = self.conn.lock().expect("db lock");
+            let guard = self.conn.lock().expect("db lock");
+            // One transaction: these writes land together or not at all.
+            let conn = guard.unchecked_transaction()?;
             let board = conn
                 .query_row(
                     &format!("SELECT {BOARD_COLUMNS} FROM boards WHERE id = ?1"),
@@ -500,6 +505,7 @@ impl Db {
                  VALUES (?1, ?2, ?3, ?4, CAST(strftime('%s','now') AS INTEGER))",
                 params![id, next, content_json, actor],
             )?;
+            conn.commit()?;
         }
         self.board(id)
             .map_err(BoardWriteError::from)?
@@ -605,7 +611,9 @@ impl Db {
     /// Delete a board and its revisions. A chapter's primary board is refused;
     /// the chapter must be removed or repointed first.
     pub fn delete_board(&self, id: &str) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let guard = self.conn.lock().expect("db lock");
+        // One transaction: these writes land together or not at all.
+        let conn = guard.unchecked_transaction()?;
         ensure_board_parent_editable(&conn, id)?;
         let primary: i64 = conn.query_row(
             "SELECT COUNT(*) FROM study_chapters WHERE primary_board_id = ?1",
@@ -620,6 +628,7 @@ impl Db {
             params![id],
         )?;
         conn.execute("DELETE FROM boards WHERE id = ?1", params![id])?;
+        conn.commit()?;
         Ok(())
     }
 
@@ -933,7 +942,9 @@ impl Db {
     /// elsewhere, and deleting chess positions because a document went away is
     /// the kind of surprise a person does not forgive.
     pub fn delete_study(&self, id: &str) -> Result<bool> {
-        let conn = self.conn.lock().expect("db lock");
+        let guard = self.conn.lock().expect("db lock");
+        // One transaction: these writes land together or not at all.
+        let conn = guard.unchecked_transaction()?;
         let changed = conn.execute("DELETE FROM studies WHERE id = ?1", params![id])?;
         if changed > 0 {
             conn.execute(
@@ -949,6 +960,7 @@ impl Db {
                 params![id],
             )?;
         }
+        conn.commit()?;
         Ok(changed > 0)
     }
 
@@ -960,7 +972,9 @@ impl Db {
         title: Option<&str>,
         notes_md: Option<&str>,
     ) -> Result<Chapter> {
-        let conn = self.conn.lock().expect("db lock");
+        let guard = self.conn.lock().expect("db lock");
+        // One transaction: these writes land together or not at all.
+        let conn = guard.unchecked_transaction()?;
         editable_study(&conn, study_id)?;
         if let Some(title) = title {
             conn.execute(
@@ -974,7 +988,8 @@ impl Db {
                 params![notes, chapter_id, study_id],
             )?;
         }
-        drop(conn);
+        conn.commit()?;
+        drop(guard);
         self.chapters(study_id)?
             .into_iter()
             .find(|chapter| chapter.id == chapter_id)
@@ -1080,7 +1095,9 @@ impl Db {
         chapter_id: Option<&str>,
         markdown: &str,
     ) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let guard = self.conn.lock().expect("db lock");
+        // One transaction: the editability check and the write go together.
+        let conn = guard.unchecked_transaction()?;
         editable_study(&conn, study_id)?;
         match chapter_id {
             Some(chapter_id) => {
@@ -1100,6 +1117,7 @@ impl Db {
                 )?;
             }
         }
+        conn.commit()?;
         Ok(())
     }
 
@@ -1651,7 +1669,9 @@ impl Db {
     pub fn append_ai_turn(&self, session_id: &str, input: &AiTurnInput) -> Result<AiTurn> {
         let id = Uuid::new_v4().to_string();
         {
-            let conn = self.conn.lock().expect("db lock");
+            let guard = self.conn.lock().expect("db lock");
+            // One transaction: these writes land together or not at all.
+            let conn = guard.unchecked_transaction()?;
             let seq: i64 = conn.query_row(
                 "SELECT COALESCE(MAX(seq), 0) + 1 FROM ai_turns WHERE session_id = ?1",
                 params![session_id],
@@ -1694,6 +1714,7 @@ impl Db {
                  WHERE id = ?1",
                 params![session_id],
             )?;
+            conn.commit()?;
         }
         let conn = self.conn.lock().expect("db lock");
         Ok(conn.query_row(
