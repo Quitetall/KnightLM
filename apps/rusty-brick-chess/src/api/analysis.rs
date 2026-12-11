@@ -50,7 +50,7 @@ const MAX_LINES: u32 = 8;
 const SEARCH_TIMEOUT_S: u64 = 60;
 
 /// The depth to search: the one asked for, else the saved one.
-fn depth(settings: &SettingsResponse, asked: Option<u32>) -> u32 {
+fn depth(settings: &Settings, asked: Option<u32>) -> u32 {
     asked.unwrap_or(settings.depth).clamp(1, MAX_DEPTH)
 }
 
@@ -62,7 +62,7 @@ struct Chosen {
 }
 
 /// The configured engine called `name`, by its name or its path.
-fn configured<'a>(settings: &'a SettingsResponse, name: &str) -> Result<&'a EngineEntry, ApiError> {
+fn configured<'a>(settings: &'a Settings, name: &str) -> Result<&'a EngineEntry, ApiError> {
     settings
         .engines
         .iter()
@@ -73,7 +73,7 @@ fn configured<'a>(settings: &'a SettingsResponse, name: &str) -> Result<&'a Engi
 /// The engine that answers about `fen`: `entry`, else the variant engine for a
 /// variant and the default engine for chess. `variant` is normalized.
 fn choose(
-    settings: &SettingsResponse,
+    settings: &Settings,
     fen: &str,
     variant: &str,
     entry: Option<&EngineEntry>,

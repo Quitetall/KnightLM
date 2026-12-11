@@ -3,76 +3,37 @@
 use super::*;
 use std::cell::Cell;
 
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
-pub struct EngineEntry {
-    pub name: String,
-    pub path: String,
-    #[serde(default)]
-    pub options: std::collections::BTreeMap<String, String>,
+use rbc_wire::SettingsInput;
+pub use rbc_wire::{EngineEntry, Settings};
+
+/// The settings a person can unset.
+fn optional(settings: &mut SettingsInput) -> [&mut Option<String>; 5] {
+    [
+        &mut settings.engine_path,
+        &mut settings.model_url,
+        &mut settings.syzygy_path,
+        &mut settings.variant_engine_path,
+        &mut settings.profile_player,
+    ]
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct Settings {
-    pub engine_path: Option<String>,
-    pub model_url: Option<String>,
-    pub depth: u32,
-    pub theme: String,
-    /// The app's look: deep (default), hall, hall-dark or informator.
-    #[serde(default = "default_look")]
-    pub ui_look: String,
-    pub pieces: String,
-    pub board_light: String,
-    pub board_dark: String,
-    pub show_coords: bool,
-    pub language: String,
-    pub threads: u32,
-    pub hash_mb: u32,
-    pub syzygy_path: Option<String>,
-    pub variant_engine_path: Option<String>,
-    pub animate_last_move: bool,
-    pub sound_enabled: bool,
-    pub sound_theme: String,
-    pub sound_volume: u32,
-    pub piece_animation_ms: u32,
-    /// Read only: the server works it out from your attempts.
-    #[serde(skip_serializing)]
-    pub puzzle_rating: i32,
-    pub profile_name: String,
-    pub profile_player: Option<String>,
-    pub keybinds: String,
-    pub engines: Vec<EngineEntry>,
+/// Which of `optional` have a value.
+fn held(settings: &Settings) -> [bool; 5] {
+    optional(&mut settings.clone().into()).map(|setting| setting.is_some())
 }
 
-impl Settings {
-    /// The settings a person can unset.
-    fn optional(&mut self) -> [&mut Option<String>; 5] {
-        [
-            &mut self.engine_path,
-            &mut self.model_url,
-            &mut self.syzygy_path,
-            &mut self.variant_engine_path,
-            &mut self.profile_player,
-        ]
-    }
-
-    /// Which of `optional` have a value.
-    fn held(&self) -> [bool; 5] {
-        self.clone().optional().map(|setting| setting.is_some())
-    }
-
-    /// What to send, given which optional settings this page held a value for.
-    /// To the server null means "leave this setting alone" and "" means
-    /// "unset". Only a setting this page held can have been cleared here: one it
-    /// never had may have been set since, in the desktop menu or another window.
-    fn to_send(&self, held: [bool; 5]) -> Self {
-        let mut sent = self.clone();
-        for (setting, held) in sent.optional().into_iter().zip(held) {
-            if held && setting.is_none() {
-                *setting = Some(String::new());
-            }
+/// What to send, given which optional settings this page held a value for.
+/// To the server null means "leave this setting alone" and "" means
+/// "unset". Only a setting this page held can have been cleared here: one it
+/// never had may have been set since, in the desktop menu or another window.
+fn to_send(settings: &Settings, held: [bool; 5]) -> SettingsInput {
+    let mut sent = SettingsInput::from(settings.clone());
+    for (setting, held) in optional(&mut sent).into_iter().zip(held) {
+        if held && setting.is_none() {
+            *setting = Some(String::new());
         }
-        sent
     }
+    sent
 }
 
 thread_local! {
@@ -80,29 +41,27 @@ thread_local! {
     static HELD: Cell<[bool; 5]> = const { Cell::new([false; 5]) };
 }
 
-fn default_look() -> String {
-    "deep".into()
-}
-
 /// Saves the look alone, so a change in Settings sticks without pressing Save.
 pub async fn save_ui_look(look: &str) -> Result<(), String> {
-    put("/api/settings", &json!({ "ui_look": look }))
-        .done()
-        .await
+    let change = SettingsInput {
+        ui_look: Some(look.into()),
+        ..Default::default()
+    };
+    put("/api/settings", &change).done().await
 }
 
 pub async fn get_settings() -> Result<Settings, String> {
     let settings: Settings = get("/api/settings").json().await?;
-    HELD.set(settings.held());
+    HELD.set(held(&settings));
     Ok(settings)
 }
 
 pub async fn save_settings(settings: &Settings) -> Result<Settings, String> {
-    let saved = put("/api/settings", &settings.to_send(HELD.get()))
+    let saved = put("/api/settings", &to_send(settings, HELD.get()))
         .json()
         .await?;
     // Not what the answer holds: it can have a value this page does not show.
-    HELD.set(settings.held());
+    HELD.set(held(settings));
     Ok(saved)
 }
 
@@ -225,12 +184,12 @@ pub async fn save_session(client: &str, payload: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{HELD, Settings, note_engine_held};
+    use super::{HELD, Settings, held, note_engine_held, to_send};
 
     fn server_settings() -> Settings {
         serde_json::from_value(serde_json::json!({
             "engine_path": "/usr/bin/stockfish", "model_url": null, "depth": 15,
-            "theme": "look", "pieces": "cburnett", "board_light": "#eeeed2",
+            "theme": "look", "ui_look": "deep", "pieces": "cburnett", "board_light": "#eeeed2",
             "board_dark": "#769656", "show_coords": true, "language": "en",
             "threads": 0, "hash_mb": 0, "syzygy_path": null, "variant_engine_path": null,
             "animate_last_move": false, "sound_enabled": true, "sound_theme": "sfx",
@@ -244,9 +203,9 @@ mod tests {
     #[test]
     fn only_a_setting_this_page_held_is_sent_as_cleared() {
         let mut settings = server_settings();
-        let held = settings.held();
+        let held = held(&settings);
         settings.profile_player = None;
-        let sent = serde_json::to_value(settings.to_send(held)).expect("the settings to save");
+        let sent = serde_json::to_value(to_send(&settings, held)).expect("the settings to save");
         assert_eq!(sent["engine_path"], "/usr/bin/stockfish");
         assert_eq!(sent["profile_player"], "");
         for never_held in ["model_url", "syzygy_path", "variant_engine_path"] {
@@ -259,10 +218,10 @@ mod tests {
     fn an_engine_picked_in_the_desktop_menu_can_be_cleared() {
         let mut settings = server_settings();
         settings.engine_path = None;
-        HELD.set(settings.held());
+        HELD.set(held(&settings));
         note_engine_held();
         let sent =
-            serde_json::to_value(settings.to_send(HELD.get())).expect("the settings to save");
+            serde_json::to_value(to_send(&settings, HELD.get())).expect("the settings to save");
         assert_eq!(sent["engine_path"], "");
         assert!(sent["model_url"].is_null());
     }
