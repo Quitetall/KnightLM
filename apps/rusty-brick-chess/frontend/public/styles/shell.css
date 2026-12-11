@@ -125,12 +125,12 @@ kbd {
   --board-max: 820px; --board-reserve: 250px; min-width: 0; position: sticky; top: 1rem;
   width: min(100%, var(--board-max), max(240px, 100dvh - var(--board-reserve))); margin-inline: auto;
 }
-.review .btn {
+:is(.review, .dialog, .home) .btn {
   font: inherit; font-size: .88rem; padding: .4rem .75rem; border-radius: var(--radius-s); cursor: pointer;
   background: var(--raised); color: var(--ink); border: 1px solid var(--line);
 }
-.review .btn:hover { border-color: var(--line-strong); }
-.review .btn.primary { background: var(--act); color: var(--act-ink); border-color: transparent; }
+:is(.review, .dialog, .home) .btn:hover { border-color: var(--line-strong); }
+:is(.review, .dialog, .home) .btn.primary { background: var(--act); color: var(--act-ink); border-color: transparent; }
 .review .btn:disabled { cursor: default; }
 .review .btn.primary:disabled { background: var(--raised); color: var(--muted); }
 .review .btn.quiet { background: transparent; border-color: transparent; color: var(--ink-2); }
@@ -253,12 +253,8 @@ kbd {
 .dialog p { margin: .6rem 0 0; color: var(--ink-2); }
 .dialog-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
 .dialog-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1.1rem; }
-.dialog .btn {
-  font: inherit; font-size: .88rem; padding: .5rem .9rem; border-radius: var(--radius-s); cursor: pointer;
-  background: var(--raised); color: var(--ink); border: 1px solid var(--line);
-}
-.dialog .btn:hover { border-color: var(--line-strong); }
-.dialog .btn.primary { background: var(--act); color: var(--act-ink); border-color: var(--act); }
+.dialog .btn { padding: .5rem .9rem; }
+.dialog .btn.primary { border-color: var(--act); }
 .dialog .btn.primary:hover { background: var(--act-hi); }
 .dialog .btn.ghost { background: none; border-color: transparent; color: var(--muted); }
 .keys { width: min(620px, 100%); }
@@ -353,12 +349,7 @@ kbd {
 .home-cards > .home-card > .home-actions:last-child .btn { flex: 1; }
 .home-progress { height: 8px; background: var(--raised); border-radius: 4px; overflow: hidden; }
 .home-progress > div { height: 100%; background: var(--act); border-radius: 4px; }
-.home .btn {
-  font: inherit; font-size: .9rem; padding: .45rem .85rem; border-radius: var(--radius-s); cursor: pointer;
-  background: var(--raised); color: var(--ink); border: 1px solid var(--line);
-}
-.home .btn:hover { border-color: var(--line-strong); }
-.home .btn.primary { background: var(--act); color: var(--act-ink); border-color: transparent; }
+.home .btn { font-size: .9rem; padding: .45rem .85rem; }
 .home-acc { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; margin: 0; }
 .home-acc div { padding: .6rem .75rem; background: var(--bg); border-radius: var(--radius-s); }
 .home-acc dt { color: var(--muted); font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -390,9 +381,9 @@ kbd {
 .analysis .analysis-mode button { border: 0; border-radius: 0; background: transparent; color: var(--ink-2); padding: .35rem .8rem; }
 .analysis .analysis-mode button[aria-pressed="true"] { background: var(--act); color: var(--act-ink); }
 .an-tabs { display: flex; gap: .15rem; border-bottom: 1px solid var(--line); margin: .1rem 0 .2rem; }
-.analysis .an-tab { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--ink-2); padding: .45rem .7rem; margin-bottom: -1px; font-weight: 600; }
+.analysis .an-tab, .practice-controls .practice-modes button.mode { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--ink-2); padding: .45rem .7rem; margin-bottom: -1px; font-weight: 600; }
 .analysis .an-tab:hover { color: var(--ink); }
-.analysis .an-tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--live); }
+.analysis .an-tab[aria-selected="true"], .practice-controls .practice-modes button.mode.active { color: var(--ink); border-bottom-color: var(--live); }
 .an-pane[hidden] { display: none; }
 .an-pane:not([hidden]) { display: flex; flex-direction: column; gap: .6rem; }
 .an-pane + .an-pane:not([hidden]) { margin-top: .4rem; }
@@ -514,8 +505,6 @@ kbd {
 
 /* ---- Practice: the three ways to practise are tabs over one board. ---- */
 .practice-modes { gap: .15rem; border-bottom: 1px solid var(--line); }
-.practice-controls .practice-modes button.mode { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--ink-2); padding: .45rem .7rem; margin-bottom: -1px; font-weight: 600; }
-.practice-controls .practice-modes button.mode.active { color: var(--ink); border-bottom-color: var(--live); background: none; }
 .practice-stats { font-family: var(--display); font-weight: var(--display-wt); font-stretch: calc(var(--display-wdth) * 1%); font-size: 1.3rem; color: var(--ink); }
 
 /* ---- Library: the games, with the one under the pointer previewed beside them;

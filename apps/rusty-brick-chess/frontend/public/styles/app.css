@@ -230,8 +230,6 @@ nav { display: flex; flex-direction: column; gap: .25rem; }
 .practice-row { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .6rem; }
 .practice-row input { flex: 1; min-width: 240px; padding: .42rem .6rem; }
 .practice-row button { padding: .42rem .75rem; background: var(--raised); color: var(--text); border: 1px solid var(--line-strong); border-radius: var(--radius-s); cursor: pointer; }
-.mode { background: var(--surface); color: var(--muted); border: 1px solid var(--line); padding: .4rem .8rem; border-radius: 7px; cursor: pointer; }
-.mode.active { background: var(--act); color: var(--act-ink); border-color: var(--act-hi); }
 .practice-board { flex: 1 1 auto; min-height: 0; }
 .match-moves { max-height: 260px; overflow-y: auto; display: flex; flex-flow: column wrap; gap: 2px; font-family: var(--num); font-size: .8rem; }
 .match-move { display: grid; grid-template-columns: 2.2rem 1fr 1fr; gap: .4rem; }
