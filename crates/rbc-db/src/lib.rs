@@ -11,7 +11,7 @@ pub mod tournament;
 use anyhow::{Context, Result};
 use knightlm_core::state::{START_FEN, parse_chess, parse_variant_fen, variant_for_name};
 use rusqlite::types::Value;
-use rusqlite::{Connection, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 use shakmaty::{
     CastlingMode, Chess, EnPassantMode, Position, fen::Fen, san::SanPlus, uci::UciMove,
@@ -558,14 +558,7 @@ impl Db {
     }
 
     pub fn schema_version(&self) -> Result<i64> {
-        let conn = self.conn();
-        Ok(conn
-            .query_row(
-                "SELECT CAST(value AS INTEGER) FROM schema_meta WHERE key = 'version'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap_or(0))
+        stored_version(&self.conn())
     }
 
     /// Store a UI session (tabs, active workspace) for one client.

@@ -1,7 +1,6 @@
 //! Schema migrations.
 use super::*;
 
-/// Additive migrations for databases created by older builds.
 /// Current schema version. Bump this and add a `migrate_vN` step for changes
 /// that `CREATE ... IF NOT EXISTS` cannot express.
 pub const SCHEMA_VERSION: i64 = 13;
@@ -9,19 +8,26 @@ pub const SCHEMA_VERSION: i64 = 13;
 /// One schema step: brings the database from the version before it to its own.
 type MigrationStep = fn(&Connection) -> Result<()>;
 
+/// The version a database says it is at; 0 when it says none.
+pub(crate) fn stored_version(conn: &Connection) -> Result<i64> {
+    Ok(conn
+        .query_row(
+            "SELECT CAST(value AS INTEGER) FROM schema_meta WHERE key = 'version'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(0))
+}
+
+/// Additive migrations for databases created by older builds.
 pub(crate) fn migrate(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS schema_meta (
              key TEXT PRIMARY KEY, value TEXT NOT NULL
          ) WITHOUT ROWID;",
     )?;
-    let version: i64 = conn
-        .query_row(
-            "SELECT CAST(value AS INTEGER) FROM schema_meta WHERE key = 'version'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap_or(0);
+    let version = stored_version(conn)?;
     // Each step commits together with the version it reaches, so a step that
     // fails leaves the database at the last finished step, and the next start
     // runs only what is left. (Recording the version once at the end re-ran
@@ -57,34 +63,30 @@ pub(crate) fn migrate(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// `ALTER TABLE ... ADD COLUMN` has no IF NOT EXISTS: add the column unless the
+/// table has it. Any other failure is an error, so the step is not recorded as
+/// done with a column missing.
+fn add_column(conn: &Connection, table: &str, column: &str, declaration: &str) -> Result<()> {
+    let present: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+        params![table, column],
+        |row| row.get(0),
+    )?;
+    if !present {
+        conn.execute_batch(&format!(
+            "ALTER TABLE {table} ADD COLUMN {column} {declaration}"
+        ))
+        .with_context(|| format!("add column {table}.{column}"))?;
+    }
+    Ok(())
+}
+
 /// v1: columns added after the first release and annotation de-duplication.
 pub(crate) fn migrate_v1(conn: &Connection) -> Result<()> {
-    let mut stmt = conn.prepare("PRAGMA table_info(positions)")?;
-    let cols: Vec<String> = stmt
-        .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    if !cols.iter().any(|c| c == "uci") {
-        conn.execute("ALTER TABLE positions ADD COLUMN uci TEXT", [])?;
-    }
-    let game_cols: Vec<String> = {
-        let mut stmt = conn.prepare("PRAGMA table_info(games)")?;
-        stmt.query_map([], |row| row.get::<_, String>(1))?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-    };
-    if !game_cols.iter().any(|c| c == "movetext") {
-        conn.execute("ALTER TABLE games ADD COLUMN movetext TEXT", [])?;
-    }
-    if !game_cols.iter().any(|c| c == "variant") {
-        conn.execute("ALTER TABLE games ADD COLUMN variant TEXT", [])?;
-    }
-    let ann_cols: Vec<String> = {
-        let mut stmt = conn.prepare("PRAGMA table_info(annotations)")?;
-        stmt.query_map([], |row| row.get::<_, String>(1))?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-    };
-    if !ann_cols.iter().any(|c| c == "path") {
-        conn.execute("ALTER TABLE annotations ADD COLUMN path TEXT", [])?;
-    }
+    add_column(conn, "positions", "uci", "TEXT")?;
+    add_column(conn, "games", "movetext", "TEXT")?;
+    add_column(conn, "games", "variant", "TEXT")?;
+    add_column(conn, "annotations", "path", "TEXT")?;
     conn.execute(
         "DELETE FROM annotations WHERE id NOT IN
          (SELECT MAX(id) FROM annotations GROUP BY game_id, ply, COALESCE(path, ''))",
@@ -372,15 +374,6 @@ pub(crate) fn migrate_v5(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// v6: the approval queue's own fields.
-///
-/// The v4 table knew an approval's origin, target, action and changeset. The
-/// service also needs the tool that asked, the one-line summary a queue shows,
-/// and when an untouched request stops being actionable.
-/// v11: a manual lock on a study, independent of whether it is published.
-///
-/// Lifecycle already says whether a study has versions; a lock says "do not
-/// change this", which is a different decision and can be taken at any time.
 /// v13: the latest engine review of each game, so accuracy and mistakes outlive
 /// the session that worked them out.
 pub(crate) fn migrate_v13(conn: &Connection) -> Result<()> {
@@ -415,12 +408,12 @@ pub(crate) fn migrate_v12(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// v11: a manual lock on a study, independent of whether it is published.
+///
+/// Lifecycle already says whether a study has versions; a lock says "do not
+/// change this", which is a different decision and can be taken at any time.
 pub(crate) fn migrate_v11(conn: &Connection) -> Result<()> {
-    let _ = conn.execute(
-        "ALTER TABLE studies ADD COLUMN locked INTEGER NOT NULL DEFAULT 0",
-        [],
-    );
-    Ok(())
+    add_column(conn, "studies", "locked", "INTEGER NOT NULL DEFAULT 0")
 }
 
 /// v10: the audit log. `ToolResult.audit_id` has been a field since the protocol
@@ -445,14 +438,13 @@ pub(crate) fn migrate_v10(conn: &Connection) -> Result<()> {
 /// v9: a session's own spend ceiling, so a runaway conversation stops on its own
 /// budget rather than only on the provider's kindness.
 pub(crate) fn migrate_v9(conn: &Connection) -> Result<()> {
-    for column in [
-        "token_budget INTEGER",
-        "tokens_used INTEGER NOT NULL DEFAULT 0",
-    ] {
-        // `ALTER TABLE ... ADD COLUMN` has no IF NOT EXISTS.
-        let _ = conn.execute(&format!("ALTER TABLE ai_sessions ADD COLUMN {column}"), []);
-    }
-    Ok(())
+    add_column(conn, "ai_sessions", "token_budget", "INTEGER")?;
+    add_column(
+        conn,
+        "ai_sessions",
+        "tokens_used",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
 }
 
 /// v8: tournaments — the state a restart has to resume from, and the standings
@@ -532,16 +524,15 @@ pub(crate) fn migrate_v7(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// v6: the approval queue's own fields.
+///
+/// The v4 table knew an approval's origin, target, action and changeset. The
+/// service also needs the tool that asked, the one-line summary a queue shows,
+/// and when an untouched request stops being actionable.
 pub(crate) fn migrate_v6(conn: &Connection) -> Result<()> {
-    for column in [
-        "tool TEXT NOT NULL DEFAULT ''",
-        "summary TEXT NOT NULL DEFAULT ''",
-        "expires INTEGER",
-    ] {
-        // `ALTER TABLE ... ADD COLUMN` has no IF NOT EXISTS; adding a column
-        // that is already there is the only failure tolerated here.
-        let _ = conn.execute(&format!("ALTER TABLE ai_approvals ADD COLUMN {column}"), []);
-    }
+    add_column(conn, "ai_approvals", "tool", "TEXT NOT NULL DEFAULT ''")?;
+    add_column(conn, "ai_approvals", "summary", "TEXT NOT NULL DEFAULT ''")?;
+    add_column(conn, "ai_approvals", "expires", "INTEGER")?;
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_ai_approvals_session
              ON ai_approvals(session_id, status, created);",
@@ -550,7 +541,7 @@ pub(crate) fn migrate_v6(conn: &Connection) -> Result<()> {
 }
 
 #[cfg(test)]
-mod v4_migration_tests {
+mod tests {
     use super::*;
 
     #[test]
@@ -568,14 +559,7 @@ mod v4_migration_tests {
         )
         .unwrap();
         migrate(&conn).unwrap();
-        let version: i64 = conn
-            .query_row(
-                "SELECT CAST(value AS INTEGER) FROM schema_meta WHERE key = 'version'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(version, SCHEMA_VERSION);
+        assert_eq!(stored_version(&conn).unwrap(), SCHEMA_VERSION);
         let active: i64 = conn
             .query_row("SELECT COUNT(*) FROM sessions", [], |row| row.get(0))
             .unwrap();
@@ -612,5 +596,26 @@ mod v4_migration_tests {
                 .unwrap();
             assert_eq!(count, 0, "{table}");
         }
+    }
+
+    /// A step that only tolerated "column already there" used to swallow every
+    /// other failure too, and was then recorded as done.
+    #[test]
+    fn a_column_is_added_once_and_a_failure_is_an_error() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE t (id INTEGER)").unwrap();
+        add_column(&conn, "t", "extra", "TEXT").unwrap();
+        add_column(&conn, "t", "extra", "TEXT").unwrap();
+        conn.execute("INSERT INTO t (id, extra) VALUES (1, 'x')", [])
+            .unwrap();
+        assert!(add_column(&conn, "no_such_table", "extra", "TEXT").is_err());
+    }
+
+    #[test]
+    fn a_version_that_cannot_be_read_is_an_error_not_a_new_database() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE schema_meta (key TEXT, other TEXT)")
+            .unwrap();
+        assert!(stored_version(&conn).is_err());
     }
 }
