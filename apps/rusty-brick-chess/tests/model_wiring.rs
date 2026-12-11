@@ -520,6 +520,28 @@ async fn chat_on_runs_a_coach_turn_and_chat_off_runs_the_play_harness() {
     )
     .await;
     assert_eq!(turn["chat_on"], false, "{text}");
+    assert_eq!(turn["reasoning"], Value::Null, "{text}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rated_match_refuses_chat_and_takeback_before_asking_a_model() {
+    let state = state();
+    let rated = new_match(&state, "local:rbc-test-bot", true).await;
+    for (route, body) in [
+        ("chat", json!({"message": "what now?"})),
+        ("takeback", json!({})),
+    ] {
+        let path = format!("/api/ai/matches/{rated}/{route}");
+        let (status, _, text) = call(&state, "POST", &path, Some(body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{route}: {text}");
+        assert!(text.contains("competitive"), "{route}: {text}");
+    }
+    let (_, game, _) = call(&state, "GET", &format!("/api/ai/matches/{rated}"), None).await;
+    assert_eq!(
+        game["moves"].as_array().unwrap().len(),
+        1,
+        "nothing was taken back"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
