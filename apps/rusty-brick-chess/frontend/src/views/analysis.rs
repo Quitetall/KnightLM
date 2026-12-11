@@ -4,6 +4,7 @@ use crate::i18n;
 use crate::latest::{Latest, Tasks, spawn_detached};
 use crate::model::*;
 use crate::views::AppState;
+use crate::views::LibraryState;
 use crate::views::SettingsState;
 use crate::views::number_input::{on_number_commit, on_number_input};
 use brick_chess::scene::index_to_name;
@@ -18,7 +19,6 @@ struct LinePreview {
 
 pub fn analysis(ctx: AppState) -> impl IntoView {
     let AppState {
-        add_collection,
         ai_shapes,
         analysis,
         analysis_rep,
@@ -37,7 +37,6 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
         clock_inc_input,
         cloud,
         board_variant,
-        collections,
         console_busy,
         console_cmd,
         console_log,
@@ -93,6 +92,11 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
         vs_engine,
         ..
     } = ctx;
+    let LibraryState {
+        add_collection,
+        collections,
+        ..
+    } = ctx.library;
     let SettingsState {
         animate_last_move,
         engines,

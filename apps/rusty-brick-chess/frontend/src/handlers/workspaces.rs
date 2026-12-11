@@ -74,7 +74,7 @@ fn reset_analysis_view(s: AppState) {
     s.thinking.set(false);
     s.tb_result.set(None);
     s.tb_status.set(String::new());
-    s.add_collection.set(0);
+    s.library.add_collection.set(0);
     s.game_detail.set(None);
     s.game_load.cancel();
 }

@@ -18,6 +18,7 @@ use crate::i18n;
 use crate::model::{Tab, WorkspaceKind, eval_bar, white_to_move};
 use crate::review::{self, Step};
 use crate::views::AppState;
+use crate::views::LibraryState;
 use crate::views::SettingsState;
 use crate::views::icons::icon;
 
@@ -111,7 +112,7 @@ pub fn review(ctx: AppState) -> impl IntoView {
 
 /// No game yet: recent games, or the Library.
 fn choose(ctx: AppState) -> impl IntoView {
-    let AppState { home_recent, .. } = ctx;
+    let LibraryState { home_recent, .. } = ctx.library;
     let SettingsState { language, .. } = ctx.settings;
     let tr = move |key: &'static str| i18n::t(&language.get(), key);
     view! {

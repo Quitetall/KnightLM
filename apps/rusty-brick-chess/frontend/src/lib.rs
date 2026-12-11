@@ -36,6 +36,7 @@ mod review;
 #[cfg(test)]
 mod source_rules;
 mod store;
+use crate::views::LibraryState;
 use crate::views::SettingsState;
 use model::*;
 use views::AppState;
@@ -58,7 +59,6 @@ pub fn App() -> impl IntoView {
         active_ws,
         ws_seq,
         session_restored,
-        home_recent,
         accounts,
         status,
         selected_pgn,
@@ -103,11 +103,15 @@ pub fn App() -> impl IntoView {
         ann_text,
         ann_nag,
         lines,
-        home_refresh,
         reset_notice,
         session_save,
         ..
     } = state;
+    let LibraryState {
+        home_recent,
+        home_refresh,
+        ..
+    } = state.library;
     let SettingsState {
         language,
         custom_sets,

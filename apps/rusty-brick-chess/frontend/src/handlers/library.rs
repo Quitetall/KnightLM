@@ -6,6 +6,7 @@ use wasm_bindgen::JsCast;
 
 use crate::model::*;
 use crate::views::AppState;
+use crate::views::LibraryState;
 use crate::views::SettingsState;
 use crate::{api, i18n};
 use leptos::ev::MouseEvent;
@@ -14,8 +15,13 @@ use leptos::ev::MouseEvent;
 /// every control that changes one calls reload itself.
 pub(crate) fn reload(s: AppState) -> impl Fn() + Copy + 'static {
     let AppState {
-        active_collection,
         attempts,
+        reps,
+        status,
+        ..
+    } = s;
+    let LibraryState {
+        active_collection,
         collections,
         db_list,
         event_filter,
@@ -31,13 +37,11 @@ pub(crate) fn reload(s: AppState) -> impl Fn() + Copy + 'static {
         library_load,
         players,
         query,
-        reps,
         sort_by,
         stats,
-        status,
         total,
         ..
-    } = s;
+    } = s.library;
     move || {
         home_refresh.update(|epoch| *epoch += 1);
         let ticket = library_load.ticket();
@@ -93,11 +97,8 @@ pub(crate) fn reload(s: AppState) -> impl Fn() + Copy + 'static {
 }
 
 pub(crate) fn add_collection_clicked(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
-    let AppState {
-        new_collection,
-        status,
-        ..
-    } = s;
+    let AppState { status, .. } = s;
+    let LibraryState { new_collection, .. } = s.library;
     let SettingsState { language, .. } = s.settings;
     let reload = crate::handlers::reload(s);
     move |_| {
@@ -131,9 +132,9 @@ fn forget_old_database(s: AppState) {
     s.game_load.cancel();
     s.workspaces
         .update(|list| list.iter_mut().for_each(|ws| ws.game_id = None));
-    s.query.set(String::new());
-    s.active_collection.set(None);
-    s.event_filter.set(None);
+    s.library.query.set(String::new());
+    s.library.active_collection.set(None);
+    s.library.event_filter.set(None);
     s.selected_game_id.set(None);
     s.game_detail.set(None);
     s.clock_game.set(None);
@@ -168,11 +169,8 @@ pub(crate) fn switch_db(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + 'sta
 }
 
 pub(crate) fn create_db(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
-    let AppState {
-        new_database,
-        status,
-        ..
-    } = s;
+    let AppState { status, .. } = s;
+    let LibraryState { new_database, .. } = s.library;
     let SettingsState { language, .. } = s.settings;
     let reload = crate::handlers::reload(s);
     move |_: leptos::ev::MouseEvent| {
@@ -199,12 +197,12 @@ pub(crate) fn create_db(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy +
 }
 
 pub(crate) fn rename_collection(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
-    let AppState {
+    let AppState { status, .. } = s;
+    let LibraryState {
         collection_name,
         manage_collection,
-        status,
         ..
-    } = s;
+    } = s.library;
     let SettingsState { language, .. } = s.settings;
     let reload = crate::handlers::reload(s);
     move |_: leptos::ev::MouseEvent| {
@@ -227,12 +225,12 @@ pub(crate) fn rename_collection(s: AppState) -> impl Fn(leptos::ev::MouseEvent) 
 }
 
 pub(crate) fn delete_collection(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
-    let AppState {
+    let AppState { status, .. } = s;
+    let LibraryState {
         active_collection,
         manage_collection,
-        status,
         ..
-    } = s;
+    } = s.library;
     let SettingsState { language, .. } = s.settings;
     let reload = crate::handlers::reload(s);
     move |_: leptos::ev::MouseEvent| {
@@ -266,16 +264,16 @@ pub(crate) fn delete_collection(s: AppState) -> impl Fn(leptos::ev::MouseEvent) 
 }
 
 pub(crate) fn search_position(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
-    let AppState {
+    let AppState { status, .. } = s;
+    let LibraryState {
         games,
         library_load,
         partial_search,
         position_fen,
         position_variant,
-        status,
         total,
         ..
-    } = s;
+    } = s.library;
     let SettingsState { language, .. } = s.settings;
     move |_: leptos::ev::MouseEvent| {
         let f = position_fen.get();
@@ -306,11 +304,11 @@ pub(crate) fn add_game_to_collection(
     s: AppState,
 ) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
     let AppState {
-        add_collection,
         selected_game_id,
         status,
         ..
     } = s;
+    let LibraryState { add_collection, .. } = s.library;
     let SettingsState { language, .. } = s.settings;
     let reload = crate::handlers::reload(s);
     move |_: leptos::ev::MouseEvent| {
@@ -334,12 +332,12 @@ pub(crate) fn add_game_to_collection(
 }
 
 pub(crate) fn import(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
-    let AppState {
+    let AppState { status, .. } = s;
+    let LibraryState {
         import_busy,
         import_text,
-        status,
         ..
-    } = s;
+    } = s.library;
     let SettingsState { language, .. } = s.settings;
     let reload = crate::handlers::reload(s);
     move |_| {
@@ -368,11 +366,8 @@ pub(crate) fn import(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
 }
 
 pub(crate) fn import_file(s: AppState) -> impl Fn(String, String) + Copy + 'static {
-    let AppState {
-        recent_files,
-        status,
-        ..
-    } = s;
+    let AppState { status, .. } = s;
+    let LibraryState { recent_files, .. } = s.library;
     let SettingsState { language, .. } = s.settings;
     let reload = crate::handlers::reload(s);
     move |name: String, text: String| {
@@ -448,14 +443,14 @@ pub(crate) fn on_file_pick(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + '
 }
 
 pub(crate) fn import_online(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
-    let AppState {
+    let AppState { status, .. } = s;
+    let LibraryState {
         import_busy,
         online_max,
         online_provider,
         online_user,
-        status,
         ..
-    } = s;
+    } = s.library;
     let SettingsState { language, .. } = s.settings;
     let reload = crate::handlers::reload(s);
     move |_: leptos::ev::MouseEvent| {

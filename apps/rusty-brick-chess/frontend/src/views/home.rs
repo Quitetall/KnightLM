@@ -2,6 +2,7 @@ use crate::i18n;
 use crate::latest::{Latest, Tasks};
 use crate::model::*;
 use crate::views::AppState;
+use crate::views::LibraryState;
 use crate::views::SettingsState;
 use crate::views::number_input::{on_number_commit, on_number_input};
 use leptos::prelude::*;
@@ -57,10 +58,13 @@ pub fn home(ctx: AppState) -> impl IntoView {
     let AppState {
         account_import_max,
         account_msg,
+        ..
+    } = ctx;
+    let LibraryState {
         home_recent,
         players,
         ..
-    } = ctx;
+    } = ctx.library;
     let SettingsState {
         language,
         profile_name,

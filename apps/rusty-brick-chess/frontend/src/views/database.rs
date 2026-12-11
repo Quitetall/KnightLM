@@ -3,12 +3,13 @@ use crate::board::Board;
 use crate::i18n;
 use crate::model::Tab;
 use crate::views::AppState;
+use crate::views::LibraryState;
 use crate::views::SettingsState;
 use crate::views::number_input::{on_number_commit, on_number_input};
 use leptos::prelude::*;
 
 pub fn database(ctx: AppState) -> impl IntoView {
-    let AppState {
+    let LibraryState {
         active_collection,
         collection_name,
         collections,
@@ -39,7 +40,7 @@ pub fn database(ctx: AppState) -> impl IntoView {
         sort_by,
         total,
         ..
-    } = ctx;
+    } = ctx.library;
     let SettingsState { language, .. } = ctx.settings;
     let add_collection_clicked = crate::handlers::add_collection_clicked(ctx);
     let create_db = crate::handlers::create_db(ctx);
