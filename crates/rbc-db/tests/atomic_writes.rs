@@ -323,11 +323,8 @@ fn every_multi_write_function_uses_a_transaction() {
         .collect();
     let mut offenders = Vec::new();
     for (name, place, body) in &functions {
-        // Schema steps run inside migrate()'s per-step transaction. The two study
-        // clones are not atomic yet: drop their names when they are.
-        if name.starts_with("migrate_v")
-            || ["copy_study", "branch_study_from_version"].contains(&name.as_str())
-        {
+        // Schema steps run inside migrate()'s per-step transaction.
+        if name.starts_with("migrate_v") {
             continue;
         }
         let packed: String = body.split_whitespace().collect();

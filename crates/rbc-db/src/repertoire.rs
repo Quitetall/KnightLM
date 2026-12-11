@@ -115,6 +115,7 @@ impl Db {
             let fen = game.tags.get("FEN").map_or(START_FEN, String::as_str);
             let (start, mode) = variant_start(fen, Some(&variant_name))
                 .map_err(|e| Refusal::Invalid(e.to_string()))?;
+            check_variation_depth(&game.movetext)?;
             collect_repertoire_cards(&game.movetext, &start, mode, want, &mut cards)?;
         }
         let mut conn = self.conn();
@@ -229,14 +230,8 @@ fn collect_repertoire_cards(
                 .and_then(|san| san.san.to_move(&current).ok())
                 .ok_or_else(|| Refusal::Invalid(format!("illegal move: {}", node.san)))?;
             if current.turn() == want {
-                let fen_key = Fen::from_position(&current, EnPassantMode::Legal)
-                    .to_string()
-                    .split_whitespace()
-                    .take(4)
-                    .collect::<Vec<_>>()
-                    .join(" ");
                 out.push((
-                    fen_key,
+                    position_key(&current),
                     UciMove::from_move(mv, mode).to_string(),
                     SanPlus::from_move(current.clone(), mv).to_string(),
                 ));

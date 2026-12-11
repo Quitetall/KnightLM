@@ -380,6 +380,10 @@ fn a_repertoire_request_that_names_nothing_is_refused() {
         .import_repertoire_pgn(rep.id, "1. e4 Ke7 2. Qxh7 *")
         .unwrap_err();
     assert!(matches!(error.downcast_ref(), Some(Refusal::Invalid(_))));
+    // Reading the cards recurses into every variation.
+    let nested = format!("1. e4 {}{} *", "(1. d4 ".repeat(500), ")".repeat(500));
+    let error = db.import_repertoire_pgn(rep.id, &nested).unwrap_err();
+    assert!(matches!(error.downcast_ref(), Some(Refusal::Invalid(_))));
     assert_eq!(db.repertoire(rep.id).unwrap().expect("kept").cards, 0);
 }
 
