@@ -4008,6 +4008,7 @@ dependencies = [
 name = "rusty-brick-chess-desktop"
 version = "0.1.0"
 dependencies = [
+ "rbc-db",
  "rusty-brick-chess",
  "serde_json",
  "tauri",
@@ -4016,6 +4017,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "tauri-plugin-window-state",
+ "tempfile",
  "tokio",
  "ureq",
 ]

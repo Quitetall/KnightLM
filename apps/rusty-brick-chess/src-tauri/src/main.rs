@@ -12,7 +12,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use tauri::menu::{
@@ -627,15 +627,37 @@ fn database_target(db_dir: &Path, picked: &Path) -> Result<(String, PathBuf), St
 }
 
 /// Copy a picked database to `target`, never over a file that is already there:
-/// it could be another database of the same name, even the open one.
+/// it could be another database of the same name, even the open one. The copy is
+/// made under a name the server does not list, and gets its own only once it is
+/// whole and the app can open it.
 fn copy_database(picked: &Path, target: &Path) -> std::io::Result<()> {
-    let mut from = std::fs::File::open(picked)?;
-    let mut to = std::fs::File::create_new(target)?;
-    std::io::copy(&mut from, &mut to)
-        .map(|_| ())
-        .inspect_err(|_| {
-            let _ = std::fs::remove_file(target);
-        })
+    // One copy at a time: two of the same name would share the partial file.
+    static COPYING: Mutex<()> = Mutex::new(());
+    let _one = COPYING.lock().unwrap_or_else(PoisonError::into_inner);
+    if target.try_exists()? {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    let part = format!("{}.rbc-part", target.display());
+    let discard = || {
+        // SQLite would replay a journal left by an earlier copy into the next one.
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let _ = std::fs::remove_file(format!("{part}{suffix}"));
+        }
+    };
+    let copy = || {
+        let mut to = std::fs::File::create_new(&part)?;
+        std::io::copy(&mut std::fs::File::open(picked)?, &mut to)?;
+        to.sync_all()?;
+        rbc_db::Db::open(&part).map_err(|error| std::io::Error::other(format!("{error:#}")))?;
+        if Path::new(&format!("{part}-wal")).exists() {
+            return Err(std::io::Error::other("its update could not be saved"));
+        }
+        std::fs::hard_link(&part, target)
+    };
+    discard();
+    let copied = copy();
+    discard();
+    copied
 }
 
 fn open_database(app: &AppHandle) {
@@ -648,16 +670,19 @@ fn open_database(app: &AppHandle) {
     };
     let already_ours = std::fs::canonicalize(&path)
         .is_ok_and(|picked| std::fs::canonicalize(&target).is_ok_and(|own| own == picked));
-    if !already_ours && let Err(error) = copy_database(&path, &target) {
-        let reason = if error.kind() == std::io::ErrorKind::AlreadyExists {
-            format!(
-                "a database named {name} already exists; open it from the Library, \
-                 or rename the file you picked"
-            )
-        } else {
-            format!("could not copy database: {error}")
-        };
-        return notify(app, &reason);
+    if !already_ours {
+        notify(app, &format!("copying {name}..."));
+        if let Err(error) = copy_database(&path, &target) {
+            let reason = if error.kind() == std::io::ErrorKind::AlreadyExists {
+                format!(
+                    "a database named {name} already exists; open it from the Library, \
+                     or rename the file you picked"
+                )
+            } else {
+                format!("could not open {}: {error}", path.display())
+            };
+            return notify(app, &reason);
+        }
     }
     match api_send(
         app,
@@ -733,17 +758,61 @@ mod tests {
 
     #[test]
     fn opening_a_database_never_overwrites_one_of_the_same_name() {
-        let dir = std::env::temp_dir().join(format!("rbc-open-db-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let (picked, own) = (dir.join("picked.sqlite"), dir.join("own.db"));
+        let dir = tempfile::tempdir().unwrap();
+        let (picked, own) = (dir.path().join("picked.sqlite"), dir.path().join("own.db"));
         std::fs::write(&picked, b"picked").unwrap();
         std::fs::write(&own, b"own").unwrap();
         let error = copy_database(&picked, &own).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
         assert_eq!(std::fs::read(&own).unwrap(), b"own");
-        copy_database(&picked, &dir.join("new.db")).unwrap();
-        assert_eq!(std::fs::read(dir.join("new.db")).unwrap(), b"picked");
-        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_is_no_database_leaves_nothing_behind_and_can_be_picked_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let picked = dir.path().join("picked.sqlite");
+        let own = dir.path().join("own");
+        std::fs::create_dir(&own).unwrap();
+        let target = own.join("notes.db");
+        std::fs::write(&picked, b"not a database, but long enough to have a header").unwrap();
+        let error = copy_database(&picked, &target).unwrap_err();
+        assert!(error.to_string().contains("not a database"), "{error}");
+        assert_eq!(std::fs::read_dir(&own).unwrap().count(), 0);
+
+        std::fs::remove_file(&picked).unwrap();
+        rbc_db::Db::open(picked.to_str().unwrap()).unwrap();
+        copy_database(&picked, &target).unwrap();
+        assert_eq!(std::fs::read_dir(&own).unwrap().count(), 1);
+        rbc_db::Db::open(target.to_str().unwrap()).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_database_is_listed_only_once_its_copy_is_whole() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let (source, picked) = (dir.path().join("source.db"), dir.path().join("slow"));
+        let target = dir.path().join("games.db");
+        let part = dir.path().join("games.db.rbc-part");
+        rbc_db::Db::open(source.to_str().unwrap()).unwrap();
+        let bytes = std::fs::read(&source).unwrap();
+        let made = std::process::Command::new("mkfifo").arg(&picked).status();
+        assert!(made.unwrap().success());
+        // What an app that was closed halfway through a copy leaves.
+        std::fs::write(&part, b"half").unwrap();
+
+        let copying = std::thread::spawn({
+            let (picked, target) = (picked.clone(), target.clone());
+            move || copy_database(&picked, &target)
+        });
+        let mut slow = std::fs::File::create(&picked).unwrap();
+        let (first, rest) = bytes.split_at(bytes.len() / 2);
+        slow.write_all(first).unwrap();
+        assert!(part.exists() && !target.exists());
+        slow.write_all(rest).unwrap();
+        drop(slow);
+        copying.join().unwrap().unwrap();
+        assert!(target.exists() && !part.exists());
     }
 
     #[test]
