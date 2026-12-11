@@ -18,6 +18,7 @@ use crate::board::Board;
 use crate::i18n;
 use crate::model::{START_FEN, line_pgn};
 use crate::views::AppState;
+use crate::views::AssistantState;
 use crate::views::SettingsState;
 
 /// One tool call as a card: what ran, and what it answered.
@@ -131,16 +132,19 @@ fn newest_with_context(turns: &[ai_api::AiTurnInfo]) -> Option<&ai_api::AiTurnIn
 
 pub fn assistant(ctx: AppState) -> impl IntoView {
     let AppState {
-        assistant_draft: draft,
         fen,
         selected_pgn,
-        // Published back to the shell so the board strip can mark the target.
-        ai_session_id,
-        ai_target_board,
         workspaces,
         active_ws,
         ..
     } = ctx;
+    let AssistantState {
+        assistant_draft: draft,
+        // Published back to the shell so the board strip can mark the target.
+        ai_session_id,
+        ai_target_board,
+        ..
+    } = ctx.assistant;
     let SettingsState {
         language,
         settings_loaded,

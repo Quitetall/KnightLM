@@ -98,7 +98,7 @@ pub fn CompareView(ctx: AppState) -> impl IntoView {
         });
     };
 
-    let assistant_draft = ctx.assistant_draft;
+    let assistant_draft = ctx.assistant.assistant_draft;
 
     let t = move |key: &'static str| i18n::t(&language.get(), key);
 

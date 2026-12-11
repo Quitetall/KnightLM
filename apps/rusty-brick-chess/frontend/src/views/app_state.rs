@@ -98,8 +98,6 @@ pub struct AppState {
     pub ann_nag: RwSignal<i64>,
     pub lines: RwSignal<Vec<Analysis>>,
     pub chat_text: RwSignal<String>,
-    /// The assistant composer draft, shared so another view can prefill it.
-    pub assistant_draft: RwSignal<String>,
     pub dock: RwSignal<String>,
     pub chat_messages: RwSignal<Vec<(String, String)>>,
     pub chat_tools: RwSignal<Vec<String>>,
@@ -128,21 +126,18 @@ pub struct AppState {
     /// The engine's reply move in a game against it: a newer position or a
     /// stopped game makes an older reply stale.
     pub engine_reply: crate::latest::Latest,
-    /// The assistant session whose target the board strip marks.
-    pub ai_session_id: RwSignal<Option<String>>,
     /// The position the engine panes answer for: an answer for another one is
     /// stale.
     pub analysis_position: Memo<AnalysisPosition>,
     /// The workspaces that show the detailed analysis layout.
     pub detailed_workspaces: RwSignal<std::collections::BTreeSet<u32>>,
-    /// The board the assistant is writing to, when it is not the visible one.
-    pub ai_target_board: RwSignal<Option<String>>,
     pub settings: SettingsState,
     pub library: LibraryState,
     pub accounts: AccountsState,
     pub practice: PracticeState,
     pub puzzles: PuzzlesState,
     pub openings: OpeningState,
+    pub assistant: AssistantState,
 }
 
 impl AppState {
@@ -248,7 +243,6 @@ impl AppState {
             ann_nag: RwSignal::new(0i64),
             lines: RwSignal::new(Vec::<api::Analysis>::new()),
             chat_text: RwSignal::new(String::new()),
-            assistant_draft: RwSignal::new(String::new()),
             dock: RwSignal::new(String::new()),
             chat_messages: RwSignal::new(Vec::<(String, String)>::new()),
             chat_tools: RwSignal::new(Vec::<String>::new()),
@@ -267,16 +261,15 @@ impl AppState {
             session_save: crate::latest::Latest::new(),
             chat_reply: crate::latest::Latest::new(),
             engine_reply: crate::latest::Latest::new(),
-            ai_session_id: RwSignal::new(read_active_ai_session()),
             analysis_position,
             detailed_workspaces: RwSignal::new(std::collections::BTreeSet::new()),
-            ai_target_board: RwSignal::new(None::<String>),
             settings: SettingsState::new(crate::look::current()),
             library: LibraryState::new(),
             accounts: AccountsState::new(),
             practice: PracticeState::new(),
             puzzles: PuzzlesState::new(),
             openings: OpeningState::new(),
+            assistant: AssistantState::new(),
         }
     }
 }
@@ -795,6 +788,28 @@ impl OpeningState {
             rep_feedback: RwSignal::new(String::new()),
             opening: RwSignal::new(None::<api::Explorer>),
             opening_fen: RwSignal::new(START_FEN.to_string()),
+        }
+    }
+}
+
+/// The Assistant's conversation, and the board it writes to, which the board
+/// strip marks.
+#[derive(Clone, Copy)]
+pub struct AssistantState {
+    /// The assistant composer draft, shared so another view can prefill it.
+    pub assistant_draft: RwSignal<String>,
+    /// The assistant session whose target the board strip marks.
+    pub ai_session_id: RwSignal<Option<String>>,
+    /// The board the assistant is writing to, when it is not the visible one.
+    pub ai_target_board: RwSignal<Option<String>>,
+}
+
+impl AssistantState {
+    fn new() -> Self {
+        Self {
+            assistant_draft: RwSignal::new(String::new()),
+            ai_session_id: RwSignal::new(read_active_ai_session()),
+            ai_target_board: RwSignal::new(None::<String>),
         }
     }
 }
