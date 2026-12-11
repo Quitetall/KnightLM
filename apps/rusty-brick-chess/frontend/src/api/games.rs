@@ -3,8 +3,8 @@
 use super::*;
 
 use rbc_wire::{
-    AddTreeMove, GamesImported, NewAnnotation, PgnText, QueryResponse, TreeMoveAdded, TreePath,
-    TruncateMoves,
+    AddTreeMove, GameQuery, GamesImported, NewAnnotation, PgnText, PositionQuery, QueryResponse,
+    ReportQuery, TreeMoveAdded, TreePath, TruncateMoves,
 };
 pub use rbc_wire::{
     Annotation, EvalRow, EventRow, Game as GameDetail, Game as GameSummary, GameTags, PlayerRow,
@@ -38,11 +38,9 @@ pub async fn delete_game(id: i64) -> Result<(), String> {
 }
 
 pub async fn evals(id: i64, depth: Option<u32>) -> Result<Vec<EvalRow>, String> {
-    let url = match depth {
-        Some(d) => format!("/api/games/{id}/evals?depth={d}"),
-        None => format!("/api/games/{id}/evals"),
-    };
-    get(&url).json().await
+    get_with(&format!("/api/games/{id}/evals"), &ReportQuery { depth })
+        .json()
+        .await
 }
 
 #[derive(Debug, Clone, Default)]
@@ -59,39 +57,30 @@ pub struct Filters {
     pub sort: String,
 }
 
+impl Filters {
+    /// What `GET /api/games` is asked for: the first 100 games these filters
+    /// keep. A blank field, `any` variant and `newest` order are left out.
+    pub(super) fn query(&self) -> GameQuery {
+        let filled = |text: &str| Some(text.trim().to_owned()).filter(|text| !text.is_empty());
+        GameQuery {
+            player: filled(&self.player),
+            event: self.event.clone().filter(|event| !event.is_empty()),
+            collection_id: self.collection,
+            date_from: filled(&self.date_from),
+            date_to: filled(&self.date_to),
+            result: filled(&self.result),
+            elo_min: self.elo_min.trim().parse().ok(),
+            elo_max: self.elo_max.trim().parse().ok(),
+            variant: filled(&self.variant).filter(|_| self.variant != "any"),
+            sort: filled(&self.sort).filter(|_| self.sort != "newest"),
+            limit: Some(100),
+            ..GameQuery::default()
+        }
+    }
+}
+
 pub async fn list_games(filters: &Filters) -> Result<(Vec<GameSummary>, i64), String> {
-    let mut url = String::from("/api/games?limit=100");
-    if !filters.player.trim().is_empty() {
-        url.push_str(&format!("&player={}", encode(filters.player.trim())));
-    }
-    if let Some(event) = filters.event.as_deref().filter(|e| !e.is_empty()) {
-        url.push_str(&format!("&event={}", encode(event)));
-    }
-    if let Some(id) = filters.collection {
-        url.push_str(&format!("&collection_id={id}"));
-    }
-    if !filters.date_from.trim().is_empty() {
-        url.push_str(&format!("&date_from={}", encode(filters.date_from.trim())));
-    }
-    if !filters.date_to.trim().is_empty() {
-        url.push_str(&format!("&date_to={}", encode(filters.date_to.trim())));
-    }
-    if !filters.result.trim().is_empty() {
-        url.push_str(&format!("&result={}", encode(filters.result.trim())));
-    }
-    if let Ok(min) = filters.elo_min.trim().parse::<i32>() {
-        url.push_str(&format!("&elo_min={min}"));
-    }
-    if let Ok(max) = filters.elo_max.trim().parse::<i32>() {
-        url.push_str(&format!("&elo_max={max}"));
-    }
-    if !filters.variant.trim().is_empty() && filters.variant != "any" {
-        url.push_str(&format!("&variant={}", encode(filters.variant.trim())));
-    }
-    if !filters.sort.trim().is_empty() && filters.sort != "newest" {
-        url.push_str(&format!("&sort={}", encode(filters.sort.trim())));
-    }
-    let r: QueryResponse = get(&url).json().await?;
+    let r: QueryResponse = get_with("/api/games", &filters.query()).json().await?;
     Ok((r.games, r.total))
 }
 
@@ -144,13 +133,12 @@ pub async fn search_position(
     partial: bool,
     variant: &str,
 ) -> Result<Vec<GameSummary>, String> {
-    get(&format!(
-        "/api/positions?fen={}&partial={partial}&variant={}",
-        encode(fen),
-        encode(variant)
-    ))
-    .json()
-    .await
+    let query = PositionQuery {
+        fen: fen.into(),
+        partial,
+        variant: Some(variant.into()),
+    };
+    get_with("/api/positions", &query).json().await
 }
 
 pub async fn save_tags(id: i64, tags: &GameTags) -> Result<GameDetail, String> {

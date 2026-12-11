@@ -8,7 +8,8 @@ pub use rbc_wire::{
 };
 pub use rbc_wire::{AnalyzedMove, EngineInfo, GameReport, LabelCounts, MoveLabel};
 use rbc_wire::{
-    ConsoleCommand, ConsoleOutput, ConsoleStart, ConsoleStarted, DockChat, EngineTest, ReportReply,
+    CloudQuery, ConsoleCommand, ConsoleOutput, ConsoleStart, ConsoleStarted, DockChat, EngineTest,
+    OpeningQuery, ReportQuery, ReportReply,
 };
 
 pub async fn ask_engines(body: &AnalyzeBody) -> Result<AnalyzeReply, String> {
@@ -33,15 +34,17 @@ pub async fn analyze(fen: &str, depth: u32, variant: &str) -> Result<Analysis, S
 }
 
 pub async fn explore(fen: &str, source: Option<&str>) -> Result<Explorer, String> {
-    let mut url = format!("/api/openings?fen={}", encode(fen));
-    if let Some(source) = source {
-        url.push_str(&format!("&source={}", encode(source)));
-    }
-    get(&url).json().await
+    let query = OpeningQuery {
+        fen: fen.into(),
+        variant: None,
+        source: source.map(str::to_owned),
+    };
+    get_with("/api/openings", &query).json().await
 }
 
 pub async fn game_report(id: i64, depth: u32) -> Result<GameReport, String> {
-    let r: ReportReply = get(&format!("/api/games/{id}/report?depth={depth}"))
+    let query = ReportQuery { depth: Some(depth) };
+    let r: ReportReply = get_with(&format!("/api/games/{id}/report"), &query)
         .json()
         .await?;
     Ok(r.report)
@@ -83,13 +86,12 @@ pub async fn console_stop() -> Result<(), String> {
 }
 
 pub async fn tablebase(fen: &str, variant: &str) -> Result<Tablebase, String> {
-    get(&format!(
-        "/api/tablebase?fen={}&variant={}",
-        encode(fen),
-        encode(variant)
-    ))
-    .json()
-    .await
+    let query = OpeningQuery {
+        fen: fen.into(),
+        variant: Some(variant.into()),
+        source: None,
+    };
+    get_with("/api/tablebase", &query).json().await
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -104,9 +106,10 @@ pub struct CloudEval {
 }
 
 pub async fn cloud_eval(fen: &str) -> Result<CloudEval, String> {
-    let value: Value = get(&format!("/api/cloud-eval?fen={}", encode(fen.trim())))
-        .json()
-        .await?;
+    let query = CloudQuery {
+        fen: fen.trim().into(),
+    };
+    let value: Value = get_with("/api/cloud-eval", &query).json().await?;
     if value.get("available").and_then(|v| v.as_bool()) == Some(false) {
         return Ok(CloudEval::default());
     }

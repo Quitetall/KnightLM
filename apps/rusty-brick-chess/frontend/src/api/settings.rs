@@ -6,8 +6,8 @@ use std::cell::Cell;
 pub use rbc_wire::{EngineEntry, Profile, Settings};
 pub use rbc_wire::{PieceSet as PieceSetInfo, VisionStatus};
 use rbc_wire::{
-    PieceSetUpload, Recognition, SaveSession, SessionNotice, SettingsInput, SoundUpload,
-    StoredSession, VisionImage,
+    PieceSetUpload, ProfileQuery, Recognition, SaveSession, SessionNotice, SessionQuery,
+    SettingsInput, SoundUpload, StoredSession, VisionImage,
 };
 
 /// The settings a person can unset.
@@ -105,9 +105,10 @@ pub async fn upload_sound(name: &str, data_url: &str) -> Result<(), String> {
 }
 
 pub async fn profile(player: &str) -> Result<Profile, String> {
-    get(&format!("/api/profile?player={}", encode(player)))
-        .json()
-        .await
+    let query = ProfileQuery {
+        player: player.into(),
+    };
+    get_with("/api/profile", &query).json().await
 }
 
 pub async fn piece_sets() -> Result<Vec<PieceSetInfo>, String> {
@@ -138,9 +139,10 @@ pub async fn session_notice() -> Result<(bool, i64), String> {
 }
 
 pub async fn load_session(client: &str) -> Result<Option<String>, String> {
-    let stored: StoredSession = get(&format!("/api/session?client={}", encode(client)))
-        .json()
-        .await?;
+    let query = SessionQuery {
+        client: client.into(),
+    };
+    let stored: StoredSession = get_with("/api/session", &query).json().await?;
     Ok(stored.payload)
 }
 

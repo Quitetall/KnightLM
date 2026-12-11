@@ -2,23 +2,18 @@
 
 use super::*;
 
-use rbc_wire::{Imported, PuzzleCsv, PuzzleRated, PuzzleTry};
+use rbc_wire::{AttemptsQuery, Imported, PuzzleCsv, PuzzleQuery, PuzzleRated, PuzzleTry};
 pub use rbc_wire::{Puzzle, PuzzleAttempt, ThemeCount};
 
 pub async fn next_puzzle(
     rating: Option<i32>,
     theme: Option<&str>,
 ) -> Result<Option<Puzzle>, String> {
-    let mut url = "/api/puzzles/next".to_owned();
-    let mut sep = '?';
-    if let Some(r) = rating {
-        url.push_str(&format!("{sep}rating={r}"));
-        sep = '&';
-    }
-    if let Some(theme) = theme.filter(|t| !t.is_empty()) {
-        url.push_str(&format!("{sep}theme={}", encode(theme)));
-    }
-    get(&url).json().await
+    let query = PuzzleQuery {
+        rating,
+        theme: theme.filter(|t| !t.is_empty()).map(str::to_owned),
+    };
+    get_with("/api/puzzles/next", &query).json().await
 }
 
 pub async fn puzzle_themes() -> Result<Vec<ThemeCount>, String> {
@@ -42,7 +37,6 @@ pub async fn import_puzzles(csv: &str) -> Result<usize, String> {
 }
 
 pub async fn puzzle_attempts(limit: u32) -> Result<Vec<PuzzleAttempt>, String> {
-    get(&format!("/api/puzzles/attempts?limit={limit}"))
-        .json()
-        .await
+    let query = AttemptsQuery { limit: Some(limit) };
+    get_with("/api/puzzles/attempts", &query).json().await
 }
