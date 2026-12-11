@@ -14,26 +14,8 @@ static RECOGNIZE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 /// same partial file.
 static DOWNLOAD: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
-fn vision_status(state: &AppState) -> VisionStatus {
-    let crate::vision::ModelStatus {
-        installed,
-        path,
-        bytes,
-    } = crate::vision::status(&state.data_dir);
-    VisionStatus {
-        installed,
-        path,
-        bytes,
-        name: crate::vision::NAME.into(),
-        license: crate::vision::LICENSE.into(),
-        url: crate::vision::URL.into(),
-        sha256: crate::vision::SHA256.into(),
-        size: crate::vision::SIZE,
-    }
-}
-
 pub async fn get_vision(State(state): State<AppState>) -> Json<VisionStatus> {
-    Json(vision_status(&state))
+    Json(crate::vision::status(&state.data_dir))
 }
 
 pub async fn download_vision(
@@ -49,7 +31,7 @@ pub async fn download_vision(
         crate::vision::download(&data_dir)
     })
     .await??;
-    Ok(Json(vision_status(&state)))
+    Ok(Json(crate::vision::status(&state.data_dir)))
 }
 
 pub async fn recognize_image(

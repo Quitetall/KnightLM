@@ -4,7 +4,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use image::{DynamicImage, imageops::FilterType};
-use rbc_wire::Recognition;
+use rbc_wire::{Recognition, VisionStatus};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use tract_onnx::prelude::*;
@@ -36,24 +36,23 @@ pub fn model_path(data_dir: &Path) -> PathBuf {
     data_dir.join("models").join("chess-yolov8m.onnx")
 }
 
-#[derive(serde::Serialize)]
-pub struct ModelStatus {
-    pub installed: bool,
-    pub path: String,
-    pub bytes: u64,
-}
-
-pub fn status(data_dir: &Path) -> ModelStatus {
+/// Whether the model is on disk, and what it is.
+pub fn status(data_dir: &Path) -> VisionStatus {
     let path = model_path(data_dir);
     let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-    ModelStatus {
+    VisionStatus {
         installed: bytes == SIZE,
         path: path.display().to_string(),
         bytes,
+        name: NAME.into(),
+        license: LICENSE.into(),
+        url: URL.into(),
+        sha256: SHA256.into(),
+        size: SIZE,
     }
 }
 
-pub fn download(data_dir: &Path) -> Result<ModelStatus> {
+pub fn download(data_dir: &Path) -> Result<()> {
     let agent = crate::net::agent(crate::net::DOWNLOAD);
     let mut response = agent.get(URL).call().context("download vision model")?;
     let bytes = response
@@ -72,7 +71,7 @@ pub fn download(data_dir: &Path) -> Result<ModelStatus> {
     let tmp = path.with_extension("onnx.part");
     std::fs::write(&tmp, &bytes)?;
     std::fs::rename(&tmp, &path)?;
-    Ok(status(data_dir))
+    Ok(())
 }
 
 struct Detection {
