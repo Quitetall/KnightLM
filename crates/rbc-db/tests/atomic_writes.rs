@@ -329,17 +329,15 @@ fn crate_functions() -> Vec<(String, String, String)> {
     functions
 }
 
-/// How often `body` calls `name`, not counting longer names that end in it.
-fn calls(body: &str, name: &str) -> usize {
+/// Whether `body` calls `name`, not counting longer names that end in it.
+fn calls(body: &str, name: &str) -> bool {
     let call = format!("{name}(");
-    body.match_indices(&call)
-        .filter(|(at, _)| {
-            !body[..*at]
-                .chars()
-                .next_back()
-                .is_some_and(|c| c.is_alphanumeric() || c == '_')
-        })
-        .count()
+    body.match_indices(&call).any(|(at, _)| {
+        !body[..at]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_')
+    })
 }
 
 /// A function that writes does it in a transaction: through `Db::write`, in a
@@ -378,7 +376,7 @@ fn every_write_runs_in_a_transaction() {
             && ([".execute(", ".execute_batch("]
                 .iter()
                 .any(|w| inner.contains(w))
-                || loose.iter().any(|w| calls(inner, w) > 0))
+                || loose.iter().any(|w| calls(inner, w)))
     };
     let mut loose: Vec<&str> = Vec::new();
     loop {
