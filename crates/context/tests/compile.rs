@@ -40,6 +40,20 @@ fn same_input_twenty_times_is_byte_identical() {
     }
 }
 
+/// Each stored turn keeps the hash of the context it was sent with, and Replay
+/// compares a rebuild against it, so the same input hashes the same in every
+/// build. A change to how a section or the packet serializes fails here.
+#[test]
+fn the_hash_of_a_context_is_the_one_stored_turns_recorded() {
+    let mut input = ContextInput::start();
+    input.history = start_history();
+    let context = compile(&ContextSpec::chat_v1(), &input).expect("compiles");
+    assert_eq!(
+        context.sha256,
+        "9dfaf81bf7f2860919ab6dc2f4aaa05080354686a9c51f91ec648f9b9a84ffb0"
+    );
+}
+
 #[test]
 fn input_json_key_order_does_not_matter() {
     let spec = ContextSpec::play_v1();
