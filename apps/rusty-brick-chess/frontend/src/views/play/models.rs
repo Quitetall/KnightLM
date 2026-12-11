@@ -68,7 +68,7 @@ impl Models {
                                 .into_iter()
                                 .map(move |model| (label.clone(), model))
                         })
-                        .filter(|(label, model)| label != "LAMU" || model != LAMU_KNIGHTLM)
+                        .filter(|(label, model)| label != "LAMU" || model != LAMU_KNIGHTLM_MODEL)
                         .collect(),
                 );
             }
@@ -191,18 +191,21 @@ impl Models {
 
     fn manage_lamu(self, action: LamuAction) {
         self.lamu_status.set(if action == LamuAction::Load {
-            format!("Loading {LAMU_KNIGHTLM}…")
+            format!("Loading {LAMU_KNIGHTLM_MODEL}…")
         } else {
-            format!("Unloading {LAMU_KNIGHTLM}…")
+            format!("Unloading {LAMU_KNIGHTLM_MODEL}…")
         });
         // Outlives the view: a write is finished even if the view closes.
         spawn_detached(async move {
-            match ai_api::manage_lamu_model(action, LAMU_KNIGHTLM).await {
+            match ai_api::manage_lamu_model(action, LAMU_KNIGHTLM_MODEL).await {
                 Ok(()) if action == LamuAction::Load => {
-                    self.lamu_status.set(format!("{LAMU_KNIGHTLM} is loaded"));
+                    self.lamu_status
+                        .set(format!("{LAMU_KNIGHTLM_MODEL} is loaded"));
                     self.scan();
                 }
-                Ok(()) => self.lamu_status.set(format!("{LAMU_KNIGHTLM} is unloaded")),
+                Ok(()) => self
+                    .lamu_status
+                    .set(format!("{LAMU_KNIGHTLM_MODEL} is unloaded")),
                 Err(error) => self.lamu_status.set(plain(&error)),
             }
         });
@@ -222,8 +225,8 @@ impl Models {
                 Ok(model_seat(&provider, "knightlm"))
             }
             "lamu" => {
-                ai_api::manage_lamu_model(LamuAction::Load, LAMU_KNIGHTLM).await?;
-                Ok(model_seat(LAMU_PROVIDER, LAMU_KNIGHTLM))
+                ai_api::manage_lamu_model(LamuAction::Load, LAMU_KNIGHTLM_MODEL).await?;
+                Ok(model_seat(LAMU_PROVIDER, LAMU_KNIGHTLM_MODEL))
             }
             "default" if !default_model.trim().is_empty() => Ok(model_seat("local", "assistant")),
             other => {

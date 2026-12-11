@@ -6,8 +6,8 @@ use rbc_wire::{MatchConfig, MatchView, Outcome, Player, Side, TimeControl, Watch
 
 pub use crate::model::START_FEN;
 pub use rbc_wire::{
-    ENGINE_ELO_MAX, ENGINE_ELO_MIN, LAMU_KNIGHTLM_MODEL as LAMU_KNIGHTLM, LAMU_PROVIDER,
-    TEST_BOT_MODEL, TEST_BOT_PROVIDER,
+    ENGINE_ELO_MAX, ENGINE_ELO_MIN, LAMU_KNIGHTLM_MODEL, LAMU_PROVIDER, TEST_BOT_MODEL,
+    TEST_BOT_PROVIDER,
 };
 pub const ELO_DEFAULT: u32 = 1500;
 
@@ -126,7 +126,7 @@ pub fn seat_name(seat: &Player) -> String {
         Player::Engine { engine, .. } if engine.trim().is_empty() => "Stockfish".into(),
         Player::Engine { engine, .. } => engine.clone(),
         Player::Model { provider, model }
-            if provider == LAMU_PROVIDER && model == LAMU_KNIGHTLM =>
+            if provider == LAMU_PROVIDER && model == LAMU_KNIGHTLM_MODEL =>
         {
             "KnightLM".into()
         }
@@ -445,7 +445,7 @@ mod tests {
             "Test bot"
         );
         assert_eq!(
-            seat_name(&model_seat(LAMU_PROVIDER, LAMU_KNIGHTLM)),
+            seat_name(&model_seat(LAMU_PROVIDER, LAMU_KNIGHTLM_MODEL)),
             "KnightLM"
         );
         assert_eq!(
