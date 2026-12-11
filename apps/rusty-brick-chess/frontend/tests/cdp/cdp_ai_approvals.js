@@ -53,8 +53,8 @@ withProvider(Number(process.env.RBC_CDP_PROVIDER_PORT || 8100), reply, () => wit
   await waitFor(() => evaluate(`${chips}[1]?.classList.contains("active") && !document.querySelector(".board-set-target")?.disabled`), "the target control is unavailable");
   await click(".board-set-target");
   await waitFor(() => evaluate(`${chips}[1]?.classList.contains("target")`), "the chosen target did not stick");
-  const stored = await evaluate(`fetch("/api/ai/sessions/" + ${JSON.stringify(session)}).then(r => r.json())`);
-  assert.equal(stored.target_board_id, boardB.id, "the conversation did not keep board B as its target");
+  await waitFor(() => evaluate(`fetch("/api/ai/sessions/" + ${JSON.stringify(session)}).then(r => r.json())
+    .then(stored => stored.target_board_id === ${JSON.stringify(boardB.id)})`), "the conversation did not keep board B as its target");
   await evaluate(`${chips}[0].click()`);
   await waitFor(() => evaluate('!!document.querySelector(".board-target-badge")'), "no badge says the target is another board");
   await click(".board-target-badge");

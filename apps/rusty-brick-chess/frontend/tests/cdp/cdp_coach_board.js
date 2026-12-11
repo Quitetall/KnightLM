@@ -59,10 +59,12 @@ withProvider(0, reply, model => withServer({}, url => withBrowser(async ({ evalu
   await click(".match-model-move");
   await waitFor(async () => (await texts(".chat-line.assistant")).some(line => /mirror the centre/.test(line)), "the coach's reply did not show");
   await waitFor(() => evaluate('document.querySelectorAll(".match-moves .ply").length === 2'), "the model's move is not in the moves");
-  assert.ok(await evaluate('document.querySelectorAll("svg.shapes line").length >= 1'), "the coach's arrow is not drawn");
-  const pointed = await texts(".match-moves .ply.pointed");
-  assert.ok(pointed.length === 1 && /e4/.test(pointed[0]), "the coach did not point at 1. e4: " + JSON.stringify(pointed));
-  assert.ok(await evaluate('!!document.querySelector(".coach-pointer")'), "the pointed position is not shown");
+  await waitFor(() => evaluate('document.querySelectorAll("svg.shapes line").length >= 1'), "the coach's arrow is not drawn");
+  await waitFor(async () => {
+    const pointed = await texts(".match-moves .ply.pointed");
+    return pointed.length === 1 && /e4/.test(pointed[0]);
+  }, "the coach did not point at 1. e4");
+  await waitFor(() => evaluate('!!document.querySelector(".coach-pointer")'), "the pointed position is not shown");
   assert.equal((await texts(".chat-line.assistant")).length, 1, "the coach replied more than once");
 
   // Chat off, chosen in the setup: the game shows its note instead, and the
