@@ -178,6 +178,24 @@ fn a_lenient_import_reports_a_failed_write_and_stores_nothing() {
     assert!(db.players().unwrap().is_empty());
 }
 
+/// The desktop app and a command line tool may open the same new file at once:
+/// each must find it ready, whichever of them runs the migrations.
+#[test]
+fn opening_one_new_file_from_several_places_at_once_works() {
+    let scratch = Scratch::new("race");
+    for round in 0..20 {
+        let path = scratch.0.join(format!("{round}.db"));
+        let path = path.to_str().unwrap();
+        std::thread::scope(|scope| {
+            let openers: Vec<_> = (0..4).map(|_| scope.spawn(|| Db::open(path))).collect();
+            for opener in openers {
+                let db = opener.join().unwrap().expect("open");
+                assert_eq!(db.schema_version().unwrap(), rbc_db::SCHEMA_VERSION);
+            }
+        });
+    }
+}
+
 /// A file that cannot be made ready must not become the open database.
 #[test]
 fn a_failed_switch_keeps_the_open_database() {

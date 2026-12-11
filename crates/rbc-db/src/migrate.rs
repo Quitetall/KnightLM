@@ -1,5 +1,6 @@
 //! Schema migrations.
 use super::*;
+use rusqlite::{Transaction, TransactionBehavior};
 
 /// Current schema version. Bump this and add a `migrate_vN` step for changes
 /// that `CREATE ... IF NOT EXISTS` cannot express.
@@ -53,7 +54,12 @@ pub(crate) fn migrate(conn: &Connection) -> Result<()> {
         if version >= target {
             continue;
         }
-        let tx = conn.unchecked_transaction()?;
+        // Another process may be opening the same file. Wait for its write lock
+        // before reading anything, and leave out a step it has done meanwhile.
+        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        if stored_version(&tx)? >= target {
+            continue;
+        }
         step(&tx).with_context(|| format!("schema migration to v{target}"))?;
         tx.execute(
             "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('version', ?1)",
