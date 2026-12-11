@@ -4,52 +4,18 @@
 //! `model/prompt.py` reproduces byte for byte.
 #![cfg(feature = "provider")]
 
-use std::sync::Mutex;
+#[path = "common/scripted.rs"]
+mod scripted;
 
 use rbc_ai::game::{Match, MatchConfig, Player};
 use rbc_ai::model_turn::{ChatLine, ChatRole};
 use rbc_ai::play::{CoachContext, MoveHarness, PlayPolicy, request_move_with_harness, served_chat};
 use rbc_ai::protocol::{ErrorInfo, ModelRef, StopReason, ToolCall};
-use rbc_ai::provider::{
-    Cancellation, CompletionRequest, CompletionResponse, Provider, ProviderEvent,
-};
+use rbc_ai::provider::{Cancellation, CompletionRequest, CompletionResponse};
+use scripted::{Scripted, Step, failure, reply};
 use serde_json::{Value, json};
 
-struct Server {
-    replies: Mutex<Vec<Result<CompletionResponse, ErrorInfo>>>,
-    seen: Mutex<Vec<CompletionRequest>>,
-}
-
-impl Server {
-    fn new(replies: Vec<Result<CompletionResponse, ErrorInfo>>) -> Self {
-        Self {
-            replies: Mutex::new(replies),
-            seen: Mutex::new(Vec::new()),
-        }
-    }
-    fn requests(&self) -> Vec<CompletionRequest> {
-        self.seen.lock().unwrap().clone()
-    }
-}
-
-impl Provider for Server {
-    fn name(&self) -> &str {
-        "served"
-    }
-    fn complete(
-        &self,
-        request: &CompletionRequest,
-        _cancel: &Cancellation,
-        _on_event: &mut dyn FnMut(ProviderEvent),
-    ) -> Result<CompletionResponse, ErrorInfo> {
-        self.seen.lock().unwrap().push(request.clone());
-        let mut replies = self.replies.lock().unwrap();
-        assert!(!replies.is_empty(), "the app asked for more than scripted");
-        replies.remove(0)
-    }
-}
-
-fn play_reply(mv: &str, path: &str, legal: bool) -> Result<CompletionResponse, ErrorInfo> {
+fn play_reply(mv: &str, path: &str, legal: bool) -> Step {
     let calls = if mv.is_empty() {
         Vec::new()
     } else {
@@ -59,43 +25,31 @@ fn play_reply(mv: &str, path: &str, legal: bool) -> Result<CompletionResponse, E
             arguments: json!({"reasoning": "because", "move": mv}),
         }]
     };
-    Ok(CompletionResponse {
-        content: if mv.is_empty() {
-            "I would play something".into()
-        } else {
-            String::new()
-        },
-        reasoning: None,
+    Step::Reply(CompletionResponse {
         tool_calls: calls,
-        usage: Default::default(),
         stop_reason: StopReason::ToolCalls,
-        provider_request_id: None,
         knightlm: Some(json!({
             "path": path, "code": "ok", "raw_code": "ok", "legal": legal,
             "manifest_hash": "abc"
         })),
+        ..reply(if mv.is_empty() {
+            "I would play something"
+        } else {
+            ""
+        })
     })
 }
 
-fn coach_reply(
-    content: &str,
-    mv: Option<&str>,
-    fallback: bool,
-    calls: Vec<ToolCall>,
-) -> Result<CompletionResponse, ErrorInfo> {
-    Ok(CompletionResponse {
-        content: content.into(),
-        reasoning: None,
+fn coach_reply(content: &str, mv: Option<&str>, fallback: bool, calls: Vec<ToolCall>) -> Step {
+    Step::Reply(CompletionResponse {
         tool_calls: calls,
-        usage: Default::default(),
-        stop_reason: StopReason::EndTurn,
-        provider_request_id: None,
         knightlm: Some(json!({
             "path": if fallback { "constrained_move" } else { "model" },
             "code": "ok", "raw_code": "ok", "legal": mv.is_some(), "manifest_hash": "abc",
             "coach": {"move": mv, "provisional": mv.iter().collect::<Vec<_>>(),
                       "rejected": 0, "fallback": fallback, "refused_calls": []}
         })),
+        ..reply(content)
     })
 }
 
@@ -119,7 +73,7 @@ fn model() -> ModelRef {
 
 fn run(
     game: &mut Match,
-    server: &Server,
+    server: &Scripted,
     harness: &MoveHarness,
 ) -> Result<rbc_ai::play::HarnessMove, ErrorInfo> {
     request_move_with_harness(
@@ -149,7 +103,7 @@ fn packet_of(text: &str, marker: &str) -> Value {
 #[test]
 fn the_play_request_is_the_contract_prompt_with_legal_moves() {
     let mut game = game();
-    let server = Server::new(vec![play_reply("e2e4", "model", true)]);
+    let server = Scripted::new(vec![play_reply("e2e4", "model", true)]);
     let moved = run(&mut game, &server, &MoveHarness::ServedPlay).unwrap();
     assert_eq!(moved.played.mv.uci, "e2e4");
     assert!(!moved.fallback);
@@ -183,7 +137,7 @@ fn the_play_request_is_the_contract_prompt_with_legal_moves() {
 #[test]
 fn an_illegal_move_is_not_trusted_and_the_constrained_path_is_labelled() {
     let mut game = game();
-    let server = Server::new(vec![
+    let server = Scripted::new(vec![
         play_reply("e2e5", "model", false),
         play_reply("d2d4", "constrained_move", true),
     ]);
@@ -203,7 +157,7 @@ fn an_illegal_move_is_not_trusted_and_the_constrained_path_is_labelled() {
 #[test]
 fn a_raw_refusal_without_a_call_falls_back_the_same_way() {
     let mut game = game();
-    let server = Server::new(vec![
+    let server = Scripted::new(vec![
         play_reply("", "none", false),
         play_reply("g1f3", "constrained_forced_reasoning", true),
     ]);
@@ -216,7 +170,7 @@ fn a_raw_refusal_without_a_call_falls_back_the_same_way() {
 fn a_move_outside_the_legal_list_never_reaches_the_board() {
     let mut game = game();
     // The server claims it is legal both times; the app checks the real position itself.
-    let server = Server::new(vec![
+    let server = Scripted::new(vec![
         play_reply("e2e5", "model", true),
         play_reply("e2e5", "constrained_move", true),
     ]);
@@ -228,14 +182,13 @@ fn a_move_outside_the_legal_list_never_reaches_the_board() {
 #[test]
 fn a_server_error_is_surfaced_and_the_match_is_untouched() {
     let mut game = game();
-    let server = Server::new(vec![Err(ErrorInfo {
-        code: "provider_bad_request".into(),
-        message: "no_packet".into(),
-        retryable: false,
-        provider_code: None,
-    })]);
-    let failure = run(&mut game, &server, &MoveHarness::ServedPlay).unwrap_err();
-    assert_eq!(failure.message, "no_packet");
+    let server = Scripted::new(vec![Step::Fail(failure(
+        "provider_bad_request",
+        "no_packet",
+        false,
+    ))]);
+    let error = run(&mut game, &server, &MoveHarness::ServedPlay).unwrap_err();
+    assert_eq!(error.message, "no_packet");
     assert!(game.moves().is_empty());
 }
 
@@ -250,7 +203,7 @@ fn mark_call() -> ToolCall {
 #[test]
 fn the_coach_request_carries_the_chat_and_the_packet_and_no_prompt() {
     let mut game = game();
-    let server = Server::new(vec![coach_reply(
+    let server = Scripted::new(vec![coach_reply(
         "The centre first.",
         Some("e2e4"),
         false,
@@ -295,7 +248,7 @@ fn the_coach_request_carries_the_chat_and_the_packet_and_no_prompt() {
 #[test]
 fn a_chat_message_goes_out_as_a_coach_turn_that_plays_nothing() {
     let game = game();
-    let server = Server::new(vec![coach_reply(
+    let server = Scripted::new(vec![coach_reply(
         "Provisional: g1f3\nIt blocks the f-pawn.",
         Some("g1f3"),
         false,
@@ -344,7 +297,7 @@ fn a_chat_message_goes_out_as_a_coach_turn_that_plays_nothing() {
 #[test]
 fn a_coach_fallback_withholds_the_reply_and_the_board_effects() {
     let mut game = game();
-    let server = Server::new(vec![
+    let server = Scripted::new(vec![
         coach_reply("nothing legal here", None, true, vec![]),
         coach_reply("", Some("d2d4"), true, vec![mark_call()]),
     ]);
@@ -369,7 +322,7 @@ fn a_coach_fallback_withholds_the_reply_and_the_board_effects() {
 #[test]
 fn an_illegal_coach_move_is_never_applied() {
     let mut game = game();
-    let server = Server::new(vec![
+    let server = Scripted::new(vec![
         coach_reply("hm", Some("a1a1"), false, vec![]),
         coach_reply("", Some("a1a1"), true, vec![]),
     ]);

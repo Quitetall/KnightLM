@@ -6,76 +6,16 @@
 //! all, and no model reply is ever recorded unless it is legal.
 #![cfg(feature = "provider")]
 
-use std::sync::Mutex;
+#[path = "common/scripted.rs"]
+mod scripted;
 
 use rbc_ai::game::{Match, MatchConfig, MatchState, Player};
 use rbc_ai::play::{
     MatchKind, PlayAction, PlayPolicy, model_seat, move_prompt, request_chat, request_move,
 };
-use rbc_ai::protocol::{ErrorInfo, ModelRef, StopReason};
-use rbc_ai::provider::{
-    Cancellation, CompletionRequest, CompletionResponse, Provider, ProviderEvent, error_code,
-};
-
-// --- a scripted model ------------------------------------------------------
-
-struct Scripted {
-    replies: Mutex<Vec<Result<CompletionResponse, ErrorInfo>>>,
-    seen: Mutex<Vec<CompletionRequest>>,
-}
-
-impl Scripted {
-    fn new(replies: Vec<(&str, Option<&str>)>) -> Self {
-        Self {
-            replies: Mutex::new(
-                replies
-                    .into_iter()
-                    .map(|(content, reasoning)| {
-                        Ok(CompletionResponse {
-                            content: content.to_string(),
-                            reasoning: reasoning.map(str::to_string),
-                            tool_calls: Vec::new(),
-                            usage: Default::default(),
-                            stop_reason: StopReason::EndTurn,
-                            provider_request_id: None,
-                            knightlm: None,
-                        })
-                    })
-                    .collect(),
-            ),
-            seen: Mutex::new(Vec::new()),
-        }
-    }
-
-    fn requests(&self) -> Vec<CompletionRequest> {
-        self.seen.lock().expect("seen").clone()
-    }
-}
-
-impl Provider for Scripted {
-    fn name(&self) -> &str {
-        "scripted"
-    }
-
-    fn complete(
-        &self,
-        request: &CompletionRequest,
-        _cancel: &Cancellation,
-        _on_event: &mut dyn FnMut(ProviderEvent),
-    ) -> Result<CompletionResponse, ErrorInfo> {
-        self.seen.lock().expect("seen").push(request.clone());
-        let mut replies = self.replies.lock().expect("replies");
-        if replies.is_empty() {
-            return Err(ErrorInfo {
-                code: "scripted_exhausted".into(),
-                message: "no reply left".into(),
-                retryable: false,
-                provider_code: None,
-            });
-        }
-        replies.remove(0)
-    }
-}
+use rbc_ai::protocol::ModelRef;
+use rbc_ai::provider::{Cancellation, error_code};
+use scripted::Scripted;
 
 fn model_match() -> Match {
     Match::new(MatchConfig {
@@ -102,18 +42,11 @@ fn play_policy_competitive_is_moves_only() {
     let policy = PlayPolicy::competitive();
     assert_eq!(policy.kind, MatchKind::Competitive);
     assert!(!policy.allow_chat);
-    assert!(!policy.allow_hints);
-    assert!(!policy.allow_engine);
     assert!(!policy.allow_takeback);
     assert!(!policy.request_reasoning, "reasoning is not even asked for");
     assert_eq!(policy.keep_reasoning(Some("because".into())), None);
 
-    for action in [
-        PlayAction::Chat,
-        PlayAction::Hint,
-        PlayAction::Engine,
-        PlayAction::Takeback,
-    ] {
+    for action in [PlayAction::Chat, PlayAction::Takeback] {
         let refusal = policy.check(action).expect("refused");
         assert_eq!(refusal.code, error_code::UNSUPPORTED);
         assert!(
@@ -128,12 +61,7 @@ fn play_policy_competitive_is_moves_only() {
 fn play_policy_casual_allows_the_conversation() {
     let policy = PlayPolicy::casual();
     assert_eq!(policy.kind, MatchKind::Casual);
-    for action in [
-        PlayAction::Chat,
-        PlayAction::Hint,
-        PlayAction::Engine,
-        PlayAction::Takeback,
-    ] {
+    for action in [PlayAction::Chat, PlayAction::Takeback] {
         assert!(
             policy.check(action).is_none(),
             "{action:?} should be allowed"
@@ -145,17 +73,6 @@ fn play_policy_casual_allows_the_conversation() {
     );
 }
 
-#[test]
-fn play_policy_keeps_reasoning_if_it_is_shown_or_exported() {
-    let mut policy = PlayPolicy::competitive();
-    policy.export_reasoning = true;
-    assert_eq!(
-        policy.keep_reasoning(Some("kept for the report".into())),
-        Some("kept for the report".to_string()),
-        "an exported report may hold reasoning a live view hides"
-    );
-}
-
 // --- asking for a move -----------------------------------------------------
 
 #[test]
@@ -163,7 +80,7 @@ fn play_asks_for_a_move_and_records_it() {
     let mut game = model_match();
     // Black to move after a human move.
     game.apply("e4").expect("human move");
-    let provider = Scripted::new(vec![("e5", Some("symmetric"))]);
+    let provider = Scripted::explains(&[("e5", "symmetric")]);
 
     let played = request_move(
         &mut game,
@@ -199,7 +116,7 @@ fn play_retries_an_illegal_reply_with_the_reason() {
     let mut game = model_match();
     game.apply("e4").expect("human move");
     // Black answers with a white move first: illegal, so it must be retried.
-    let provider = Scripted::new(vec![("e4", None), ("e5", None)]);
+    let provider = Scripted::says(&["e4", "e5"]);
 
     let played = request_move(
         &mut game,
@@ -212,6 +129,8 @@ fn play_retries_an_illegal_reply_with_the_reason() {
 
     assert_eq!(played.mv.san, "e5");
     assert_eq!(played.attempts, 2);
+    assert_eq!(played.mv.attempts, 2, "the returned move says so too");
+    assert_eq!(game.moves()[1], played.mv);
 
     // The retry carried the refusal back to the model.
     let retry = &provider.requests()[1];
@@ -240,7 +159,7 @@ fn play_gives_up_after_the_retry_budget_without_touching_the_board() {
     config.max_plies = 300;
     let mut game = Match::new(config).expect("match");
     game.apply("e4").expect("human move");
-    let provider = Scripted::new(vec![("Qh9", None), ("Kf9", None)]);
+    let provider = Scripted::says(&["Qh9", "Kf9"]);
 
     let failure = request_move(
         &mut game,
@@ -261,7 +180,7 @@ fn play_gives_up_after_the_retry_budget_without_touching_the_board() {
 fn play_hides_reasoning_in_a_competitive_game() {
     let mut game = model_match();
     game.apply("e4").expect("human move");
-    let provider = Scripted::new(vec![("e5", Some("I like symmetry"))]);
+    let provider = Scripted::explains(&[("e5", "I like symmetry")]);
 
     let played = request_move(
         &mut game,
@@ -286,7 +205,7 @@ fn play_hides_reasoning_in_a_competitive_game() {
 #[test]
 fn play_chat_is_refused_outright_in_a_competitive_game() {
     let game = model_match();
-    let provider = Scripted::new(vec![("hello", None)]);
+    let provider = Scripted::says(&["hello"]);
     let failure = request_chat(
         &game,
         &provider,
@@ -307,7 +226,7 @@ fn play_chat_is_refused_outright_in_a_competitive_game() {
 #[test]
 fn play_chat_answers_in_a_casual_game() {
     let game = model_match();
-    let provider = Scripted::new(vec![("Try Nf3, it develops.", None)]);
+    let provider = Scripted::says(&["Try Nf3, it develops."]);
     let reply = request_chat(
         &game,
         &provider,
@@ -375,7 +294,10 @@ fn play_takeback_is_refused_once_the_match_is_finished() {
 fn play_finds_the_model_seat() {
     let game = model_match();
     let seat = model_seat(game.config()).expect("black is a model");
-    assert_eq!(seat.qualified_id(), "scripted/m1");
+    assert_eq!(
+        (seat.provider.as_str(), seat.model.as_str()),
+        ("scripted", "m1")
+    );
 
     let human_only = Match::new(MatchConfig {
         white: Player::Human { name: "a".into() },
@@ -407,7 +329,7 @@ fn knightlm_sampling_uses_the_same_legal_move_grammar_for_every_vote() {
     ] {
         let mut game = model_match();
         game.apply("e4").expect("human move");
-        let provider = Scripted::new(replies.into_iter().map(|mv| (mv, None)).collect());
+        let provider = Scripted::says(&replies);
         let (played, vote) = rbc_ai::play::request_sampled_knightlm_move(
             &mut game,
             &provider,
@@ -443,7 +365,7 @@ fn knightlm_rejects_a_decoder_that_ignores_the_grammar() {
     let mut game = model_match();
     game.apply("e4").expect("human move");
     let model = ModelRef::new("local:LAMU", "knightlm-smolvlm-500m");
-    let provider = Scripted::new(vec![("e2e4", None)]);
+    let provider = Scripted::says(&["e2e4"]);
     let error = request_move(
         &mut game,
         &provider,

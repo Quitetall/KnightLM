@@ -19,7 +19,7 @@ use knightlm_core::state::{GameRecord, GameState, PacketOptions, RuleSession, ST
 use crate::coach::{
     CoachSession, Mark, UiEffect, extract_tool_calls, format_coach_result, strip_tool_calls,
 };
-use crate::game::{Match, MatchConfig, MatchMove, Player};
+use crate::game::{Match, MatchConfig, MatchMove, Player, STANDARD_RULESET};
 use crate::model_turn::{
     ChatLine, ChatRole, ProvisionalTracker, READ_BUDGET, chat_context, coach_prompt, execute_read,
     format_tool_result, play_prompt, strip_provisional_lines,
@@ -63,14 +63,8 @@ pub struct PlayPolicy {
     pub request_reasoning: bool,
     /// Show reasoning in the transcript.
     pub show_reasoning: bool,
-    /// Include reasoning in an exported PGN or report.
-    pub export_reasoning: bool,
     /// Let a person talk to the model during the game.
     pub allow_chat: bool,
-    /// Let the model be asked for a hint.
-    pub allow_hints: bool,
-    /// Let the model or the person consult an engine.
-    pub allow_engine: bool,
     /// Let either side take a move back.
     pub allow_takeback: bool,
 }
@@ -82,10 +76,7 @@ impl PlayPolicy {
             kind: MatchKind::Competitive,
             request_reasoning: false,
             show_reasoning: false,
-            export_reasoning: false,
             allow_chat: false,
-            allow_hints: false,
-            allow_engine: false,
             allow_takeback: false,
         }
     }
@@ -96,29 +87,20 @@ impl PlayPolicy {
             kind: MatchKind::Casual,
             request_reasoning: true,
             show_reasoning: true,
-            export_reasoning: true,
             allow_chat: true,
-            allow_hints: true,
-            allow_engine: true,
             allow_takeback: true,
         }
     }
 
     /// Reasoning the caller is allowed to keep, given this policy.
     pub fn keep_reasoning(&self, reasoning: Option<String>) -> Option<String> {
-        if self.show_reasoning || self.export_reasoning {
-            reasoning
-        } else {
-            None
-        }
+        reasoning.filter(|_| self.show_reasoning)
     }
 
     /// Whether an action is allowed during the game.
     pub fn allows(&self, action: PlayAction) -> bool {
         match action {
             PlayAction::Chat => self.allow_chat,
-            PlayAction::Hint => self.allow_hints,
-            PlayAction::Engine => self.allow_engine,
             PlayAction::Takeback => self.allow_takeback,
         }
     }
@@ -144,8 +126,6 @@ impl PlayPolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayAction {
     Chat,
-    Hint,
-    Engine,
     Takeback,
 }
 
@@ -154,8 +134,6 @@ impl PlayAction {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Chat => "chat",
-            Self::Hint => "hint",
-            Self::Engine => "engine",
             Self::Takeback => "takeback",
         }
     }
@@ -165,7 +143,7 @@ impl PlayAction {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelMove {
     pub mv: MatchMove,
-    /// Present only when the policy shows or exports reasoning.
+    /// Present only when the policy shows reasoning.
     pub reasoning: Option<String>,
     /// What the model actually said, for the transcript.
     pub raw: String,
@@ -201,14 +179,16 @@ pub fn move_prompt(game: &Match, policy: &PlayPolicy) -> String {
     prompt
 }
 
-/// The authoritative state of an untimed standard match, replayed from its moves.
-fn replayed_state(game: &Match) -> anyhow::Result<GameState> {
+/// The authoritative state of an untimed standard match, replayed from its moves, and the
+/// legal UCI moves to choose from. Refused when there is nothing to choose.
+fn playable(game: &Match) -> Result<(GameState, Vec<String>), ErrorInfo> {
     let config = game.config();
-    anyhow::ensure!(
-        config.ruleset == "standard-v1" && config.time_control.is_none(),
-        "the KnightLM pilot plays untimed standard chess"
-    );
-    GameState::replay(&GameRecord {
+    if config.ruleset != STANDARD_RULESET || config.time_control.is_some() {
+        return Err(protocol_error(
+            "the KnightLM pilot plays untimed standard chess",
+        ));
+    }
+    let state = GameState::replay(&GameRecord {
         schema_version: knightlm_core::SCHEMA_VERSION,
         game_id: "rbc-match".into(),
         source: "rbc-play".into(),
@@ -217,24 +197,27 @@ fn replayed_state(game: &Match) -> anyhow::Result<GameState> {
         moves: game.moves().iter().map(|mv| mv.uci.clone()).collect(),
         variant: "standard".into(),
     })
+    .map_err(|e| protocol_error(e.to_string()))?;
+    let legal = game.legal_uci_moves();
+    if game.result().is_some() || legal.is_empty() {
+        return Err(protocol_error(
+            "the model has no legal move in this position",
+        ));
+    }
+    Ok((state, legal))
+}
+
+fn packet_json(state: &GameState, options: PacketOptions) -> Result<Value, ErrorInfo> {
+    serde_json::to_value(state.compile(options)).map_err(|e| protocol_error(e.to_string()))
 }
 
 /// Match the pilot's single user message and canonical packet serialization.
 fn knightlm_move_request(
     game: &Match,
     model: &ModelRef,
-) -> anyhow::Result<(CompletionRequest, Vec<String>)> {
-    let state = replayed_state(game)?;
-    let packet = state.compile(PacketOptions {
-        legal_choices: true,
-        derived_features: false,
-        ..PacketOptions::default()
-    });
-    let legal = game.legal_uci_moves();
-    anyhow::ensure!(
-        game.result().is_none() && !legal.is_empty(),
-        "KnightLM has no legal move in this position"
-    );
+) -> Result<(CompletionRequest, Vec<String>), ErrorInfo> {
+    let (state, legal) = playable(game)?;
+    let packet = packet_json(&state, WITH_LEGAL_MOVES)?;
     // The entries are canonical UCI from the rules engine, including promotion
     // suffixes. Permit one leading space to match common move tokens.
     let alternatives = legal
@@ -245,8 +228,7 @@ fn knightlm_move_request(
     let mut request = CompletionRequest::new(
         model.model.clone(),
         vec![ChatMessage::user(format!(
-            "Choose a legal chess move. Reply with just the UCI move.\n{}",
-            serde_json::to_value(packet)?
+            "Choose a legal chess move. Reply with just the UCI move.\n{packet}"
         ))],
     )
     .with_temperature(0.0)
@@ -274,18 +256,47 @@ fn complete_knightlm_move(
     Ok(raw.to_owned())
 }
 
-fn apply_knightlm_move(game: &mut Match, uci: String) -> Result<ModelMove, ErrorInfo> {
-    let mut mv = game
-        .apply(&uci)
-        .map_err(|failure| error(error_code::PROTOCOL, failure.to_string(), false))?;
-    game.note_attempts(mv.ply, 1);
-    mv.attempts = 1;
-    Ok(ModelMove {
+/// The legal-move grammar chooses, in one request.
+fn constrained_move(
+    game: &mut Match,
+    provider: &dyn Provider,
+    model: &ModelRef,
+    cancel: &Cancellation,
+) -> Result<ModelMove, ErrorInfo> {
+    let (request, legal) = knightlm_move_request(game, model)?;
+    let uci = complete_knightlm_move(provider, &request, &legal, cancel)?;
+    apply_model_move(game, &uci, 1, None, uci.clone())
+}
+
+fn apply_model_move(
+    game: &mut Match,
+    uci: &str,
+    attempts: u32,
+    reasoning: Option<String>,
+    raw: String,
+) -> Result<ModelMove, ErrorInfo> {
+    let mv = game
+        .apply(uci)
+        .map_err(|failure| protocol_error(failure.to_string()))?;
+    Ok(record_model_move(game, mv, attempts, reasoning, raw))
+}
+
+/// Note on the match how many attempts an applied move took.
+fn record_model_move(
+    game: &mut Match,
+    mut mv: MatchMove,
+    attempts: u32,
+    reasoning: Option<String>,
+    raw: String,
+) -> ModelMove {
+    game.note_attempts(mv.ply, attempts);
+    mv.attempts = attempts;
+    ModelMove {
         mv,
-        reasoning: None,
-        raw: uci,
-        attempts: 1,
-    })
+        reasoning,
+        raw,
+        attempts,
+    }
 }
 
 /// Ask a model for one move and record it on the match.
@@ -300,13 +311,11 @@ pub fn request_move(
     policy: &PlayPolicy,
     cancel: &Cancellation,
 ) -> Result<ModelMove, ErrorInfo> {
-    let lamu_knightlm = model.provider == "local:LAMU" && model.model == "knightlm-smolvlm-500m";
-    let served_knightlm = model.provider == crate::provider::SERVE_PROVIDER;
-    if lamu_knightlm || served_knightlm {
-        let (request, legal) = knightlm_move_request(game, model)
-            .map_err(|failure| error(error_code::PROTOCOL, failure.to_string(), false))?;
-        let uci = complete_knightlm_move(provider, &request, &legal, cancel)?;
-        return apply_knightlm_move(game, uci);
+    if game.result().is_some() {
+        return Err(protocol_error("the game is over"));
+    }
+    if is_knightlm_seat(model) {
+        return constrained_move(game, provider, model, cancel);
     }
     let budget = game.config().max_retries.max(1) as u32;
     let mut messages = vec![
@@ -322,13 +331,8 @@ pub fn request_move(
         let raw = response.content.trim().to_string();
         match game.apply(&raw) {
             Ok(mv) => {
-                game.note_attempts(mv.ply, attempt);
-                return Ok(ModelMove {
-                    mv,
-                    reasoning: policy.keep_reasoning(response.reasoning),
-                    raw,
-                    attempts: attempt,
-                });
+                let reasoning = policy.keep_reasoning(response.reasoning);
+                return Ok(record_model_move(game, mv, attempt, reasoning, raw));
             }
             Err(failure) => {
                 // Tell the model what was wrong and try again.
@@ -376,8 +380,7 @@ pub fn request_sampled_knightlm_move(
             false,
         ));
     }
-    let (request, legal) = knightlm_move_request(game, model)
-        .map_err(|failure| error(error_code::PROTOCOL, failure.to_string(), false))?;
+    let (request, legal) = knightlm_move_request(game, model)?;
     let direct_move = complete_knightlm_move(provider, &request, &legal, cancel)?;
     let mut candidates = vec![(direct_move.clone(), 1u8)];
     let request = request.with_temperature(temperature);
@@ -395,7 +398,7 @@ pub fn request_sampled_knightlm_move(
         .rev()
         .max_by_key(|(_, votes)| *votes)
         .expect("the direct move is always a candidate");
-    let played = apply_knightlm_move(game, winner)?;
+    let played = apply_model_move(game, &winner, 1, None, winner.clone())?;
     Ok((
         played,
         KnightLmVote {
@@ -494,19 +497,9 @@ pub struct WatchStep {
 ///
 /// A watched game refuses moves while paused, and each side keeps its reasoning
 /// only if its own toggle is on, so one side can be annotated and the other
-/// left silent in the same game.
-pub fn watch_step(
-    game: &mut Match,
-    provider: &dyn Provider,
-    seats: &WatchSeats,
-    cancel: &Cancellation,
-) -> Result<WatchStep, ErrorInfo> {
-    watch_step_with(game, provider, seats, false, cancel)
-}
-
-/// [`watch_step`], where `served` says the side to move is a KnightLM server: its move is
-/// then asked through the seam contract ([`MoveHarness::ServedPlay`]) instead of the generic
-/// prompt. Every other seat is unchanged.
+/// left silent in the same game. `served` says the side to move is a KnightLM
+/// server: its move is then asked through the seam contract
+/// ([`MoveHarness::ServedPlay`]) instead of the generic prompt.
 pub fn watch_step_with(
     game: &mut Match,
     provider: &dyn Provider,
@@ -528,14 +521,9 @@ pub fn watch_step_with(
     // reasoning flag controls whether the note is kept, not whether talking is
     // allowed.
     let policy = PlayPolicy {
-        kind: MatchKind::Competitive,
         request_reasoning: keep,
         show_reasoning: keep,
-        export_reasoning: keep,
-        allow_chat: false,
-        allow_hints: false,
-        allow_engine: false,
-        allow_takeback: false,
+        ..PlayPolicy::competitive()
     };
     let played = if served {
         served_play(game, provider, model, &policy, cancel)?.played
@@ -612,28 +600,33 @@ pub struct HarnessMove {
     pub coach_calls: usize,
 }
 
+impl HarnessMove {
+    /// A move with nothing to show from a coach and no rule queries.
+    fn plain(played: ModelMove, rejected: u32, fallback: bool) -> Self {
+        Self {
+            played,
+            rejected,
+            fallback,
+            read_calls: 0,
+            revisions: 0,
+            reply: None,
+            ui: Vec::new(),
+            marks: Vec::new(),
+            coach_calls: 0,
+        }
+    }
+}
+
 const PLAY_MAX_TOKENS: u32 = 600;
 const COACH_MAX_TOKENS: u32 = 1024;
+const WITH_LEGAL_MOVES: PacketOptions = PacketOptions {
+    legal_choices: true,
+    derived_features: false,
+    legal_move_effects: false,
+};
 
 fn protocol_error(message: impl Into<String>) -> ErrorInfo {
     error(error_code::PROTOCOL, message.into(), false)
-}
-
-fn tool_packet_json(state: &GameState) -> anyhow::Result<String> {
-    // No `legal_moves` in the packet: the model asks `list_legal_moves`.
-    Ok(serde_json::to_value(state.compile(PacketOptions::default()))?.to_string())
-}
-
-fn constrained_fallback(
-    game: &mut Match,
-    provider: &dyn Provider,
-    model: &ModelRef,
-    cancel: &Cancellation,
-) -> Result<ModelMove, ErrorInfo> {
-    let (request, legal) = knightlm_move_request(game, model)
-        .map_err(|failure| protocol_error(failure.to_string()))?;
-    let uci = complete_knightlm_move(provider, &request, &legal, cancel)?;
-    apply_knightlm_move(game, uci)
 }
 
 fn play_with_tools(
@@ -643,19 +636,14 @@ fn play_with_tools(
     policy: &PlayPolicy,
     cancel: &Cancellation,
 ) -> Result<HarnessMove, ErrorInfo> {
-    let state = replayed_state(game).map_err(|e| protocol_error(e.to_string()))?;
-    let legal = game.legal_uci_moves();
-    if game.result().is_some() || legal.is_empty() {
-        return Err(protocol_error(
-            "the model has no legal move in this position",
-        ));
-    }
-    let prompt = tool_packet_json(&state).map_err(|e| protocol_error(e.to_string()))?;
+    let (state, legal) = playable(game)?;
+    // No `legal_moves` in the packet: the model asks `list_legal_moves`.
+    let packet = packet_json(&state, PacketOptions::default())?;
     let attempts = game.config().max_retries.max(1) as u32;
     let mut gate = SubmitMoveGate::new(legal, attempts);
     let mut session = RuleSession::new(state, READ_BUDGET);
     let toolbox = ModelToolbox::new(ModelMode::Play);
-    let mut messages = vec![ChatMessage::user(play_prompt(&prompt))];
+    let mut messages = vec![ChatMessage::user(play_prompt(&packet.to_string()))];
     let mut accepted = None;
     // Every turn either spends an attempt, spends a read, or is a refused read.
     for _ in 0..attempts as usize + READ_BUDGET + 1 {
@@ -702,42 +690,21 @@ fn play_with_tools(
     }
     let read_calls = session.calls();
     let rejected = gate.attempts().saturating_sub(accepted.is_some() as u32);
-    match accepted {
+    let moved = match accepted {
         Some((uci, reasoning, raw)) => {
-            let mut mv = game
-                .apply(&uci)
-                .map_err(|failure| protocol_error(failure.to_string()))?;
-            game.note_attempts(mv.ply, gate.attempts());
-            mv.attempts = gate.attempts();
-            Ok(HarnessMove {
-                played: ModelMove {
-                    mv,
-                    reasoning: policy.keep_reasoning(reasoning),
-                    raw,
-                    attempts: gate.attempts(),
-                },
-                rejected,
-                fallback: false,
-                read_calls,
-                revisions: 0,
-                reply: None,
-                ui: Vec::new(),
-                marks: Vec::new(),
-                coach_calls: 0,
-            })
+            let reasoning = policy.keep_reasoning(reasoning);
+            let played = apply_model_move(game, &uci, gate.attempts(), reasoning, raw)?;
+            HarnessMove::plain(played, rejected, false)
         }
-        None => Ok(HarnessMove {
-            played: constrained_fallback(game, provider, model, cancel)?,
-            rejected,
-            fallback: true,
-            read_calls,
-            revisions: 0,
-            reply: None,
-            ui: Vec::new(),
-            marks: Vec::new(),
-            coach_calls: 0,
-        }),
-    }
+        None => {
+            let played = constrained_move(game, provider, model, cancel)?;
+            HarnessMove::plain(played, rejected, true)
+        }
+    };
+    Ok(HarnessMove {
+        read_calls,
+        ..moved
+    })
 }
 
 fn coach_with_provisional(
@@ -747,14 +714,8 @@ fn coach_with_provisional(
     context: &CoachContext,
     cancel: &Cancellation,
 ) -> Result<HarnessMove, ErrorInfo> {
-    let state = replayed_state(game).map_err(|e| protocol_error(e.to_string()))?;
-    let legal = game.legal_uci_moves();
-    if game.result().is_some() || legal.is_empty() {
-        return Err(protocol_error(
-            "the model has no legal move in this position",
-        ));
-    }
-    let packet = tool_packet_json(&state).map_err(|e| protocol_error(e.to_string()))?;
+    let (state, legal) = playable(game)?;
+    let packet = packet_json(&state, PacketOptions::default())?.to_string();
     let prompt = coach_prompt(&packet, context.summary.as_deref(), &context.recent)
         .map_err(protocol_error)?;
     let attempts = game.config().max_retries.max(1) as u32;
@@ -826,42 +787,26 @@ fn coach_with_provisional(
     let rejected = tracker.rejected();
     let revisions = tracker.accepted().saturating_sub(1);
     let coach_calls = session.calls();
-    match tracker.committed().map(str::to_owned) {
+    let moved = match tracker.committed().map(str::to_owned) {
         Some(uci) => {
-            let mut mv = game
-                .apply(&uci)
-                .map_err(|failure| protocol_error(failure.to_string()))?;
-            game.note_attempts(mv.ply, tracker.attempts());
-            mv.attempts = tracker.attempts();
-            Ok(HarnessMove {
-                played: ModelMove {
-                    mv,
-                    reasoning: None,
-                    raw: text.clone(),
-                    attempts: tracker.attempts(),
-                },
-                rejected,
-                fallback: false,
-                read_calls: 0,
-                revisions,
+            let played = apply_model_move(game, &uci, tracker.attempts(), None, text.clone())?;
+            HarnessMove {
                 reply: Some(strip_provisional_lines(&strip_tool_calls(&text))),
                 ui,
                 marks: session.marks().to_vec(),
-                coach_calls,
-            })
+                ..HarnessMove::plain(played, rejected, false)
+            }
         }
-        None => Ok(HarnessMove {
-            played: constrained_fallback(game, provider, model, cancel)?,
-            rejected,
-            fallback: true,
-            read_calls: 0,
-            revisions,
-            reply: None,
-            ui: Vec::new(),
-            marks: Vec::new(),
-            coach_calls,
-        }),
-    }
+        None => {
+            let played = constrained_move(game, provider, model, cancel)?;
+            HarnessMove::plain(played, rejected, true)
+        }
+    };
+    Ok(HarnessMove {
+        revisions,
+        coach_calls,
+        ..moved
+    })
 }
 
 // --- the seam contract: a KnightLM server (docs/model/seam.md) -----------------
@@ -869,19 +814,8 @@ fn coach_with_provisional(
 /// The packet a KnightLM server needs: with `legal_moves`, which the server keeps for its
 /// own commit gate and does not show the model in a coach turn.
 fn served_packet(game: &Match) -> Result<(GameState, Value, Vec<String>), ErrorInfo> {
-    let state = replayed_state(game).map_err(|e| protocol_error(e.to_string()))?;
-    let legal = game.legal_uci_moves();
-    if game.result().is_some() || legal.is_empty() {
-        return Err(protocol_error(
-            "the model has no legal move in this position",
-        ));
-    }
-    let packet = serde_json::to_value(state.compile(PacketOptions {
-        legal_choices: true,
-        derived_features: false,
-        ..PacketOptions::default()
-    }))
-    .map_err(|e| protocol_error(e.to_string()))?;
+    let (state, legal) = playable(game)?;
+    let packet = packet_json(&state, WITH_LEGAL_MOVES)?;
     if packet.get("legal_moves").is_none() {
         return Err(protocol_error("the position packet carries no legal_moves"));
     }
@@ -893,8 +827,9 @@ fn served_extension(response: &CompletionResponse) -> Option<KnightlmExt> {
     serde_json::from_value(response.knightlm.clone()?).ok()
 }
 
-/// The `(reasoning, move)` of a play completion's `submit_move` call.
-fn served_submission(response: &CompletionResponse) -> Option<(String, String)> {
+/// The `(reasoning, move)` of a play completion's `submit_move` call, and the call's
+/// arguments as text.
+fn served_submission(response: &CompletionResponse) -> Option<(String, String, String)> {
     let call = response.tool_calls.first()?;
     if call.name != "submit_move" {
         return None;
@@ -906,7 +841,7 @@ fn served_submission(response: &CompletionResponse) -> Option<(String, String)> 
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
-    Some((reasoning, mv))
+    Some((reasoning, mv, call.arguments.to_string()))
 }
 
 fn served_request(
@@ -922,24 +857,32 @@ fn served_request(
         .with_knightlm(extension)
 }
 
-fn apply_served(
-    game: &mut Match,
-    uci: &str,
-    attempts: u32,
-    reasoning: Option<String>,
-    raw: String,
-) -> Result<ModelMove, ErrorInfo> {
-    let mut mv = game
-        .apply(uci)
-        .map_err(|failure| protocol_error(failure.to_string()))?;
-    game.note_attempts(mv.ply, attempts);
-    mv.attempts = attempts;
-    Ok(ModelMove {
-        mv,
-        reasoning,
-        raw,
-        attempts,
-    })
+/// A coach-turn request: the chat as `user`/`assistant` messages, the packet last, and the
+/// rolling summary in `knightlm.summary` when there is one.
+fn served_coach_request(
+    model: &ModelRef,
+    summary: Option<&str>,
+    recent: &[ChatLine],
+    packet: &Value,
+    mode: &str,
+) -> CompletionRequest {
+    let mut messages: Vec<ChatMessage> = recent
+        .iter()
+        .map(|line| match line.role {
+            ChatRole::User => ChatMessage::user(line.text.clone()),
+            ChatRole::Assistant => ChatMessage::assistant(line.text.clone()),
+        })
+        .collect();
+    messages.push(ChatMessage::user(packet.to_string()));
+    let mut extension = json!({"turn": "coach", "mode": mode});
+    if let Some(summary) = summary.filter(|text| !text.is_empty()) {
+        extension["summary"] = json!(summary);
+    }
+    CompletionRequest::new(model.model.clone(), messages)
+        .with_temperature(0.0)
+        .with_max_tokens(COACH_MAX_TOKENS)
+        .with_stream(false)
+        .with_knightlm(extension)
 }
 
 /// Ask a KnightLM server for its move in the contract's play mode (chat off).
@@ -969,21 +912,16 @@ fn served_play(
     };
     let mut gate = SubmitMoveGate::new(legal.clone(), 1);
     let unaided = provider.complete(&ask("raw"), cancel, &mut |_| {})?;
-    if let Some((reasoning, mv)) = served_submission(&unaided)
+    if let Some((reasoning, mv, raw)) = served_submission(&unaided)
         && let SubmitOutcome::Accepted(uci) = gate.submit(&mv)
     {
-        let played = apply_served(
-            game,
-            &uci,
-            1,
-            policy.keep_reasoning(Some(reasoning)),
-            unaided.tool_calls[0].arguments.to_string(),
-        )?;
-        return Ok(served_move(played, 0, false));
+        let reasoning = policy.keep_reasoning(Some(reasoning));
+        let played = apply_model_move(game, &uci, 1, reasoning, raw)?;
+        return Ok(HarnessMove::plain(played, 0, false));
     }
     // Not trusted: the constrained path chooses, and says so.
     let repaired = provider.complete(&ask("constrained"), cancel, &mut |_| {})?;
-    let (reasoning, mv) = served_submission(&repaired).ok_or_else(|| {
+    let (reasoning, mv, raw) = served_submission(&repaired).ok_or_else(|| {
         protocol_error("the KnightLM server's constrained reply has no submit_move call")
     })?;
     if !legal.contains(&mv) {
@@ -991,14 +929,9 @@ fn served_play(
             "the KnightLM server's constrained move is outside the legal move list",
         ));
     }
-    let played = apply_served(
-        game,
-        &mv,
-        2,
-        policy.keep_reasoning(Some(reasoning)),
-        repaired.tool_calls[0].arguments.to_string(),
-    )?;
-    Ok(served_move(played, 1, true))
+    let reasoning = policy.keep_reasoning(Some(reasoning));
+    let played = apply_model_move(game, &mv, 2, reasoning, raw)?;
+    Ok(HarnessMove::plain(played, 1, true))
 }
 
 /// Free chat with a KnightLM server (chat on, no move): a coach request whose last chat
@@ -1020,46 +953,13 @@ pub fn served_chat(
     let mut recent = context.recent.clone();
     recent.push(ChatLine::new(ChatRole::User, message));
     chat_context(context.summary.as_deref(), &recent).map_err(protocol_error)?;
-    let mut messages: Vec<ChatMessage> = recent
-        .iter()
-        .map(|line| {
-            if line.role == ChatRole::Assistant {
-                ChatMessage::assistant(line.text.clone())
-            } else {
-                ChatMessage::user(line.text.clone())
-            }
-        })
-        .collect();
-    messages.push(ChatMessage::user(packet.to_string()));
-    let mut extension = json!({"turn": "coach", "mode": "raw"});
-    if let Some(summary) = context.summary.as_deref().filter(|text| !text.is_empty()) {
-        extension["summary"] = json!(summary);
-    }
-    let request = CompletionRequest::new(model.model.clone(), messages)
-        .with_temperature(0.0)
-        .with_max_tokens(COACH_MAX_TOKENS)
-        .with_stream(false)
-        .with_knightlm(extension);
+    let request = served_coach_request(model, context.summary.as_deref(), &recent, &packet, "raw");
     let response = provider.complete(&request, cancel, &mut |_| {})?;
     let reply = strip_provisional_lines(&response.content);
     if reply.is_empty() {
         return Err(protocol_error("the model sent no reply"));
     }
     Ok(reply)
-}
-
-fn served_move(played: ModelMove, rejected: u32, fallback: bool) -> HarnessMove {
-    HarnessMove {
-        played,
-        rejected,
-        fallback,
-        read_calls: 0,
-        revisions: 0,
-        reply: None,
-        ui: Vec::new(),
-        marks: Vec::new(),
-        coach_calls: 0,
-    }
 }
 
 /// One coach turn against a KnightLM server (chat on).
@@ -1082,29 +982,8 @@ fn served_coach(
         CoachSession::new(state.record().clone()).map_err(|e| protocol_error(e.to_string()))?;
     // Bounded here exactly as the server bounds it, so a refusal is ours and plain.
     chat_context(context.summary.as_deref(), &context.recent).map_err(protocol_error)?;
-    let ask = |mode: &str| {
-        let mut messages: Vec<ChatMessage> = context
-            .recent
-            .iter()
-            .map(|line| {
-                if line.role == ChatRole::Assistant {
-                    ChatMessage::assistant(line.text.clone())
-                } else {
-                    ChatMessage::user(line.text.clone())
-                }
-            })
-            .collect();
-        messages.push(ChatMessage::user(packet.to_string()));
-        let mut extension = json!({"turn": "coach", "mode": mode});
-        if let Some(summary) = context.summary.as_deref().filter(|text| !text.is_empty()) {
-            extension["summary"] = json!(summary);
-        }
-        CompletionRequest::new(model.model.clone(), messages)
-            .with_temperature(0.0)
-            .with_max_tokens(COACH_MAX_TOKENS)
-            .with_stream(false)
-            .with_knightlm(extension)
-    };
+    let summary = context.summary.as_deref();
+    let ask = |mode: &str| served_coach_request(model, summary, &context.recent, &packet, mode);
     let unaided = provider.complete(&ask("raw"), cancel, &mut |_| {})?;
     let decided = |response: &CompletionResponse| {
         served_extension(response)
@@ -1158,7 +1037,7 @@ fn served_coach(
     }
     let raw = response.content.clone();
     let attempts = 1 + u32::from(fallback);
-    let played = apply_served(game, &uci, attempts, None, raw)?;
+    let played = apply_model_move(game, &uci, attempts, None, raw)?;
     Ok(HarnessMove {
         played,
         rejected,
@@ -1176,37 +1055,10 @@ fn served_coach(
     })
 }
 
-/// Whether `model` is a KnightLM seat, the only model the tools harness is for.
-pub fn is_knightlm_seat(model: &ModelRef) -> bool {
+/// Whether `model` is a KnightLM seat, which answers through its legal-move grammar.
+fn is_knightlm_seat(model: &ModelRef) -> bool {
     (model.provider == "local:LAMU" && model.model == "knightlm-smolvlm-500m")
         || model.provider == crate::provider::SERVE_PROVIDER
-}
-
-/// The harness a seat gets, chosen by the match's mode (docs/model/modes-and-tools.md
-/// section 5). Call this wherever RBC asks a model for a move.
-///
-/// - Tools off, or a model that is not KnightLM: [`MoveHarness::Default`], the existing
-///   path, so every other provider behaves exactly as before.
-/// - A competitive game (chat off): [`MoveHarness::Play`].
-/// - A game where chat is allowed: [`MoveHarness::Coach`], with `chat` as its context
-///   (empty when there is none).
-///
-/// `tools_enabled` is a setting, not a default of the model: nothing is trained on the
-/// tools format yet, so the app turns it on explicitly.
-pub fn select_harness(
-    policy: &PlayPolicy,
-    model: &ModelRef,
-    chat: Option<CoachContext>,
-    tools_enabled: bool,
-) -> MoveHarness {
-    if !tools_enabled || !is_knightlm_seat(model) {
-        return MoveHarness::Default;
-    }
-    if policy.allows(PlayAction::Chat) {
-        MoveHarness::Coach(chat.unwrap_or_default())
-    } else {
-        MoveHarness::Play
-    }
 }
 
 /// Obtain one model move with the chosen harness.
@@ -1225,17 +1077,10 @@ pub fn request_move_with_harness(
     cancel: &Cancellation,
 ) -> Result<HarnessMove, ErrorInfo> {
     match harness {
-        MoveHarness::Default => Ok(HarnessMove {
-            played: request_move(game, provider, model, policy, cancel)?,
-            rejected: 0,
-            fallback: false,
-            read_calls: 0,
-            revisions: 0,
-            reply: None,
-            ui: Vec::new(),
-            marks: Vec::new(),
-            coach_calls: 0,
-        }),
+        MoveHarness::Default => {
+            let played = request_move(game, provider, model, policy, cancel)?;
+            Ok(HarnessMove::plain(played, 0, false))
+        }
         MoveHarness::Play => play_with_tools(game, provider, model, policy, cancel),
         MoveHarness::Coach(context) => {
             coach_with_provisional(game, provider, model, context, cancel)
