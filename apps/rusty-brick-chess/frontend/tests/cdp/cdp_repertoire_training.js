@@ -1,7 +1,7 @@
 // RBCUI-TRAIN-03. Create and import from the Library, then review from Train.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, clickText, setField, view, open, clickSquare }) => {
+withBrowser(async ({ command, evaluate, clickText, setField, view, open, clickSquare, watchFetch, fetched }) => {
   const list = () => evaluate('fetch("/api/repertoires").then(r => r.json())');
   const due = id => evaluate(`fetch("/api/repertoires/${id}/next").then(r => r.json())`);
   await view("home");
@@ -28,15 +28,8 @@ withBrowser(async ({ command, evaluate, clickText, setField, view, open, clickSq
 
   await open("train", "openings");
   await clickText(".opening-shell button", "Repertoires");
-  await evaluate(`(() => {
-    const original = window.fetch.bind(window);
-    window.fetch = async (...args) => {
-      const response = await original(...args);
-      const url = new URL(args[0].url || args[0], location.href);
-      if (url.pathname === "/api/repertoires/review" && response.ok) window.repertoireReview = await response.clone().json();
-      return response;
-    };
-  })()`);
+  await watchFetch("/api/repertoires/review");
+  const reviewed = async () => (await fetched("/api/repertoires/review")).at(-1)?.response;
   const board = ".opening-shell .analysis .board";
   const play = async uci => {
     for (const square of [uci.slice(0,2),uci.slice(2,4)]) await clickSquare(board, square);
@@ -55,16 +48,16 @@ withBrowser(async ({ command, evaluate, clickText, setField, view, open, clickSq
   };
   await expectCard(first);
   await play(first.uci);
-  await waitFor(() => evaluate(`window.repertoireReview?.id === ${first.id} && document.querySelector(".opening-shell .engine-pane")?.textContent.includes("Correct")`), "correct move not recorded");
-  const success = await evaluate("window.repertoireReview");
+  await waitFor(async () => (await reviewed())?.id === first.id && await evaluate('document.querySelector(".opening-shell .engine-pane")?.textContent.includes("Correct")'), "correct move not recorded");
+  const success = await reviewed();
   if (success.reviews !== 1 || success.lapses !== 0 || success.interval_days !== 1 || success.ease <= first.ease || success.due_at <= first.due_at) throw new Error("correct review scheduling mismatch");
   await clickText(".opening-shell .engine-pane button", "Next card");
   const second = await due(white.id);
   if (!second || first.id === second.id) throw new Error("Next card did not advance");
   await expectCard(second);
   await play("a2a3");
-  await waitFor(() => evaluate(`window.repertoireReview?.id === ${second.id} && document.querySelector(".opening-shell .engine-pane")?.textContent.includes("Wrong")`), "wrong move not recorded");
-  const failure = await evaluate("window.repertoireReview");
+  await waitFor(async () => (await reviewed())?.id === second.id && await evaluate('document.querySelector(".opening-shell .engine-pane")?.textContent.includes("Wrong")'), "wrong move not recorded");
+  const failure = await reviewed();
   if (failure.reviews !== 1 || failure.lapses !== 1 || failure.interval_days !== 1 || failure.ease >= second.ease || failure.due_at <= second.due_at) throw new Error("wrong review scheduling mismatch");
   await command("Page.reload");
   await view("openings");

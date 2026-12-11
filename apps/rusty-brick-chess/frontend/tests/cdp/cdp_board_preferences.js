@@ -1,7 +1,7 @@
 // RBCUI-CFG-05 and RBCUI-BOARD-03 on the shared Analysis board.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ base, command, evaluate, click, clickText, setField, destination, view, open }) => {
+withBrowser(async ({ base, command, evaluate, click, clickText, setField, destination, view, open, watchFetch, fetched, hold, release }) => {
   const analysis = async () => {
     await open("workbench", "analysis");
     await click('[data-analysis-view="detailed"]');
@@ -16,19 +16,9 @@ withBrowser(async ({ base, command, evaluate, click, clickText, setField, destin
   await command("Page.reload");
   await waitFor(() => evaluate('performance.getEntriesByType("navigation")[0]?.type === "reload" && document.querySelector("[data-destination=train]")?.textContent.trim() === "Entrenar"'), "Spanish did not restore");
   await view("settings");
-  await evaluate(`(() => {
-    const original = window.fetch.bind(window);
-    window.parityPuts = 0;
-    window.fetch = async (...args) => {
-      const request = args[0];
-      if (new URL(request.url || request, location.href).pathname === "/api/settings"
-          && (request.method || args[1]?.method) === "PUT") {
-        window.parityPuts += 1;
-        if (window.parityPuts === 1) await new Promise(resolve => { window.releaseFirstSettings = resolve; });
-      }
-      return original(...args);
-    };
-  })()`);
+  const save = "PUT /api/settings";
+  await watchFetch(save);
+  await hold(save);
   await setField(lang, "en", "change");
   await waitFor(() => evaluate('document.querySelector("[data-destination=train]")?.textContent.trim() === "Train"'), "English did not apply");
   const bindings = ["a", "s", "d", "g", "z"];
@@ -37,9 +27,9 @@ withBrowser(async ({ base, command, evaluate, click, clickText, setField, destin
   }
   const prefsButton = '.keybinds + div + .row-btns button';
   await clickText(prefsButton, "Save");
-  await waitFor(() => evaluate('!!window.releaseFirstSettings'), "first settings request was not intercepted");
-  if (await evaluate("window.parityPuts") !== 1) throw new Error("newer settings were sent while the old snapshot was in flight");
-  await evaluate("window.releaseFirstSettings()");
+  await waitFor(async () => (await fetched(save))[0]?.held, "first settings request was not intercepted");
+  if ((await fetched(save)).length !== 1) throw new Error("newer settings were sent while the old snapshot was in flight");
+  await release(save);
   const stored = () => evaluate('fetch("/api/settings").then(response => response.json()).then(data => JSON.parse(data.keybinds))');
   await waitFor(async () => {
     const keys = await stored();

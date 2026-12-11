@@ -2,7 +2,7 @@
 // against a real Stockfish classification of a known mating sequence.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, clickText, view, open }) => {
+withBrowser(async ({ command, evaluate, click, clickText, view, open, watchFetch, fetched }) => {
   await view("home");
   const game = await evaluate(`(async () => {
     const pgn = '[White "Report White"]\\n[Black "Report Black"]\\n[Result "0-1"]\\n\\n1. f3 e5 {[%clk 0:02:57]} (1... d5 2. e4 (2. d4 Nf6)) 2. g4 Qh4# 0-1';
@@ -22,14 +22,9 @@ withBrowser(async ({ command, evaluate, click, clickText, view, open }) => {
   await view("analysis");
   await click('[data-analysis-view="detailed"]');
 
+  await watchFetch("/api/games/{id}/report");
+  const classified = async () => (await fetched("/api/games/{id}/report")).at(-1)?.response?.report;
   await evaluate(`(() => {
-    const original = window.fetch.bind(window);
-    window.fetch = async (...args) => {
-      const response = await original(...args);
-      const url = new URL(args[0].url || args[0], location.href);
-      if (url.pathname === "/api/games/${game}/report" && response.ok) window.reportFixture = (await response.clone().json()).report;
-      return response;
-    };
     const objectUrl = URL.createObjectURL.bind(URL);
     URL.createObjectURL = blob => {
       blob.text().then(text => { window.reportText = text; });
@@ -38,8 +33,8 @@ withBrowser(async ({ command, evaluate, click, clickText, view, open }) => {
     HTMLAnchorElement.prototype.click = function() { window.reportName = this.download; };
   })()`);
   await clickText(".detailed-analysis button", "Classify game");
-  await waitFor(() => evaluate('window.reportFixture?.moves.length === 4 && document.querySelectorAll(".report .mv-list .mv").length === 4'), "classification did not show all moves");
-  const report = await evaluate("window.reportFixture");
+  await waitFor(async () => (await classified())?.moves.length === 4 && await evaluate('document.querySelectorAll(".report .mv-list .mv").length === 4'), "classification did not show all moves");
+  const report = await classified();
   const accuracy = `White ${report.white_accuracy.toFixed(1)}% · Black ${report.black_accuracy.toFixed(1)}%`;
   if (!await evaluate(`document.querySelector(".report .acc")?.textContent === ${JSON.stringify(accuracy)}
     && document.querySelector(".report")?.textContent.includes("Expected points")

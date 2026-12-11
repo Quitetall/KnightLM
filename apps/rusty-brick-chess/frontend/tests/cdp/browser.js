@@ -171,8 +171,9 @@ async function withBrowser(test, { url = base, width = 1400, height = 900 } = {}
       await command("Input.dispatchMouseEvent", { type: "mouseReleased", ...b, button, buttons: 0, clickCount: 1, modifiers });
     };
     // Records each fetch the page makes to `route`, written as the server's router
-    // writes it ("/api/ai/sessions/{id}/send"): the request body and the answer,
-    // parsed as JSON when they are. It stays across reloads.
+    // writes it, with a method in front to watch only that one: "PUT /api/settings",
+    // "/api/ai/sessions/{id}/send". It keeps the request body and the answer, parsed
+    // as JSON when they are, and stays across reloads.
     const watchFetch = async route => {
       const source = `(() => {
         (window.rbcWatched ||= []).push(${JSON.stringify(route)});
@@ -180,17 +181,19 @@ async function withBrowser(test, { url = base, width = 1400, height = 900 } = {}
         window.rbcFetched = [];
         window.rbcHolds = {};
         const parse = text => { try { return JSON.parse(text); } catch { return text; } };
-        const matches = (pattern, path) => {
+        const matches = (route, method, path) => {
+          const [verb, pattern] = route.includes(" ") ? route.split(" ") : [method, route];
           const want = pattern.split("/"), have = path.split("/");
-          return want.length === have.length && want.every((part, i) => part.startsWith("{") || part === have[i]);
+          return verb === method && want.length === have.length && want.every((part, i) => part.startsWith("{") || part === have[i]);
         };
         const original = window.fetch.bind(window);
         window.fetch = async (...args) => {
           const path = new URL(args[0] instanceof Request ? args[0].url : String(args[0]), location.href).pathname;
-          const route = window.rbcWatched.find(watched => matches(watched, path));
+          const method = (args[1]?.method || (args[0] instanceof Request ? args[0].method : "GET")).toUpperCase();
+          const route = window.rbcWatched.find(watched => matches(watched, method, path));
           if (!route) return original(...args);
           const request = new Request(...args);
-          const entry = {route, path, method: request.method, request: parse(await request.clone().text())};
+          const entry = {route, path, method, request: parse(await request.clone().text())};
           window.rbcFetched.push(entry);
           const response = await original(request);
           entry.status = response.status;
