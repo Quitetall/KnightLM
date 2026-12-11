@@ -99,7 +99,8 @@ check-torch python="python3" forbid="torch|transformers|peft|Pillow|numpy|fastap
         model.policy_head.test_policy_head model.eval.test_move_head model.serve.test_uci_gate \
         model.serve.test_serve model.serve.test_play model.serve.test_chat model.serve.test_coach model.serve.test_head \
         model.policy_head.test_joint model.encoder.test_task model.encoder.test_writers model.train.test_masked \
-        model.corpus.test_sample model.blut_train.test_golden model.blut_train.test_parity
+        model.corpus.test_sample model.blut_train.test_golden model.blut_train.test_parity \
+        model.blut_train.test_task_parity
     {{ python }} scripts/check_checkpoint.py --fake --require-chat --python {{ python }}
 
 # The application crates, which the workspace excludes: the server and the wasm frontend.
