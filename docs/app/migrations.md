@@ -47,7 +47,7 @@ The client id that names that server row is kept in localStorage *and* in an
 
 ```bash
 rusty-brick-chess --help          # the commands
-curl -s 127.0.0.1:8090/api/health # {"schema":13,...}
+curl -s 127.0.0.1:8090/api/health # {"schema":14,...}
 ```
 
 `/api/health` reports the version the running binary sees. A number lower than

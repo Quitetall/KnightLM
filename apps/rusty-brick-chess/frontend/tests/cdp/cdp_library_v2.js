@@ -5,7 +5,7 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, destination, view, screenshot }) => {
+withBrowser(async ({ command, evaluate, click, view, open, screenshot }) => {
   await view("home");
   const ids = await evaluate(`(async () => {
     const add = pgn => fetch("/api/games", {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({pgn})}).then(r => r.json()).then(j => j.imported[0]);
@@ -16,9 +16,7 @@ withBrowser(async ({ command, evaluate, click, destination, view, screenshot }) 
   })()`);
   await evaluate("location.reload(); true");
   await view("home");
-  await destination("workbench");
-  await click('[data-open-view="database"]');
-  await view("database");
+  await open("workbench", "database");
   const previewed = () => evaluate('document.querySelector(".lib-preview")?.dataset.previewId');
   await waitFor(() => evaluate('document.querySelectorAll("[data-game-id]").length >= 2'), "games not listed");
   await waitFor(async () => !!(await previewed()), "nothing is previewed");
@@ -39,16 +37,12 @@ withBrowser(async ({ command, evaluate, click, destination, view, screenshot }) 
 
   await click('.lib-preview [data-lib="analysis"]');
   await view("analysis");
-  await destination("workbench");
-  await click('[data-open-view="database"]');
-  await view("database");
+  await open("workbench", "database");
   await waitFor(async () => !!(await previewed()), "the preview did not come back");
   await click('.lib-preview [data-lib="review"]');
   await view("review");
 
-  await destination("workbench");
-  await click('[data-open-view="database"]');
-  await view("database");
+  await open("workbench", "database");
   for (const [width, height] of [[900, 600], [1280, 720], [1920, 1080]]) {
     await command("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     await new Promise(resolve => setTimeout(resolve, 300));

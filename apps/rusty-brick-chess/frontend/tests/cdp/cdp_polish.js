@@ -8,25 +8,19 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, clickText, setField, destination, view, screenshot }) => {
+withBrowser(async ({ command, evaluate, click, clickText, setField, destination, view, open, screenshot }) => {
   await view("home");
   const games = await evaluate('fetch("/api/games").then(r => r.json()).then(g => (g.games || g).length)');
   assert.equal(games, 0, "this check needs an empty Library");
 
-  await destination("workbench");
-  await view("workbench");
-  await click('[data-open-view="database"]');
-  await view("database");
+  await open("workbench", "database");
   await waitFor(() => evaluate('!!document.querySelector(".lib-empty")'), "the empty Library says nothing");
   assert.match(await evaluate('document.querySelector(".lib-empty").textContent'), /No games here yet/);
   await click(".lib-empty button");
   await waitFor(() => evaluate('document.querySelector("details.lib-tools").open'), "Import games did not open the import tools");
   await screenshot("library-empty");
 
-  await destination("train");
-  await view("train");
-  await click('[data-open-view="openings"]');
-  await view("openings");
+  await open("train", "openings");
   await waitFor(() => evaluate('!!document.querySelector(".explorer-empty")'), "the empty explorer says nothing");
   assert.match(await evaluate('document.querySelector(".explorer-empty").textContent'), /Import games in the Library/);
 

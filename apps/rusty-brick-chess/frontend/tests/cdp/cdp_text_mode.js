@@ -5,7 +5,7 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, destination, view, screenshot }) => {
+withBrowser(async ({ evaluate, setField, destination, view, open, screenshot, clickSquare }) => {
   await view("home");
   assert.ok(!await evaluate('!!document.querySelector(".text-mode")'), "text mode is on before you chose it");
   await destination("settings");
@@ -13,10 +13,7 @@ withBrowser(async ({ command, evaluate, click, destination, view, screenshot }) 
   await evaluate('document.querySelector(".text-mode-toggle input").click(); true');
   await waitFor(() => evaluate('localStorage.getItem("rbc.text_mode") === "1"'), "the choice was not kept");
 
-  await destination("workbench");
-  await view("workbench");
-  await click('[data-open-view="analysis"]');
-  await view("analysis");
+  await open("workbench", "analysis");
   await waitFor(() => evaluate('!!document.querySelector(".text-mode #text-move")'), "no text board on Analysis");
   assert.ok(await evaluate('[...document.querySelectorAll(".skip-link")].some(a => a.getAttribute("href") === "#text-move")'), "no skip link to the text board");
   assert.equal(await evaluate('document.querySelector(".text-log").getAttribute("aria-live")'), "polite");
@@ -52,11 +49,7 @@ withBrowser(async ({ command, evaluate, click, destination, view, screenshot }) 
   assert.match(await log(), /Qh5 please is not a legal move or a question\. Type help/);
 
   // A move on the drawn board is read out too.
-  const sq = name => evaluate(`(() => { const r = document.querySelector('.recorded-board [data-square="${name}"]').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()`);
-  for (const name of ["c7", "c5"]) {
-    const p = await sq(name);
-    for (const type of ["mousePressed", "mouseReleased"]) await command("Input.dispatchMouseEvent", { type, ...p, button: "left", clickCount: 1 });
-  }
+  for (const name of ["c7", "c5"]) await clickSquare(".recorded-board", name);
   await waitFor(async () => /c5\. White to move\./.test(await log()), "a board move was not read out");
   await ask("moves");
   assert.match(await log(), /1\. e4 c5/);
@@ -64,15 +57,10 @@ withBrowser(async ({ command, evaluate, click, destination, view, screenshot }) 
 
   // The command bar turns it off.
   await evaluate('document.dispatchEvent(new KeyboardEvent("keydown", {key: "k", ctrlKey: true, bubbles: true})); true');
-  await waitFor(() => evaluate('!!document.querySelector(".palette input, .command-bar input, [role=dialog] input")'), "the command bar did not open");
-  await evaluate(`(() => {
-    const input = document.querySelector(".palette input, .command-bar input, [role=dialog] input");
-    input.value = "Text mode: off";
-    input.dispatchEvent(new Event("input", {bubbles: true}));
-    return true;
-  })()`);
-  await new Promise(resolve => setTimeout(resolve, 200));
-  await evaluate('document.querySelector(".palette input, .command-bar input, [role=dialog] input").dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true})); true');
+  await waitFor(() => evaluate('!!document.querySelector(".palette-input")'), "the command bar did not open");
+  await setField(".palette-input", "Text mode: off");
+  await waitFor(() => evaluate('document.querySelector(".palette-item")?.textContent.includes("Text mode: off")'), "the command bar did not offer Text mode: off");
+  await evaluate('document.querySelector(".palette-input").dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true})); true');
   await waitFor(() => evaluate('!document.querySelector(".text-mode") && localStorage.getItem("rbc.text_mode") === "0"'), "the command bar did not turn text mode off");
   console.log("RBC_TEXT_MODE_PASS");
 }).catch(error => {

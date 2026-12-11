@@ -10,8 +10,8 @@ unverified rather than as done.
 memory, is used only to build the `Authorization` header, and is never written
 through `set_setting`, never stored in a table, and never placed in a stored
 turn. Audited by reading every `set_setting` call site and every table that
-could hold one; the only `token` in `rbc-db` is a move token in the puzzle
-import.
+could hold one; every other `token` in `rbc-db` is a model token count or
+budget, or a move token of a puzzle line.
 
 **A key does not leak through errors.** The provider's error type carries a
 code, a message, a retryable flag and the provider's own code — never the key.
@@ -86,8 +86,8 @@ the host directly, so an MCP client bypassed the policy entirely. It now goes
 through `decide()` with `Origin::Mcp`; a write without a grant returns
 `approval_required` with a changeset summary and runs nothing.
 
-**Rate limit.** 240 requests a minute per client address (every local client
-shares one budget), measured: 240 answered, then 429s.
+**Rate limit.** 240 requests a minute per client address (all local clients
+share one budget), measured: 240 answered, then 429s.
 
 ## Destructive actions
 

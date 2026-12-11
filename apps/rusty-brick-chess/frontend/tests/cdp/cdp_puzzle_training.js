@@ -1,11 +1,9 @@
 // RBCUI-TRAIN-01. Import, filter, play, retry, and verify persisted attempts.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, clickText, setField, destination, view }) => {
+withBrowser(async ({ evaluate, clickText, setField, view, open, clickSquare }) => {
   await view("home");
-  await destination("train");
-  await click('[data-open-view="puzzles"]');
-  await view("puzzles");
+  await open("train", "puzzles");
   const start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
   const moves = "e2e4 e7e5 g1f3 b8c6";
   const csv = [
@@ -29,15 +27,7 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
   if (await evaluate('!!document.querySelector(".engine-pane .pv")')) throw new Error("solution did not hide");
 
   const move = async (from,to) => {
-    for (const square of [from,to]) {
-      const point = await evaluate(`(() => {
-        const box = document.querySelector('[data-square="${square}"]').getBoundingClientRect();
-        return {x:box.left + box.width/2,y:box.top + box.height/2};
-      })()`);
-      for (const type of ["mousePressed","mouseReleased"]) {
-        await command("Input.dispatchMouseEvent",{type,...point,button:"left",clickCount:1});
-      }
-    }
+    for (const square of [from,to]) await clickSquare(".puzzle-board:not([hidden])", square);
   };
   const attempts = () => evaluate('fetch("/api/puzzles/attempts?limit=8").then(response => response.json()).then(rows => rows.filter(row => row.puzzle_id === "parityA"))');
   await move("c7","c5");

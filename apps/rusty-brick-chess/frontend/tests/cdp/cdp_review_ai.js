@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, destination, view, screenshot }) => {
+withBrowser(async ({ command, evaluate, click, destination, view, open, screenshot }) => {
   await view("home");
   const game = await evaluate(`(async () => {
     await fetch("/api/settings", {method:"PUT",headers:{"content-type":"application/json"},body:JSON.stringify({depth:8})});
@@ -15,10 +15,7 @@ withBrowser(async ({ command, evaluate, click, destination, view, screenshot }) 
   assert.ok(game, "could not seed the game");
   await command("Page.reload");
   await view("home");
-  await destination("workbench");
-  await view("workbench");
-  await click('[data-open-view="database"]');
-  await view("database");
+  await open("workbench", "database");
   await waitFor(() => evaluate(`!!document.querySelector('[data-game-id="${game}"]')`), "game not listed");
   await click(`[data-game-id="${game}"]`);
   await view("analysis");
@@ -55,10 +52,7 @@ withBrowser(async ({ command, evaluate, click, destination, view, screenshot }) 
     input.dispatchEvent(new Event("input", {bubbles: true}));
     return true;
   })()`);
-  await destination("workbench");
-  await view("workbench");
-  await click('[data-open-view="review"]');
-  await view("review");
+  await open("workbench", "review");
   await waitFor(() => evaluate('!!document.querySelector(".review-coach")'), "the review did not come back");
   await new Promise(resolve => setTimeout(resolve, 300));
   assert.ok(!await evaluate('!!document.querySelector(".review-ai")'), "the coach box shows with no model");

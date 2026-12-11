@@ -3,7 +3,7 @@ const { withBrowser, waitFor } = require("./browser");
 const { playHelpers } = require("./play");
 
 withBrowser(async (ctx) => {
-  const { evaluate, click, clickText, destination, view } = ctx;
+  const { evaluate, click, clickText, destination, view, open } = ctx;
   const { status, current, game, openSetup, chooseAi } = playHelpers(ctx);
   // "Watch it play itself" sits in the AI model settings and seats the chosen model twice.
   const openWatch = async (previous) => {
@@ -15,9 +15,7 @@ withBrowser(async (ctx) => {
     return current();
   };
   await view("home");
-  await destination("workbench");
-  await click('[data-open-view="engines"]');
-  await view("engines");
+  await open("workbench", "engines");
   await clickText(".destination-grid button", "Play");
   await view("play");
   const first = await openWatch();

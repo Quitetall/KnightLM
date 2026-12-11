@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, clickText, setField, destination, view }) => {
+withBrowser(async ({ command, evaluate, click, clickText, setField, destination, view, open }) => {
   const key = async (key, code = key) => {
     await command("Input.dispatchKeyEvent", {type:"keyDown",key,code,text:key === "Enter" ? "\r" : "",unmodifiedText:key === "Enter" ? "\r" : "",windowsVirtualKeyCode:({Enter:13,Tab:9,Escape:27}[key] || 0)});
     await command("Input.dispatchKeyEvent", {type:"keyUp",key,code,windowsVirtualKeyCode:({Enter:13,Tab:9,Escape:27}[key] || 0)});
@@ -29,9 +29,7 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
       await view(tool);
     }
   }
-  await destination("workbench");
-  await click('[data-open-view="analysis"]');
-  await view("analysis");
+  await open("workbench", "analysis");
   await click('[data-analysis-view="detailed"]');
   const focus = name => evaluate(`document.querySelector('.recorded-board [data-square="${name}"]').focus()`);
   await focus("e2");

@@ -1,7 +1,7 @@
 // Verify the new destinations through the served WASM app.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ base, command, evaluate, click, view, destination, screenshot }) => {
+withBrowser(async ({ base, command, evaluate, click, view, open, destination, screenshot }) => {
     await view("home");
     await waitFor(() => evaluate(`document.querySelectorAll("[data-destination]").length === 5
       && !document.querySelector(".lib-search input") && !!document.querySelector(".workspaces")`), "unexpected launch shell");
@@ -13,17 +13,13 @@ withBrowser(async ({ base, command, evaluate, click, view, destination, screensh
       ["workbench", ["analysis", "database", "engines", "tournaments", "assistant", "compare", "stats"]],
     ]) {
       for (const section of sections) {
-        await destination(group);
-        await click(`[data-open-view="${section}"]`);
-        await view(section);
+        await open(group, section);
         await waitFor(() => evaluate(`document.querySelector('[aria-current="page"]')?.dataset.destination === ${JSON.stringify(group)}
           && !!document.querySelector(".workspaces") && !!document.querySelector(".lib-search input") === ${section === "database"}`),
           "incorrect shell or search scope for " + section);
       }
     }
-    await destination("workbench");
-    await click('[data-open-view="database"]');
-    await view("database");
+    await open("workbench", "database");
     const seeded = await evaluate(`(async () => {
       const response = await fetch("/api/games", {
         method:"POST", headers:{"content-type":"application/json"},

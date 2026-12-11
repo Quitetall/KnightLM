@@ -15,7 +15,7 @@ if (TOKEN) {
   }
 }
 
-withBrowser(async ({ base, command, evaluate, click, clickText, setField, destination, view }) => {
+withBrowser(async ({ base, command, evaluate, clickText, setField, destination, view, open }) => {
   const api = async path => {
     const response=await fetch(new URL("/api/"+path,base));
     assert.ok(response.ok,path+" returned "+response.status);
@@ -50,9 +50,7 @@ withBrowser(async ({ base, command, evaluate, click, clickText, setField, destin
     };
   })()`);
   await observeOnline();
-  await destination("workbench");
-  await click('[data-open-view="database"]');
-  await view("database");
+  await open("workbench", "database");
   const online='.dbs:has(select option[value="chesscom"])';
   await setField(online+' input[placeholder="Username"]',"bad user!");
   await clickText(online+" button","Import online");

@@ -1,24 +1,11 @@
 // A coach turn through the real app: a scripted OpenAI-compatible model answers
 // with a legal move, two marks and a pointer at an earlier ply, and the board
-// draws them. Self-contained: it starts the model fake, the server and Chrome.
-//
-//   RBC_BIN=../../../target/debug/rusty-brick-chess node cdp_coach_board.js
-//   (needs the frontend deployed: ../../deploy.sh)
-const { spawn } = require("child_process");
-const http = require("http");
-const os = require("os");
-const path = require("path");
-const fs = require("fs");
-const CHROME_PORT = 9561, APP_PORT = 8191, MODEL_PORT = 8199;
-const BIN = process.env.RBC_BIN || path.join(__dirname, "../../../target/debug/rusty-brick-chess");
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-function getJson(port, p) {
-  return new Promise((res, rej) => {
-    http.get({ host: "127.0.0.1", port, path: p }, (r) => {
-      let d = ""; r.on("data", (c) => (d += c)); r.on("end", () => res(JSON.parse(d)));
-    }).on("error", rej);
-  });
-}
+// draws them. It starts an app server of its own (RBC_BIN, serving RBC_STATIC),
+// so the chat toggle starts from its default and the only game is its own.
+const assert = require("node:assert/strict");
+const { withBrowser, withServer, waitFor } = require("./browser");
+const { withProvider } = require("./mock_provider");
+
 const COACH = [
   "Provisional: e7e5",
   '<tool_call>{"name":"mark_arrow","arguments":{"from":"e7","to":"e5","color":"red"}}</tool_call>',
@@ -26,72 +13,71 @@ const COACH = [
   '<tool_call>{"name":"show_game_move","arguments":{"ply":1}}</tool_call>',
   "I mirror the centre pawn.",
 ].join("\n");
-const model = http.createServer((req, res) => {
-  let body = ""; req.on("data", (c) => (body += c));
-  req.on("end", () => {
-    if (req.url.endsWith("/models")) { res.setHeader("content-type", "application/json"); return res.end(JSON.stringify({ data: [{ id: "fake-model" }] })); }
-    const wantsStream = JSON.parse(body || "{}").stream === true;
-    if (wantsStream) {
-      res.setHeader("content-type", "text/event-stream");
-      const chunk = (delta, finish) => `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", model: "fake-model", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
-      return res.end(chunk({ role: "assistant", content: COACH }, null) + chunk({}, "stop") + "data: [DONE]\n\n");
-    }
-    res.setHeader("content-type", "application/json");
-    res.end(JSON.stringify({ id: "c", object: "chat.completion", model: "fake-model", choices: [{ index: 0, message: { role: "assistant", content: COACH }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
-  });
-}).listen(MODEL_PORT, "127.0.0.1");
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rbc-coach-"));
-const app = spawn(BIN, [], { env: { ...process.env, RBC_DB: path.join(tmp, "rbc.db"), RBC_ADDR: `127.0.0.1:${APP_PORT}`, RBC_STATIC: path.join(__dirname, "../../public") }, stdio: "ignore" });
-let chrome;
-const cleanup = () => { try { chrome && chrome.kill(); } catch {} try { app.kill(); } catch {} model.close(); fs.rmSync(tmp, { recursive: true, force: true }); };
-(async () => {
-  for (let i = 0; i < 50; i++) { await sleep(200); try { await getJson(APP_PORT, "/api/health"); break; } catch {} }
-  chrome = spawn("google-chrome", ["--headless=new", "--disable-gpu", "--no-sandbox", `--remote-debugging-port=${CHROME_PORT}`, `--user-data-dir=${path.join(tmp, "chrome")}`, "--remote-allow-origins=*", "--window-size=1500,1000", `http://127.0.0.1:${APP_PORT}/`], { stdio: "ignore" });
-  let t; for (let i = 0; i < 40; i++) { await sleep(300); try { t = await getJson(CHROME_PORT, "/json/list"); break; } catch {} }
-  const ws = new WebSocket(t.find((x) => x.type === "page").webSocketDebuggerUrl);
-  let id = 0; const pend = new Map();
-  const send = (m, p = {}) => new Promise((r) => { const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method: m, params: p })); });
-  ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id && pend.has(m.id)) { pend.get(m.id)(m.result); pend.delete(m.id); } };
-  await new Promise((r) => (ws.onopen = r));
-  await send("Runtime.enable"); await sleep(2500);
-  const ev = async (x) => (await send("Runtime.evaluate", { expression: x, returnByValue: true, awaitPromise: true })).result?.value;
-  const clickText = async (sel, text) => await ev(`(()=>{const b=[...document.querySelectorAll(${JSON.stringify(sel)})].find(x=>x.textContent.trim()===${JSON.stringify(text)});if(!b)return false;b.click();return true;})()`);
 
-  // A registered provider for the fake model, and a game waiting for the model's reply.
-  await ev(`(async()=>{
-    const post = (p, b) => fetch(p, {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify(b||{})}).then(r=>r.json());
-    const prov = await post('/api/providers', {label:'Fake', base_url:'http://127.0.0.1:${MODEL_PORT}/v1'});
-    const m = await post('/api/ai/matches', {config:{start_fen:'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
-      white:{kind:'human',name:'You'}, black:{kind:'model',provider:'provider:'+prov.id,model:'fake-model'}, max_plies:300, rated:false}});
-    await post('/api/ai/matches/' + m.id + '/move', {mv:'e2e4'});
-    return {id: m.id};
+function reply(say, { url, payload }) {
+  if (url.endsWith("/models")) return say.json(200, { data: [{ id: "fake-model" }] });
+  if (payload.stream !== true) {
+    return say.json(200, {
+      id: "c", object: "chat.completion", model: "fake-model",
+      choices: [{ index: 0, message: { role: "assistant", content: COACH }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    });
+  }
+  say.delta({ role: "assistant", content: COACH });
+  say.end("stop");
+}
+
+withProvider(0, reply, model => withServer({}, url => withBrowser(async ({ evaluate, click, destination, view }) => {
+  const texts = selector => evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].map(item => item.textContent.trim())`);
+  await view("home");
+  // A provider for the scripted model, and a game waiting for its reply.
+  const game = await evaluate(`(async () => {
+    const post = (path, body) => fetch(path, {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body || {})}).then(r => r.json());
+    const provider = await post("/api/providers", {label: "Fake", base_url: "http://127.0.0.1:${model}/v1"});
+    const match = await post("/api/ai/matches", {config: {start_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+      white: {kind: "human", name: "You"}, black: {kind: "model", provider: "provider:" + provider.id, model: "fake-model"}, max_plies: 300, rated: false}});
+    await post("/api/ai/matches/" + match.id + "/move", {mv: "e2e4"});
+    return match.id;
   })()`);
-  await ev("location.reload()"); await sleep(2600);
-  await ev(`document.querySelector('[data-destination="play"]').click()`); await sleep(1200);
-  // The chat toggle is part of the AI opponent's setup.
-  await ev(`document.querySelector('[data-opponent="ai"]').click()`); await sleep(300);
-  const chatToggle = await ev(`!!document.querySelector(".play-chat-toggle") && document.querySelector(".play-chat-toggle").checked`);
-  await ev(`(()=>{const c=document.querySelector(".match-card");if(c)c.click();})()`); await sleep(1500);
-  await ev(`(()=>{const b=document.querySelector(".match-model-move");if(b)b.click();})()`); await sleep(2500);
+  assert.ok(game, "the game was not created");
 
-  const arrows = await ev(`document.querySelectorAll("svg.shapes line").length`);
-  const pointed = await ev(`[...document.querySelectorAll(".match-moves .ply.pointed")].map(p=>p.textContent.trim())`);
-  const pointerBox = await ev(`!!document.querySelector(".coach-pointer")`);
-  const chatLines = await ev(`[...document.querySelectorAll(".chat-line.assistant")].map(p=>p.textContent.trim())`);
-  const moves = await ev(`[...document.querySelectorAll(".match-moves .ply")].map(p=>p.textContent.trim())`);
+  const openGame = async () => {
+    const card = `.match-card[data-match-id="${game}"]`;
+    await waitFor(() => evaluate(`!!document.querySelector(${JSON.stringify(card)})`), "the game is not listed");
+    await click(card);
+    await waitFor(() => evaluate(`document.querySelector(".play-screen")?.dataset.matchId === ${JSON.stringify(game)}`), "the game did not open");
+  };
+  await destination("play");
+  await view("play");
+  // The chat toggle is part of the AI opponent's setup, and on by default.
+  await waitFor(() => evaluate('!!document.querySelector(\'[data-opponent="ai"]\')'), "the setup panel did not open");
+  await click('[data-opponent="ai"]');
+  await waitFor(() => evaluate('!!document.querySelector(".play-chat-toggle")'), "the chat toggle is missing");
+  assert.ok(await evaluate('document.querySelector(".play-chat-toggle").checked'), "chat is not on by default");
+  await openGame();
+  await waitFor(() => evaluate('!!document.querySelector(".match-model-move:not([hidden])")'), "the model's turn cannot be asked for");
+  await click(".match-model-move");
+  await waitFor(async () => (await texts(".chat-line.assistant")).some(line => /mirror the centre/.test(line)), "the coach's reply did not show");
+  await waitFor(() => evaluate('document.querySelectorAll(".match-moves .ply").length === 2'), "the model's move is not in the moves");
+  await waitFor(() => evaluate('document.querySelectorAll("svg.shapes line").length >= 1'), "the coach's arrow is not drawn");
+  await waitFor(async () => {
+    const pointed = await texts(".match-moves .ply.pointed");
+    return pointed.length === 1 && /e4/.test(pointed[0]);
+  }, "the coach did not point at 1. e4");
+  await waitFor(() => evaluate('!!document.querySelector(".coach-pointer")'), "the pointed position is not shown");
+  assert.equal((await texts(".chat-line.assistant")).length, 1, "the coach replied more than once");
 
-  // Chat off (from setup): the game's chat gives way to its note, and the choice is stored.
-  await ev(`document.querySelector(".play-leave").click()`); await sleep(500);
-  await ev(`(()=>{const c=document.querySelector(".play-chat-toggle");c.click();})()`); await sleep(800);
-  await ev(`(()=>{const c=document.querySelector(".match-card");if(c)c.click();})()`); await sleep(1500);
-  const offNote = await ev(`!document.querySelector(".chat-log") && !!document.querySelector(".match-chat .hint")`);
-  const stored = await ev(`fetch('/api/model-seats').then(r=>r.json())`);
-
-  const out = { chatToggle, arrows, pointed, pointerBox, chatLines, moves, offNote, stored };
-  console.log(JSON.stringify(out));
-  const ok = chatToggle === true && arrows >= 1 && pointed.length === 1 && /e4/.test(pointed[0])
-    && pointerBox === true && chatLines.length === 1 && /mirror the centre/.test(chatLines[0])
-    && moves.length === 2 && offNote === true && stored.chat === false;
-  console.log(ok ? "COACH_BOARD_PASS" : "COACH_BOARD_FAIL");
-  ws.close(); cleanup(); process.exit(ok ? 0 : 1);
-})().catch((e) => { console.error(e); cleanup(); process.exit(1); });
+  // Chat off, chosen in the setup: the game shows its note instead, and the
+  // choice is stored.
+  await click(".play-leave");
+  await waitFor(() => evaluate('!!document.querySelector(".play-chat-toggle")'), "the setup panel did not come back");
+  await click(".play-chat-toggle");
+  await waitFor(() => evaluate('fetch("/api/model-seats").then(r => r.json()).then(seats => seats.chat === false)'), "chat off was not stored");
+  await openGame();
+  await waitFor(() => evaluate('!document.querySelector(".chat-log") && !!document.querySelector(".match-chat .hint")'), "with chat off the game still shows a chat");
+  console.log("COACH_BOARD_PASS");
+}, { url, width: 1500, height: 1000 }))).catch(error => {
+  console.error(error);
+  console.log("COACH_BOARD_FAIL");
+  process.exitCode = 1;
+});

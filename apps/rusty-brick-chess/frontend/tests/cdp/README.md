@@ -21,16 +21,27 @@ node cdp_ai_rail2.js  # AI_RAIL2_PASS: rename saves, archive removes one row
 node cdp_ai_pin.js    # AI_PIN_PASS: pinning opens a tab, re-pinning focuses it
 ```
 
-Each script starts its own Chrome. Use the isolated runner below for a
-fresh browser profile, separate ports, and test-owned cleanup.
+Each script starts its own Chrome with a fresh profile and removes it when it
+ends. Use the isolated runner below for separate ports and a fresh database per
+suite.
 
-Streaming and stop need a model behind the server:
+Four suites script the model themselves: `cdp_ai_stream`, `cdp_ai_context`,
+`cdp_ai_scopes` and `cdp_ai_approvals` serve an OpenAI-compatible endpoint
+(`mock_provider.js`) on `RBC_CDP_PROVIDER_PORT`, 8100 by default. Point the
+server's `MODEL_URL` at it and do not start another mock on that port:
 
 ```bash
-MOCK_SLOW=0.6 python3 <mock-provider> &   # any OpenAI-compatible SSE server
 MODEL_URL=http://127.0.0.1:8100/v1/chat RBC_ADDR=127.0.0.1:8090 <server> &
 node cdp_ai_stream.js  # AI_STREAM_PASS: text appears mid-turn, Stop ends it
 ```
+
+`cdp_coach_board` and `cdp_play_ai` start app servers of their own on free
+ports, from `RBC_BIN` (default `../../../target/debug/rusty-brick-chess`)
+serving `RBC_STATIC` (default `../../public`).
+
+Suites named `live_*` need the internet or a live model: the vision model
+download, Lichess tablebases and cloud evaluation, LAMU, a Lichess token. The
+runner runs them only when they are named.
 
 ## Redesign baseline and slice verification
 

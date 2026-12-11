@@ -1,207 +1,113 @@
-const { openView } = require("./navigation");
-// Streaming, stop and tool cards — self-contained.
-//
-// This script serves its own OpenAI-compatible SSE provider, so the check does
-// not depend on an external mock staying alive. The app's server must be
-// pointed at it: MODEL_URL=http://127.0.0.1:8100/v1/chat.
-const { spawn } = require("child_process");
-const http = require("http");
-const PORT = Number(process.env.RBC_CDP_PORT || 9536);
-const PROVIDER = Number(process.env.RBC_CDP_PROVIDER_PORT || 8100);
-const CHUNK_DELAY_MS = 400;
+// The context inspector: what was sent with a turn, the live rebuild for the
+// board on screen and the drift warning between them, Replay, a context the
+// model refuses as too long, and an older turn stored before full prompts were
+// kept. The model is scripted here, on RBC_CDP_PROVIDER_PORT (8100 by default);
+// the app's MODEL_URL must point at it.
+const assert = require("node:assert/strict");
+const { withBrowser, waitFor } = require("./browser");
+const { withProvider, plainTurn } = require("./mock_provider");
 
-// --- a provider that streams slowly and can call a tool --------------------
-
-function startProvider() {
-  const server = http.createServer((req, res) => {
-    let body = "";
-    req.on("data", (chunk) => (body += chunk));
-    req.on("end", () => {
-      let payload = {};
-      try { payload = JSON.parse(body || "{}"); } catch {}
-      const messages = payload.messages || [];
-      const sawTool = messages.some((message) => message.role === "tool");
-      const user = ([...messages].reverse().find((message) => message.role === "user") || {}).content || "";
-      if (user === "oversize context fixture") {
-        const failure=JSON.stringify({error:{message:"maximum context length exceeded",code:"context_length_exceeded"}});
-        res.writeHead(400,{"content-type":"application/json","content-length":Buffer.byteLength(failure)});
-        res.end(failure);
-        return;
-      }
-      res.writeHead(200, {
-        "content-type": "text/event-stream",
-        "cache-control": "no-cache",
-        connection: "keep-alive",
-      });
-      const send = (obj) => res.write("data: " + JSON.stringify(obj) + "\n\n");
-      const chunk = (delta) => send({ id: "mock", choices: [{ index: 0, delta }] });
-      const finish = (tokensIn, tokensOut) => {
-        send({ id: "mock", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] });
-        send({ id: "mock", choices: [], usage: { prompt_tokens: tokensIn, completion_tokens: tokensOut } });
-        res.write("data: [DONE]\n\n");
-        res.end();
-      };
-
-      if (/board/i.test(user) && !sawTool) {
-        // A tool round: ask for the boards, the server answers, we reply.
-        chunk({ tool_calls: [{ index: 0, id: "call_1", function: { name: "list_boards", arguments: "{}" } }] });
-        send({ id: "mock", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] });
-        send({ id: "mock", choices: [], usage: { prompt_tokens: 5, completion_tokens: 2 } });
-        res.write("data: [DONE]\n\n");
-        res.end();
-        return;
-      }
-
-      const words = (sawTool ? "there are boards here" : "the position is equal and quiet").split(" ");
-      let index = 0;
-      const tick = () => {
-        if (index < words.length) {
-          chunk({ content: words[index++] + " " });
-          setTimeout(tick, CHUNK_DELAY_MS);
-          return;
-        }
-        finish(sawTool ? 11 : 9, sawTool ? 4 : 6);
-      };
-      tick();
-    });
-  });
-  server.listen(PROVIDER, "127.0.0.1");
-  return server;
+function reply(say, request) {
+  if (request.user === "oversize context fixture") {
+    return say.json(400, { error: { message: "maximum context length exceeded", code: "context_length_exceeded" } });
+  }
+  plainTurn(say, request);
 }
 
-function getJson(port, path) {
-  return new Promise((resolve, reject) => {
-    http.get({ host: "127.0.0.1", port, path }, (response) => {
-      let data = "";
-      response.on("data", (chunk) => (data += chunk));
-      response.on("end", () => resolve(JSON.parse(data)));
-    }).on("error", reject);
-  });
-}
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-(async () => {
-  const provider = startProvider();
-  const chrome = spawn("google-chrome", ["--headless=new", "--disable-gpu", "--no-sandbox", `--remote-debugging-port=${PORT}`, `--user-data-dir=${process.env.TMPDIR || "/tmp"}/chrome-stream2-${Date.now()}`, "--remote-allow-origins=*", "--window-size=1500,1000", (process.env.RBC_CDP_URL || "http://127.0.0.1:8090/")], { stdio: ["ignore", "ignore", "ignore"] });
-  let target;
-  for (let i = 0; i < 40; i++) { await sleep(300); try { target = await getJson(PORT, "/json/list"); break; } catch {} }
-  const ws = new WebSocket(target.find((x) => x.type === "page").webSocketDebuggerUrl);
-  let id = 0; const pend = new Map();
-  const send = (method, params = {}) => new Promise((resolve) => { const i = ++id; pend.set(i, resolve); ws.send(JSON.stringify({ id: i, method, params })); });
-  ws.onmessage = (event) => { const m = JSON.parse(event.data); if (m.id && pend.has(m.id)) { pend.get(m.id)(m.result); pend.delete(m.id); } };
-  await new Promise((resolve) => (ws.onopen = resolve));
-  await send("Runtime.enable");
-  await sleep(2800);
-  const ev = async (expression) => (await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })).result?.value;
-  const clickText = async (selector, text) => await ev(`(()=>{const e=[...document.querySelectorAll(${JSON.stringify(selector)})].find(x=>x.textContent.trim()===${JSON.stringify(text)});e&&e.click();return !!e;})()`);
-  const type = async (text) => await ev(`(()=>{const t=document.querySelector(".chat-input textarea");if(!t)return false;t.value=${JSON.stringify(text)};t.dispatchEvent(new Event("input",{bubbles:true}));return true;})()`);
-  const streamingText = async () => await ev(`(()=>{const b=document.querySelector(".chat-msg.streaming");return b?b.textContent.trim():"";})()`);
-  const waitFor = async (read, ms = 8000) => { const start = Date.now(); while (Date.now() - start < ms) { const value = await read(); if (value) return value; await sleep(250); } return ""; };
-
-  await openView(ev, "workbench", "analysis");
-  await waitFor(() => ev('document.querySelector("main")?.dataset.view === "analysis"'));
-  await ev('document.querySelector("[data-analysis-view=detailed]").click()');
-  const changePosition = async position => {
-    await ev(`(() => {
-      const input=document.querySelector(".recorded-board .load input");
-      input.value=${JSON.stringify(position)};
-      input.dispatchEvent(new Event("input",{bubbles:true}));
-      document.querySelector(".recorded-board .load button").click();
-    })()`);
-    const loaded=await waitFor(()=>ev(`document.querySelector(".recorded-board .fen-line code")?.textContent === ${JSON.stringify(position)}`));
-    if (!loaded) throw new Error("context position did not load");
+withProvider(Number(process.env.RBC_CDP_PROVIDER_PORT || 8100), reply, () => withBrowser(async ({
+  command, evaluate, click, clickText, press, setField, view, open, watchFetch, fetched,
+}) => {
+  const analysisAt = async fen => {
+    await open("workbench", "analysis");
+    await click("[data-analysis-view=detailed]");
+    await waitFor(() => evaluate('!!document.querySelector(".recorded-board .load input")'), "the position field is missing");
+    await setField(".recorded-board .load input", fen);
+    await click(".recorded-board .load button");
+    await waitFor(() => evaluate(`document.querySelector(".recorded-board .fen-line code")?.textContent === ${JSON.stringify(fen)}`), "the position did not load: " + fen);
   };
-  await changePosition("8/8/8/8/8/2k5/5R2/7K w - - 0 1");
-  await openView(ev, "workbench", "assistant");
-  await sleep(900);
-  await clickText("button", "New chat");
-  await sleep(1500);
+  const session = () => evaluate('localStorage.getItem("rbc.ai.session")');
+  const newChat = async () => {
+    const previous = await session();
+    await press("button", "New chat");
+    await waitFor(async () => {
+      const current = await session();
+      return current && current !== previous && await evaluate('!!document.querySelector(".chat-input textarea")');
+    }, "New chat did not start a conversation");
+  };
+  const send = async text => {
+    await setField(".chat-input textarea", text);
+    await press(".chat-input button", "Send");
+  };
+  const inspector = () => evaluate('document.querySelector(".context-inspector")?.textContent || ""');
+  // "<sha8> · <tokens> tokens · <n> sections"
+  const header = () => evaluate('[...document.querySelectorAll(".context-inspector .muted")].find(row => /tokens/.test(row.textContent))?.textContent.trim() || ""');
+  const sha = text => (text.match(/^[0-9a-f]{8}/) || [""])[0];
+
+  await view("home");
+  await analysisAt("8/8/8/8/8/2k5/5R2/7K w - - 0 1");
+  await open("workbench", "assistant");
+  await newChat();
   await clickText("button", "Context");
-  const missingContext=await waitFor(()=>ev('document.querySelector(".context-inspector")?.textContent.includes("no context yet")'));
+  await waitFor(async () => (await inspector()).includes("no context yet"), "a chat with no turn did not say it has no context");
   await clickText("button", "Context");
-  await type("stream please");
-  await sleep(200);
-  await clickText(".chat-input button", "Send");
-  // Wait for the turn to finish so the context is stored.
-  await waitFor(async () => await ev(`!document.querySelector(".chat-msg.streaming") && document.querySelectorAll(".chat-msg.assistant").length>0`), 15000);
-  await sleep(600);
 
-  const opened = await clickText("button", "Context");
-  await sleep(600);
-  const sections = await ev(`document.querySelectorAll(".context-section").length`);
-  // The header is the sha/tokens row, not the mode hint next to the toggle.
-  const header = await ev(`(()=>{const e=[...document.querySelectorAll(".context-inspector .muted")].find(x=>/tokens/.test(x.textContent));return e?e.textContent.trim():"";})()`);
-  const hasCanonical = await ev(`!!document.querySelector(".context-inspector pre")`);
+  // The context is stored with the finished turn.
+  await send("stream please");
+  await waitFor(() => evaluate('!document.querySelector(".chat-msg.streaming") && document.querySelectorAll(".chat-msg.assistant").length > 0'), "the turn did not finish");
+  await clickText("button", "Context");
+  await waitFor(async () => /^[0-9a-f]{8} .*\d+ tokens.*\d+ sections/.test(await header()), "the sent context has no sha, token count or sections");
+  const sent = await header();
+  assert.ok(await evaluate('document.querySelectorAll(".context-section").length > 0 && !!document.querySelector(".context-inspector pre")'), "the sent context shows no sections or canonical text");
 
-  await openView(ev,"workbench","analysis");
-  await waitFor(()=>ev('document.querySelector("main")?.dataset.view === "analysis"'));
-  await ev('document.querySelector("[data-analysis-view=detailed]").click()');
-  await changePosition("8/8/8/8/8/2k5/6R1/7K w - - 0 1");
-  await openView(ev,"workbench","assistant");
-  await waitFor(()=>ev('document.querySelectorAll(".chat-msg.assistant").length > 0'));
-  await clickText("button","Context");
+  // On another board, Live rebuilds the context, Sent keeps what went with the
+  // turn, and the drift warning says they differ.
+  await analysisAt("8/8/8/8/8/2k5/6R1/7K w - - 0 1");
+  await open("workbench", "assistant");
+  await waitFor(() => evaluate('document.querySelectorAll(".chat-msg.assistant").length > 0'), "the conversation did not come back");
+  await clickText("button", "Context");
+  await clickText("button", "Live");
+  await waitFor(async () => {
+    const rebuilt = await header();
+    return /tokens/.test(rebuilt) && sha(rebuilt) !== sha(sent);
+  }, "Live did not rebuild the context for the new board");
+  const live = await header();
+  await clickText("button", "Sent");
+  await waitFor(async () => sha(await header()) === sha(sent), "Sent did not go back to the stored context");
+  await waitFor(() => evaluate('!!document.querySelector(".context-drift")'), "no drift warning between the sent and the live context");
 
-  // Switch to Live: the panel rebuilds the context for the current board.
-  const liveClicked = await clickText("button", "Live");
-  await sleep(1500);
-  const liveHeader = await ev(`(()=>{const rows=[...document.querySelectorAll(".context-inspector .muted")];const h=rows.find(x=>/tokens/.test(x.textContent));return h?h.textContent.trim():"";})()`);
-  const sentClicked = await clickText("button", "Sent");
-  await sleep(600);
-  const sentHeader = await ev(`(()=>{const rows=[...document.querySelectorAll(".context-inspector .muted")];const h=rows.find(x=>/tokens/.test(x.textContent));return h?h.textContent.trim():"";})()`);
+  // Replay rebuilds the stored turn for the board on screen.
+  const replayRoute = "/api/ai/sessions/{id}/replay/{seq}";
+  await watchFetch(replayRoute);
+  await clickText("button", "Replay");
+  await waitFor(() => evaluate('[...document.querySelectorAll(".context-inspector .muted")].some(row => /replay/.test(row.textContent) && /identical|differs/.test(row.textContent))'), "Replay did not report");
+  await waitFor(async () => (await fetched(replayRoute))[0]?.response, "the replay answer was not seen");
+  const [{ response: replayed }] = await fetched(replayRoute);
+  assert.ok(String(replayed.rebuilt_sha256 || "").startsWith(sha(live)) && String(replayed.stored_sha256 || "").startsWith(sha(sent)),
+    "Replay did not compare the stored context with the board on screen: " + JSON.stringify(replayed));
 
-  // The drift warning must agree with the two contexts: present only when the
-  // live rebuild differs from what was sent.
-  const drift = await ev(`!!document.querySelector(".context-drift")`);
-  const shaOf = (text) => ((text || "").match(/^[0-9a-f]{8}/) || [""])[0];
-  const expectDrift = shaOf(liveHeader) !== shaOf(sentHeader) && shaOf(liveHeader) !== "" && shaOf(sentHeader) !== "";
+  await send("oversize context fixture");
+  await waitFor(() => evaluate('/context|too long|shorten/i.test(document.querySelector(".chat-msg.error")?.textContent || "")'), "a context the model refused as too long was not explained");
 
-  await ev(`(() => {
-    const original=window.fetch.bind(window);
-    window.fetch=async (...args)=>{
-      const response=await original(...args);
-      if (new URL(args[0].url || args[0],location.href).pathname.includes("/replay/"))
-        window.replayReport=await response.clone().json();
-      return response;
-    };
-  })()`);
-  const replayed = await clickText("button", "Replay");
-  await sleep(1500);
-  const replayText = await ev(`(()=>{const e=[...document.querySelectorAll(".context-inspector .muted")].find(x=>x.textContent.includes("replay"));return e?e.textContent.trim():"";})()`);
-
-  const replayReport=await waitFor(()=>ev("window.replayReport"));
-  const replayMatchesBoard=String(replayReport?.rebuilt_sha256 || "").startsWith(shaOf(liveHeader))
-    && String(replayReport?.stored_sha256 || "").startsWith(shaOf(sentHeader));
-  await type("oversize context fixture");
-  await clickText(".chat-input button","Send");
-  const oversizeFeedback=await waitFor(()=>ev('/context|too long|shorten/i.test(document.querySelector(".chat-msg.error")?.textContent || "")'),12000);
-  const previousSession=await ev('localStorage.getItem("rbc.ai.session")');
-  await clickText("button","New chat");
-  await waitFor(()=>ev(`localStorage.getItem("rbc.ai.session") && localStorage.getItem("rbc.ai.session") !== ${JSON.stringify(previousSession)}`));
-  const legacySeeded=await ev(`(async () => {
-    const id=localStorage.getItem("rbc.ai.session");
-    const data=JSON.stringify({position:{fen:"8/8/8/8/8/2k5/5R2/7K w - - 0 1"}});
-    const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(data));
-    const sha=[...new Uint8Array(digest)].map(byte=>byte.toString(16).padStart(2,"0")).join("");
-    const response=await fetch("/api/ai/sessions/"+id+"/turns", {method:"POST",
-      headers:{"content-type":"application/json"},body:JSON.stringify({
-        role:"assistant",content:"Older fixture",context_json:data,context_sha256:sha
-      })});
+  // A turn stored with context data only, as older builds kept it.
+  await newChat();
+  assert.ok(await evaluate(`(async () => {
+    const id = localStorage.getItem("rbc.ai.session");
+    const data = JSON.stringify({position: {fen: "8/8/8/8/8/2k5/5R2/7K w - - 0 1"}});
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(data));
+    const sha = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+    const response = await fetch("/api/ai/sessions/" + id + "/turns", {method: "POST", headers: {"content-type": "application/json"},
+      body: JSON.stringify({role: "assistant", content: "Older fixture", context_json: data, context_sha256: sha})});
     return response.ok;
-  })()`);
-  await send("Page.reload");
-  await waitFor(()=>ev('document.querySelector("main")?.dataset.view === "assistant" && document.querySelector(".chat-messages")?.textContent.includes("Older fixture")'));
-  await clickText("button","Context");
-  const legacyRestored=await waitFor(()=>ev('document.querySelector(".context-inspector")?.textContent.includes("older turn") && document.querySelector(".context-inspector pre")?.textContent.includes("5R2")'));
-  const out = { missingContext, oversizeFeedback, replayMatchesBoard, legacySeeded, legacyRestored, opened, sections, header, hasCanonical, liveClicked, liveHeader, sentClicked, sentHeader, drift, expectDrift, replayed, replayText };
-  console.log(JSON.stringify(out));
-  // The header is "<sha8> · <tokens> tokens · <n> sections".
-  const headerOk = /^[0-9a-f]{8} /.test(header) && /\d+ tokens/.test(header) && /\d+ sections/.test(header);
-  const bothResolve = /tokens/.test(liveHeader) && /tokens/.test(sentHeader);
-  const ok = opened && sections > 0 && headerOk && hasCanonical && liveClicked && sentClicked
-    && missingContext && oversizeFeedback && replayMatchesBoard && legacySeeded && legacyRestored && bothResolve && drift && expectDrift && replayed && /identical|differs/.test(replayText);
-  console.log(ok ? "AI_CONTEXT_PASS" : "AI_CONTEXT_FAIL");
-  ws.close();
-  chrome.kill();
-  provider.close();
-  process.exit(ok ? 0 : 1);
-})().catch((error) => { console.error(error); process.exit(1); });
+  })()`), "the older turn could not be stored");
+  await command("Page.reload");
+  await waitFor(() => evaluate(`performance.getEntriesByType("navigation")[0]?.type === "reload"
+    && document.querySelector("main")?.dataset.view === "assistant"
+    && document.querySelector(".chat-messages")?.textContent.includes("Older fixture")`), "the older turn did not load after a reload");
+  await clickText("button", "Context");
+  await waitFor(() => evaluate('document.querySelector(".context-inspector")?.textContent.includes("older turn") && document.querySelector(".context-inspector pre")?.textContent.includes("5R2")'), "the older turn's saved context did not show");
+  console.log("AI_CONTEXT_PASS");
+}, { width: 1500, height: 1000 })).catch(error => {
+  console.error(error);
+  console.log("AI_CONTEXT_FAIL");
+  process.exitCode = 1;
+});

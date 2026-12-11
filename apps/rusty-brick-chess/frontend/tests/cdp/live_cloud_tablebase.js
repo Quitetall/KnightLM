@@ -1,10 +1,12 @@
+// The tablebase through real files and Lichess: KQvK from tablebase.lichess.ovh
+// and the cloud evaluation. It needs the internet, so it runs only when named.
 const assert = require("node:assert/strict");
 const { mkdirSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { createHash } = require("node:crypto");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ base, evaluate, click, clickText, destination, setField, view }) => {
+withBrowser(async ({ base, evaluate, click, clickText, destination, setField, view, open }) => {
   const directory = join(process.env.TMPDIR, "syzygy");
   mkdirSync(directory);
   for (const [type,file] of [["wdl","KQvK.rtbw"],["dtz","KQvK.rtbz"]]) {
@@ -30,9 +32,7 @@ withBrowser(async ({ base, evaluate, click, clickText, destination, setField, vi
   await setField('input[placeholder="/path/to/syzygy"]',directory);
   await clickText(".settings-form button","Save");
   await waitFor(() => evaluate(`fetch("/api/settings").then(r=>r.json()).then(s=>s.syzygy_path===${JSON.stringify(directory)})`), "tablebase path did not save");
-  await destination("workbench");
-  await click('[data-open-view="analysis"]');
-  await view("analysis");
+  await open("workbench", "analysis");
   await click('[data-analysis-view="detailed"]');
   const action = text => clickText(".detailed-analysis button",text);
   const load = async position => {

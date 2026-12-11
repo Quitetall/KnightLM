@@ -3,7 +3,7 @@ const { withBrowser, waitFor } = require("./browser");
 const { writeFileSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
 
-withBrowser(async ({ command, evaluate, click, clickText, setField, destination, view }) => {
+withBrowser(async ({ command, evaluate, clickText, setField, destination, view, open }) => {
   const engine = process.env.STOCKFISH_PATH;
   if (!engine || !process.env.TMPDIR) throw new Error("use the isolated runner with STOCKFISH_PATH");
   const paths = ["white", "black"].map(side => join(process.env.TMPDIR, "engine-" + side));
@@ -30,9 +30,7 @@ with open(${JSON.stringify(path + ".uci")}, "ab", buffering=0) as log:
   if (!configured) throw new Error("engine fixtures not configured");
   await command("Page.reload");
   await waitFor(() => evaluate('performance.getEntriesByType("navigation")[0]?.type === "reload" && document.querySelector("main")?.dataset.view === "home"'), "app did not reload");
-  await destination("workbench");
-  await click('[data-open-view="engines"]');
-  await view("engines");
+  await open("workbench", "engines");
   await clickText(".destination-grid button", "Engine match");
   await view("practice");
   await waitFor(() => evaluate('document.querySelector(".practice-row select")?.textContent.includes("White fixture")'), "engine selectors did not load");
@@ -92,9 +90,7 @@ with open(${JSON.stringify(path + ".uci")}, "ab", buffering=0) as log:
   await clickText(row + " button", "Reset");
   await waitFor(async () => await fen() === start && await moves() === "", "reset did not restore initial position");
 
-  await destination("train");
-  await click('[data-open-view="practice"]');
-  await view("practice");
+  await open("train", "practice");
   await clickText(".practice button", "Engine match");
   await selectEngines();
   await setField(row + " input[type=text]", mate);

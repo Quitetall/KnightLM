@@ -1,11 +1,9 @@
 // RBCUI-LIB-06. Exercise authoring from Library and continue the same study in Train.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, clickText, setField, destination, view }) => {
+withBrowser(async ({ command, evaluate, click, clickText, setField, view, open }) => {
   await view("home");
-  await destination("workbench");
-  await click('[data-open-view="database"]');
-  await view("database");
+  await open("workbench", "database");
   await clickText('main button', 'Studies');
   await view("study");
   await click(".study-new");
@@ -51,9 +49,7 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
   await evaluate(`[...document.querySelectorAll(".chapter-row")].find(row => row.querySelector(".chapter-name")?.textContent.trim() === "Tactics").querySelector(".chapter-done input").click()`);
   await waitFor(() => evaluate('document.querySelector(".study-progress")?.textContent.trim() === "1/2"'), "study progress did not update");
 
-  await destination("train");
-  await click('[data-open-view="study"]');
-  await view("study");
+  await open("train", "study");
   await waitFor(() => evaluate('document.querySelector(".study-row")?.textContent.includes("Parity study")'), "Train did not show the same study");
   await click(".study-row");
   await waitFor(() => evaluate('document.querySelector(".chapter-row.selected .chapter-name")?.textContent.trim() === "Tactics" && document.querySelector(".chapter-row.selected input")?.checked'), "Train did not restore the same chapter and progress");

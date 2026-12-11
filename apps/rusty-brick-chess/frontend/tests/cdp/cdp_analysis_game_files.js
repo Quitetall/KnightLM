@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ base, evaluate, click, clickText, destination, setField, view }) => {
+withBrowser(async ({ base, evaluate, click, clickText, destination, setField, view, open }) => {
   const api = (path, body) => fetch(new URL("/api/" + path, base), {
     method: body ? "POST" : "GET",
     headers: {"content-type":"application/json"},
@@ -20,9 +20,7 @@ withBrowser(async ({ base, evaluate, click, clickText, destination, setField, vi
   const collection = await json("collections", {name:"Analysis favorites"});
   const line = await json("repertoires", {name:"Line only",color:"white"});
   const tree = await json("repertoires", {name:"Full tree",color:"white"});
-  await destination("workbench");
-  await click('[data-open-view="database"]');
-  await view("database");
+  await open("workbench", "database");
   await click(".lib-search button");
   await waitFor(() => evaluate(`!!document.querySelector('[data-game-id="${id}"]')`), "seed game missing");
   await click(`[data-game-id="${id}"]`);

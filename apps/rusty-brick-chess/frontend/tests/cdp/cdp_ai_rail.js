@@ -1,12 +1,8 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, clickText, setField, destination, view, click }) => {
-  const assistant = async () => {
-    await destination("workbench");
-    await click('[data-open-view="assistant"]');
-    await view("assistant");
-  };
+withBrowser(async ({ command, evaluate, clickText, setField, destination, view, open }) => {
+  const assistant = () => open("workbench", "assistant");
   await view("home");
   await assistant();
   await clickText("button", "New chat");

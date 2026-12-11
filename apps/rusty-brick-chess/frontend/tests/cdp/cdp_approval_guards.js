@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ base, evaluate, click, clickText, destination, view }) => {
+withBrowser(async ({ base, evaluate, click, clickText, view, open }) => {
   if (!process.env.RBC_DB) throw new Error("Use the isolated browser harness");
   const api = async (path, body, method = body ? "POST" : "GET") => {
     const response = await fetch(new URL("/api/" + path,base),{
@@ -36,9 +36,7 @@ with sqlite3.connect(os.environ["RBC_DB"]) as db:
 with sqlite3.connect(os.environ["RBC_DB"]) as db:
  db.execute("UPDATE ai_approvals SET expires=1 WHERE id=?", ("guard-"+sys.argv[1],))
 `,name]);
-  await destination("workbench");
-  await click('[data-open-view="assistant"]');
-  await view("assistant");
+  await open("workbench", "assistant");
   await clickText("main button","New chat");
   await clickText("main button","Approvals (0)");
   const refresh = async () => {
