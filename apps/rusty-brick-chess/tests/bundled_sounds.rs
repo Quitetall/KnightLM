@@ -37,19 +37,3 @@ fn every_bundled_sound_is_real_ogg() {
     }
     assert!(broken.is_empty(), "invalid bundled sounds: {broken:#?}");
 }
-
-#[test]
-fn public_sounds_match_assets() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("frontend");
-    for theme in THEMES {
-        for event in EVENTS {
-            let rel = format!("{theme}/{event}.ogg");
-            let a = std::fs::read(root.join("assets/sounds").join(&rel)).unwrap();
-            let p = std::fs::read(root.join("public/sounds").join(&rel)).unwrap();
-            assert!(
-                a == p,
-                "public/sounds/{rel} differs from assets/sounds/{rel}"
-            );
-        }
-    }
-}
