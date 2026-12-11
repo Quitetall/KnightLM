@@ -1,5 +1,9 @@
 //! Schema migrations.
-use super::*;
+
+use anyhow::{Context, Result};
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::explorer::build_opening_index;
 
 /// Current schema version. Bump this and add a `migrate_vN` step for changes
 /// that `CREATE ... IF NOT EXISTS` cannot express.
@@ -551,6 +555,7 @@ pub(crate) fn migrate_v6(conn: &Connection) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SCHEMA;
 
     #[test]
     fn v4_moves_sessions_to_legacy_and_clears_active() {

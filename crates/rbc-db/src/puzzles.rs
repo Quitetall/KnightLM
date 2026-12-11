@@ -1,6 +1,13 @@
 //! Puzzle trainer.
-use super::*;
-use rusqlite::OptionalExtension;
+
+use anyhow::Result;
+use rusqlite::types::Value;
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
+use serde::{Deserialize, Serialize};
+use shakmaty::{CastlingMode, Chess, Position, fen::Fen, san::SanPlus, uci::UciMove};
+use std::collections::BTreeMap;
+
+use crate::{Db, Refusal};
 
 // ---------------------------------------------------------------------------
 // Puzzles (Lichess puzzle CSV, CC0)

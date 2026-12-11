@@ -1,5 +1,15 @@
 //! Opening book and opening explorer.
-use super::*;
+
+use anyhow::Result;
+use knightlm_core::state::{START_FEN, parse_chess};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use shakmaty::{Position, san::SanPlus, uci::UciMove};
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+use crate::Db;
+use crate::positions::{normalize_key, parse_position, position_key};
 
 // ---------------------------------------------------------------------------
 // Openings (CC0 Lichess chess-openings)
@@ -121,6 +131,18 @@ pub fn classify_opening(fen: &str) -> Option<Opening> {
 }
 
 impl Db {
+    /// Aggregate the first plies into `opening_moves` so the explorer answers
+    /// from a small table instead of scanning positions on every request.
+    /// Later writes keep it in step. Returns the number of continuations.
+    pub fn build_opening_index(&self) -> Result<usize> {
+        self.write(|tx| {
+            build_opening_index(tx)?;
+            let count: i64 =
+                tx.query_row("SELECT COUNT(*) FROM opening_moves", [], |row| row.get(0))?;
+            Ok(count as usize)
+        })
+    }
+
     /// Opening name plus the most common continuations in this database.
     pub fn explore(&self, fen: &str) -> Result<Explorer> {
         let pos = parse_position(fen)?;

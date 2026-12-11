@@ -1,6 +1,14 @@
 //! Per-game evals and editable PGN tags.
 
-use super::*;
+use anyhow::Result;
+use rusqlite::types::Value;
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
+use serde::{Deserialize, Serialize};
+
+use crate::catalogs::{game_names, refresh_catalogs};
+use crate::explorer::adjust_opening_index;
+use crate::games::Game;
+use crate::{Db, Refusal};
 
 /// Editable PGN tags. Only the fields present are written.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

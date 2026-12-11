@@ -1,6 +1,14 @@
 //! Repertoire cards and spaced-repetition review.
-use super::*;
-use rusqlite::OptionalExtension;
+
+use anyhow::{Context, Result};
+use knightlm_core::state::START_FEN;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use shakmaty::{CastlingMode, Position, san::SanPlus, uci::UciMove};
+
+use crate::positions::{normalize_variant, position_key};
+use crate::tree::{check_variation_depth, variant_start};
+use crate::{Db, Refusal};
 
 /// The longest SM-2 interval (100 years). Without a limit the interval triples
 /// per correct answer until SQLite cannot represent the due date.
