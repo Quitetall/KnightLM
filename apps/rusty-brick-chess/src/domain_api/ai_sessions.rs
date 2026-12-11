@@ -218,9 +218,7 @@ pub async fn send_ai_turn(
     // away (a closed tab, a reload) is dropped by the server; run inline, the
     // model's answer was then never stored and the session showed a question
     // with no reply. Now the answer is stored and shown next time.
-    tokio::spawn(run_ai_turn(state, id, body))
-        .await
-        .map_err(|error| ApiError::Internal(anyhow::anyhow!(error)))?
+    tokio::spawn(run_ai_turn(state, id, body)).await?
 }
 
 /// The one running turn of a session, and the token `POST /cancel` stops it

@@ -215,8 +215,8 @@ impl From<std::io::Error> for ApiError {
     }
 }
 
-/// Work on the blocking pool that panicked, as [`panic_response`] answers a
-/// handler that did: the client reads a fixed message, the log the payload.
+/// A task that panicked, as [`panic_response`] answers a handler that did: the
+/// client reads a fixed message, the log the payload.
 impl From<tokio::task::JoinError> for ApiError {
     fn from(e: tokio::task::JoinError) -> Self {
         ApiError::Internal(anyhow::Error::new(e).context("internal error"))
