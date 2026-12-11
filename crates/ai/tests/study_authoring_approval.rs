@@ -76,14 +76,14 @@ fn an_approved_study_write_then_applies() {
         .request(Origin::InApp, None, &call, &changeset, 0)
         .expect("queued");
     assert_eq!(
-        store.status(&request.id).expect("status"),
+        store.get(&request.id).expect("get").map(|row| row.status),
         Some(ApprovalStatus::Pending)
     );
 
     // A person approves, then the write runs.
     store.approve(&request.id, 1).expect("approve");
     assert_eq!(
-        store.status(&request.id).expect("status"),
+        store.get(&request.id).expect("get").map(|row| row.status),
         Some(ApprovalStatus::Approved)
     );
     let applied = ToolHost::call(&mut host, &call);

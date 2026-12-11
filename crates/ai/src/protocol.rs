@@ -30,6 +30,13 @@ impl SessionMode {
             Self::Watch => "watch",
         }
     }
+
+    /// The mode a stored spelling names, if this build knows it.
+    pub fn parse(spelling: &str) -> Option<Self> {
+        [Self::Chat, Self::Play, Self::Watch]
+            .into_iter()
+            .find(|mode| mode.as_str() == spelling)
+    }
 }
 
 impl std::fmt::Display for SessionMode {
@@ -190,6 +197,25 @@ pub enum ApprovalStatus {
     Expired,
 }
 
+impl ApprovalStatus {
+    /// Stable wire/database spelling.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Approved => "approved",
+            Self::Denied => "denied",
+            Self::Expired => "expired",
+        }
+    }
+
+    /// The status a stored spelling names, if this build knows it.
+    pub fn parse(spelling: &str) -> Option<Self> {
+        [Self::Pending, Self::Approved, Self::Denied, Self::Expired]
+            .into_iter()
+            .find(|status| status.as_str() == spelling)
+    }
+}
+
 /// A request that a person approve a tool's changeset.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ApprovalRequest {
@@ -286,7 +312,7 @@ pub enum AiEventPayload {
     },
 }
 
-/// An event on a session or match stream.
+/// An event on an assistant session's stream.
 ///
 /// `event_id` increases monotonically per stream; clients reconnect with the
 /// last id they saw. The payload is flattened so the wire shape is
@@ -376,6 +402,46 @@ mod tests {
         let value = serde_json::to_value(&usage_event).unwrap();
         assert_eq!(value["tokens_in"], 3);
         assert!(value.get("usage").is_none());
+    }
+
+    /// `as_str`, `parse` and serde must agree: rows are written with one and
+    /// read with another.
+    #[test]
+    fn spellings_agree_with_serde_and_parse_back() {
+        fn check<T>(all: &[T], as_str: fn(T) -> &'static str, parse: fn(&str) -> Option<T>)
+        where
+            T: Copy + Serialize + PartialEq + std::fmt::Debug,
+        {
+            for value in all {
+                let spelling = as_str(*value);
+                assert_eq!(serde_json::to_value(value).unwrap(), spelling);
+                assert_eq!(parse(spelling), Some(*value));
+            }
+            assert_eq!(parse("something new"), None);
+        }
+        use crate::policy::PermissionScope as Scope;
+        use {ApprovalStatus as Status, SessionMode as Mode};
+        check(
+            &[Mode::Chat, Mode::Play, Mode::Watch],
+            Mode::as_str,
+            Mode::parse,
+        );
+        check(
+            &[
+                Status::Pending,
+                Status::Approved,
+                Status::Denied,
+                Status::Expired,
+            ],
+            Status::as_str,
+            Status::parse,
+        );
+        check(&[Origin::InApp, Origin::Mcp], Origin::as_str, Origin::parse);
+        check(
+            &[Scope::BoardWrite, Scope::StudyContent, Scope::Destructive],
+            Scope::as_str,
+            Scope::parse,
+        );
     }
 
     #[test]

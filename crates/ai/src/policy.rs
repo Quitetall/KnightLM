@@ -53,6 +53,13 @@ impl Origin {
             Self::Mcp => "mcp",
         }
     }
+
+    /// The origin a stored spelling names, if this build knows it.
+    pub fn parse(spelling: &str) -> Option<Self> {
+        [Self::InApp, Self::Mcp]
+            .into_iter()
+            .find(|origin| origin.as_str() == spelling)
+    }
 }
 
 impl std::fmt::Display for Origin {
@@ -82,6 +89,13 @@ impl PermissionScope {
             Self::StudyContent => "study-content",
             Self::Destructive => "destructive",
         }
+    }
+
+    /// The scope a spelling names, if there is one.
+    pub fn parse(spelling: &str) -> Option<Self> {
+        [Self::BoardWrite, Self::StudyContent, Self::Destructive]
+            .into_iter()
+            .find(|scope| scope.as_str() == spelling)
     }
 }
 

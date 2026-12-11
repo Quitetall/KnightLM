@@ -217,12 +217,7 @@ impl<'a> SessionHost<'a> {
         };
         match self.approvals.get(id) {
             Ok(Some(request)) => {
-                let status = match request.status {
-                    rbc_ai::protocol::ApprovalStatus::Pending => "pending",
-                    rbc_ai::protocol::ApprovalStatus::Approved => "approved",
-                    rbc_ai::protocol::ApprovalStatus::Denied => "denied",
-                    rbc_ai::protocol::ApprovalStatus::Expired => "expired",
-                };
+                let status = request.status.as_str();
                 rbc_ai::result::ok(
                     call,
                     format!("approval {status}"),
