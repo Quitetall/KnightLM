@@ -50,6 +50,8 @@ pub struct AppState {
     pub query: RwSignal<String>,
     pub status: RwSignal<String>,
     pub import_text: RwSignal<String>,
+    /// A paste or online import is running: another would store the games twice.
+    pub import_busy: RwSignal<bool>,
     pub recent_files: RwSignal<Vec<(String, usize)>>,
     pub selected_pgn: RwSignal<String>,
     pub game_detail: RwSignal<Option<GameDetail>>,
@@ -248,7 +250,8 @@ pub struct AppState {
     pub engine_dialog: RwSignal<Option<usize>>,
     pub engine_test: RwSignal<Option<EngineInfo>>,
     pub engine_test_busy: RwSignal<bool>,
-    pub library_request: RwSignal<u64>,
+    /// Library list loads and position searches: only the newest answer is shown.
+    pub library_load: crate::latest::Latest,
     pub home_refresh: RwSignal<u64>,
     pub profile_request: RwSignal<u64>,
     /// The last board error, shown in the strip.
@@ -309,6 +312,7 @@ impl AppState {
             query: RwSignal::new(String::new()),
             status: RwSignal::new(String::new()),
             import_text: RwSignal::new(String::new()),
+            import_busy: RwSignal::new(false),
             recent_files: RwSignal::new(read_recent_files()),
             selected_pgn: RwSignal::new(String::new()),
             game_detail: RwSignal::new(None::<api::GameDetail>),
@@ -503,7 +507,7 @@ impl AppState {
             engine_dialog: RwSignal::new(None::<usize>),
             engine_test: RwSignal::new(None::<api::EngineInfo>),
             engine_test_busy: RwSignal::new(false),
-            library_request: RwSignal::new(0_u64),
+            library_load: crate::latest::Latest::new(),
             home_refresh: RwSignal::new(0_u64),
             profile_request: RwSignal::new(0_u64),
             boards_msg: RwSignal::new(String::new()),

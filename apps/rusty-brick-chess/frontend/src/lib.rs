@@ -143,8 +143,8 @@ pub fn App() -> impl IntoView {
         RwSignal::new("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string());
 
     let reload = handlers::reload(state);
-
-    Effect::new(move |_| reload());
+    // The startup load; every filter control reloads by itself.
+    reload();
 
     let add_collection_clicked = handlers::add_collection_clicked(state);
 

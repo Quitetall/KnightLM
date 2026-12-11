@@ -1996,6 +1996,11 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     ("status.d08", "{name}: {error}", "{name}: {error}"),
     (
+        "status.file_unreadable",
+        "could not read {name}",
+        "no se pudo leer {name}",
+    ),
+    (
         "status.d09",
         "imported {n} game(s) from {provider}, skipped {skipped} unsupported",
         "{n} partida(s) importada(s) desde {provider}, {skipped} no compatibles omitidas",
