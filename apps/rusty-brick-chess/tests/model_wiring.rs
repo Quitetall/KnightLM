@@ -453,6 +453,69 @@ async fn chat_on_runs_a_coach_turn_and_chat_off_runs_the_play_harness() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rated_match_refuses_chat_and_takeback_and_drops_the_reasoning() {
+    unsafe { std::env::set_var(KEY_NAME, KEY_VALUE) };
+    let play = rbc_ai::model_turn::format_play_completion("mirror", "e7e5");
+    let (base, fake) = serve_fake(&[play.clone(), play]).await;
+    let state = state();
+    let id = register(&state, "Fake", &base, Some(KEY_NAME)).await;
+    let seat = format!("provider:{id}");
+
+    // The same turn in a casual game keeps the reasoning and may be taken back.
+    let casual = new_match(&state, &seat, false).await;
+    let (status, turn, text) = call(
+        &state,
+        "POST",
+        &format!("/api/ai/matches/{casual}/model-move"),
+        Some(json!({"chat": false})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert_eq!(turn["reasoning"], "mirror", "{text}");
+    let (status, _, text) = call(
+        &state,
+        "POST",
+        &format!("/api/ai/matches/{casual}/takeback"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+
+    let rated = new_match(&state, &seat, true).await;
+    for (action, body) in [
+        ("chat", Some(json!({"message": "hint?"}))),
+        ("takeback", None),
+    ] {
+        let (status, refusal, text) = call(
+            &state,
+            "POST",
+            &format!("/api/ai/matches/{rated}/{action}"),
+            body,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{action}: {text}");
+        assert!(
+            refusal["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("competitive")),
+            "{action}: {text}"
+        );
+    }
+    let (status, turn, text) = call(
+        &state,
+        "POST",
+        &format!("/api/ai/matches/{rated}/model-move"),
+        Some(json!({"chat": false})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert_eq!(turn["move"]["uci"], "e7e5", "{text}");
+    assert_eq!(turn["reasoning"], Value::Null, "{text}");
+    // The refused chat never reached the model.
+    assert_eq!(fake.lock().unwrap().seen.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_coach_seat_answers_chat_messages_and_the_chat_rolls() {
     let (base, fake) = serve_fake(&["Develop a knight.".to_string()]).await;
     let state = state();
