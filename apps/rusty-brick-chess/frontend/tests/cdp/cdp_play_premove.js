@@ -8,7 +8,7 @@ const { playHelpers } = require("./play");
 
 withBrowser(async (ctx) => {
   const { command, evaluate, view, screenshot } = ctx;
-  const { status, game, openSetup, chooseAi, choose, start, move } = playHelpers(ctx);
+  const { status, game, openSetup, chooseAi, choose, start, move, square } = playHelpers(ctx);
   await view("home");
   await openSetup();
   await chooseAi("bot");
@@ -112,6 +112,28 @@ withBrowser(async (ctx) => {
   await waitFor(async () => (await pressed()) === all[last - 2], "ArrowLeft did not step back twice");
   await key("End");
   await waitFor(async () => (await pressed()) === all[last], "End did not return to the live move");
+
+  // A piece picked up while the machine thinks stays picked up when the reply lands,
+  // so the move being made carries on as an ordinary move.
+  const legal = (await game(id)).legal_moves;
+  const pawn = ["a3", "h3", "b3", "g3"].find(san => legal.includes(san));
+  assert.ok(pawn, "no quiet pawn move to make: " + legal.join(" "));
+  await move(pawn[0] + "2", pawn);
+  await waitFor(async () => (await evaluate("window.held")) === 1, "the machine's reply was not requested");
+  await waitFor(() => evaluate(`!!document.querySelector(".play-board.premoving")`), "the board did not take premoves");
+  const selected = () => evaluate(`document.querySelector('.play-board [data-square].selected')?.dataset.square || ""`);
+  await square("b1");
+  await waitFor(async () => (await selected()) === "b1", "clicking the knight did not pick it up");
+  // (The server may already hold the reply; the page shows it once released.)
+  await evaluate("window.releaseModel()");
+  await waitFor(async () => (await status()) === "Your move", "the machine's reply did not land");
+  assert.equal(await selected(), "b1", "the machine's reply dropped the piece you were holding");
+  const before = (await sans()).length;
+  const to = await evaluate(`document.querySelector('.play-board [data-square].target, .play-board [data-square].capture')?.dataset.square || ""`);
+  assert.ok(to, "the held knight shows no square to go to");
+  await square(to);
+  await waitFor(async () => (await sans()).length === before + 1, "the held knight's move was not played");
+  assert.match((await sans())[before], /^N/, "the move played was not the knight's");
 
   console.log("RBC_PLAY_PREMOVE_PASS");
 }).catch(error => {
