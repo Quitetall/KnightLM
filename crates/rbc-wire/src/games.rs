@@ -141,3 +141,107 @@ pub struct DatabaseInfo {
     pub path: String,
     pub current: bool,
 }
+
+/// Editable PGN tags. Only the fields present are written.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GameTags {
+    #[serde(default)]
+    pub event: Option<String>,
+    #[serde(default)]
+    pub site: Option<String>,
+    #[serde(default)]
+    pub date: Option<String>,
+    #[serde(default)]
+    pub round: Option<String>,
+    #[serde(default)]
+    pub white: Option<String>,
+    #[serde(default)]
+    pub black: Option<String>,
+    #[serde(default)]
+    pub result: Option<String>,
+    #[serde(default)]
+    pub white_elo: Option<i32>,
+    #[serde(default)]
+    pub black_elo: Option<i32>,
+    #[serde(default)]
+    pub time_control: Option<String>,
+}
+
+/// PGN text: games to import (`POST /api/games`, a repertoire's import) or a
+/// game's whole move tree (`PUT /api/games/{id}/tree`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PgnText {
+    pub pgn: String,
+}
+
+/// What `POST /api/games` stored: the new games' ids.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GamesImported {
+    pub imported: Vec<i64>,
+}
+
+/// `POST /api/import/{lichess|chesscom}`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OnlineImport {
+    pub username: String,
+    #[serde(default)]
+    pub max: Option<u32>,
+    #[serde(default)]
+    pub months: Option<u32>,
+}
+
+/// What an import from a website did.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OnlineImported {
+    pub imported: usize,
+    pub skipped: usize,
+}
+
+/// A node of a game's move tree, by its path.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TreePath {
+    pub path: String,
+}
+
+/// `POST /api/games/{id}/tree/add`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AddTreeMove {
+    pub parent: String,
+    pub san: String,
+    #[serde(default)]
+    pub clock: Option<String>,
+}
+
+/// The game after `POST /api/games/{id}/tree/add`, and the path of the move.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TreeMoveAdded {
+    pub game: Game,
+    pub path: String,
+}
+
+/// `POST /api/games/{id}/moves/truncate`: keep the main line up to `ply`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TruncateMoves {
+    pub ply: usize,
+}
+
+/// An annotation on the game named in the path; a `game_id` in the body, as
+/// older clients sent, is ignored.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewAnnotation {
+    pub ply: i64,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub comment: Option<String>,
+    #[serde(default)]
+    pub nag: Option<i64>,
+    #[serde(default)]
+    pub shapes: Option<String>,
+}
+
+/// A collection's or a database's name, to create, rename or switch to.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Named {
+    pub name: String,
+}

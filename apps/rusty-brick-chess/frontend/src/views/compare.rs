@@ -51,22 +51,10 @@ pub fn CompareView(ctx: AppCtx) -> impl IntoView {
         {
             return;
         }
-        if let Ok(scope) = scope
-            && scope.get("active").and_then(|a| a.as_bool()) == Some(true)
-        {
-            let l = scope
-                .get("left")
-                .and_then(|v| v.as_str())
-                .map(str::to_string);
-            let r = scope
-                .get("right")
-                .and_then(|v| v.as_str())
-                .map(str::to_string);
-            if let (Some(l), Some(r)) = (l, r) {
-                left.set(Some(l.clone()));
-                right.set(Some(r.clone()));
-                active_scope.set(Some((l, r)));
-            }
+        if let Ok(Some(scope)) = scope {
+            left.set(Some(scope.left.clone()));
+            right.set(Some(scope.right.clone()));
+            active_scope.set(Some((scope.left, scope.right)));
         }
     });
 

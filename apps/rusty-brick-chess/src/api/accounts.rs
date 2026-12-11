@@ -1,4 +1,8 @@
 use super::*;
+use rbc_wire::{
+    AccountImport, AccountImported, LinkAccount, SaveSession, SessionNotice, StoredSession,
+    UnlinkAccount,
+};
 
 #[derive(Serialize)]
 pub struct AccountView {
@@ -53,16 +57,6 @@ pub async fn accounts(State(state): State<AppState>) -> Result<Json<Vec<AccountV
     Ok(Json(state.with_db(accounts_view).await?))
 }
 
-#[derive(Deserialize)]
-pub struct LinkBody {
-    pub provider: String,
-    pub username: String,
-    /// A token REFERENCE: an environment variable name or
-    /// `keyring:<service>/<account>`. A raw token is refused and never stored.
-    #[serde(default)]
-    pub token_ref: Option<String>,
-}
-
 /// Whether `provider` is Lichess (or else Chess.com); anything else is refused.
 fn is_lichess(provider: &str) -> Result<bool, ApiError> {
     match provider.to_lowercase().as_str() {
@@ -74,7 +68,7 @@ fn is_lichess(provider: &str) -> Result<bool, ApiError> {
 
 pub async fn link_account(
     State(state): State<AppState>,
-    Json(body): Json<LinkBody>,
+    Json(body): Json<LinkAccount>,
 ) -> Result<Json<Vec<AccountView>>, ApiError> {
     let lichess = is_lichess(&body.provider)?;
     let reference = body
@@ -120,14 +114,9 @@ pub async fn link_account(
     Ok(Json(view))
 }
 
-#[derive(Deserialize)]
-pub struct ProviderBody {
-    pub provider: String,
-}
-
 pub async fn unlink_account(
     State(state): State<AppState>,
-    Json(body): Json<ProviderBody>,
+    Json(body): Json<UnlinkAccount>,
 ) -> Result<Json<Vec<AccountView>>, ApiError> {
     let changes: &[(&str, Option<&str>)] = match body.provider.to_lowercase().as_str() {
         "lichess" => &[
@@ -148,17 +137,10 @@ pub async fn unlink_account(
     Ok(Json(view))
 }
 
-#[derive(Deserialize)]
-pub struct AccountImportBody {
-    pub provider: String,
-    #[serde(default)]
-    pub max: Option<u32>,
-}
-
 pub async fn import_account_games(
     State(state): State<AppState>,
-    Json(body): Json<AccountImportBody>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+    Json(body): Json<AccountImport>,
+) -> Result<Json<AccountImported>, ApiError> {
     let lichess = is_lichess(&body.provider)?;
     let max = body.max.unwrap_or(50).clamp(1, 500);
     let (username, token) = state
@@ -193,22 +175,16 @@ pub async fn import_account_games(
         lichess.then_some(has_token),
     )
     .await?;
-    Ok(Json(serde_json::json!({
-        "imported": imported,
-        "skipped": skipped,
-        "provider": body.provider.to_lowercase(),
-    })))
+    Ok(Json(AccountImported {
+        imported,
+        skipped,
+        provider: body.provider.to_lowercase(),
+    }))
 }
 
 #[derive(Deserialize)]
 pub struct SessionQuery {
     pub client: String,
-}
-
-#[derive(Deserialize)]
-pub struct SessionBody {
-    pub client: String,
-    pub payload: String,
 }
 
 fn valid_client(client: &str) -> bool {
@@ -221,12 +197,12 @@ fn valid_client(client: &str) -> bool {
 pub async fn get_session(
     State(state): State<AppState>,
     Query(q): Query<SessionQuery>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<StoredSession>, ApiError> {
     if !valid_client(&q.client) {
         return Err(ApiError::BadRequest("invalid client id".into()));
     }
     let payload = state.with_db(move |db| db.load_session(&q.client)).await?;
-    Ok(Json(serde_json::json!({ "payload": payload })))
+    Ok(Json(StoredSession { payload }))
 }
 
 /// `GET /api/session/notice`
@@ -236,12 +212,12 @@ pub async fn get_session(
 /// tabs went.
 pub async fn session_notice(
     State(state): State<AppState>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    let legacy = state.with_db(|db| db.legacy_session_count()).await?;
-    Ok(Json(serde_json::json!({
-        "reset": legacy > 0,
-        "legacy_sessions": legacy,
-    })))
+) -> Result<Json<SessionNotice>, ApiError> {
+    let legacy_sessions = state.with_db(|db| db.legacy_session_count()).await?;
+    Ok(Json(SessionNotice {
+        reset: legacy_sessions > 0,
+        legacy_sessions,
+    }))
 }
 
 /// The largest saved session (the open boards and tabs, as JSON).
@@ -252,7 +228,7 @@ pub const SESSION_BODY_LIMIT: usize = 2 * MAX_SESSION_PAYLOAD + 64 * 1024;
 
 pub async fn put_session(
     State(state): State<AppState>,
-    Json(body): Json<SessionBody>,
+    Json(body): Json<SaveSession>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     if !valid_client(&body.client) {
         return Err(ApiError::BadRequest("invalid client id".into()));

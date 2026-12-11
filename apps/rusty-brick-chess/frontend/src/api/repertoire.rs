@@ -2,6 +2,7 @@
 
 use super::*;
 
+use rbc_wire::{CardReview, Imported, NewRepertoire, PgnText};
 pub use rbc_wire::{Repertoire, RepertoireCard};
 
 pub async fn repertoires() -> Result<Vec<Repertoire>, String> {
@@ -9,9 +10,11 @@ pub async fn repertoires() -> Result<Vec<Repertoire>, String> {
 }
 
 pub async fn create_repertoire(name: &str, color: &str) -> Result<Repertoire, String> {
-    post("/api/repertoires", &json!({ "name": name, "color": color }))
-        .json()
-        .await
+    let body = NewRepertoire {
+        name: name.into(),
+        color: color.into(),
+    };
+    post("/api/repertoires", &body).json().await
 }
 
 pub async fn delete_repertoire(id: i64) -> Result<(), String> {
@@ -19,13 +22,11 @@ pub async fn delete_repertoire(id: i64) -> Result<(), String> {
 }
 
 pub async fn import_repertoire_pgn(id: i64, pgn: &str) -> Result<usize, String> {
-    let v: Value = post(
-        &format!("/api/repertoires/{id}/import"),
-        &json!({ "pgn": pgn }),
-    )
-    .json()
-    .await?;
-    Ok(v["imported"].as_u64().unwrap_or(0) as usize)
+    let body = PgnText { pgn: pgn.into() };
+    let done: Imported = post(&format!("/api/repertoires/{id}/import"), &body)
+        .json()
+        .await?;
+    Ok(done.imported)
 }
 
 pub async fn next_repertoire_card(id: i64) -> Result<Option<RepertoireCard>, String> {
@@ -33,19 +34,16 @@ pub async fn next_repertoire_card(id: i64) -> Result<Option<RepertoireCard>, Str
 }
 
 pub async fn review_repertoire_card(card_id: i64, correct: bool) -> Result<RepertoireCard, String> {
-    post(
-        "/api/repertoires/review",
-        &json!({ "card_id": card_id, "correct": correct }),
-    )
-    .json()
-    .await
+    post("/api/repertoires/review", &CardReview { card_id, correct })
+        .json()
+        .await
 }
 
 pub async fn import_repertoire_game(repertoire_id: i64, game_id: i64) -> Result<usize, String> {
-    let v: Value = post_empty(&format!(
+    let done: Imported = post_empty(&format!(
         "/api/repertoires/{repertoire_id}/import-game/{game_id}"
     ))
     .json()
     .await?;
-    Ok(v["imported"].as_u64().unwrap_or(0) as usize)
+    Ok(done.imported)
 }

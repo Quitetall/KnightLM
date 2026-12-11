@@ -1,15 +1,6 @@
 use super::*;
 use rbc_ai::reads::{Engine, EngineLine};
 
-#[derive(Deserialize)]
-pub struct ChatBody {
-    pub message: String,
-    #[serde(default)]
-    pub fen: Option<String>,
-    #[serde(default)]
-    pub depth: Option<u32>,
-}
-
 /// The engine a dock turn analyses with. Each analysis starts it in an engine
 /// slot and quits it before the slot goes back, so no slot is held while the
 /// model writes its next reply.
@@ -41,7 +32,7 @@ impl Engine for SlotEngine {
 /// `POST /api/chat`: one turn of the Analysis dock.
 pub async fn chat(
     State(state): State<AppState>,
-    Json(body): Json<ChatBody>,
+    Json(body): Json<rbc_wire::DockChat>,
 ) -> Result<Json<rbc_wire::DockReply>, ApiError> {
     let settings = effective(&state).await?;
     let url = settings

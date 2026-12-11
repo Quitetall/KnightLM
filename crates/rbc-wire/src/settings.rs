@@ -156,3 +156,24 @@ impl From<Settings> for SettingsInput {
         }
     }
 }
+
+/// `PUT /api/session`: the open boards and tabs of one browser, as JSON text.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SaveSession {
+    pub client: String,
+    pub payload: String,
+}
+
+/// `GET /api/session`: what that browser saved last, if anything.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StoredSession {
+    pub payload: Option<String>,
+}
+
+/// `GET /api/session/notice`: whether this database was reset, and how many
+/// old sessions the reset set aside.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionNotice {
+    pub reset: bool,
+    pub legacy_sessions: i64,
+}

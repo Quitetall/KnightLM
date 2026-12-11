@@ -5,8 +5,10 @@
 //! builds for wasm32 as well as natively: nothing here may pull in storage,
 //! networking or an async runtime.
 
+mod accounts;
 mod ai;
 mod analysis;
+mod assets;
 mod boards;
 mod dock;
 mod games;
@@ -16,15 +18,21 @@ mod settings;
 mod studies;
 mod training;
 
+pub use accounts::{AccountImport, AccountImported, LinkAccount, UnlinkAccount};
 pub use ai::{AiMatch, AiSession, AiTurn, ApprovalQueue, ApprovalRequest, ApprovalStatus, Origin};
 pub use analysis::{
-    AnalyzeBody, AnalyzeReply, EngineAnalysis, EngineLine, Engines, GameOver, TablebaseReply,
+    AnalyzeBody, AnalyzeReply, ConsoleCommand, ConsoleOutput, ConsoleStart, ConsoleStarted,
+    EngineAnalysis, EngineLine, EngineTest, Engines, GameOver, TablebaseReply,
 };
-pub use boards::{Board, Workspace};
-pub use dock::{Arrow, Circle, ClientAction, DEFAULT_COLOR, DockReply};
+pub use assets::{PieceSetUpload, SoundUpload, VisionImage};
+pub use boards::{
+    Board, CopyBoard, CreateBoard, CreateWorkspace, ReparentBoard, UpdateBoard, Workspace,
+};
+pub use dock::{Arrow, Circle, ClientAction, DEFAULT_COLOR, DockChat, DockReply};
 pub use games::{
-    Annotation, Collection, Continuation, DatabaseInfo, EvalRow, EventRow, Explorer, Game,
-    PlayerRow, Profile, QueryResponse, Stats,
+    AddTreeMove, Annotation, Collection, Continuation, DatabaseInfo, EvalRow, EventRow, Explorer,
+    Game, GameTags, GamesImported, Named, NewAnnotation, OnlineImport, OnlineImported, PgnText,
+    PlayerRow, Profile, QueryResponse, Stats, TreeMoveAdded, TreePath, TruncateMoves,
 };
 pub use play::{
     ClockState, ENGINE_ELO_MAX, ENGINE_ELO_MIN, LAMU_KNIGHTLM_MODEL, LAMU_PROVIDER, MatchConfig,
@@ -32,6 +40,15 @@ pub use play::{
     TEST_BOT_MODEL, TEST_BOT_PROVIDER, TimeControl, WatchSettings,
 };
 pub use runtime::{BaseModel, Code, Phase, PythonInfo, RuntimeMode, RuntimeStatus};
-pub use settings::{EngineEntry, Settings, SettingsInput, UI_LOOKS};
-pub use studies::{Chapter, Study, StudyProgress, StudyVersion};
-pub use training::{Puzzle, PuzzleAttempt, Repertoire, RepertoireCard, ThemeCount};
+pub use settings::{
+    EngineEntry, SaveSession, SessionNotice, Settings, SettingsInput, StoredSession, UI_LOOKS,
+};
+pub use studies::{
+    Chapter, CompareScope, CreateChapter, CreateStudy, DEFAULT_READER, NewChapterBoard,
+    PrimaryBoard, PublishStudy, ReorderChapters, ScopeState, SetProgress, Study, StudyProgress,
+    StudyVersion, UpdateChapter, UpdateStudy,
+};
+pub use training::{
+    CardReview, Imported, NewRepertoire, Puzzle, PuzzleAttempt, PuzzleCsv, PuzzleRated, PuzzleTry,
+    Repertoire, RepertoireCard, ThemeCount,
+};

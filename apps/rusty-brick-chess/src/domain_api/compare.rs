@@ -1,23 +1,15 @@
-use serde::Serialize;
+use rbc_wire::{CompareScope, ScopeState};
 
 use super::*;
 
 /// The setting the compare scope lives under.
 const COMPARE_SCOPE: &str = "compare_scope";
 
-/// Two studies to compare, as stored and as a client sends them.
-#[derive(Serialize, Deserialize)]
-pub struct CompareScope {
-    pub left: String,
-    pub right: String,
-}
-
 /// The two studies currently being compared, if any. A cleared scope is
 /// stored as "", which reads as none.
-fn compare_scope(db: &rbc_db::Db) -> Option<(String, String)> {
+fn compare_scope(db: &rbc_db::Db) -> Option<CompareScope> {
     let raw = db.setting(COMPARE_SCOPE).ok().flatten()?;
-    let scope: CompareScope = serde_json::from_str(&raw).ok()?;
-    Some((scope.left, scope.right))
+    serde_json::from_str(&raw).ok()
 }
 
 /// The compact directory the assistant sees while a scope is set.
@@ -25,7 +17,7 @@ fn compare_scope(db: &rbc_db::Db) -> Option<(String, String)> {
 /// One line per study, not the diff itself: a directory tells the model what it
 /// is looking at, and the tools are how it reads any of it.
 pub(super) fn compare_directory(db: &rbc_db::Db) -> Vec<rbc_context::BoardSummary> {
-    let Some((left, right)) = compare_scope(db) else {
+    let Some(CompareScope { left, right }) = compare_scope(db) else {
         return Vec::new();
     };
     let mut summaries = Vec::new();
@@ -53,22 +45,19 @@ pub(super) fn compare_directory(db: &rbc_db::Db) -> Vec<rbc_context::BoardSummar
 /// `GET /api/compare/scope` — what is being compared, if anything.
 pub async fn get_compare_scope(
     State(state): State<AppState>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    Ok(Json(
-        match state.with_db(|db| Ok(compare_scope(db))).await? {
-            Some((left, right)) => {
-                serde_json::json!({"left": left, "right": right, "active": true})
-            }
-            None => serde_json::json!({"active": false}),
-        },
-    ))
+) -> Result<Json<ScopeState>, ApiError> {
+    let scope = state.with_db(|db| Ok(compare_scope(db))).await?;
+    Ok(Json(ScopeState {
+        active: scope.is_some(),
+        scope,
+    }))
 }
 
 /// `PUT /api/compare/scope` — compare these two studies.
 pub async fn set_compare_scope(
     State(state): State<AppState>,
     Json(scope): Json<CompareScope>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<ScopeState>, ApiError> {
     if scope.left == scope.right {
         return Err(ApiError::BadRequest(
             "a study cannot be compared with itself".into(),
@@ -91,19 +80,23 @@ pub async fn set_compare_scope(
     if !saved {
         return Err(ApiError::NotFound);
     }
-    Ok(Json(
-        serde_json::json!({"left": scope.left, "right": scope.right, "active": true}),
-    ))
+    Ok(Json(ScopeState {
+        active: true,
+        scope: Some(scope),
+    }))
 }
 
 /// `DELETE /api/compare/scope` — stop comparing.
 pub async fn clear_compare_scope(
     State(state): State<AppState>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<ScopeState>, ApiError> {
     state
         .with_db(|db| db.set_setting(COMPARE_SCOPE, ""))
         .await?;
-    Ok(Json(serde_json::json!({"active": false})))
+    Ok(Json(ScopeState {
+        active: false,
+        scope: None,
+    }))
 }
 
 #[derive(Deserialize)]

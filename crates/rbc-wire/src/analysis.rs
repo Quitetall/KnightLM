@@ -214,3 +214,39 @@ mod tests {
         assert_eq!(answers[1].lines[0].best_move, "e2e4");
     }
 }
+
+/// `POST /api/engines/test`: the engine program to try.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EngineTest {
+    pub path: String,
+}
+
+/// `POST /api/engine/console/start`: absent or empty starts the first configured
+/// engine.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ConsoleStart {
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+/// The engine console after it started.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConsoleStarted {
+    pub running: bool,
+    pub name: String,
+}
+
+/// `POST /api/engine/console/command`: one UCI line, and how long to collect
+/// the engine's answer (500 ms when absent).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConsoleCommand {
+    pub command: String,
+    #[serde(default)]
+    pub wait_ms: Option<u64>,
+}
+
+/// The lines the engine printed after a console command.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConsoleOutput {
+    pub output: Vec<String>,
+}

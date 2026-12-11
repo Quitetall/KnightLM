@@ -37,7 +37,6 @@ pub use ai::{AiEventRow, AiTurnInput, SessionProfile};
 pub use annotations::AnnotationInput;
 pub use approvals::{AiApproval, AiApprovalInput};
 pub use boards::BoardWriteError;
-pub use evals::GameTags;
 pub use explorer::{Opening, classify_opening};
 pub use games::{GameQuery, PlayerRecord};
 pub use import::ArchiveGame;
@@ -46,8 +45,8 @@ pub use positions::normalize_variant;
 pub use providers::ProviderRow;
 pub use rbc_wire::{
     AiMatch, AiSession, AiTurn, Annotation, Board, Chapter, Collection, Continuation, EvalRow,
-    EventRow, Explorer, Game, PlayerRow, Puzzle, PuzzleAttempt, QueryResponse, Repertoire,
-    RepertoireCard, Stats, Study, StudyProgress, StudyVersion, Workspace,
+    EventRow, Explorer, Game, GameTags, PlayerRow, Puzzle, PuzzleAttempt, QueryResponse,
+    Repertoire, RepertoireCard, Stats, Study, StudyProgress, StudyVersion, Workspace,
 };
 pub use refusal::Refusal;
 

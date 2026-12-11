@@ -566,34 +566,23 @@ pub(crate) fn save_tags(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy +
         };
         let text = |value: String| {
             let value = value.trim().to_owned();
-            if value.is_empty() {
-                serde_json::Value::Null
-            } else {
-                serde_json::Value::String(value)
-            }
+            (!value.is_empty()).then_some(value)
         };
-        let number = |value: String| {
-            value
-                .trim()
-                .parse::<i32>()
-                .ok()
-                .map(serde_json::Value::from)
-                .unwrap_or(serde_json::Value::Null)
+        let number = |value: String| value.trim().parse::<i32>().ok();
+        let tags = api::GameTags {
+            event: text(tag_event.get_untracked()),
+            site: text(tag_site.get_untracked()),
+            date: text(tag_date.get_untracked()),
+            round: text(tag_round.get_untracked()),
+            white: text(tag_white.get_untracked()),
+            black: text(tag_black.get_untracked()),
+            result: text(tag_result.get_untracked()),
+            white_elo: number(tag_white_elo.get_untracked()),
+            black_elo: number(tag_black_elo.get_untracked()),
+            time_control: text(tag_time_control.get_untracked()),
         };
-        let payload = serde_json::json!({
-            "event": text(tag_event.get_untracked()),
-            "site": text(tag_site.get_untracked()),
-            "date": text(tag_date.get_untracked()),
-            "round": text(tag_round.get_untracked()),
-            "white": text(tag_white.get_untracked()),
-            "black": text(tag_black.get_untracked()),
-            "result": text(tag_result.get_untracked()),
-            "white_elo": number(tag_white_elo.get_untracked()),
-            "black_elo": number(tag_black_elo.get_untracked()),
-            "time_control": text(tag_time_control.get_untracked()),
-        });
         spawn_detached(async move {
-            match api::save_tags(id, payload).await {
+            match api::save_tags(id, &tags).await {
                 Ok(d) => {
                     status.set(i18n::t(&language.get(), "status.m28").into());
                     if selected_game_id.get_untracked() == Some(id) {

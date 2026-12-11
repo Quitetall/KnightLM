@@ -57,3 +57,43 @@ pub struct ThemeCount {
     pub theme: String,
     pub count: i64,
 }
+
+/// `POST /api/repertoires`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewRepertoire {
+    pub name: String,
+    pub color: String,
+}
+
+/// `POST /api/repertoires/review`: whether the card was answered right.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CardReview {
+    pub card_id: i64,
+    pub correct: bool,
+}
+
+/// How many rows an import added: repertoire lines or puzzles.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Imported {
+    pub imported: usize,
+}
+
+/// `POST /api/puzzles/attempt`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PuzzleTry {
+    pub puzzle_id: String,
+    pub solved: bool,
+}
+
+/// The person's puzzle rating before and after an attempt.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PuzzleRated {
+    pub rating_before: i32,
+    pub rating_after: i32,
+}
+
+/// `POST /api/puzzles/import`: puzzles in Lichess's CSV layout.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PuzzleCsv {
+    pub csv: String,
+}

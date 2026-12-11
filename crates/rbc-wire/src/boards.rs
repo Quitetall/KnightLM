@@ -31,3 +31,57 @@ pub struct Board {
     pub created: i64,
     pub updated: i64,
 }
+
+/// `POST /api/workspaces`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateWorkspace {
+    pub title: String,
+    #[serde(default = "analysis")]
+    pub kind: String,
+}
+
+/// `POST /api/boards`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateBoard {
+    pub parent_kind: String,
+    pub parent_id: String,
+    #[serde(default = "analysis")]
+    pub kind: String,
+    pub title: String,
+    pub start_fen: String,
+    #[serde(default = "empty_object")]
+    pub content_json: String,
+}
+
+fn analysis() -> String {
+    "analysis".into()
+}
+
+fn empty_object() -> String {
+    "{}".into()
+}
+
+/// `PUT /api/boards/{id}`: new content, if the board is still at the revision
+/// the caller saw.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateBoard {
+    pub expected_revision: i64,
+    pub content_json: String,
+}
+
+/// `POST /api/boards/{id}/copy`: an absent parent copies beside the original.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CopyBoard {
+    pub parent_kind: Option<String>,
+    pub parent_id: Option<String>,
+    pub title: Option<String>,
+}
+
+/// `POST /api/boards/{id}/reparent`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReparentBoard {
+    pub parent_kind: String,
+    pub parent_id: String,
+    /// The revision the caller saw; a board that moved on is a conflict.
+    pub expected_revision: i64,
+}

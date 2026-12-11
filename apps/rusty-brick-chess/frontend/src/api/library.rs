@@ -3,13 +3,14 @@
 use super::*;
 
 pub use rbc_wire::{Collection, DatabaseInfo, Stats};
+use rbc_wire::{Named, OnlineImport, OnlineImported};
 
 pub async fn collections() -> Result<Vec<Collection>, String> {
     get("/api/collections").json().await
 }
 
 pub async fn create_collection(name: &str) -> Result<Collection, String> {
-    post("/api/collections", &json!({ "name": name }))
+    post("/api/collections", &Named { name: name.into() })
         .json()
         .await
 }
@@ -25,13 +26,13 @@ pub async fn databases() -> Result<Vec<DatabaseInfo>, String> {
 }
 
 pub async fn create_database(name: &str) -> Result<(), String> {
-    post("/api/databases", &json!({ "name": name }))
+    post("/api/databases", &Named { name: name.into() })
         .done()
         .await
 }
 
 pub async fn switch_database(name: &str) -> Result<(), String> {
-    post("/api/databases/switch", &json!({ "name": name }))
+    post("/api/databases/switch", &Named { name: name.into() })
         .done()
         .await
 }
@@ -48,22 +49,24 @@ pub async fn import_online(
     username: &str,
     max: u32,
 ) -> Result<(usize, usize), String> {
-    let v: Value = post(
-        &format!("/api/import/{provider}"),
-        &json!({ "username": username, "max": max }),
-    )
-    .json()
-    .await?;
-    Ok((
-        v["imported"].as_u64().unwrap_or(0) as usize,
-        v["skipped"].as_u64().unwrap_or(0) as usize,
-    ))
+    let body = OnlineImport {
+        username: username.into(),
+        max: Some(max),
+        months: None,
+    };
+    let done: OnlineImported = post(&format!("/api/import/{provider}"), &body)
+        .json()
+        .await?;
+    Ok((done.imported, done.skipped))
 }
 
 pub async fn rename_collection(id: i64, name: &str) -> Result<(), String> {
-    patch(&format!("/api/collections/{id}"), &json!({ "name": name }))
-        .done()
-        .await
+    patch(
+        &format!("/api/collections/{id}"),
+        &Named { name: name.into() },
+    )
+    .done()
+    .await
 }
 
 pub async fn delete_collection(id: i64) -> Result<(), String> {

@@ -3,8 +3,11 @@
 use super::*;
 use std::cell::Cell;
 
-use rbc_wire::SettingsInput;
 pub use rbc_wire::{EngineEntry, Profile, Settings};
+use rbc_wire::{
+    PieceSetUpload, SaveSession, SessionNotice, SettingsInput, SoundUpload, StoredSession,
+    VisionImage,
+};
 
 /// The settings a person can unset.
 fn optional(settings: &mut SettingsInput) -> [&mut Option<String>; 5] {
@@ -100,15 +103,18 @@ pub struct VisionResult {
 }
 
 pub async fn recognize_image(image: &str) -> Result<VisionResult, String> {
-    post("/api/vision/recognize", &json!({ "image": image }))
-        .json()
-        .await
+    let body = VisionImage {
+        image: image.into(),
+    };
+    post("/api/vision/recognize", &body).json().await
 }
 
 pub async fn upload_sound(name: &str, data_url: &str) -> Result<(), String> {
     post(
         &format!("/api/sounds/custom/{}", encode(name)),
-        &json!({ "data": data_url }),
+        &SoundUpload {
+            data: data_url.into(),
+        },
     )
     .done()
     .await
@@ -134,9 +140,11 @@ pub async fn upload_piece_set(
     name: &str,
     files: &std::collections::BTreeMap<String, String>,
 ) -> Result<Vec<PieceSetInfo>, String> {
-    post("/api/pieces", &json!({ "name": name, "files": files }))
-        .json()
-        .await
+    let body = PieceSetUpload {
+        name: name.into(),
+        files: files.clone(),
+    };
+    post("/api/pieces", &body).json().await
 }
 
 pub async fn delete_piece_set(name: &str) -> Result<Vec<PieceSetInfo>, String> {
@@ -147,27 +155,23 @@ pub async fn delete_piece_set(name: &str) -> Result<Vec<PieceSetInfo>, String> {
 
 /// Whether this database was reset, and how many old sessions were set aside.
 pub async fn session_notice() -> Result<(bool, i64), String> {
-    let value: Value = get("/api/session/notice").json().await?;
-    Ok((
-        value["reset"].as_bool().unwrap_or(false),
-        value["legacy_sessions"].as_i64().unwrap_or(0),
-    ))
+    let notice: SessionNotice = get("/api/session/notice").json().await?;
+    Ok((notice.reset, notice.legacy_sessions))
 }
 
 pub async fn load_session(client: &str) -> Result<Option<String>, String> {
-    let value: Value = get(&format!("/api/session?client={}", encode(client)))
+    let stored: StoredSession = get(&format!("/api/session?client={}", encode(client)))
         .json()
         .await?;
-    Ok(value["payload"].as_str().map(str::to_owned))
+    Ok(stored.payload)
 }
 
 pub async fn save_session(client: &str, payload: &str) -> Result<(), String> {
-    put(
-        "/api/session",
-        &json!({ "client": client, "payload": payload }),
-    )
-    .done()
-    .await
+    let body = SaveSession {
+        client: client.into(),
+        payload: payload.into(),
+    };
+    put("/api/session", &body).done().await
 }
 
 #[cfg(test)]

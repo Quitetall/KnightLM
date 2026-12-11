@@ -55,14 +55,9 @@ pub async fn download_vision(
     Ok(Json(vision_status(&state)))
 }
 
-#[derive(Deserialize)]
-pub struct VisionImage {
-    pub image: String,
-}
-
 pub async fn recognize_image(
     State(state): State<AppState>,
-    Json(body): Json<VisionImage>,
+    Json(body): Json<rbc_wire::VisionImage>,
 ) -> Result<Json<crate::vision::Recognition>, ApiError> {
     let bytes = data_url_bytes(&body.image, "The image could not be read.")?;
     if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {

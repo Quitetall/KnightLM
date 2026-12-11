@@ -1,4 +1,5 @@
 use super::*;
+use rbc_wire::{Imported, PuzzleCsv, PuzzleRated, PuzzleTry};
 
 pub async fn stats(State(state): State<AppState>) -> Result<Json<rbc_db::Stats>, ApiError> {
     Ok(Json(state.with_db(|db| db.stats()).await?))
@@ -55,36 +56,25 @@ pub async fn puzzle_themes(
     Ok(Json(themes))
 }
 
-#[derive(Deserialize)]
-pub struct PuzzleAttemptBody {
-    pub puzzle_id: String,
-    pub solved: bool,
-}
-
 pub async fn puzzle_attempt(
     State(state): State<AppState>,
-    Json(body): Json<PuzzleAttemptBody>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    let (before, after) = state
+    Json(body): Json<PuzzleTry>,
+) -> Result<Json<PuzzleRated>, ApiError> {
+    let (rating_before, rating_after) = state
         .with_db(move |db| db.record_puzzle_attempt(&body.puzzle_id, body.solved))
         .await?;
-    Ok(Json(serde_json::json!({
-        "rating_before": before,
-        "rating_after": after,
-    })))
-}
-
-#[derive(Deserialize)]
-pub struct PuzzleImport {
-    pub csv: String,
+    Ok(Json(PuzzleRated {
+        rating_before,
+        rating_after,
+    }))
 }
 
 pub async fn import_puzzles(
     State(state): State<AppState>,
-    Json(body): Json<PuzzleImport>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    let n = state
+    Json(body): Json<PuzzleCsv>,
+) -> Result<Json<Imported>, ApiError> {
+    let imported = state
         .with_db(move |db| db.import_puzzles_csv(&body.csv))
         .await?;
-    Ok(Json(serde_json::json!({ "imported": n })))
+    Ok(Json(Imported { imported }))
 }

@@ -605,7 +605,7 @@ mod tests {
         state.model_url = Some(format!("http://{}/", listener.local_addr().unwrap()));
         let app = axum::Router::new().route("/", axum::routing::post(model));
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let body = ChatBody {
+        let body = rbc_wire::DockChat {
             message: "what is best here?".into(),
             fen: None,
             depth: Some(1),

@@ -6,6 +6,7 @@ pub use rbc_wire::{
     AnalyzeBody, AnalyzeReply, Arrow, Circle, ClientAction, DockReply, EngineAnalysis,
     EngineLine as Analysis, Engines, Explorer, GameOver, TablebaseReply as Tablebase,
 };
+use rbc_wire::{ConsoleCommand, ConsoleOutput, ConsoleStart, ConsoleStarted, DockChat, EngineTest};
 
 pub async fn ask_engines(body: &AnalyzeBody) -> Result<AnalyzeReply, String> {
     post("/api/analyze", body).json().await
@@ -129,9 +130,12 @@ pub async fn game_report(id: i64, depth: u32) -> Result<GameReport, String> {
 }
 
 pub async fn chat(fen: &str, message: &str) -> Result<DockReply, String> {
-    post("/api/chat", &json!({ "message": message, "fen": fen }))
-        .json()
-        .await
+    let body = DockChat {
+        message: message.into(),
+        fen: Some(fen.into()),
+        depth: None,
+    };
+    post("/api/chat", &body).json().await
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -145,33 +149,24 @@ pub struct EngineInfo {
 }
 
 pub async fn test_engine(path: &str) -> Result<EngineInfo, String> {
-    post("/api/engines/test", &json!({ "path": path }))
+    post("/api/engines/test", &EngineTest { path: path.into() })
         .json()
         .await
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct ConsoleStatus {
-    pub name: String,
-}
-
-pub async fn console_start(path: Option<&str>) -> Result<ConsoleStatus, String> {
-    post("/api/engine/console/start", &json!({ "path": path }))
-        .json()
-        .await
+pub async fn console_start(path: Option<&str>) -> Result<ConsoleStarted, String> {
+    let body = ConsoleStart {
+        path: path.map(str::to_owned),
+    };
+    post("/api/engine/console/start", &body).json().await
 }
 
 pub async fn console_command(command: &str, wait_ms: u64) -> Result<Vec<String>, String> {
-    #[derive(Deserialize)]
-    struct Output {
-        output: Vec<String>,
-    }
-    let out: Output = post(
-        "/api/engine/console/command",
-        &json!({ "command": command, "wait_ms": wait_ms }),
-    )
-    .json()
-    .await?;
+    let body = ConsoleCommand {
+        command: command.into(),
+        wait_ms: Some(wait_ms),
+    };
+    let out: ConsoleOutput = post("/api/engine/console/command", &body).json().await?;
     Ok(out.output)
 }
 

@@ -35,25 +35,10 @@ pub async fn annotations(
     Ok(Json(state.with_db(move |db| db.annotations(id)).await?))
 }
 
-/// An annotation on the game named in the path; a `game_id` in the body, as
-/// older clients sent, is ignored.
-#[derive(Deserialize)]
-pub struct AnnotationBody {
-    pub ply: i64,
-    #[serde(default)]
-    pub path: Option<String>,
-    #[serde(default)]
-    pub comment: Option<String>,
-    #[serde(default)]
-    pub nag: Option<i64>,
-    #[serde(default)]
-    pub shapes: Option<String>,
-}
-
 pub async fn add_annotation(
     State(state): State<AppState>,
     Path(id): Path<i64>,
-    Json(body): Json<AnnotationBody>,
+    Json(body): Json<rbc_wire::NewAnnotation>,
 ) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
     let input = AnnotationInput {
         game_id: id,

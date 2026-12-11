@@ -467,12 +467,9 @@ pub async fn cloud_eval(Query(q): Query<CloudQuery>) -> Result<Json<serde_json::
     Ok(Json(value))
 }
 
-#[derive(Deserialize)]
-pub struct EngineTestBody {
-    pub path: String,
-}
-
-pub async fn test_engine(Json(body): Json<EngineTestBody>) -> Json<crate::console::EngineInfo> {
+pub async fn test_engine(
+    Json(body): Json<rbc_wire::EngineTest>,
+) -> Json<crate::console::EngineInfo> {
     let info = tokio::task::spawn_blocking(move || crate::console::probe(&body.path))
         .await
         .unwrap_or_else(|e| crate::console::EngineInfo {
@@ -485,16 +482,10 @@ pub async fn test_engine(Json(body): Json<EngineTestBody>) -> Json<crate::consol
     Json(info)
 }
 
-#[derive(Deserialize)]
-pub struct ConsoleStartBody {
-    #[serde(default)]
-    pub path: Option<String>,
-}
-
 pub async fn console_start(
     State(state): State<AppState>,
-    Json(body): Json<ConsoleStartBody>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+    Json(body): Json<rbc_wire::ConsoleStart>,
+) -> Result<Json<rbc_wire::ConsoleStarted>, ApiError> {
     let settings = effective(&state).await?;
     let path = body
         .path
@@ -513,23 +504,20 @@ pub async fn console_start(
         Ok(name)
     })
     .await??;
-    Ok(Json(serde_json::json!({
-        "running": true,
-        "name": if name.is_empty() { "engine".to_string() } else { name },
-    })))
-}
-
-#[derive(Deserialize)]
-pub struct ConsoleCommandBody {
-    pub command: String,
-    #[serde(default)]
-    pub wait_ms: Option<u64>,
+    Ok(Json(rbc_wire::ConsoleStarted {
+        running: true,
+        name: if name.is_empty() {
+            "engine".to_string()
+        } else {
+            name
+        },
+    }))
 }
 
 pub async fn console_command(
     State(state): State<AppState>,
-    Json(body): Json<ConsoleCommandBody>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+    Json(body): Json<rbc_wire::ConsoleCommand>,
+) -> Result<Json<rbc_wire::ConsoleOutput>, ApiError> {
     let slot = state.console.clone();
     let output = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<String>> {
         let mut guard = lock(&slot);
@@ -539,7 +527,7 @@ pub async fn console_command(
         console.command(&body.command, body.wait_ms.unwrap_or(500))
     })
     .await??;
-    Ok(Json(serde_json::json!({ "output": output })))
+    Ok(Json(rbc_wire::ConsoleOutput { output }))
 }
 
 pub async fn console_stop(

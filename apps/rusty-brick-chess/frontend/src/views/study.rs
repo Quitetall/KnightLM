@@ -132,11 +132,10 @@ pub fn StudyView(
         });
     };
     // A chapter write landed: reload the chapters, or say why it failed.
-    let reload_after =
-        move |study_id: String, result: Result<serde_json::Value, String>| match result {
-            Ok(_) => load_chapters(study_id),
-            Err(error) => message.set(error),
-        };
+    let reload_after = move |study_id: String, result: Result<(), String>| match result {
+        Ok(_) => load_chapters(study_id),
+        Err(error) => message.set(error),
+    };
     let reorder = move |study_id: String, chapter_id: String, delta: isize| {
         let mut ids: Vec<String> =
             chapters.with_untracked(|list| list.iter().map(|c| c.id.clone()).collect());

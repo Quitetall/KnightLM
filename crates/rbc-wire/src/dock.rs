@@ -51,3 +51,13 @@ pub struct DockReply {
     /// Every tool the model called, refused calls too.
     pub tools: Vec<String>,
 }
+
+/// `POST /api/chat`: a message to the dock, about this position.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DockChat {
+    pub message: String,
+    #[serde(default)]
+    pub fen: Option<String>,
+    #[serde(default)]
+    pub depth: Option<u32>,
+}

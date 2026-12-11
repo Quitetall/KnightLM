@@ -6,6 +6,10 @@ pub use rbc_wire::{
     Chapter as ChapterInfo, Study as StudyInfo, StudyProgress as StudyProgressInfo,
     StudyVersion as StudyVersionInfo,
 };
+use rbc_wire::{
+    CompareScope, CreateChapter, CreateStudy, NewChapterBoard, PrimaryBoard, PublishStudy,
+    ReorderChapters, ScopeState, SetProgress, UpdateChapter, UpdateStudy,
+};
 
 /// Progress rows are kept under this user, so changing it loses sight of the
 /// saved ones.
@@ -16,12 +20,11 @@ pub async fn list_studies() -> Result<Vec<StudyInfo>, String> {
 }
 
 pub async fn create_study(title: &str, description_md: &str) -> Result<StudyInfo, String> {
-    post(
-        "/api/studies",
-        &json!({ "title": title, "description_md": description_md }),
-    )
-    .json()
-    .await
+    let body = CreateStudy {
+        title: title.into(),
+        description_md: description_md.into(),
+    };
+    post("/api/studies", &body).json().await
 }
 
 pub async fn list_chapters(study_id: &str) -> Result<Vec<ChapterInfo>, String> {
@@ -30,28 +33,30 @@ pub async fn list_chapters(study_id: &str) -> Result<Vec<ChapterInfo>, String> {
         .await
 }
 
-pub async fn create_chapter(study_id: &str, title: &str, start_fen: &str) -> Result<Value, String> {
-    post(
-        &format!("/api/studies/{study_id}/chapters"),
-        &json!({ "title": title, "start_fen": start_fen }),
-    )
-    .json()
-    .await
+pub async fn create_chapter(study_id: &str, title: &str, start_fen: &str) -> Result<(), String> {
+    let body = CreateChapter {
+        title: title.into(),
+        start_fen: Some(start_fen.into()),
+        notes_md: String::new(),
+    };
+    post(&format!("/api/studies/{study_id}/chapters"), &body)
+        .done()
+        .await
 }
 
 /// Duplicate a chapter; the boards are shared, so an edit shows in both.
-pub async fn duplicate_chapter(study_id: &str, chapter_id: &str) -> Result<Value, String> {
+pub async fn duplicate_chapter(study_id: &str, chapter_id: &str) -> Result<(), String> {
     post_empty(&format!(
         "/api/studies/{study_id}/chapters/{chapter_id}/duplicate"
     ))
-    .json()
+    .done()
     .await
 }
 
 /// Delete a chapter; its boards stay in the database.
-pub async fn delete_chapter(study_id: &str, chapter_id: &str) -> Result<Value, String> {
+pub async fn delete_chapter(study_id: &str, chapter_id: &str) -> Result<(), String> {
     delete(&format!("/api/studies/{study_id}/chapters/{chapter_id}"))
-        .json()
+        .done()
         .await
 }
 
@@ -61,30 +66,27 @@ pub async fn update_chapter(
     chapter_id: &str,
     title: Option<&str>,
     notes_md: Option<&str>,
-) -> Result<Value, String> {
-    let mut body = serde_json::Map::new();
-    if let Some(title) = title {
-        body.insert("title".into(), json!(title));
-    }
-    if let Some(notes) = notes_md {
-        body.insert("notes_md".into(), json!(notes));
-    }
+) -> Result<(), String> {
+    let body = UpdateChapter {
+        title: title.map(str::to_owned),
+        notes_md: notes_md.map(str::to_owned),
+    };
     put(
         &format!("/api/studies/{study_id}/chapters/{chapter_id}"),
         &body,
     )
-    .json()
+    .done()
     .await
 }
 
 /// The full chapter order, as ids.
-pub async fn reorder_chapters(study_id: &str, chapter_ids: &[String]) -> Result<Value, String> {
-    post(
-        &format!("/api/studies/{study_id}/chapters/reorder"),
-        &json!({ "chapter_ids": chapter_ids }),
-    )
-    .json()
-    .await
+pub async fn reorder_chapters(study_id: &str, chapter_ids: &[String]) -> Result<(), String> {
+    let body = ReorderChapters {
+        chapter_ids: chapter_ids.to_vec(),
+    };
+    post(&format!("/api/studies/{study_id}/chapters/reorder"), &body)
+        .done()
+        .await
 }
 
 /// A new board inside a chapter, which joins the strip.
@@ -93,16 +95,17 @@ pub async fn add_chapter_board(
     chapter_id: &str,
     title: &str,
     fen: Option<&str>,
-) -> Result<Value, String> {
-    let mut body = json!({ "title": title });
-    if let Some(fen) = fen {
-        body["fen"] = json!(fen);
-    }
+) -> Result<(), String> {
+    let body = NewChapterBoard {
+        title: Some(title.into()),
+        fen: fen.map(str::to_owned),
+        content_json: None,
+    };
     post(
         &format!("/api/studies/{study_id}/chapters/{chapter_id}/boards"),
         &body,
     )
-    .json()
+    .done()
     .await
 }
 
@@ -111,12 +114,15 @@ pub async fn set_chapter_primary(
     study_id: &str,
     chapter_id: &str,
     board_id: &str,
-) -> Result<Value, String> {
+) -> Result<(), String> {
+    let body = PrimaryBoard {
+        board_id: board_id.into(),
+    };
     post(
         &format!("/api/studies/{study_id}/chapters/{chapter_id}/primary"),
-        &json!({ "board_id": board_id }),
+        &body,
     )
-    .json()
+    .done()
     .await
 }
 
@@ -126,24 +132,21 @@ pub async fn update_study(
     title: Option<&str>,
     description_md: Option<&str>,
 ) -> Result<StudyInfo, String> {
-    let mut body = serde_json::Map::new();
-    if let Some(title) = title {
-        body.insert("title".into(), json!(title));
-    }
-    if let Some(description) = description_md {
-        body.insert("description_md".into(), json!(description));
-    }
+    let body = UpdateStudy {
+        title: title.map(str::to_owned),
+        description_md: description_md.map(str::to_owned),
+        tags: None,
+    };
     put(&format!("/api/studies/{study_id}"), &body).json().await
 }
 
 /// Replace a study's tags.
 pub async fn update_study_tags(study_id: &str, tags: &[String]) -> Result<StudyInfo, String> {
-    put(
-        &format!("/api/studies/{study_id}"),
-        &json!({ "tags": tags }),
-    )
-    .json()
-    .await
+    let body = UpdateStudy {
+        tags: Some(tags.to_vec()),
+        ..UpdateStudy::default()
+    };
+    put(&format!("/api/studies/{study_id}"), &body).json().await
 }
 
 pub async fn publish_study(
@@ -152,7 +155,7 @@ pub async fn publish_study(
 ) -> Result<StudyVersionInfo, String> {
     post(
         &format!("/api/studies/{study_id}/publish"),
-        &json!({ "expected_version": expected_version }),
+        &PublishStudy { expected_version },
     )
     .json()
     .await
@@ -195,34 +198,38 @@ pub async fn set_study_progress(
     board_id: &str,
     completed: bool,
 ) -> Result<(), String> {
-    let body = json!({
-        "chapter_id": chapter_id,
-        "board_id": board_id,
-        "user": PROGRESS_USER,
-        "completed": completed,
-    });
+    let body = SetProgress {
+        chapter_id: chapter_id.into(),
+        board_id: board_id.into(),
+        user: PROGRESS_USER.into(),
+        completed,
+        attempts: 0,
+        score: None,
+        hints: 0,
+        mastery: None,
+    };
     put(&format!("/api/studies/{study_id}/progress"), &body)
         .done()
         .await
 }
 
 /// The studies currently being compared, if any.
-pub async fn compare_scope() -> Result<Value, String> {
-    get("/api/compare/scope").json().await
+pub async fn compare_scope() -> Result<Option<CompareScope>, String> {
+    let state: ScopeState = get("/api/compare/scope").json().await?;
+    Ok(state.scope)
 }
 
 /// Compare these two studies from now on: the assistant sees the scope too.
-pub async fn set_compare_scope(left: &str, right: &str) -> Result<Value, String> {
-    put(
-        "/api/compare/scope",
-        &json!({ "left": left, "right": right }),
-    )
-    .json()
-    .await
+pub async fn set_compare_scope(left: &str, right: &str) -> Result<(), String> {
+    let body = CompareScope {
+        left: left.into(),
+        right: right.into(),
+    };
+    put("/api/compare/scope", &body).done().await
 }
 
-pub async fn clear_compare_scope() -> Result<Value, String> {
-    delete("/api/compare/scope").json().await
+pub async fn clear_compare_scope() -> Result<(), String> {
+    delete("/api/compare/scope").done().await
 }
 
 fn compare_url(left: &str, right: &str) -> String {

@@ -2,9 +2,12 @@
 
 use super::*;
 
-use rbc_wire::QueryResponse;
+use rbc_wire::{
+    AddTreeMove, GamesImported, NewAnnotation, PgnText, QueryResponse, TreeMoveAdded, TreePath,
+    TruncateMoves,
+};
 pub use rbc_wire::{
-    Annotation, EvalRow, EventRow, Game as GameDetail, Game as GameSummary, PlayerRow,
+    Annotation, EvalRow, EventRow, Game as GameDetail, Game as GameSummary, GameTags, PlayerRow,
 };
 
 pub async fn get_game(id: i64) -> Result<GameDetail, String> {
@@ -97,11 +100,8 @@ pub async fn import_pgn(pgn: &str) -> Result<usize, String> {
 }
 
 pub async fn import_pgn_ids(pgn: &str) -> Result<Vec<i64>, String> {
-    #[derive(Deserialize)]
-    struct Imported {
-        imported: Vec<i64>,
-    }
-    let result: Imported = post("/api/games", &json!({ "pgn": pgn })).json().await?;
+    let body = PgnText { pgn: pgn.into() };
+    let result: GamesImported = post("/api/games", &body).json().await?;
     Ok(result.imported)
 }
 
@@ -119,13 +119,13 @@ pub async fn add_annotation(
     nag: Option<i64>,
     shapes: Option<String>,
 ) -> Result<(), String> {
-    let body = json!({
-        "ply": ply,
-        "path": path,
-        "comment": comment,
-        "nag": nag,
-        "shapes": shapes,
-    });
+    let body = NewAnnotation {
+        ply,
+        path,
+        comment,
+        nag,
+        shapes,
+    };
     post(&format!("/api/games/{game_id}/annotations"), &body)
         .done()
         .await
@@ -153,14 +153,14 @@ pub async fn search_position(
     .await
 }
 
-pub async fn save_tags(id: i64, tags: Value) -> Result<GameDetail, String> {
-    patch(&format!("/api/games/{id}"), &tags).json().await
+pub async fn save_tags(id: i64, tags: &GameTags) -> Result<GameDetail, String> {
+    patch(&format!("/api/games/{id}"), tags).json().await
 }
 
 pub async fn truncate_moves(id: i64, ply: usize) -> Result<GameDetail, String> {
     post(
         &format!("/api/games/{id}/moves/truncate"),
-        &json!({ "ply": ply }),
+        &TruncateMoves { ply },
     )
     .json()
     .await
@@ -171,15 +171,18 @@ pub async fn game_pgn_text(id: i64) -> Result<String, String> {
 }
 
 pub async fn update_tree(id: i64, pgn: &str) -> Result<GameDetail, String> {
-    put(&format!("/api/games/{id}/tree"), &json!({ "pgn": pgn }))
-        .json()
-        .await
+    put(
+        &format!("/api/games/{id}/tree"),
+        &PgnText { pgn: pgn.into() },
+    )
+    .json()
+    .await
 }
 
 pub async fn delete_tree_node(id: i64, path: &str) -> Result<GameDetail, String> {
     post(
         &format!("/api/games/{id}/tree/delete"),
-        &json!({ "path": path }),
+        &TreePath { path: path.into() },
     )
     .json()
     .await
@@ -188,7 +191,7 @@ pub async fn delete_tree_node(id: i64, path: &str) -> Result<GameDetail, String>
 pub async fn promote_variation(id: i64, path: &str) -> Result<GameDetail, String> {
     post(
         &format!("/api/games/{id}/tree/promote"),
-        &json!({ "path": path }),
+        &TreePath { path: path.into() },
     )
     .json()
     .await
@@ -200,17 +203,13 @@ pub async fn add_tree_move(
     san: &str,
     clock: Option<&str>,
 ) -> Result<(GameDetail, String), String> {
-    #[derive(Deserialize)]
-    struct Added {
-        game: GameDetail,
-        #[serde(default)]
-        path: String,
-    }
-    let added: Added = post(
-        &format!("/api/games/{id}/tree/add"),
-        &json!({ "parent": parent, "san": san, "clock": clock }),
-    )
-    .json()
-    .await?;
+    let body = AddTreeMove {
+        parent: parent.into(),
+        san: san.into(),
+        clock: clock.map(str::to_owned),
+    };
+    let added: TreeMoveAdded = post(&format!("/api/games/{id}/tree/add"), &body)
+        .json()
+        .await?;
     Ok((added.game, added.path))
 }
