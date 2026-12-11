@@ -472,7 +472,7 @@ impl Play {
             self.matches.with_untracked(|rows| {
                 rows.iter()
                     .find(|row| row.id == id)
-                    .and_then(|row| serde_json::from_str::<MatchConfig>(&row.config_json).ok())
+                    .and_then(|row| row.config.clone())
             })
         });
         let Some(mut config) = config else {

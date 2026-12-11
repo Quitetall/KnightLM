@@ -923,6 +923,46 @@ fn ai_matches_save_state_and_pgn() {
     assert!(saved.pgn.contains("e4"));
 }
 
+/// A match row reads whatever its seats and config hold: a config from the
+/// first matches (before clocks and watch settings) reads with their defaults,
+/// and seats the browser check seeds by hand read as none instead of failing
+/// the list.
+#[test]
+fn a_stored_match_reads_whatever_its_seats_hold() {
+    let db = Db::open_memory().unwrap();
+    db.connection_for_test()
+        .execute_batch(
+            r#"INSERT INTO ai_matches (id, white_json, black_json, config_json, state_json, created)
+               VALUES ('first', '{"kind":"human","name":"A"}',
+                       '{"kind":"model","provider":"p","model":"m"}',
+                       '{"start_fen":"8/8/8/8/8/8/8/K6k w - - 0 1",
+                         "white":{"kind":"human","name":"A"},
+                         "black":{"kind":"model","provider":"p","model":"m"},
+                         "max_plies":300,"max_retries":3,"rated":false,
+                         "ruleset":"standard-v1"}',
+                       '{}', 1);
+               INSERT INTO ai_matches (id, white_json, black_json, state_json, created)
+               VALUES ('fixture', '{"model":"Quartz"}', '{"model":"Zinc"}', '{}', 2);"#,
+        )
+        .unwrap();
+    let rows = db.ai_matches(10).unwrap();
+    let [fixture, first] = rows.as_slice() else {
+        panic!("{rows:?}");
+    };
+    assert_eq!(fixture.id, "fixture");
+    assert_eq!((&fixture.white, &fixture.black), (&None, &None));
+    assert!(fixture.config.is_none(), "the column default '{{}}'");
+
+    assert_eq!(
+        first.white,
+        Some(rbc_wire::Player::Human { name: "A".into() })
+    );
+    let config = first.config.as_ref().expect("the first config shape");
+    assert_eq!(config.black, first.black.clone().unwrap());
+    assert_eq!(config.time_control, None);
+    assert_eq!(config.watch, rbc_wire::WatchSettings::default());
+}
+
 #[test]
 fn ai_session_budget_refuses_a_turn_once_spent() {
     let db = Db::open_memory().unwrap();

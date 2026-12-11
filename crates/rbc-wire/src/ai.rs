@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{ContextDiff, ContextSection, ContextSummary};
+use crate::{ContextDiff, ContextSection, ContextSummary, MatchConfig, Player};
 
 /// The interaction mode of an assistant session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -133,19 +133,47 @@ pub struct AiTurn {
     pub created: i64,
 }
 
+/// A stored match as the match list answers it. The seats and the config it
+/// was created from are strings of JSON, as their columns hold them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiMatch {
     pub id: String,
     pub session_id: Option<String>,
-    pub white_json: String,
-    pub black_json: String,
-    pub config_json: String,
+    #[serde(rename = "white_json", with = "json_text")]
+    pub white: Option<Player>,
+    #[serde(rename = "black_json", with = "json_text")]
+    pub black: Option<Player>,
+    #[serde(rename = "config_json", with = "json_text")]
+    pub config: Option<MatchConfig>,
     pub state_json: String,
     pub pgn: String,
     pub result_json: Option<String>,
     pub termination: Option<String>,
     pub created: i64,
     pub ended: Option<i64>,
+}
+
+/// A value carried as a string of JSON. One its type cannot read (a row
+/// written before the type, or by hand) is `None`, so one odd row cannot
+/// fail the list it is in.
+mod json_text {
+    use serde::de::DeserializeOwned;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::Error};
+
+    pub fn serialize<T: Serialize, S: Serializer>(
+        value: &Option<T>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let text = serde_json::to_string(value).map_err(S::Error::custom)?;
+        serializer.serialize_str(&text)
+    }
+
+    pub fn deserialize<'de, T: DeserializeOwned, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<T>, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Ok(serde_json::from_str(&text).ok())
+    }
 }
 
 /// Where a tool call came from.
@@ -620,5 +648,34 @@ mod tests {
         let read: AiTurnSent = serde_json::from_value(failed).unwrap();
         assert_eq!(read.error.as_deref(), Some("provider down"));
         assert!(read.reply.is_none() && read.context.is_none());
+    }
+
+    /// The match list carries each seat and config as a string of JSON, and a
+    /// row whose string the type cannot read still reads, without it.
+    #[test]
+    fn a_match_row_keeps_its_seats_as_strings_of_json() {
+        let row: AiMatch = serde_json::from_value(serde_json::json!({
+            "id": "m1",
+            "session_id": null,
+            "white_json": r#"{"kind":"human","name":"You"}"#,
+            "black_json": r#"{"model":"Quartz"}"#,
+            "config_json": "{}",
+            "state_json": "{}",
+            "pgn": "",
+            "result_json": null,
+            "termination": null,
+            "created": 1,
+            "ended": null,
+        }))
+        .unwrap();
+        let you = Player::Human { name: "You".into() };
+        assert_eq!(row.white, Some(you.clone()));
+        assert_eq!((row.black.as_ref(), row.config.as_ref()), (None, None));
+
+        let sent = serde_json::to_value(&row).unwrap();
+        assert_eq!(sent["white_json"], r#"{"kind":"human","name":"You"}"#);
+        assert_eq!(sent["black_json"], "null");
+        let read: AiMatch = serde_json::from_value(sent).unwrap();
+        assert_eq!((read.white, read.black), (Some(you), None));
     }
 }

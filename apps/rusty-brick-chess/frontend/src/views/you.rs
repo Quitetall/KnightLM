@@ -70,15 +70,10 @@ impl Page {
             let Ok(rows) = ai_api::list_ai_matches().await else {
                 return;
             };
-            let human = |json: &str| {
-                matches!(
-                    serde_json::from_str::<Player>(json),
-                    Ok(Player::Human { .. })
-                )
-            };
-            let open = rows.iter().filter(|row| {
-                row.ended.is_none() && (human(&row.white_json) || human(&row.black_json))
-            });
+            let human = |seat: &Option<Player>| matches!(seat, Some(Player::Human { .. }));
+            let open = rows
+                .iter()
+                .filter(|row| row.ended.is_none() && (human(&row.white) || human(&row.black)));
             for id in open.map(|row| row.id.as_str()).take(LOOK_AT) {
                 let Ok(game) = ai_api::get_ai_match(id).await else {
                     continue;
