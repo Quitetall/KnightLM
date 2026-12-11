@@ -51,7 +51,7 @@ where
 }
 
 /// A row as the client sees it. Blocking: whether its key resolves can mean a
-/// keyring lookup that waits for a person, so it runs through [`providers_json`].
+/// keyring lookup that waits for a person.
 fn provider_json(row: &rbc_db::ProviderRow) -> Value {
     let models: Vec<ModelCard> = serde_json::from_str(&row.models_json).unwrap_or_default();
     // Whether the named secret resolves, and from where. Never the value.
@@ -77,19 +77,15 @@ fn provider_json(row: &rbc_db::ProviderRow) -> Value {
     })
 }
 
-/// Rows as the client sees them, worked out off the async workers.
-async fn providers_json(rows: Vec<rbc_db::ProviderRow>) -> Result<Vec<Value>, ApiError> {
-    blocking(move || rows.iter().map(provider_json).collect()).await
-}
-
+/// One row as the client sees it, worked out off the async workers.
 async fn one_provider_json(row: rbc_db::ProviderRow) -> Result<Json<Value>, ApiError> {
-    let mut rows = providers_json(vec![row]).await?;
-    Ok(Json(rows.remove(0)))
+    Ok(Json(blocking(move || provider_json(&row)).await?))
 }
 
 pub async fn list_providers(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let rows = state.db.list_providers()?;
-    Ok(Json(json!({ "providers": providers_json(rows).await? })))
+    let providers: Vec<Value> = blocking(move || rows.iter().map(provider_json).collect()).await?;
+    Ok(Json(json!({ "providers": providers })))
 }
 
 pub async fn add_provider(
