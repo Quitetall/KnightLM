@@ -950,7 +950,9 @@ pub fn App() -> impl IntoView {
                                     <li class=if ws_active { "tree-ws active" } else { "tree-ws" }>
                                         <button
                                             class="tree-ws-name"
-                                            on:click=move |_| active_ws.set(ws_key)
+                                            on:click=move |_| if ws_key != active_ws.get_untracked() {
+                                                activate_workspace(ws_key);
+                                            }
                                         >
                                             {title}
                                         </button>
@@ -964,7 +966,10 @@ pub fn App() -> impl IntoView {
                                                         <button
                                                             class=if is_active { "tree-board active" } else { "tree-board" }
                                                             on:click=move |_| {
-                                                                active_ws.set(ws_key);
+                                                                // Through the tab switch, so the old tab's line is saved first.
+                                                                if ws_key != active_ws.get_untracked() {
+                                                                    activate_workspace(ws_key);
+                                                                }
                                                                 select(index);
                                                             }
                                                         >

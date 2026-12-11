@@ -28,6 +28,56 @@ fn to_board_ref(info: &api::BoardInfo) -> BoardRef {
     }
 }
 
+/// A copy of one tab's workspace, without cloning the whole tab list.
+fn find_workspace(workspaces: RwSignal<Vec<Workspace>>, key: u32) -> Option<Workspace> {
+    workspaces.with_untracked(|list| list.iter().find(|w| w.key == key).cloned())
+}
+
+/// Changes one tab's workspace in place. Nothing hears of it when the tab is
+/// gone, as for a late server answer about a closed tab. `f` runs while the
+/// list is borrowed for writing, so it must not read `workspaces`.
+fn update_workspace(
+    workspaces: RwSignal<Vec<Workspace>>,
+    key: u32,
+    f: impl FnOnce(&mut Workspace),
+) {
+    workspaces.maybe_update(|list| match list.iter_mut().find(|w| w.key == key) {
+        Some(ws) => {
+            f(ws);
+            true
+        }
+        None => false,
+    });
+}
+
+/// The key for a new tab.
+fn next_ws_key(s: AppState) -> u32 {
+    let key = s.ws_seq.get_untracked();
+    s.ws_seq.set(key + 1);
+    key
+}
+
+/// Clears what the analysis view shows for the previous line or game, and
+/// drops that game's extras still in flight, so they never land on this one.
+fn reset_analysis_view(s: AppState) {
+    s.report.set(None);
+    s.evals.set(Vec::new());
+    s.lines.set(Vec::new());
+    s.analysis.set(None);
+    s.annotations.set(Vec::new());
+    s.shapes.set(Vec::new());
+    s.tree_current.set(String::new());
+    s.ann_ply.set(0);
+    s.vs_engine.set(false);
+    s.play_uci.set(None);
+    s.thinking.set(false);
+    s.tb_result.set(None);
+    s.tb_status.set(String::new());
+    s.add_collection.set(0);
+    s.game_detail.set(None);
+    s.game_load.cancel();
+}
+
 pub(crate) fn save_workspace(s: AppState) -> impl Fn() + Copy + 'static {
     let AppState {
         active_ws,
@@ -45,10 +95,8 @@ pub(crate) fn save_workspace(s: AppState) -> impl Fn() + Copy + 'static {
         let ply = tree_ply.get_untracked();
         let pgn = selected_pgn.get_untracked();
         let moves = selected_moves.get_untracked();
-        workspaces.update(|list| {
-            if let Some(ws) = list.iter_mut().find(|w| w.key == key)
-                && ws.kind == WorkspaceKind::Analysis
-            {
+        update_workspace(workspaces, key, |ws| {
+            if ws.kind == WorkspaceKind::Analysis {
                 ws.ply = ply;
                 ws.pgn = pgn;
                 ws.moves = moves;
@@ -63,7 +111,6 @@ pub(crate) fn remember_workspace(
     let AppState {
         active_ws,
         workspaces,
-        ws_seq,
         ..
     } = s;
     move |game_id: Option<i64>,
@@ -78,8 +125,7 @@ pub(crate) fn remember_workspace(
         let key = match existing {
             Some(key) => key,
             None => {
-                let key = ws_seq.get_untracked();
-                ws_seq.set(key + 1);
+                let key = next_ws_key(s);
                 let active = active_ws.get_untracked();
                 workspaces.update(|list| {
                     place_tab(
@@ -98,18 +144,23 @@ pub(crate) fn remember_workspace(
                 key
             }
         };
-        workspaces.update(|list| {
-            if let Some(ws) = list.iter_mut().find(|w| w.key == key) {
-                ws.title = title;
-                ws.pgn = pgn;
-                ws.moves = moves;
-                ws.variant = variant;
-                ws.preview_only = preview_only;
-                ws.ply = 0;
-            }
+        update_workspace(workspaces, key, |ws| {
+            ws.title = title;
+            ws.pgn = pgn;
+            ws.moves = moves;
+            ws.variant = variant;
+            ws.preview_only = preview_only;
+            ws.ply = 0;
         });
         active_ws.set(key);
     }
+}
+
+thread_local! {
+    /// The newest board-list reload per tab, and the count that numbers them:
+    /// an older answer for a tab never replaces a newer one.
+    static RELOADS: std::cell::RefCell<(u64, std::collections::HashMap<u32, u64>)> =
+        Default::default();
 }
 
 // Re-read a workspace's boards from the server into the local cache.
@@ -121,24 +172,44 @@ pub(crate) fn reload_boards(s: AppState) -> impl Fn(u32, String) + Copy + 'stati
         ..
     } = s;
     move |key: u32, server_id: String| {
+        let n = RELOADS.with(|reloads| {
+            let mut reloads = reloads.borrow_mut();
+            reloads.0 += 1;
+            let n = reloads.0;
+            reloads.1.insert(key, n);
+            n
+        });
         boards_busy.set(true);
         spawn_local(async move {
-            match api::list_boards(&server_id).await {
+            let answer = api::list_boards(&server_id).await;
+            let (current, idle) = RELOADS.with(|reloads| {
+                let mut reloads = reloads.borrow_mut();
+                let current = reloads.1.get(&key) == Some(&n);
+                if current {
+                    reloads.1.remove(&key);
+                }
+                (current, reloads.1.is_empty())
+            });
+            // The newer reload for this tab owns the list, the message and busy.
+            if !current {
+                return;
+            }
+            match answer {
                 Ok(list) => {
                     let refs: Vec<BoardRef> = list.iter().map(to_board_ref).collect();
-                    workspaces.update(|all| {
-                        if let Some(ws) = all.iter_mut().find(|w| w.key == key) {
-                            ws.boards = refs;
-                            if ws.active_board >= ws.boards.len() {
-                                ws.active_board = 0;
-                            }
+                    update_workspace(workspaces, key, |ws| {
+                        ws.boards = refs;
+                        if ws.active_board >= ws.boards.len() {
+                            ws.active_board = 0;
                         }
                     });
                     boards_msg.set(String::new());
                 }
                 Err(error) => boards_msg.set(error),
             }
-            boards_busy.set(false);
+            if idle {
+                boards_busy.set(false);
+            }
         });
     }
 }
@@ -150,6 +221,44 @@ thread_local! {
         std::cell::RefCell::new(std::collections::HashSet::new());
 }
 
+/// A tab's claim on creating its server workspace, given back when the create
+/// ends, also when the task waiting for it is dropped.
+struct CreateClaim(u32);
+
+impl Drop for CreateClaim {
+    fn drop(&mut self) {
+        CREATING.with(|keys| {
+            keys.borrow_mut().remove(&self.0);
+        });
+    }
+}
+
+/// Tab `key`'s server workspace id, created on first use. None when the tab is
+/// gone or another create for it is in flight (that one fills in `server_id`),
+/// so one tab never gets two server workspaces.
+fn server_workspace(
+    workspaces: RwSignal<Vec<Workspace>>,
+    key: u32,
+) -> Option<impl std::future::Future<Output = Result<String, String>> + 'static> {
+    let ws = find_workspace(workspaces, key)?;
+    let existing = ws.backend().map(str::to_owned);
+    let claim = match existing {
+        Some(_) => None,
+        None if CREATING.with(|keys| keys.borrow_mut().insert(key)) => Some(CreateClaim(key)),
+        None => return None,
+    };
+    Some(async move {
+        if let Some(id) = existing {
+            return Ok(id);
+        }
+        let created = api::create_workspace(&ws.title, ws.kind.as_str()).await;
+        drop(claim);
+        let id = created?.id;
+        update_workspace(workspaces, key, |ws| ws.server_id = Some(id.clone()));
+        Ok(id)
+    })
+}
+
 pub(crate) fn ensure_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
     let AppState {
         boards_busy,
@@ -159,38 +268,13 @@ pub(crate) fn ensure_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
     } = s;
     let reload_boards = crate::handlers::reload_boards(s);
     move |key: u32| {
-        let Some(ws) = workspaces
-            .get_untracked()
-            .into_iter()
-            .find(|w| w.key == key)
-        else {
+        let Some(pending) = server_workspace(workspaces, key) else {
             return;
         };
-        if let Some(server_id) = ws.backend().map(str::to_string) {
-            reload_boards(key, server_id);
-            return;
-        }
-        // Opening a board twice before the server answers must not create
-        // two server workspaces for one tab.
-        if !CREATING.with(|keys| keys.borrow_mut().insert(key)) {
-            return;
-        }
         boards_busy.set(true);
-        let title = ws.title.clone();
-        let kind = ws.kind;
         spawn_local(async move {
-            let created = api::create_workspace(&title, kind.as_str()).await;
-            CREATING.with(|keys| keys.borrow_mut().remove(&key));
-            match created {
-                Ok(info) => {
-                    let server_id = info.id.clone();
-                    workspaces.update(|all| {
-                        if let Some(ws) = all.iter_mut().find(|w| w.key == key) {
-                            ws.server_id = Some(server_id.clone());
-                        }
-                    });
-                    reload_boards(key, info.id);
-                }
+            match pending.await {
+                Ok(id) => reload_boards(key, id),
                 Err(error) => {
                     boards_msg.set(error);
                     boards_busy.set(false);
@@ -216,16 +300,8 @@ pub(crate) fn select_board(s: AppState) -> impl Fn(usize) + Copy + 'static {
     } = s;
     move |index: usize| {
         let key = active_ws.get_untracked();
-        workspaces.update(|all| {
-            if let Some(ws) = all.iter_mut().find(|w| w.key == key) {
-                ws.active_board = index;
-            }
-        });
-        let Some(ws) = workspaces
-            .get_untracked()
-            .into_iter()
-            .find(|w| w.key == key)
-        else {
+        update_workspace(workspaces, key, |ws| ws.active_board = index);
+        let Some(ws) = find_workspace(workspaces, key) else {
             return;
         };
         let Some(board) = ws.boards.get(index).cloned() else {
@@ -257,11 +333,7 @@ pub(crate) fn new_board(s: AppState) -> impl Fn() + Copy + 'static {
     let reload_boards = crate::handlers::reload_boards(s);
     move || {
         let key = active_ws.get_untracked();
-        let Some(ws) = workspaces
-            .get_untracked()
-            .into_iter()
-            .find(|w| w.key == key)
-        else {
+        let Some(ws) = find_workspace(workspaces, key) else {
             return;
         };
         let fen = fen.get_untracked();
@@ -298,11 +370,7 @@ pub(crate) fn copy_active_board(s: AppState) -> impl Fn() + Copy + 'static {
     let reload_boards = crate::handlers::reload_boards(s);
     move || {
         let key = active_ws.get_untracked();
-        let Some(ws) = workspaces
-            .get_untracked()
-            .into_iter()
-            .find(|w| w.key == key)
-        else {
+        let Some(ws) = find_workspace(workspaces, key) else {
             return;
         };
         let Some(board) = ws.active_board_ref() else {
@@ -344,11 +412,7 @@ pub(crate) fn move_active_board(s: AppState) -> impl Fn() + Copy + 'static {
     let reload_boards = crate::handlers::reload_boards(s);
     move || {
         let key = active_ws.get_untracked();
-        let Some(ws) = workspaces
-            .get_untracked()
-            .into_iter()
-            .find(|w| w.key == key)
-        else {
+        let Some(ws) = find_workspace(workspaces, key) else {
             return;
         };
         let Some(board) = ws.active_board_ref() else {
@@ -365,42 +429,24 @@ pub(crate) fn move_active_board(s: AppState) -> impl Fn() + Copy + 'static {
             boards_msg.set("the board is already in this workspace".to_string());
             return;
         }
-        let Some(target) = workspaces
-            .get_untracked()
-            .into_iter()
-            .find(|w| w.key == target_key)
-        else {
+        if find_workspace(workspaces, target_key).is_none() {
             boards_msg.set("that workspace is gone".to_string());
+            return;
+        }
+        let Some(pending) = server_workspace(workspaces, target_key) else {
+            boards_msg.set("that workspace is still being set up; try again".to_string());
             return;
         };
         let source_server = ws.backend().map(str::to_string);
-        let target_title = target.title.clone();
-        let target_kind = target.kind;
-        let target_server = target.backend().map(str::to_string);
         boards_busy.set(true);
         spawn_local(async move {
-            let target_server = match target_server {
-                Some(id) => Some(id),
-                None => match api::create_workspace(&target_title, target_kind.as_str()).await {
-                    Ok(info) => {
-                        let id = info.id.clone();
-                        workspaces.update(|all| {
-                            if let Some(ws) = all.iter_mut().find(|w| w.key == target_key) {
-                                ws.server_id = Some(id.clone());
-                            }
-                        });
-                        Some(id)
-                    }
-                    Err(error) => {
-                        boards_msg.set(error);
-                        boards_busy.set(false);
-                        return;
-                    }
-                },
-            };
-            let Some(target_server) = target_server else {
-                boards_busy.set(false);
-                return;
+            let target_server = match pending.await {
+                Ok(id) => id,
+                Err(error) => {
+                    boards_msg.set(error);
+                    boards_busy.set(false);
+                    return;
+                }
             };
             match api::reparent_board(&board_id, "workspace", &target_server, revision).await {
                 Ok(_) => {
@@ -431,11 +477,7 @@ pub(crate) fn toggle_active_board_lock(s: AppState) -> impl Fn() + Copy + 'stati
     let reload_boards = crate::handlers::reload_boards(s);
     move || {
         let key = active_ws.get_untracked();
-        let Some(ws) = workspaces
-            .get_untracked()
-            .into_iter()
-            .find(|w| w.key == key)
-        else {
+        let Some(ws) = find_workspace(workspaces, key) else {
             return;
         };
         let Some(board) = ws.active_board_ref() else {
@@ -464,31 +506,16 @@ pub(crate) fn toggle_active_board_lock(s: AppState) -> impl Fn() + Copy + 'stati
 pub(crate) fn activate_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
     let AppState {
         active_ws,
-        add_collection,
-        analysis,
-        ann_ply,
-        annotations,
         board_variant,
         editor_variant,
-        evals,
-        game_detail,
         goto_sig,
-        lines,
-        play_uci,
-        report,
         selected_game_id,
         selected_moves,
         selected_pgn,
         selected_title,
-        shapes,
         tab,
-        tb_result,
-        tb_status,
-        thinking,
-        tree_current,
         tree_ply,
         variant_only,
-        vs_engine,
         workspaces,
         ..
     } = s;
@@ -496,11 +523,7 @@ pub(crate) fn activate_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
     let save_workspace = crate::handlers::save_workspace(s);
     move |key: u32| {
         save_workspace();
-        let Some(ws) = workspaces
-            .get_untracked()
-            .into_iter()
-            .find(|w| w.key == key)
-        else {
+        let Some(ws) = find_workspace(workspaces, key) else {
             return;
         };
         active_ws.set(key);
@@ -522,25 +545,9 @@ pub(crate) fn activate_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
         variant_only.set(ws.preview_only);
         tree_ply.set(ws.ply);
         goto_sig.set(Some(ws.ply));
-        report.set(None);
-        evals.set(Vec::new());
-        lines.set(Vec::new());
-        analysis.set(None);
-        annotations.set(Vec::new());
-        shapes.set(Vec::new());
-        tree_current.set(String::new());
-        ann_ply.set(0);
-        vs_engine.set(false);
-        play_uci.set(None);
-        thinking.set(false);
-        tb_result.set(None);
-        tb_status.set(String::new());
-        add_collection.set(0);
-        game_detail.set(None);
+        reset_analysis_view(s);
         if let Some(id) = ws.game_id {
             load_game_extras(s, id);
-        } else {
-            s.game_load.cancel();
         }
         tab.set(Tab::Analysis);
     }
@@ -593,39 +600,24 @@ pub(crate) fn create_analysis_workspace(
 ) -> impl Fn(String, String, Vec<String>, String, usize) + Copy + 'static {
     let AppState {
         active_ws,
-        analysis,
-        annotations,
         board_variant,
         boards_msg,
         editor_variant,
-        evals,
-        game_detail,
         goto_sig,
-        lines,
-        play_uci,
-        report,
         selected_game_id,
         selected_moves,
         selected_pgn,
         selected_title,
-        shapes,
         tab,
-        tb_result,
-        tb_status,
-        thinking,
-        tree_current,
         tree_ply,
         variant_only,
-        vs_engine,
         workspaces,
-        ws_seq,
         ..
     } = s;
     let save_workspace = crate::handlers::save_workspace(s);
     move |title: String, pgn: String, moves: Vec<String>, variant: String, ply: usize| {
         save_workspace();
-        let key = ws_seq.get_untracked();
-        ws_seq.set(key + 1);
+        let key = next_ws_key(s);
         let active = active_ws.get_untracked();
         workspaces.update(|list| {
             place_tab(
@@ -643,43 +635,24 @@ pub(crate) fn create_analysis_workspace(
         // Create the server side straight away. Without it the strip's board
         // actions can only refuse ("the workspace has no server side yet"),
         // which left a fresh tab unable to store a board at all.
-        let server_title = title.clone();
-        let boards_msg_for_create = boards_msg;
-        spawn_local(async move {
-            match api::create_workspace(&server_title, "analysis").await {
-                Ok(created) => {
-                    workspaces.update(|list| {
-                        if let Some(ws) = list.iter_mut().find(|ws| ws.key == key) {
-                            ws.server_id = Some(created.id);
-                        }
-                    });
+        if let Some(pending) = server_workspace(workspaces, key) {
+            spawn_local(async move {
+                if let Err(error) = pending.await {
+                    boards_msg.set(error);
                 }
-                Err(error) => boards_msg_for_create.set(error),
-            }
-        });
+            });
+        }
         active_ws.set(key);
         selected_pgn.set(pgn);
         selected_title.set(title);
         selected_game_id.set(None);
         selected_moves.set(moves);
-        game_detail.set(None);
         editor_variant.set(variant.clone());
         board_variant.set(variant);
         variant_only.set(false);
         tree_ply.set(ply);
         goto_sig.set(Some(ply));
-        report.set(None);
-        evals.set(Vec::new());
-        lines.set(Vec::new());
-        analysis.set(None);
-        annotations.set(Vec::new());
-        shapes.set(Vec::new());
-        tree_current.set(String::new());
-        vs_engine.set(false);
-        play_uci.set(None);
-        thinking.set(false);
-        tb_result.set(None);
-        tb_status.set(String::new());
+        reset_analysis_view(s);
         tab.set(Tab::Analysis);
     }
 }
@@ -701,7 +674,6 @@ pub(crate) fn new_workspace(s: AppState) -> impl Fn() + Copy + 'static {
 pub(crate) fn open_study_board(
     s: AppState,
 ) -> impl Fn((api::BoardInfo, Vec<String>, usize)) + Copy + 'static {
-    let _ = s;
     let create_analysis_workspace = crate::handlers::create_analysis_workspace(s);
     move |(board, moves, ply): (api::BoardInfo, Vec<String>, usize)| {
         let pgn = crate::board::pgn_for(&board, &moves);
@@ -718,7 +690,6 @@ pub(crate) fn pin_session(s: AppState) -> impl Fn(String) + Copy + 'static {
         language,
         tab,
         workspaces,
-        ws_seq,
         ..
     } = s;
     let save_workspace = crate::handlers::save_workspace(s);
@@ -735,8 +706,7 @@ pub(crate) fn pin_session(s: AppState) -> impl Fn(String) + Copy + 'static {
         let key = match existing {
             Some(key) => key,
             None => {
-                let key = ws_seq.get_untracked();
-                ws_seq.set(key + 1);
+                let key = next_ws_key(s);
                 let active = active_ws.get_untracked();
                 workspaces.update(|list| {
                     place_tab(
@@ -766,7 +736,6 @@ pub(crate) fn open_page_tab(s: AppState) -> impl Fn(WorkspaceKind) + Copy + 'sta
         language,
         tab,
         workspaces,
-        ws_seq,
         ..
     } = s;
     let save_workspace = crate::handlers::save_workspace(s);
@@ -785,8 +754,7 @@ pub(crate) fn open_page_tab(s: AppState) -> impl Fn(WorkspaceKind) + Copy + 'sta
                 key
             }
             None => {
-                let key = ws_seq.get_untracked();
-                ws_seq.set(key + 1);
+                let key = next_ws_key(s);
                 let title = match kind {
                     WorkspaceKind::Database => i18n::t(&language.get(), "db.database"),
                     WorkspaceKind::Openings => i18n::t(&language.get(), "nav.openings"),
@@ -811,7 +779,6 @@ pub(crate) fn open_review(s: AppState) -> impl Fn((i64, String)) + Copy + 'stati
         active_ws,
         tab,
         workspaces,
-        ws_seq,
         ..
     } = s;
     let save_workspace = crate::handlers::save_workspace(s);
@@ -831,8 +798,7 @@ pub(crate) fn open_review(s: AppState) -> impl Fn((i64, String)) + Copy + 'stati
                 key
             }
             None => {
-                let key = ws_seq.get_untracked();
-                ws_seq.set(key + 1);
+                let key = next_ws_key(s);
                 workspaces.update(|list| {
                     place_tab(
                         list,
@@ -881,11 +847,7 @@ pub(crate) fn commit_rename(s: AppState) -> impl Fn() + Copy + 'static {
         };
         let text = rename_text.get_untracked().trim().to_owned();
         if !text.is_empty() {
-            workspaces.update(|list| {
-                if let Some(ws) = list.iter_mut().find(|w| w.key == key) {
-                    ws.title = text.clone();
-                }
-            });
+            update_workspace(workspaces, key, |ws| ws.title = text.clone());
             if active_ws.get_untracked() == key
                 && workspaces
                     .with_untracked(|list| list.iter().find(|w| w.key == key).map(|w| w.kind))
@@ -968,33 +930,19 @@ pub(crate) fn switch_tab(s: AppState) -> impl Fn(Tab) + Copy + 'static {
 
 pub(crate) fn open_game_at(s: AppState) -> impl Fn((api::GameSummary, usize)) + Copy + 'static {
     let AppState {
-        add_collection,
-        analysis,
         ann_ply,
-        annotations,
         board_variant,
         editor_variant,
-        evals,
-        game_detail,
         goto_sig,
         language,
-        lines,
-        play_uci,
-        report,
         selected_game_id,
         selected_moves,
         selected_pgn,
         selected_title,
-        shapes,
         status,
         tab,
-        tb_result,
-        tb_status,
-        thinking,
-        tree_current,
         tree_ply,
         variant_only,
-        vs_engine,
         ..
     } = s;
     let remember_workspace = crate::handlers::remember_workspace(s);
@@ -1022,13 +970,12 @@ pub(crate) fn open_game_at(s: AppState) -> impl Fn((api::GameSummary, usize)) + 
         }
         selected_game_id.set(Some(g.id));
         selected_moves.set(sans.clone());
-        selected_title.set(
-            if let Some(v) = g.variant.as_deref().filter(|v| *v != "standard") {
-                format!("{} vs {} · {} · {}", g.white, g.black, g.result, v)
-            } else {
-                format!("{} vs {} · {}", g.white, g.black, g.result)
-            },
-        );
+        selected_title.set(game_title(
+            &g.white,
+            &g.black,
+            &g.result,
+            g.variant.as_deref(),
+        ));
         remember_workspace(
             Some(g.id),
             selected_title.get_untracked(),
@@ -1038,30 +985,16 @@ pub(crate) fn open_game_at(s: AppState) -> impl Fn((api::GameSummary, usize)) + 
             preview_only,
         );
         let ply = if preview_only { 0 } else { ply.min(sans.len()) };
-        report.set(None);
-        evals.set(Vec::new());
-        lines.set(Vec::new());
-        analysis.set(None);
-        tree_current.set(String::new());
+        reset_analysis_view(s);
         tree_ply.set(ply);
         ann_ply.set(ply as i64);
-        shapes.set(Vec::new());
-        vs_engine.set(false);
-        play_uci.set(None);
-        thinking.set(false);
-        tb_result.set(None);
-        tb_status.set(String::new());
         goto_sig.set(Some(ply));
-        add_collection.set(0);
-        annotations.set(Vec::new());
-        game_detail.set(None);
         load_game_extras(s, g.id);
         tab.set(Tab::Analysis);
     }
 }
 
 pub(crate) fn open_game(s: AppState) -> impl Fn(api::GameSummary) + Copy + 'static {
-    let _ = s;
     let open_game_at = crate::handlers::open_game_at(s);
     move |game| open_game_at((game, 0))
 }
@@ -1091,7 +1024,6 @@ pub(crate) fn new_blank_tab(s: AppState) -> impl Fn() + Copy + 'static {
         language,
         tab,
         workspaces,
-        ws_seq,
         ..
     } = s;
     let save_workspace = crate::handlers::save_workspace(s);
@@ -1104,8 +1036,7 @@ pub(crate) fn new_blank_tab(s: AppState) -> impl Fn() + Copy + 'static {
         }) {
             Some(key) => key,
             None => {
-                let key = ws_seq.get_untracked();
-                ws_seq.set(key + 1);
+                let key = next_ws_key(s);
                 workspaces.update(|list| {
                     list.push(Workspace::new(
                         key,
@@ -1128,9 +1059,7 @@ pub(crate) fn duplicate_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static 
     let create_analysis_workspace = crate::handlers::create_analysis_workspace(s);
     move |key: u32| {
         save_workspace();
-        let Some(ws) =
-            workspaces.with_untracked(|list| list.iter().find(|w| w.key == key).cloned())
-        else {
+        let Some(ws) = find_workspace(workspaces, key) else {
             return;
         };
         if ws.kind != WorkspaceKind::Analysis {
@@ -1240,8 +1169,17 @@ pub(crate) fn close_others(s: AppState) -> impl Fn(u32) + Copy + 'static {
     }
 }
 
-/// Answers the unsaved-moves prompt: "save" keeps the moves in the Library first.
-pub(crate) fn resolve_close(s: AppState) -> impl Fn(&'static str) + Copy + 'static {
+/// An answer to the unsaved-moves prompt.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CloseChoice {
+    /// Keep the moves in the Library, then close.
+    Save,
+    Discard,
+    Cancel,
+}
+
+/// Answers the unsaved-moves prompt.
+pub(crate) fn resolve_close(s: AppState) -> impl Fn(CloseChoice) + Copy + 'static {
     let AppState {
         confirm_close,
         status,
@@ -1249,18 +1187,17 @@ pub(crate) fn resolve_close(s: AppState) -> impl Fn(&'static str) + Copy + 'stat
         ..
     } = s;
     let close_workspace = crate::handlers::close_workspace(s);
-    move |choice: &'static str| {
+    move |choice: CloseChoice| {
         let Some(key) = confirm_close.get_untracked() else {
             return;
         };
         confirm_close.set(None);
         match choice {
-            "discard" => close_workspace(key),
-            "save" => {
-                let pgn = workspaces.with_untracked(|list| {
-                    list.iter().find(|w| w.key == key).map(|w| w.pgn.clone())
-                });
-                let Some(pgn) = pgn else { return };
+            CloseChoice::Discard => close_workspace(key),
+            CloseChoice::Save => {
+                let Some(pgn) = find_workspace(workspaces, key).map(|w| w.pgn) else {
+                    return;
+                };
                 spawn_local(async move {
                     match api::import_pgn_ids(&pgn).await {
                         Ok(_) => close_workspace(key),
@@ -1268,38 +1205,41 @@ pub(crate) fn resolve_close(s: AppState) -> impl Fn(&'static str) + Copy + 'stat
                     }
                 });
             }
-            _ => {}
+            CloseChoice::Cancel => {}
         }
     }
 }
 
 /// The open game's annotations, details and evals. Opening another game
-/// before these arrive makes them stale, so game A's data never lands on B.
+/// before these arrive makes them stale, so game A's data never lands on B,
+/// and neither does it on a tab that left the game some other way.
 pub(crate) fn load_game_extras(s: AppState, id: i64) {
     let ticket = s.game_load.ticket();
     let AppState {
         annotations,
         game_detail,
         evals,
+        selected_game_id,
         ..
     } = s;
+    let open = move || ticket.current() && selected_game_id.get_untracked() == Some(id);
     spawn_local(async move {
         let found = api::annotations(id).await;
-        if !ticket.current() {
+        if !open() {
             return;
         }
         if let Ok(a) = found {
             annotations.set(a);
         }
         let detail = api::get_game(id).await;
-        if !ticket.current() {
+        if !open() {
             return;
         }
         if let Ok(d) = detail {
             game_detail.set(Some(d));
         }
         let found = api::evals(id, None).await;
-        if ticket.current()
+        if open()
             && let Ok(e) = found
         {
             evals.set(e);
