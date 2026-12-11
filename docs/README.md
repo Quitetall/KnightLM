@@ -101,6 +101,8 @@ bases (`bases.py`), the CPU preflight (`preflight.py`), resume state (`resume.py
 the training loops as functions BLUT's generic trainer can call; `model.blut_train.test_golden` pins what the move-head
 loop computes, bit for bit. `model.blut_train.test_parity` checks that the generic trainer, with the move-head
 ingredients of `knightlm_blut.joint` (apps/blut-knightlm), trains the same way as the loop, step for step.
+`model.blut_train.test_task_parity` checks the same for the loop of `model.encoder.task` and `model.train.masked`, with
+`knightlm_blut.task`.
 
 ### 5. Evaluation (`model/eval/`)
 
