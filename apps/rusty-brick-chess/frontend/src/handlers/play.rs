@@ -626,34 +626,45 @@ pub(crate) fn request_match_move(s: AppState) -> impl Fn(String, u32) + Copy + '
             &[("name", entry.name.clone())],
         ));
         spawn_local(async move {
-            let reply = api::analyze_engine(&board_fen, depth, &entry.path).await;
+            let body = api::AnalyzeBody {
+                fen: &board_fen,
+                variant: "standard",
+                depth,
+                lines: 1,
+                engines: api::Engines::Named(&entry.path),
+            };
+            let reply = api::ask_engines(&body).await;
             if !match_running.get_untracked() || match_epoch.get_untracked() != epoch {
                 return;
             }
-            match reply {
-                Ok(mv) => {
-                    if let Some(over) = mv.game_over {
-                        let result = if over == "checkmate" {
-                            if white_moves { "0-1" } else { "1-0" }
-                        } else {
-                            "1/2-1/2"
-                        };
-                        match_result.set(result.to_owned());
-                        match_status.set(i18n::tf(
-                            &language.get(),
-                            "status.d25",
-                            &[("result", result.to_string()), ("over", over.clone())],
-                        ));
-                        match_running.set(false);
-                        return;
-                    }
-                    if mv.best_move.is_empty() || mv.best_move == "(none)" {
-                        match_result.set("1/2-1/2".into());
-                        match_status.set(i18n::t(&language.get(), "status.m09").into());
-                        match_running.set(false);
-                        return;
-                    }
-                    match_play.set(Some(mv.best_move));
+            if let Ok(api::AnalyzeReply {
+                game_over: Some(over),
+                ..
+            }) = &reply
+            {
+                let result = if over == "checkmate" {
+                    if white_moves { "0-1" } else { "1-0" }
+                } else {
+                    "1/2-1/2"
+                };
+                match_result.set(result.to_owned());
+                match_status.set(i18n::tf(
+                    &language.get(),
+                    "status.d25",
+                    &[("result", result.to_string()), ("over", over.clone())],
+                ));
+                match_running.set(false);
+                return;
+            }
+            let lines = reply.and_then(api::AnalyzeReply::lines);
+            match lines.map(|lines| lines.into_iter().next().map(|line| line.best_move)) {
+                Ok(Some(best_move)) if !best_move.is_empty() && best_move != "(none)" => {
+                    match_play.set(Some(best_move));
+                }
+                Ok(_) => {
+                    match_result.set("1/2-1/2".into());
+                    match_status.set(i18n::t(&language.get(), "status.m09").into());
+                    match_running.set(false);
                 }
                 Err(error) => {
                     match_status.set(error);

@@ -84,16 +84,37 @@ fn mover_win(a: &api::Analysis) -> f64 {
     .win_percent()
 }
 
+/// The winning chance, 0 to 100, of the side that just moved, from the
+/// engines' answer about the position its move led to. A mate given wins and
+/// a stalemate draws, though no engine is asked about them. None when the
+/// engine failed.
+fn mover_win_after(after: api::AnalyzeReply) -> Option<f64> {
+    if after.engines.is_empty() {
+        return after
+            .game_over
+            .map(|over| if over == "checkmate" { 100.0 } else { 50.0 });
+    }
+    let reply = after.lines().ok()?.into_iter().next()?;
+    Some(100.0 - mover_win(&reply))
+}
+
 /// Whether the move that led from `root` to `after` is about as good as the
 /// engine's best in `root`. An engine failure counts as no.
 async fn near_best(root: &str, after: &str) -> bool {
-    let (Ok(best), Ok(reply)) = (
+    let body = api::AnalyzeBody {
+        fen: after,
+        variant: "standard",
+        depth: 12,
+        lines: 1,
+        engines: api::Engines::Default,
+    };
+    let (Ok(best), Ok(after)) = (
         api::analyze(root, 12, "standard").await,
-        api::analyze(after, 12, "standard").await,
+        api::ask_engines(&body).await,
     ) else {
         return false;
     };
-    close_enough(mover_win(&best), 100.0 - mover_win(&reply))
+    mover_win_after(after).is_some_and(|mine| close_enough(mover_win(&best), mine))
 }
 
 /// How the try at the open mistake is going.
@@ -307,6 +328,41 @@ mod tests {
             close_enough(40.0, 45.0),
             "better than the engine's line is fine"
         );
+    }
+
+    #[test]
+    fn a_move_that_mates_is_won_and_one_that_stalemates_is_drawn() {
+        let over = |reason: &str| api::AnalyzeReply {
+            game_over: Some(reason.into()),
+            engines: Vec::new(),
+        };
+        assert_eq!(mover_win_after(over("checkmate")), Some(100.0));
+        assert_eq!(mover_win_after(over("stalemate")), Some(50.0));
+    }
+
+    #[test]
+    fn the_engines_word_on_the_reply_is_turned_round_and_its_failure_is_no_answer() {
+        let answer = |error: Option<&str>| api::AnalyzeReply {
+            game_over: None,
+            engines: vec![api::EngineAnalysis {
+                name: "Engine".into(),
+                lines: vec![api::Analysis {
+                    best_move: "d8h4".into(),
+                    score_cp: None,
+                    mate: Some(1),
+                    depth: 12,
+                    pv: vec!["d8h4".into()],
+                    nodes: None,
+                }],
+                error: error.map(Into::into),
+            }],
+        };
+        assert_eq!(
+            mover_win_after(answer(None)),
+            Some(0.0),
+            "the reply mates, so the move lost"
+        );
+        assert_eq!(mover_win_after(answer(Some("spawn /engine"))), None);
     }
 
     #[test]

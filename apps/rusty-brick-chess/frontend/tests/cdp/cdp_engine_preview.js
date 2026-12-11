@@ -49,7 +49,7 @@ withBrowser(async ({ evaluate, click, clickText, setField, view, open, watchFetc
   if (origin === position) throw new Error("fixture did not advance");
   await waitFor(() => evaluate('document.querySelector(".analysis")?.dataset.analysisMode === "simple"'), "review did not open in Simple");
   await mode("detailed");
-  const analyze = "/api/analyze", lines = "/api/analyze/lines";
+  const analyze = "/api/analyze";
   const held = async route => (await fetched(route)).some(call => call.held);
   const lastAnalyzed = async () => (await fetched(analyze)).at(-1)?.request;
   await watchFetch(analyze);
@@ -94,13 +94,13 @@ withBrowser(async ({ evaluate, click, clickText, setField, view, open, watchFetc
 
   // Delay a real response after the server has computed it. Move to another ply
   // before releasing it, then ensure the old PV cannot reappear at that ply.
-  await watchFetch(lines);
-  await hold(lines);
+  await hold(analyze);
   await waitFor(() => engineButton("Lines"), "could not request delayed line");
-  await waitFor(() => held(lines), "server did not return delayed line");
+  await waitFor(() => held(analyze), "server did not return delayed line");
+  if ((await lastAnalyzed())?.lines !== 3) throw new Error("the delayed answer is not the Lines request");
   await nextRecorded();
   await waitFor(async () => (await boardFen()) !== origin, "did not navigate from the analyzed ply");
-  await release(lines);
+  await release(analyze);
   // Allow the released promise and reactive update to complete.
   await evaluate("new Promise(resolve => setTimeout(resolve, 400))");
   if (await evaluate('!!document.querySelector(".lines .preview-engine-line")')) throw new Error("stale result appeared at another ply");

@@ -352,7 +352,6 @@ pub fn router(state: api::AppState) -> Router {
             "/api/settings",
             get(api::get_settings).put(api::put_settings),
         )
-        .route("/api/analyze/lines", get(api::analyze_lines))
         .route(
             "/api/games",
             get(api::list_games)
@@ -363,7 +362,6 @@ pub fn router(state: api::AppState) -> Router {
         .route("/api/you", get(api::you))
         .route("/api/import/lichess", post(api::import_lichess))
         .route("/api/import/chesscom", post(api::import_chesscom))
-        .route("/api/analyze/engines", get(api::analyze_engines))
         .route(
             "/api/games/{id}",
             get(api::get_game)
@@ -405,7 +403,6 @@ pub fn router(state: api::AppState) -> Router {
         .route("/api/puzzles/import", post(api::import_puzzles))
         .route("/api/games/{id}/report", get(api::game_report))
         .route("/api/analyze", post(api::analyze))
-        .route("/api/analyze/engine", post(api::analyze_engine))
         .route("/api/chat", post(api::chat))
         // An API path no route matches is a JSON 404 for any method, not the
         // app page with 200 (GET) or an empty 405 (anything else).
