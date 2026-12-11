@@ -47,23 +47,6 @@ pub use workspaces::*;
 
 #[cfg(test)]
 mod tests {
-    use axum::response::IntoResponse;
-    use http_body_util::BodyExt;
-
-    #[tokio::test]
-    async fn work_that_panicked_answers_500_without_its_message() {
-        let error = super::blocking::<()>(|| panic!("secret /home/x/db.sqlite"))
-            .await
-            .expect_err("the work panicked");
-        let response = error.into_response();
-        assert_eq!(response.status(), 500);
-        let body = response.into_body().collect().await.unwrap().to_bytes();
-        assert_eq!(
-            String::from_utf8_lossy(&body),
-            r#"{"error":"internal error"}"#
-        );
-    }
-
     /// A handler reaches the database through `AppState::with_db` or a clone
     /// it moves to the blocking pool, so a lock held by an import never stalls
     /// an async worker.

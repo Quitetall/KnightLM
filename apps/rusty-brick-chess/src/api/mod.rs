@@ -94,9 +94,7 @@ impl AppState {
 pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, ApiError> {
-    tokio::task::spawn_blocking(work)
-        .await
-        .map_err(|error| ApiError::Internal(anyhow::Error::new(error).context("internal error")))
+    Ok(tokio::task::spawn_blocking(work).await?)
 }
 
 #[derive(Debug)]
