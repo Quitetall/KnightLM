@@ -20,7 +20,6 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
         rep_board,
         rep_card,
         rep_color,
-        rep_correct,
         rep_feedback,
         rep_id,
         rep_name,
@@ -169,11 +168,23 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
         .into_any()
     };
 
+    let card_load = Latest::new();
+    // The card whose review is on its way: a second move on it is not graded.
+    let reviewing = StoredValue::new(None::<i64>);
     let load_card = move |id: i64| {
+        let ticket = card_load.ticket();
+        // Never show one repertoire's card under another's orientation.
+        if rep_id.get_untracked() != id {
+            rep_card.set(None);
+        }
         rep_id.set(id);
         rep_feedback.set(String::new());
         spawn_in_view(async move {
-            match api::next_repertoire_card(id).await {
+            let result = api::next_repertoire_card(id).await;
+            if !ticket.current() {
+                return;
+            }
+            match result {
                 Ok(Some(card)) => {
                     rep_board.set(line_pgn(&card.fen, &[], "standard"));
                     rep_card.set(Some(card));
@@ -221,6 +232,7 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
             match api::delete_repertoire(id).await {
                 Ok(()) => {
                     if rep_id.get_untracked() == id {
+                        card_load.cancel();
                         rep_card.set(None);
                     }
                     if let Ok(list) = api::repertoires().await {
@@ -260,30 +272,42 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
         let Some(card) = rep_card.get_untracked() else {
             return;
         };
-        if !rep_feedback.get_untracked().is_empty() {
+        if !rep_feedback.get_untracked().is_empty() || reviewing.get_value() == Some(card.id) {
             return;
         }
+        reviewing.set_value(Some(card.id));
         let correct = uci == card.uci;
         let expected = card.san.clone();
+        let card_id = card.id;
         // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
-            match api::review_repertoire_card(card.id, correct).await {
+            let result = api::review_repertoire_card(card_id, correct).await;
+            let _ = reviewing.try_update_value(|r| {
+                if *r == Some(card_id) {
+                    *r = None;
+                }
+            });
+            // The answer is shown only on the card it grades.
+            let still_open = rep_card.with_untracked(|c| c.as_ref().map(|c| c.id)) == Some(card_id);
+            match result {
                 Ok(updated) => {
-                    rep_correct.set(correct);
-                    rep_feedback.set(if correct {
-                        format!(
-                            "Correct — next review in {} day(s)",
-                            updated.interval_days.max(1.0) as i64
-                        )
-                    } else {
-                        format!("Wrong — expected {expected}")
-                    });
-                    rep_card.set(Some(updated));
+                    if still_open {
+                        rep_feedback.set(if correct {
+                            format!(
+                                "Correct — next review in {} day(s)",
+                                updated.interval_days.max(1.0) as i64
+                            )
+                        } else {
+                            format!("Wrong — expected {expected}")
+                        });
+                        rep_card.set(Some(updated));
+                    }
                     if let Ok(list) = api::repertoires().await {
                         reps.set(list);
                     }
                 }
-                Err(e) => rep_feedback.set(e),
+                Err(e) if still_open => rep_feedback.set(e),
+                Err(e) => status.set(e),
             }
         });
     };
@@ -309,6 +333,7 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
                                                 .unwrap_or_else(|| "white".into())
                                         })
                                         on_move=Callback::new(on_rep_move)
+                                        interaction_disabled=Signal::derive(move || !rep_feedback.get().is_empty())
                                     />
                                 </div>
                                 <aside class="engine-pane">
@@ -316,11 +341,7 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
                                     <div class="best">
                                         {format!(
                                             "Play {}'s move",
-                                            if card.fen.split_whitespace().nth(1) == Some("b") {
-                                                "Black"
-                                            } else {
-                                                "White"
-                                            },
+                                            if white_to_move(&card.fen) { "White" } else { "Black" },
                                         )}
                                     </div>
                                     <div class="muted">{move || rep_feedback.get()}</div>
