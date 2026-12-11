@@ -623,8 +623,7 @@ fn database_target(db_dir: &Path, picked: &Path) -> Result<(String, PathBuf), St
         .and_then(|stem| stem.to_str())
         .map(str::trim)
         .unwrap_or_default();
-    let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ' ');
-    if name.is_empty() || !name.chars().all(allowed) {
+    if !rusty_brick_chess::api::database_name_ok(name) {
         return Err("database names may use letters, digits, spaces, '-' and '_'".into());
     }
     Ok((name.to_owned(), db_dir.join(format!("{name}.db"))))

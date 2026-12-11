@@ -73,6 +73,18 @@ pub struct AppState {
     pub turn_cancels: Arc<Mutex<std::collections::HashMap<String, rbc_ai::provider::Cancellation>>>,
 }
 
+impl AppState {
+    /// Database work, on the blocking pool: a call can wait on the one
+    /// connection behind an import or a migration, and an async worker must not.
+    pub(crate) async fn with_db<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Db) -> anyhow::Result<T> + Send + 'static,
+    ) -> Result<T, ApiError> {
+        let db = self.db.clone();
+        Ok(tokio::task::spawn_blocking(move || work(&db)).await??)
+    }
+}
+
 #[derive(Debug)]
 pub enum ApiError {
     BadRequest(String),
@@ -133,6 +145,12 @@ impl From<serde_json::Error> for ApiError {
 
 impl From<std::io::Error> for ApiError {
     fn from(e: std::io::Error) -> Self {
+        ApiError::Internal(e.into())
+    }
+}
+
+impl From<tokio::task::JoinError> for ApiError {
+    fn from(e: tokio::task::JoinError) -> Self {
         ApiError::Internal(e.into())
     }
 }

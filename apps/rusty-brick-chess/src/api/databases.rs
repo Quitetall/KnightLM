@@ -42,18 +42,23 @@ pub struct DatabaseBody {
     pub name: String,
 }
 
-fn database_path(state: &AppState, name: &str) -> Result<std::path::PathBuf, ApiError> {
+/// Whether `name` (trimmed) can name a database. It becomes `<name>.db` in the
+/// database folder, so it may hold nothing that leads out of it.
+pub fn database_name_ok(name: &str) -> bool {
     let name = name.trim();
-    let safe = !name.is_empty()
+    !name.is_empty()
         && name
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == ' ');
-    if !safe {
-        return Err(ApiError::Internal(anyhow::anyhow!(
-            "database names may use letters, digits, spaces, '-' and '_'"
-        )));
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ' '))
+}
+
+fn database_path(state: &AppState, name: &str) -> Result<std::path::PathBuf, ApiError> {
+    if !database_name_ok(name) {
+        return Err(ApiError::BadRequest(
+            "database names may use letters, digits, spaces, '-' and '_'".into(),
+        ));
     }
-    Ok(state.db_dir.join(format!("{name}.db")))
+    Ok(state.db_dir.join(format!("{}.db", name.trim())))
 }
 
 pub async fn create_database(
@@ -62,7 +67,9 @@ pub async fn create_database(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let path = database_path(&state, &body.name)?;
     let _action = state.tournament_actions.lock().await;
-    state.db.switch_to(&path)?;
+    // Opening migrates, which takes minutes for a large database from an old build.
+    let target = path.clone();
+    state.with_db(move |db| db.switch_to(&target)).await?;
     Ok(Json(serde_json::json!({
         "name": body.name.trim(),
         "path": path.display().to_string(),
@@ -78,9 +85,26 @@ pub async fn switch_database(
         return Err(ApiError::NotFound);
     }
     let _action = state.tournament_actions.lock().await;
-    state.db.switch_to(&path)?;
+    // Opening migrates, which takes minutes for a large database from an old build.
+    let target = path.clone();
+    state.with_db(move |db| db.switch_to(&target)).await?;
     Ok(Json(serde_json::json!({
         "name": body.name.trim(),
         "path": path.display().to_string(),
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::database_name_ok;
+
+    #[test]
+    fn a_database_name_stays_inside_the_folder() {
+        for name in ["games", "my games", " Club-2_b "] {
+            assert!(database_name_ok(name), "{name:?}");
+        }
+        for name in ["", "  ", "games.db", "../x", "a/b", "a\\b"] {
+            assert!(!database_name_ok(name), "{name:?}");
+        }
+    }
 }
