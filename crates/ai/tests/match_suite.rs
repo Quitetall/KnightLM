@@ -6,10 +6,8 @@
 //! with a real socket. One command runs everything here:
 //!
 //! ```sh
-//! cargo test -p rbc-ai --all-features
+//! cargo test -p rbc-ai --test match_suite
 //! ```
-#![cfg(feature = "provider")]
-
 #[path = "common/scripted.rs"]
 mod scripted;
 

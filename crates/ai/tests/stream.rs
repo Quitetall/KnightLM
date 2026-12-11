@@ -1,14 +1,21 @@
-//! The event log and the replay diff.
+//! The event log.
 //!
 //! A stream is what a client reconnects to, so the properties that matter are
 //! ordering, a cursor that never repeats or skips, and ids that survive a
-//! restart. The diff is the other half of replay: it says what changed.
-#![cfg(feature = "host")]
+//! restart.
 
-use rbc_ai::context_diff::diff_contexts;
-use rbc_ai::events::{EventLog, StreamKey};
-use rbc_ai::protocol::{AiEventPayload, ErrorInfo, StopReason, Usage};
+use rbc_ai::events::EventLog;
+use rbc_ai::protocol::{AiEvent, AiEventPayload, ErrorInfo, StopReason, Usage};
 use rbc_db::Db;
+
+const SESSION: &str = "session-1";
+
+fn append_each(log: &EventLog<'_>, payloads: &[AiEventPayload]) -> Vec<AiEvent> {
+    payloads
+        .iter()
+        .map(|payload| log.append(SESSION, payload).expect("append"))
+        .collect()
+}
 
 fn payloads() -> Vec<AiEventPayload> {
     vec![
@@ -40,7 +47,6 @@ fn payloads() -> Vec<AiEventPayload> {
                 tokens_in: 12,
                 tokens_out: 3,
                 latency_ms: 40,
-                cost_estimate: None,
             },
         },
         AiEventPayload::TurnDone {
@@ -54,14 +60,13 @@ fn payloads() -> Vec<AiEventPayload> {
 fn stream_replays_events_in_order_with_monotonic_ids() {
     let db = Db::open_memory().expect("in-memory database");
     let log = EventLog::new(&db);
-    let stream = StreamKey::session("session-1");
 
-    let written = log.append_all(&stream, &payloads());
+    let written = append_each(&log, &payloads());
     assert_eq!(written.len(), 7);
     let ids: Vec<u64> = written.iter().map(|event| event.event_id).collect();
     assert_eq!(ids, vec![1, 2, 3, 4, 5, 6, 7]);
 
-    let replayed = log.replay(&stream, 0).expect("replay");
+    let replayed = log.replay(SESSION, 0).expect("replay").events;
     assert_eq!(replayed, written, "the log gives back what went in");
 
     // The payloads survive the trip through JSON unchanged.
@@ -79,18 +84,17 @@ fn stream_replays_events_in_order_with_monotonic_ids() {
 fn stream_reconnect_from_a_cursor_returns_only_what_is_new() {
     let db = Db::open_memory().expect("in-memory database");
     let log = EventLog::new(&db);
-    let stream = StreamKey::session("session-1");
 
-    log.append_all(&stream, &payloads()[..3]);
-    let cursor = log.latest(&stream).expect("latest");
+    append_each(&log, &payloads()[..3]);
+    let cursor = log.replay(SESSION, 0).expect("replay").cursor;
     assert_eq!(cursor, 3);
-    assert!(log.replay(&stream, cursor).expect("replay").is_empty());
-    assert!(!log.has_more(&stream, cursor).expect("has more"));
+    let nothing = log.replay(SESSION, cursor).expect("replay");
+    assert!(nothing.events.is_empty());
+    assert_eq!(nothing.cursor, cursor, "a quiet stream keeps its cursor");
 
     // The next turn starts where the last one stopped.
-    log.append_all(&stream, &payloads()[3..5]);
-    assert!(log.has_more(&stream, cursor).expect("has more"));
-    let missed = log.replay(&stream, cursor).expect("replay");
+    append_each(&log, &payloads()[3..5]);
+    let missed = log.replay(SESSION, cursor).expect("replay").events;
     assert_eq!(missed.len(), 2);
     assert_eq!(missed[0].event_id, 4);
     assert!(matches!(
@@ -101,70 +105,62 @@ fn stream_reconnect_from_a_cursor_returns_only_what_is_new() {
 
 #[test]
 fn stream_ids_do_not_repeat_after_a_restart() {
-    let path = format!("/tmp/rbc_stream_test_{}.db", std::process::id());
-    let _ = std::fs::remove_file(&path);
-    let stream = StreamKey::session("session-1");
+    let path = std::env::temp_dir().join(format!("rbc_stream_test_{}.db", std::process::id()));
+    let path = path.to_str().expect("a utf-8 temp dir");
+    let _ = std::fs::remove_file(path);
 
     {
-        let db = Db::open(&path).expect("file database");
+        let db = Db::open(path).expect("file database");
         let log = EventLog::new(&db);
-        log.append_all(&stream, &payloads()[..2]);
-        assert_eq!(log.latest(&stream).expect("latest"), 2);
+        append_each(&log, &payloads()[..2]);
     }
 
     {
         // Reopening the same file is what a restart looks like from here.
-        let db = Db::open(&path).expect("reopened database");
+        let db = Db::open(path).expect("reopened database");
         let log = EventLog::new(&db);
-        assert_eq!(log.latest(&stream).expect("latest"), 2);
         let next = log
-            .append(&stream, &payloads()[2])
+            .append(SESSION, &payloads()[2])
             .expect("append after restart");
         assert_eq!(next.event_id, 3, "the cursor keeps counting up");
-        assert_eq!(log.replay(&stream, 0).expect("replay").len(), 3);
+        assert_eq!(log.replay(SESSION, 0).expect("replay").events.len(), 3);
     }
 
-    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(path);
 }
 
 #[test]
 fn streams_keep_separate_sequences() {
     let db = Db::open_memory().expect("in-memory database");
     let log = EventLog::new(&db);
-    let first = StreamKey::session("session-1");
-    let second = StreamKey::session("session-2");
-    let match_stream = StreamKey::game("match-1");
+    append_each(&log, &payloads()[..2]);
 
-    log.append(&first, &payloads()[0]).expect("first");
-    log.append(&first, &payloads()[1]).expect("first");
-
-    let other = log.append(&second, &payloads()[0]).expect("second");
+    let other = log.append("session-2", &payloads()[0]).expect("second");
     assert_eq!(other.event_id, 1, "a new session starts at 1");
-
-    let a_match = log.append(&match_stream, &payloads()[0]).expect("match");
-    assert_eq!(a_match.event_id, 1, "a match is its own stream");
-
-    assert_eq!(log.replay(&first, 0).expect("first").len(), 2);
-    assert_eq!(log.replay(&second, 0).expect("second").len(), 1);
-    assert_eq!(log.replay(&match_stream, 0).expect("match").len(), 1);
+    assert_eq!(log.replay(SESSION, 0).expect("first").events.len(), 2);
+    assert_eq!(log.replay("session-2", 0).expect("second").events.len(), 1);
 }
 
 #[test]
-fn an_empty_stream_has_nothing_to_replay() {
+fn an_event_this_build_cannot_read_is_passed_over() {
     let db = Db::open_memory().expect("in-memory database");
     let log = EventLog::new(&db);
-    let stream = StreamKey::session("never-used");
+    append_each(&log, &payloads()[..1]);
+    db.append_ai_event("session", SESSION, r#"{"type":"from_a_newer_build"}"#)
+        .expect("a newer build's event");
 
-    assert_eq!(log.latest(&stream).expect("latest"), 0);
-    assert!(log.replay(&stream, 0).expect("replay").is_empty());
-    assert!(!log.has_more(&stream, 0).expect("has more"));
+    let replay = log.replay(SESSION, 0).expect("replay");
+    assert_eq!(replay.events.len(), 1);
+    assert_eq!(replay.cursor, 2, "the next read starts after it");
+
+    let next = log.append(SESSION, &payloads()[1]).expect("append");
+    assert_eq!(log.replay(SESSION, 2).expect("replay").events, [next]);
 }
 
 #[test]
 fn stream_round_trips_every_payload_shape() {
     let db = Db::open_memory().expect("in-memory database");
     let log = EventLog::new(&db);
-    let stream = StreamKey::session("session-1");
     let payloads = vec![
         AiEventPayload::TurnStarted {
             turn_id: "t".into(),
@@ -215,56 +211,14 @@ fn stream_round_trips_every_payload_shape() {
             },
         },
     ];
-    let written = log.append_all(&stream, &payloads);
+    let written = append_each(&log, &payloads);
     assert_eq!(written.len(), payloads.len());
     let replayed: Vec<AiEventPayload> = log
-        .replay(&stream, 0)
+        .replay(SESSION, 0)
         .expect("replay")
+        .events
         .into_iter()
         .map(|event| event.payload)
         .collect();
     assert_eq!(replayed, payloads);
-}
-
-// --- the replay diff -------------------------------------------------------
-
-#[test]
-fn stream_diff_reports_a_rebuild_that_matches() {
-    let stored = serde_json::json!({"system": {"mode": "chat"}, "position": {"fen": "start"}});
-    let rebuilt = serde_json::json!({"position": {"fen": "start"}, "system": {"mode": "chat"}});
-    let diff = diff_contexts(&stored, &rebuilt);
-    assert!(diff.identical);
-    assert!(diff.is_clean());
-}
-
-#[test]
-fn stream_diff_names_the_section_that_drifted() {
-    let stored = serde_json::json!({
-        "system": {"mode": "chat"},
-        "position": {"fen": "start"},
-        "legal_moves": ["e4"],
-    });
-    let rebuilt = serde_json::json!({
-        "system": {"mode": "chat"},
-        "position": {"fen": "after e4"},
-        "legal_moves": ["e4"],
-    });
-    let diff = diff_contexts(&stored, &rebuilt);
-    assert!(!diff.identical);
-    assert_eq!(diff.changed.len(), 1);
-    assert_eq!(diff.changed[0].id, "position");
-    assert_ne!(
-        diff.changed[0].stored_sha256,
-        diff.changed[0].rebuilt_sha256
-    );
-    assert!(diff.added.is_empty() && diff.removed.is_empty());
-}
-
-#[test]
-fn stream_diff_of_a_turn_rebuilt_without_a_section_says_which_vanished() {
-    let stored = serde_json::json!({"system": 1, "engine": {"score": 12}, "position": 2});
-    let rebuilt = serde_json::json!({"system": 1, "position": 2});
-    let diff = diff_contexts(&stored, &rebuilt);
-    assert_eq!(diff.removed, vec!["engine"]);
-    assert!(!diff.is_clean());
 }

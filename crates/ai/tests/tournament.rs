@@ -1,5 +1,4 @@
 //! Tournament scheduling against the rules in `40-play-arena-ratings.md`.
-#![cfg(feature = "core")]
 
 use std::collections::BTreeSet;
 
@@ -378,7 +377,6 @@ fn knockout_a_second_draw_advances_by_seed() {
 
 // --- running, persisting and resuming -------------------------------------
 
-#[cfg(feature = "host")]
 mod running {
     use rbc_ai::tournament::{
         Budget, Entrant, Format, Outcome, Running, Status, Tournament, combined_pgn,

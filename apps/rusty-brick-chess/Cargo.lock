@@ -1756,7 +1756,6 @@ dependencies = [
  "rbc-db",
  "serde",
  "serde_json",
- "sha2",
  "shakmaty",
  "ureq",
 ]

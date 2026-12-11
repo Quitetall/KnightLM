@@ -1,61 +1,73 @@
-//! MCP transport behaviour: framing, dispatch, refusals and the auth boundary.
+//! MCP transport behaviour: framing, dispatch and refusals.
 //!
 //! The protocol is a pure function here, so these tests never start a socket.
 //! What they check is what a client would notice: initialize answers with a
 //! protocol version, tools are listed with the same schemas the app uses, a call
 //! runs the same host, and anything malformed is refused with a JSON-RPC error
 //! rather than a panic.
-#![cfg(feature = "core")]
 
 use serde_json::{Value, json};
 
 use rbc_ai::agent::ToolHost;
 use rbc_ai::mcp::{
     MAX_MESSAGE_BYTES, NoResources, ResourceContent, ResourceEntry, Resources, RpcError,
-    ServerInfo, dispatch, response,
+    ServerInfo, dispatch, error_response, response,
 };
+use rbc_ai::policy::{Origin, PermissionProfile, PermissionScope};
 use rbc_ai::protocol::{ToolCall, ToolResult};
 use rbc_ai::tools::ToolRegistry;
 
-/// A host that answers every call, recording what it saw.
-struct EchoHost {
-    calls: Vec<(String, Value)>,
+/// A host that records what it ran and what it queued for approval.
+#[derive(Default)]
+struct RecordingHost {
+    calls: Vec<String>,
+    queued: Vec<String>,
+    /// Makes every approval request fail to be recorded.
+    broken_queue: bool,
 }
 
-impl EchoHost {
-    fn new() -> Self {
-        Self { calls: Vec::new() }
-    }
-}
-
-impl ToolHost for EchoHost {
+impl ToolHost for RecordingHost {
     fn call(&mut self, call: &ToolCall) -> ToolResult {
-        self.calls.push((call.name.clone(), call.arguments.clone()));
-        rbc_ai::result::ok(call, "echo", json!({"seen": call.name}))
+        self.calls.push(call.name.clone());
+        rbc_ai::result::ok(call, "ran", json!(null))
+    }
+
+    fn serves(&self, tool: &str) -> bool {
+        tool != "tablebase"
+    }
+
+    fn request_approval(
+        &mut self,
+        _call: &ToolCall,
+        _summary: String,
+    ) -> anyhow::Result<Option<String>> {
+        anyhow::ensure!(!self.broken_queue, "disk full");
+        let id = format!("approval-{}", self.queued.len() + 1);
+        self.queued.push(id.clone());
+        Ok(Some(id))
     }
 }
 
-/// A profile that grants MCP no scopes: the server's default posture.
-const GRANTS_NOTHING: rbc_ai::policy::PermissionProfile = rbc_ai::policy::PermissionProfile {
-    in_app: Vec::new(),
-    mcp: Vec::new(),
-};
-
+/// Serve one message under a profile that grants MCP nothing, the default.
 fn serve(request: Value) -> (Option<Value>, Vec<String>) {
-    let registry = ToolRegistry::builtin();
-    let mut host = EchoHost::new();
-    let info = ServerInfo::default();
-    let id = request.get("id").cloned();
+    let (reply, host) = serve_with_profile(request, &PermissionProfile::default());
+    (reply, host.calls)
+}
+
+fn serve_with_profile(
+    request: Value,
+    profile: &PermissionProfile,
+) -> (Option<Value>, RecordingHost) {
+    let mut host = RecordingHost::default();
     let dispatched = dispatch(
         &request,
-        &registry,
+        &ToolRegistry::builtin(),
         &mut host,
         &NoResources,
-        &GRANTS_NOTHING,
-        &info,
+        profile,
+        &ServerInfo::default(),
     );
-    let calls = host.calls.iter().map(|(name, _)| name.clone()).collect();
-    (response(id.as_ref(), dispatched), calls)
+    (response(request.get("id"), dispatched), host)
 }
 
 #[test]
@@ -99,6 +111,10 @@ fn mcp_tools_list_carries_the_same_schemas_the_app_uses() {
         .collect();
     assert!(names.contains(&"get_position"), "read tools are exposed");
     assert!(names.contains(&"play_move"), "write tools are exposed");
+    assert!(
+        !names.contains(&"tablebase"),
+        "a tool the host has no service for is not listed"
+    );
     for tool in &tools {
         assert!(
             tool["inputSchema"].is_object(),
@@ -173,14 +189,14 @@ fn mcp_a_request_without_a_method_is_invalid() {
 #[test]
 fn mcp_a_non_object_request_is_refused() {
     let registry = ToolRegistry::builtin();
-    let mut host = EchoHost::new();
+    let mut host = RecordingHost::default();
     let info = ServerInfo::default();
     let failure = dispatch(
         &json!("hello"),
         &registry,
         &mut host,
         &NoResources,
-        &GRANTS_NOTHING,
+        &PermissionProfile::default(),
         &info,
     )
     .expect_err("a string is not a request");
@@ -200,42 +216,17 @@ fn mcp_the_error_codes_are_the_json_rpc_ones() {
     assert_eq!(RpcError::invalid_request("x").code, -32600);
     assert_eq!(RpcError::method_not_found("m").code, -32601);
     assert_eq!(RpcError::invalid_params("x").code, -32602);
+    // A message that could not be read has no id to answer to.
+    assert_eq!(
+        error_response(RpcError::parse("x")),
+        json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "x"}})
+    );
 }
 
 #[test]
 fn mcp_the_message_ceiling_is_a_megabyte() {
     // A tool call is small; this is the point a transport refuses the frame.
     assert_eq!(MAX_MESSAGE_BYTES, 1024 * 1024);
-}
-
-// --- the auth boundary, as the app enforces it --------------------------------
-
-#[test]
-fn mcp_a_missing_or_wrong_token_is_refused() {
-    // The app compares a bearer token before it dispatches anything. The
-    // comparison is here because the rule belongs with the protocol: stdio
-    // inherits process trust, HTTP does not.
-    fn accepts(presented: Option<&str>, expected: &str) -> bool {
-        match presented {
-            Some(value) => {
-                let value = value.strip_prefix("Bearer ").unwrap_or(value);
-                // A length-independent compare, so a near-miss is not a tell.
-                value.len() == expected.len()
-                    && value
-                        .bytes()
-                        .zip(expected.bytes())
-                        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-                        == 0
-            }
-            None => false,
-        }
-    }
-
-    let token = "mcp-token-0123456789";
-    assert!(accepts(Some(&format!("Bearer {token}")), token));
-    assert!(!accepts(Some("Bearer wrong"), token));
-    assert!(!accepts(None, token));
-    assert!(!accepts(Some(""), token));
 }
 
 // --- resources and prompts -----------------------------------------------------
@@ -265,7 +256,7 @@ impl Resources for OneResource {
 
 fn serve_with(request: Value, resources: &dyn Resources) -> Option<Value> {
     let registry = ToolRegistry::builtin();
-    let mut host = EchoHost::new();
+    let mut host = RecordingHost::default();
     let info = ServerInfo::default();
     let id = request.get("id").cloned();
     let dispatched = dispatch(
@@ -273,7 +264,7 @@ fn serve_with(request: Value, resources: &dyn Resources) -> Option<Value> {
         &registry,
         &mut host,
         resources,
-        &GRANTS_NOTHING,
+        &PermissionProfile::default(),
         &info,
     );
     response(id.as_ref(), dispatched)
@@ -389,48 +380,10 @@ fn mcp_exposes_no_chat_lua_or_app_lifecycle_tools() {
 
 // --- approvals over MCP --------------------------------------------------------
 
-/// A host that needs approval for a write and remembers what it queued.
-struct ApprovalHost {
-    ids: Vec<String>,
-    calls: Vec<String>,
-}
-
-impl rbc_ai::agent::ToolHost for ApprovalHost {
-    fn call(&mut self, call: &rbc_ai::protocol::ToolCall) -> rbc_ai::protocol::ToolResult {
-        self.calls.push(call.name.clone());
-        rbc_ai::result::ok(call, "ran", json!(null))
-    }
-
-    fn request_approval(
-        &mut self,
-        _call: &rbc_ai::protocol::ToolCall,
-        _summary: String,
-    ) -> Option<String> {
-        let id = format!("approval-{}", self.ids.len() + 1);
-        self.ids.push(id.clone());
-        Some(id)
-    }
-}
-
-fn serve_with_profile(
-    request: Value,
-    profile: &rbc_ai::policy::PermissionProfile,
-) -> (Option<Value>, ApprovalHost) {
-    let registry = ToolRegistry::builtin();
-    let mut host = ApprovalHost {
-        ids: Vec::new(),
-        calls: Vec::new(),
-    };
-    let info = ServerInfo::default();
-    let id = request.get("id").cloned();
-    let dispatched = dispatch(&request, &registry, &mut host, &NoResources, profile, &info);
-    (response(id.as_ref(), dispatched), host)
-}
-
 #[test]
 fn mcp_a_write_without_a_grant_asks_for_approval_and_runs_nothing() {
     // The default profile grants MCP nothing, which is the design's rule.
-    let profile = rbc_ai::policy::PermissionProfile::default();
+    let profile = PermissionProfile::default();
     let (reply, host) = serve_with_profile(
         json!({
             "jsonrpc": "2.0", "id": 20, "method": "tools/call",
@@ -449,16 +402,38 @@ fn mcp_a_write_without_a_grant_asks_for_approval_and_runs_nothing() {
     assert!(structured["data"]["changeset_summary"].is_string());
     assert_eq!(structured["data"]["poll"], json!("approval_status"));
     assert!(host.calls.is_empty(), "the write did not run");
-    assert_eq!(host.ids.len(), 1, "it was queued instead");
+    assert_eq!(host.queued.len(), 1, "it was queued instead");
+}
+
+#[test]
+fn mcp_a_write_that_could_not_be_queued_is_a_failure_not_a_wait() {
+    let mut host = RecordingHost {
+        broken_queue: true,
+        ..RecordingHost::default()
+    };
+    let result = dispatch(
+        &json!({
+            "jsonrpc": "2.0", "id": 23, "method": "tools/call",
+            "params": {"name": "create_study", "arguments": {"title": "x"}}
+        }),
+        &ToolRegistry::builtin(),
+        &mut host,
+        &NoResources,
+        &PermissionProfile::default(),
+        &ServerInfo::default(),
+    )
+    .expect("dispatched")
+    .expect("answered");
+    assert_eq!(result["isError"], json!(true));
+    assert_eq!(result["structuredContent"]["code"], json!("internal"));
+    assert!(!result.to_string().contains("disk full"), "{result}");
+    assert!(host.calls.is_empty());
 }
 
 #[test]
 fn mcp_a_granted_board_write_runs() {
-    let mut profile = rbc_ai::policy::PermissionProfile::default();
-    profile.grant(
-        rbc_ai::policy::Origin::Mcp,
-        rbc_ai::policy::PermissionScope::BoardWrite,
-    );
+    let mut profile = PermissionProfile::default();
+    profile.grant(Origin::Mcp, PermissionScope::BoardWrite);
     let (reply, host) = serve_with_profile(
         json!({
             "jsonrpc": "2.0", "id": 21, "method": "tools/call",
@@ -469,28 +444,35 @@ fn mcp_a_granted_board_write_runs() {
     let reply = reply.expect("a response");
     assert_eq!(reply["result"]["isError"], json!(false));
     assert_eq!(host.calls, vec!["play_move".to_string()], "it ran");
-    assert!(host.ids.is_empty(), "and nothing was queued");
+    assert!(host.queued.is_empty(), "and nothing was queued");
 }
 
 #[test]
-fn mcp_a_denied_tool_never_reaches_the_host() {
-    // `create_study` is a structural write; MCP has no mode, but the effect is
-    // study content, which always needs a grant.
-    let profile = rbc_ai::policy::PermissionProfile::default();
-    let (reply, host) = serve_with_profile(
-        json!({
-            "jsonrpc": "2.0", "id": 22, "method": "tools/call",
-            "params": {"name": "create_study", "arguments": {"title": "x"}}
-        }),
-        &profile,
-    );
+fn mcp_a_write_runs_on_its_own_scope_whatever_else_is_granted() {
+    let create_study = json!({
+        "jsonrpc": "2.0", "id": 22, "method": "tools/call",
+        "params": {"name": "create_study", "arguments": {"title": "x"}}
+    });
+    let mut profile = PermissionProfile::default();
+    profile.grant(Origin::Mcp, PermissionScope::BoardWrite);
+    let (reply, host) = serve_with_profile(create_study.clone(), &profile);
     let reply = reply.expect("a response");
-    let structured = &reply["result"]["structuredContent"];
-    assert!(
-        structured["code"] == json!("approval_required") || structured["code"] == json!("denied"),
-        "a structural write is never silently allowed: {structured}"
+    assert_eq!(
+        reply["result"]["structuredContent"]["code"],
+        json!("approval_required"),
+        "a board grant is not a study grant"
     );
     assert!(host.calls.is_empty(), "nothing ran");
+    assert_eq!(host.queued.len(), 1);
+
+    profile.grant(Origin::Mcp, PermissionScope::StudyContent);
+    let (reply, host) = serve_with_profile(create_study, &profile);
+    assert_eq!(
+        reply.expect("a response")["result"]["isError"],
+        json!(false)
+    );
+    assert_eq!(host.calls, ["create_study"]);
+    assert!(host.queued.is_empty());
 }
 
 #[test]

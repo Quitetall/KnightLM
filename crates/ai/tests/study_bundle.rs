@@ -1,6 +1,5 @@
 //! `.rbcstudy` round-trips: export, parse, write back, and what happens to
 //! fields this build has never seen.
-#![cfg(feature = "host")]
 
 use rbc_ai::study_bundle::{self, SCHEMA};
 use rbc_db::{Db, Refusal};

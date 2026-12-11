@@ -1,6 +1,4 @@
 //! Watching two models play: seats, pausing, and the annotated record.
-#![cfg(feature = "provider")]
-
 #[path = "common/scripted.rs"]
 mod scripted;
 

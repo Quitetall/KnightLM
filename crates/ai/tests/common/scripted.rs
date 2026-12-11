@@ -4,12 +4,13 @@
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-use rbc_ai::protocol::{ErrorInfo, StopReason};
+use rbc_ai::protocol::{ErrorInfo, StopReason, ToolCall};
 use rbc_ai::provider::{
     Cancellation, CompletionRequest, CompletionResponse, Provider, ProviderEvent, error_code,
 };
 
 pub enum Step {
+    /// Stream the content, then answer.
     Reply(CompletionResponse),
     Fail(ErrorInfo),
     /// Stream this text, then fail as a timeout would.
@@ -26,6 +27,15 @@ pub fn reply(content: &str) -> CompletionResponse {
         stop_reason: StopReason::EndTurn,
         provider_request_id: None,
         knightlm: None,
+    }
+}
+
+/// An answer that asks for these tools and says nothing else.
+pub fn tool_reply(tool_calls: Vec<ToolCall>) -> CompletionResponse {
+    CompletionResponse {
+        tool_calls,
+        stop_reason: StopReason::ToolCalls,
+        ..reply("")
     }
 }
 
@@ -76,10 +86,6 @@ impl Scripted {
 }
 
 impl Provider for Scripted {
-    fn name(&self) -> &str {
-        "scripted"
-    }
-
     fn complete(
         &self,
         request: &CompletionRequest,
@@ -89,7 +95,12 @@ impl Provider for Scripted {
         self.seen.lock().unwrap().push(request.clone());
         let step = self.steps.lock().unwrap().pop_front();
         match step.expect("the model was asked for more replies than scripted") {
-            Step::Reply(response) => Ok(response),
+            Step::Reply(response) => {
+                if !response.content.is_empty() {
+                    on_event(ProviderEvent::ContentDelta(response.content.clone()));
+                }
+                Ok(response)
+            }
             Step::Fail(error) => Err(error),
             Step::CutOff(text) => {
                 on_event(ProviderEvent::ContentDelta(text));

@@ -4,41 +4,24 @@
 //! engine, opening book, database and tablebase are faked here, because what
 //! the tools promise is the *shape* of the answer and the fact that an
 //! unconfigured service says so instead of inventing an empty result.
-#![cfg(feature = "host")]
+
+#[path = "common/board.rs"]
+mod fixture;
 
 use std::cell::RefCell;
 
+use fixture::call;
 use rbc_ai::agent::ToolHost;
-use rbc_ai::protocol::{ToolCall, result_code};
+use rbc_ai::protocol::result_code;
 use rbc_ai::reads::{
     Engine, EngineLine, GameSample, Games, OpeningMove, Openings, ReadHost, Tablebase,
     TablebaseEntry,
 };
 use rbc_db::{Board, Db};
 
-const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-
+/// A board on which `moves` were played.
 fn setup(moves: &[&str]) -> (Db, Board) {
-    let db = Db::open_memory().expect("in-memory database");
-    let workspace = db
-        .create_workspace("Analysis", "analysis")
-        .expect("workspace");
-    let content = serde_json::json!({ "moves": moves }).to_string();
-    let board = db
-        .create_board(
-            "workspace",
-            &workspace.id,
-            "analysis",
-            "Board 1",
-            START,
-            &content,
-        )
-        .expect("board");
-    (db, board)
-}
-
-fn call(name: &str, arguments: serde_json::Value) -> ToolCall {
-    ToolCall::new("call_1", name, arguments)
+    fixture::setup(&serde_json::json!({ "moves": moves }).to_string())
 }
 
 fn on_board(board: &Board) -> serde_json::Value {
@@ -342,7 +325,11 @@ fn read_tools_say_so_when_a_source_is_not_configured() {
         let result = host.call(&call(tool, arguments));
         assert_eq!(result.code, result_code::UNAVAILABLE, "{tool}");
         assert!(result.summary.contains(what), "{tool}: {}", result.summary);
+        assert!(!host.serves(tool), "{tool} is not offered either");
     }
+    assert!(host.serves("analyze"), "an engine can still be set");
+    let with_openings = ReadHost::new(&db).with_openings(&FakeOpenings);
+    assert!(with_openings.serves("opening_explorer"));
 }
 
 // --- workspaces ------------------------------------------------------------

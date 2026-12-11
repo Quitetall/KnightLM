@@ -1,9 +1,9 @@
 //! The tool host an assistant session runs against.
 //!
-//! It is the join between the two halves of the tool surface: board and study
-//! writes go to [`BoardWriteHost`] (revision-checked, mutability-checked), and
-//! everything else goes to [`ReadHost`] (position, engine, sources). The agent
-//! loop only ever sees one [`ToolHost`].
+//! It is the join between the two halves of the tool surface: reading and
+//! writing boards and studies goes to [`BoardWriteHost`] (revision-checked,
+//! mutability-checked), and everything else goes to [`ReadHost`] (position,
+//! engine, sources). The agent loop only ever sees one [`ToolHost`].
 
 use rbc_ai::agent::ToolHost;
 use rbc_ai::approval::{ApprovalStore, Changeset};
@@ -12,28 +12,6 @@ use rbc_ai::policy::Origin;
 use rbc_ai::protocol::{ToolCall, ToolResult};
 use rbc_ai::reads::{Engine, EngineLine, ReadHost};
 use rbc_db::Db;
-
-/// Tools the board host owns: the ones that write, plus reading boards and
-/// studies back. Everything else is served by [`ReadHost`].
-const BOARD_TOOLS: &[&str] = &[
-    "play_move",
-    "draw_arrow",
-    "draw_circle",
-    "clear_shapes",
-    "annotate",
-    "write_note",
-    "create_board",
-    "copy_board",
-    "lock_board",
-    "unlock_board",
-    "create_study",
-    // Board and study reads live with the writes so there is one
-    // implementation of each, over one repository handle.
-    "list_boards",
-    "get_board",
-    "list_studies",
-    "get_study",
-];
 
 /// A host over the repository, with an engine when one is configured.
 pub(crate) struct SessionHost<'a> {
@@ -74,11 +52,15 @@ impl ToolHost for SessionHost<'_> {
         if call.name == "approval_status" {
             return self.approval_status(call);
         }
-        if BOARD_TOOLS.contains(&call.name.as_str()) {
+        if self.board.serves(&call.name) {
             self.board.call(call)
         } else {
             self.reads.call(call)
         }
+    }
+
+    fn serves(&self, tool: &str) -> bool {
+        tool == "approval_status" || self.board.serves(tool) || self.reads.serves(tool)
     }
 
     /// Queue the write for a person instead of performing it.
@@ -86,7 +68,11 @@ impl ToolHost for SessionHost<'_> {
     /// The changeset shows the board as it stands and the call that wants to
     /// change it. It does not yet show the *result* of the write: computing
     /// that needs a dry run of each tool, which lands with the approval UI.
-    fn request_approval(&mut self, call: &ToolCall, summary: String) -> Option<String> {
+    fn request_approval(
+        &mut self,
+        call: &ToolCall,
+        summary: String,
+    ) -> anyhow::Result<Option<String>> {
         let board_id = call
             .arguments
             .get("board_id")
@@ -126,7 +112,8 @@ impl ToolHost for SessionHost<'_> {
                 serde_json::to_string(&call.arguments).unwrap_or_default()
             )];
         }
-        self.approvals
+        let request = self
+            .approvals
             .request(
                 self.origin,
                 Some(&self.session_id),
@@ -134,8 +121,13 @@ impl ToolHost for SessionHost<'_> {
                 &changeset,
                 now_ms(),
             )
-            .ok()
-            .map(|request| request.id)
+            .inspect_err(|error| {
+                eprintln!(
+                    "RustyBrickChess WARNING: could not queue an approval for {}: {error:#}",
+                    call.name
+                );
+            })?;
+        Ok(Some(request.id))
     }
 }
 
@@ -205,12 +197,7 @@ impl<'a> SessionHost<'a> {
         };
         match self.approvals.get(id) {
             Ok(Some(request)) => {
-                let status = match request.status {
-                    rbc_ai::protocol::ApprovalStatus::Pending => "pending",
-                    rbc_ai::protocol::ApprovalStatus::Approved => "approved",
-                    rbc_ai::protocol::ApprovalStatus::Denied => "denied",
-                    rbc_ai::protocol::ApprovalStatus::Expired => "expired",
-                };
+                let status = request.status.as_str();
                 rbc_ai::result::ok(
                     call,
                     format!("approval {status}"),
@@ -234,5 +221,31 @@ impl<'a> SessionHost<'a> {
                 error.to_string(),
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_registered_tool_is_answered_and_one_without_a_source_is_not_offered() {
+        let db = Db::open_memory().expect("db");
+        let mut host = SessionHost::new(&db, "test", None, "test", Origin::InApp);
+        let mut hidden = Vec::new();
+        for spec in rbc_ai::tools::ToolRegistry::builtin().iter() {
+            let call = ToolCall::new("c1", spec.name.clone(), serde_json::json!({}));
+            let result = host.call(&call);
+            assert!(
+                !result.summary.starts_with("no tool called"),
+                "{}",
+                result.summary
+            );
+            if !host.serves(&spec.name) {
+                hidden.push(spec.name.clone());
+            }
+        }
+        hidden.sort();
+        assert_eq!(hidden, ["opening_explorer", "search_database", "tablebase"]);
     }
 }

@@ -2,7 +2,6 @@
 //! (`chat_completion_coach_example.json`, which the Python server tests reproduce) is read the way
 //! RBC reads it. The move is gated like any provisional line, the coach tool calls run on the Rust
 //! executors, and the marks come back as structured data. The real game never changes.
-#![cfg(feature = "core")]
 
 use knightlm_contract::openai::ChatCompletion;
 use knightlm_contract::{CHAT_COMPLETION_COACH_EXAMPLE_JSON, PACKET_FORMAT_VERSION};

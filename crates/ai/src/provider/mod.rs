@@ -27,20 +27,29 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::protocol::{ErrorInfo, ModelRef, ProviderKind, StopReason, ToolCall, TurnRole, Usage};
+use crate::protocol::{ErrorInfo, ModelRef, StopReason, ToolCall, TurnRole, Usage};
 
 mod cancel_transport;
 pub mod knightlm_serve;
 pub mod openai;
-pub mod sse;
+mod sse;
 pub mod test_bot;
 
 pub use knightlm_serve::{KnightLmServeProvider, SERVE_MODEL, SERVE_PROVIDER};
 pub use openai::OpenAiProvider;
-pub use sse::{SseEvent, SseParser};
 pub use test_bot::{
     TEST_BOT_LABEL, TEST_BOT_MODEL, TEST_BOT_PROVIDER, TestBotProvider, is_test_bot,
 };
+
+/// The seat provider id of the LAMU runtime on this machine.
+pub const LAMU_PROVIDER: &str = "local:LAMU";
+/// The model id LAMU serves the KnightLM checkpoint under.
+pub const LAMU_KNIGHTLM_MODEL: &str = "knightlm-smolvlm-500m";
+
+/// Whether a seat is KnightLM served by LAMU rather than by its own move server.
+pub fn is_lamu_knightlm(model: &ModelRef) -> bool {
+    model.provider == LAMU_PROVIDER && model.model == LAMU_KNIGHTLM_MODEL
+}
 
 /// Stable error codes returned by providers.
 pub mod error_code {
@@ -109,12 +118,7 @@ impl Cancellation {
 
 /// The error returned when a turn is cancelled.
 pub fn cancelled() -> ErrorInfo {
-    ErrorInfo {
-        code: error_code::CANCELLED.to_string(),
-        message: "the turn was cancelled".to_string(),
-        retryable: false,
-        provider_code: None,
-    }
+    error(error_code::CANCELLED, "the turn was cancelled", false)
 }
 
 /// How many times to retry a failed request, and how long to wait in between.
@@ -369,9 +373,6 @@ pub struct CompletionResponse {
 
 /// A model endpoint this build can talk to.
 pub trait Provider: Send + Sync {
-    /// Stable name for logs, for example `openai_compatible`.
-    fn name(&self) -> &str;
-
     /// Run one request, streaming deltas into `on_event`.
     ///
     /// The same information is returned assembled, so a caller that only needs
@@ -387,26 +388,21 @@ pub trait Provider: Send + Sync {
 /// Everything needed to reach one model endpoint.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProviderConfig {
-    pub kind: ProviderKind,
     /// Full URL of the chat endpoint, for example
     /// `http://127.0.0.1:8100/v1/chat`.
     pub endpoint: String,
     pub model: ModelRef,
     /// Bearer token. Never logged, never echoed in an error.
     pub api_key: Option<String>,
-    /// Extra request headers, for gateways that need a project or org id.
-    pub extra_headers: Vec<(String, String)>,
     /// Time allowed to establish the connection.
     pub connect_timeout: Duration,
-    /// Time allowed between two chunks once the response has started.
+    /// Longest silence allowed once the first response bytes have arrived.
     pub idle_timeout: Duration,
     /// Time allowed for the whole request, including the stream.
     pub total_timeout: Duration,
     pub retry: RetryPolicy,
     /// Largest accepted response body.
     pub max_response_bytes: usize,
-    /// Default temperature for requests that do not set their own.
-    pub temperature: f32,
 }
 
 impl ProviderConfig {
@@ -418,17 +414,14 @@ impl ProviderConfig {
     ) -> Self {
         let provider = provider.into();
         Self {
-            kind: ProviderKind::OpenAiCompatible,
             endpoint: endpoint.into(),
             model: ModelRef::new(provider, model),
             api_key: None,
-            extra_headers: Vec::new(),
             connect_timeout: Duration::from_secs(10),
             idle_timeout: Duration::from_secs(60),
             total_timeout: Duration::from_secs(300),
             retry: RetryPolicy::default(),
             max_response_bytes: 16 * 1024 * 1024,
-            temperature: 0.2,
         }
     }
 
@@ -438,21 +431,9 @@ impl ProviderConfig {
         self
     }
 
-    /// Add one request header.
-    pub fn with_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
-        self.extra_headers.push((name.into(), value.into()));
-        self
-    }
-
     /// Replace the retry policy.
     pub fn with_retry(mut self, retry: RetryPolicy) -> Self {
         self.retry = retry;
-        self
-    }
-
-    /// Replace the default temperature.
-    pub fn with_temperature(mut self, temperature: f32) -> Self {
-        self.temperature = temperature;
         self
     }
 
@@ -471,28 +452,25 @@ impl ProviderConfig {
     pub fn validate(&self) -> Result<(), ErrorInfo> {
         let endpoint = self.endpoint.trim();
         if endpoint.is_empty() {
-            return Err(ErrorInfo {
-                code: error_code::NOT_CONFIGURED.to_string(),
-                message: "no model endpoint is configured".to_string(),
-                retryable: false,
-                provider_code: None,
-            });
+            return Err(error(
+                error_code::NOT_CONFIGURED,
+                "no model endpoint is configured",
+                false,
+            ));
         }
         if !(endpoint.starts_with("http://") || endpoint.starts_with("https://")) {
-            return Err(ErrorInfo {
-                code: error_code::NOT_CONFIGURED.to_string(),
-                message: "the model endpoint must be an http:// or https:// URL".to_string(),
-                retryable: false,
-                provider_code: None,
-            });
+            return Err(error(
+                error_code::NOT_CONFIGURED,
+                "the model endpoint must be an http:// or https:// URL",
+                false,
+            ));
         }
         if self.model.model.trim().is_empty() {
-            return Err(ErrorInfo {
-                code: error_code::NOT_CONFIGURED.to_string(),
-                message: "no model id is configured".to_string(),
-                retryable: false,
-                provider_code: None,
-            });
+            return Err(error(
+                error_code::NOT_CONFIGURED,
+                "no model id is configured",
+                false,
+            ));
         }
         Ok(())
     }
@@ -505,6 +483,47 @@ pub fn error(code: &str, message: impl Into<String>, retryable: bool) -> ErrorIn
         message: message.into(),
         retryable,
         provider_code: None,
+    }
+}
+
+/// Map a failure to send a request, or to read its answer, to a normalized error.
+fn transport_error(failure: ureq::Error) -> ErrorInfo {
+    match &failure {
+        ureq::Error::Timeout(_) => error(
+            error_code::TIMEOUT,
+            "the model provider did not answer in time",
+            true,
+        ),
+        ureq::Error::Io(io) => error(
+            error_code::NETWORK,
+            format!("could not reach the model provider: {io}"),
+            true,
+        ),
+        ureq::Error::ConnectionFailed | ureq::Error::HostNotFound => error(
+            error_code::NETWORK,
+            "could not connect to the model provider",
+            true,
+        ),
+        ureq::Error::BadUri(reason) => error(
+            error_code::NOT_CONFIGURED,
+            format!("the model endpoint is not a usable URL: {reason}"),
+            false,
+        ),
+        ureq::Error::BodyExceedsLimit(limit) => error(
+            error_code::TOO_LARGE,
+            format!("the model response exceeded {limit} bytes"),
+            false,
+        ),
+        ureq::Error::Protocol(_) => error(
+            error_code::PROTOCOL,
+            "the model provider broke the HTTP protocol",
+            false,
+        ),
+        other => error(
+            error_code::NETWORK,
+            format!("the model request failed: {other}"),
+            false,
+        ),
     }
 }
 

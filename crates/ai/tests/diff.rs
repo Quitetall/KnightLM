@@ -1,6 +1,5 @@
 //! The structural diff: alignment, what counts as a change, and that comparing
 //! never writes.
-#![cfg(feature = "host")]
 
 use rbc_ai::diff::{Change, diff_studies, line_diff, normalize_fen};
 use rbc_db::{Db, Refusal};

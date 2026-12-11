@@ -21,12 +21,13 @@
 //! grants means the call never becomes a request at all, which is why no record
 //! exists for it.
 
-use anyhow::{Context, Result};
+use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::board::BoardContent;
-use crate::protocol::{ApprovalRequest, ApprovalStatus, Origin, ToolCall};
-use rbc_db::{AiApproval, AiApprovalInput, Db};
+use crate::policy::Origin;
+use crate::protocol::{ApprovalRequest, ApprovalStatus, ToolCall};
+use rbc_db::{AiApproval, AiApprovalInput, Db, Refusal};
 
 /// How long an untouched request stays actionable: fifteen minutes.
 pub const DEFAULT_TTL_MS: i64 = 15 * 60 * 1000;
@@ -156,31 +157,6 @@ fn note_changes(before: &BoardContent, after: &BoardContent) -> Vec<String> {
     notes
 }
 
-/// Why a lifecycle change was refused.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ApprovalError {
-    /// No request with that id.
-    NotFound(String),
-    /// It was already answered.
-    AlreadyResolved(ApprovalStatus),
-    /// The deadline passed; the request is now `expired`.
-    Expired,
-}
-
-impl std::fmt::Display for ApprovalError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NotFound(id) => write!(f, "no approval {id}"),
-            Self::AlreadyResolved(status) => {
-                write!(f, "the approval was already resolved as {status:?}")
-            }
-            Self::Expired => f.write_str("the approval expired before it was answered"),
-        }
-    }
-}
-
-impl std::error::Error for ApprovalError {}
-
 /// The queue over one database.
 pub struct ApprovalStore<'a> {
     db: &'a Db,
@@ -240,51 +216,44 @@ impl<'a> ApprovalStore<'a> {
         Ok(self.db.ai_approval(id)?.map(to_request))
     }
 
-    /// The status of one request, for an MCP client that polls.
-    pub fn status(&self, id: &str) -> Result<Option<ApprovalStatus>> {
-        Ok(self
-            .db
-            .ai_approval(id)?
-            .map(|row| parse_status(&row.status)))
-    }
-
     /// Everything still actionable, oldest first, after expiring what is due.
     pub fn pending(&self, now: i64) -> Result<Vec<ApprovalRequest>> {
         self.expire_due(now)?;
         Ok(self
             .db
-            .ai_approvals("pending")?
+            .ai_approvals(ApprovalStatus::Pending.as_str())?
             .into_iter()
             .map(to_request)
             .collect())
     }
 
-    /// Answers a pending request.
-    pub fn approve(&self, id: &str, now: i64) -> Result<ApprovalRequest, ApprovalError> {
-        self.resolve(id, "approved", now)
+    /// Approves a pending request. An unknown one, one already answered and one
+    /// past its deadline are refused with an [`rbc_db::Refusal`].
+    pub fn approve(&self, id: &str, now: i64) -> Result<ApprovalRequest> {
+        self.resolve(id, ApprovalStatus::Approved, now)
     }
 
-    /// Refuses a pending request.
-    pub fn deny(&self, id: &str, now: i64) -> Result<ApprovalRequest, ApprovalError> {
-        self.resolve(id, "denied", now)
+    /// Denies a pending request, with the same refusals as [`Self::approve`].
+    pub fn deny(&self, id: &str, now: i64) -> Result<ApprovalRequest> {
+        self.resolve(id, ApprovalStatus::Denied, now)
     }
 
-    /// Write an audit row for one approval transition, returning its id.
-    fn audit(&self, action: &str, request: &ApprovalRequest) -> Option<String> {
-        self.db
-            .append_audit(
-                "approval",
-                action,
-                request.target_kind.as_deref().unwrap_or(""),
-                request.target_id.as_deref().unwrap_or(""),
-                &serde_json::json!({
-                    "approval_id": request.id,
-                    "tool": request.tool,
-                    "origin": request.origin,
-                })
-                .to_string(),
-            )
-            .ok()
+    /// Write an audit row for one approval transition. Best effort: the
+    /// transition has been stored by now, and a missing audit row must not turn
+    /// a recorded answer into a reported failure.
+    fn audit(&self, action: &str, request: &ApprovalRequest) {
+        let _ = self.db.append_audit(
+            "approval",
+            action,
+            request.target_kind.as_deref().unwrap_or(""),
+            request.target_id.as_deref().unwrap_or(""),
+            &serde_json::json!({
+                "approval_id": request.id,
+                "tool": request.tool,
+                "origin": request.origin,
+            })
+            .to_string(),
+        );
     }
 
     /// Expire every request whose deadline has passed.
@@ -292,61 +261,48 @@ impl<'a> ApprovalStore<'a> {
         self.db.expire_ai_approvals(now)
     }
 
-    fn resolve(&self, id: &str, status: &str, now: i64) -> Result<ApprovalRequest, ApprovalError> {
-        let request = self.resolve_inner(id, status, now)?;
-        // Every transition leaves a row; the approval row alone is a current
-        // state, not a history.
-        self.audit(&format!("approval.{status}"), &request);
-        Ok(request)
-    }
-
-    fn resolve_inner(
-        &self,
-        id: &str,
-        status: &str,
-        now: i64,
-    ) -> Result<ApprovalRequest, ApprovalError> {
-        let row = self
-            .db
-            .ai_approval(id)
-            .map_err(|_| ApprovalError::NotFound(id.to_string()))?
-            .ok_or_else(|| ApprovalError::NotFound(id.to_string()))?;
-        if row.status != "pending" {
-            return Err(ApprovalError::AlreadyResolved(parse_status(&row.status)));
+    fn resolve(&self, id: &str, answer: ApprovalStatus, now: i64) -> Result<ApprovalRequest> {
+        let row = self.row(id)?;
+        if row.status != ApprovalStatus::Pending.as_str() {
+            bail!(already_resolved(&row));
         }
         if row.expires.is_some_and(|expires| now >= expires) {
             let _ = self.expire_due(now);
-            return Err(ApprovalError::Expired);
+            bail!(Refusal::Conflict(
+                "the approval expired before it was answered".into()
+            ));
         }
         // The update only matches a pending row, so a request answered by
         // someone else in the meantime is reported rather than overwritten.
-        match self
-            .db
-            .resolve_ai_approval(id, status, now)
-            .map_err(|_| ApprovalError::NotFound(id.to_string()))?
-        {
-            Some(resolved) => Ok(to_request(resolved)),
-            None => {
-                let current = self
-                    .db
-                    .ai_approval(id)
-                    .ok()
-                    .flatten()
-                    .map(|row| parse_status(&row.status))
-                    .unwrap_or(ApprovalStatus::Pending);
-                Err(ApprovalError::AlreadyResolved(current))
-            }
+        let Some(resolved) = self.db.resolve_ai_approval(id, answer.as_str(), now)? else {
+            bail!(already_resolved(&self.row(id)?));
+        };
+        let request = to_request(resolved);
+        // Every transition leaves a row; the approval row alone is a current
+        // state, not a history.
+        self.audit(&format!("approval.{}", answer.as_str()), &request);
+        Ok(request)
+    }
+
+    fn row(&self, id: &str) -> Result<AiApproval> {
+        match self.db.ai_approval(id)? {
+            Some(row) => Ok(row),
+            None => bail!(Refusal::NotFound(format!("no approval {id}"))),
         }
     }
+}
+
+fn already_resolved(row: &AiApproval) -> Refusal {
+    Refusal::Conflict(format!(
+        "the approval was already resolved as {}",
+        row.status
+    ))
 }
 
 fn to_request(row: AiApproval) -> ApprovalRequest {
     ApprovalRequest {
         id: row.id,
-        origin: match row.origin.as_str() {
-            "mcp" => Origin::Mcp,
-            _ => Origin::InApp,
-        },
+        origin: Origin::parse(&row.origin).unwrap_or(Origin::InApp),
         session_id: row.session_id,
         target_kind: (!row.target_kind.is_empty()).then_some(row.target_kind),
         target_id: (!row.target_id.is_empty()).then_some(row.target_id),
@@ -354,30 +310,16 @@ fn to_request(row: AiApproval) -> ApprovalRequest {
         tool: row.tool,
         changeset_summary: row.summary,
         changeset: serde_json::from_str(&row.changeset_json).ok(),
-        status: parse_status(&row.status),
+        status: ApprovalStatus::parse(&row.status).unwrap_or_default(),
         created_at: row.created,
         resolved_at: row.resolved,
         expires_at: row.expires,
     }
 }
 
-fn parse_status(status: &str) -> ApprovalStatus {
-    match status {
-        "approved" => ApprovalStatus::Approved,
-        "denied" => ApprovalStatus::Denied,
-        "expired" => ApprovalStatus::Expired,
-        _ => ApprovalStatus::Pending,
-    }
-}
-
 /// A changeset read back from storage.
 pub fn changeset_of(request: &ApprovalRequest) -> Option<Changeset> {
-    request
-        .changeset
-        .as_ref()
-        .and_then(|value| serde_json::from_value(value.clone()).ok())
-        .with_context(|| format!("approval {} has an unreadable changeset", request.id))
-        .ok()
+    Changeset::deserialize(request.changeset.as_ref()?).ok()
 }
 
 #[cfg(test)]
@@ -443,14 +385,5 @@ mod tests {
                 .iter()
                 .any(|note| note.contains("notes 0 -> 6 chars"))
         );
-    }
-
-    #[test]
-    fn approvals_status_strings_round_trip() {
-        assert_eq!(parse_status("pending"), ApprovalStatus::Pending);
-        assert_eq!(parse_status("approved"), ApprovalStatus::Approved);
-        assert_eq!(parse_status("denied"), ApprovalStatus::Denied);
-        assert_eq!(parse_status("expired"), ApprovalStatus::Expired);
-        assert_eq!(parse_status("something new"), ApprovalStatus::Pending);
     }
 }

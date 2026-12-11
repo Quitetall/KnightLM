@@ -41,25 +41,23 @@ pub async fn stream_ai_session(
     let mut cursor = resume_cursor(query.after, &headers);
 
     tokio::spawn(async move {
-        use rbc_ai::events::{EventLog, StreamKey};
-        let stream = StreamKey::session(id);
         // Polling the log keeps this stateless: the turn being streamed is one
         // request on another connection, and a finished turn needs no live
         // channel to exist any more.
         let mut quiet_polls = 0u32;
         loop {
-            match EventLog::new(&db).replay(&stream, cursor) {
-                Ok(events) if !events.is_empty() => {
+            match rbc_ai::events::EventLog::new(&db).replay(&id, cursor) {
+                Ok(replay) if replay.cursor != cursor => {
                     quiet_polls = 0;
-                    for event in events {
-                        cursor = event.event_id;
+                    cursor = replay.cursor;
+                    for event in replay.events {
                         let data = match serde_json::to_string(&event) {
                             Ok(data) => data,
                             Err(_) => continue,
                         };
                         let item = Ok(Event::default()
                             .event("ai")
-                            .id(cursor.to_string())
+                            .id(event.event_id.to_string())
                             .data(data));
                         if sender.send(item).await.is_err() {
                             return; // the client went away

@@ -77,10 +77,6 @@ fn short(text: &str) -> String {
 }
 
 impl Provider for TestBotProvider {
-    fn name(&self) -> &str {
-        "rbc_test_bot"
-    }
-
     fn complete(
         &self,
         request: &CompletionRequest,

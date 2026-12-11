@@ -6,7 +6,6 @@
 //! exercises it and a case that proves the rule does *not* fire when it should
 //! not. A comparison that reported "changed" for everything would pass a
 //! positive-only suite.
-#![cfg(feature = "host")]
 
 use rbc_ai::diff::{Change, DiffReport, diff_studies, to_markdown};
 use rbc_db::Db;

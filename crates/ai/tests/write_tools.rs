@@ -4,37 +4,15 @@
 //! board's own move list, a stale revision is a conflict and not an overwrite,
 //! a locked board asks for a copy, and content this build does not model
 //! survives a write.
-#![cfg(feature = "host")]
 
+#[path = "common/board.rs"]
+mod fixture;
+
+use fixture::{START, call, move_call, setup};
 use rbc_ai::agent::ToolHost;
 use rbc_ai::board::{BoardContent, BoardWriteHost};
-use rbc_ai::protocol::{ToolCall, result_code};
+use rbc_ai::protocol::result_code;
 use rbc_db::{Board, Db};
-
-const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-
-fn setup() -> (Db, Board) {
-    let db = Db::open_memory().expect("in-memory database");
-    let workspace = db
-        .create_workspace("Analysis", "analysis")
-        .expect("workspace");
-    let board = db
-        .create_board("workspace", &workspace.id, "analysis", "Board 1", START, "")
-        .expect("board");
-    (db, board)
-}
-
-fn call(name: &str, arguments: serde_json::Value) -> ToolCall {
-    ToolCall::new("call_1", name, arguments)
-}
-
-fn move_args(board: &Board, text: &str) -> serde_json::Value {
-    serde_json::json!({
-        "board_id": board.id,
-        "move": text,
-        "expected_revision": board.revision,
-    })
-}
 
 fn fresh(db: &Db, board: &Board) -> Board {
     db.board(&board.id).expect("board").expect("row")
@@ -59,10 +37,10 @@ fn content_of(db: &Db, board: &Board) -> BoardContent {
 
 #[test]
 fn write_tools_play_move_applies_san_and_bumps_the_revision() {
-    let (db, board) = setup();
+    let (db, board) = setup("");
     let mut host = BoardWriteHost::new(&db, "test");
 
-    let result = host.call(&call("play_move", move_args(&board, "e4")));
+    let result = host.call(&move_call(&board, "e4"));
 
     assert!(result.ok, "{result:?}");
     assert_eq!(result.code, result_code::APPLIED);
@@ -88,13 +66,13 @@ fn write_tools_play_move_applies_san_and_bumps_the_revision() {
 
 #[test]
 fn write_tools_play_move_accepts_uci_and_a_whole_line() {
-    let (db, board) = setup();
+    let (db, board) = setup("");
     let mut host = BoardWriteHost::new(&db, "test");
 
     for (text, revision) in [("e2e4", board.revision), ("e7e5", 2), ("Nf3", 3)] {
-        let mut args = move_args(&board, text);
-        args["expected_revision"] = serde_json::json!(revision);
-        let result = host.call(&call("play_move", args));
+        let mut play = move_call(&board, text);
+        play.arguments["expected_revision"] = serde_json::json!(revision);
+        let result = host.call(&play);
         assert!(result.ok, "{text}: {result:?}");
     }
 
@@ -104,10 +82,10 @@ fn write_tools_play_move_accepts_uci_and_a_whole_line() {
 
 #[test]
 fn write_tools_play_move_refuses_an_illegal_move() {
-    let (db, board) = setup();
+    let (db, board) = setup("");
     let mut host = BoardWriteHost::new(&db, "test");
 
-    let result = host.call(&call("play_move", move_args(&board, "e5")));
+    let result = host.call(&move_call(&board, "e5"));
 
     assert!(!result.ok);
     assert_eq!(result.code, result_code::ILLEGAL);
@@ -119,16 +97,14 @@ fn write_tools_play_move_refuses_an_illegal_move() {
 
 #[test]
 fn write_tools_play_move_reports_the_current_revision_on_conflict() {
-    let (db, board) = setup();
+    let (db, board) = setup("");
     let mut host = BoardWriteHost::new(&db, "test");
 
     // Someone else already moved the board on; after d4 it is Black's turn.
     db.update_board_content(&board.id, 1, r#"{"moves":["d4"]}"#, Some("other"))
         .expect("other write");
 
-    let mut args = move_args(&board, "Nf6");
-    args["expected_revision"] = serde_json::json!(1);
-    let result = host.call(&call("play_move", args));
+    let result = host.call(&move_call(&board, "Nf6"));
 
     assert!(!result.ok);
     assert_eq!(result.code, result_code::CONFLICT);
@@ -143,11 +119,11 @@ fn write_tools_play_move_reports_the_current_revision_on_conflict() {
 
 #[test]
 fn write_tools_play_move_asks_for_a_copy_of_a_locked_board() {
-    let (db, board) = setup();
+    let (db, board) = setup("");
     db.set_board_mutability(&board.id, "locked").expect("lock");
     let mut host = BoardWriteHost::new(&db, "test");
 
-    let result = host.call(&call("play_move", move_args(&board, "e4")));
+    let result = host.call(&move_call(&board, "e4"));
 
     assert!(!result.ok);
     assert_eq!(result.code, result_code::COPY_REQUIRED);
@@ -158,7 +134,7 @@ fn write_tools_play_move_asks_for_a_copy_of_a_locked_board() {
 
 #[test]
 fn write_tools_draw_shapes_and_clear_them() {
-    let (db, board) = setup();
+    let (db, board) = setup("");
     let mut host = BoardWriteHost::new(&db, "test");
 
     let arrow = host.call(&call(
@@ -203,7 +179,7 @@ fn write_tools_draw_shapes_and_clear_them() {
 
 #[test]
 fn write_tools_refuse_a_shape_that_is_not_a_square() {
-    let (db, board) = setup();
+    let (db, board) = setup("");
     let mut host = BoardWriteHost::new(&db, "test");
 
     let result = host.call(&call(
@@ -217,7 +193,7 @@ fn write_tools_refuse_a_shape_that_is_not_a_square() {
 
 #[test]
 fn write_tools_annotate_replaces_the_same_ply() {
-    let (db, board) = setup();
+    let (db, board) = setup("");
     let mut host = BoardWriteHost::new(&db, "test");
 
     let first = host.call(&call(
@@ -243,8 +219,41 @@ fn write_tools_annotate_replaces_the_same_ply() {
 }
 
 #[test]
+fn write_tools_refuse_numbers_that_do_not_fit_instead_of_wrapping_them() {
+    let (db, board) = setup("");
+    let mut host = BoardWriteHost::new(&db, "test");
+    let first = host.call(&call(
+        "annotate",
+        edit_args(&board, serde_json::json!({"ply": 0, "comment": "first"})),
+    ));
+    assert!(first.ok, "{first:?}");
+    let board = fresh(&db, &board);
+
+    // 2^32 would wrap to the first move and replace its note.
+    let wrapped = host.call(&call(
+        "annotate",
+        edit_args(
+            &board,
+            serde_json::json!({"ply": 4_294_967_296_u64, "comment": "wrapped"}),
+        ),
+    ));
+    assert_eq!(wrapped.code, result_code::INVALID_ARGUMENTS);
+
+    // An unreadable revision must not mean "whatever is current".
+    let mut play = move_call(&board, "e4");
+    play.arguments["expected_revision"] = serde_json::json!(u64::MAX);
+    let unpinned = host.call(&play);
+    assert_eq!(unpinned.code, result_code::INVALID_ARGUMENTS);
+
+    let content = content_of(&db, &board);
+    assert_eq!(content.annotations.len(), 1);
+    assert_eq!(content.annotations[0].comment.as_deref(), Some("first"));
+    assert_eq!(fresh(&db, &board).revision, board.revision);
+}
+
+#[test]
 fn write_tools_annotate_needs_a_nag_or_a_comment() {
-    let (db, board) = setup();
+    let (db, board) = setup("");
     let mut host = BoardWriteHost::new(&db, "test");
 
     let result = host.call(&call(
@@ -258,7 +267,7 @@ fn write_tools_annotate_needs_a_nag_or_a_comment() {
 
 #[test]
 fn write_tools_write_note_replaces_the_markdown() {
-    let (db, board) = setup();
+    let (db, board) = setup("");
     let mut host = BoardWriteHost::new(&db, "test");
 
     let result = host.call(&call(
@@ -275,7 +284,7 @@ fn write_tools_write_note_replaces_the_markdown() {
 
 #[test]
 fn write_tools_preserve_content_fields_this_build_does_not_model() {
-    let (db, board) = setup();
+    let (db, board) = setup("");
     // A newer client stored a tree this build knows nothing about.
     db.update_board_content(
         &board.id,
@@ -304,7 +313,7 @@ fn write_tools_preserve_content_fields_this_build_does_not_model() {
 
 #[test]
 fn write_tools_create_and_copy_a_board_with_provenance() {
-    let (db, board) = setup();
+    let (db, board) = setup("");
     let workspace_id = board.parent_id.clone();
     let mut host = BoardWriteHost::new(&db, "test");
 
@@ -346,7 +355,7 @@ fn write_tools_create_and_copy_a_board_with_provenance() {
 
 #[test]
 fn write_tools_lock_then_unlock_a_board() {
-    let (db, board) = setup();
+    let (db, board) = setup("");
     let mut host = BoardWriteHost::new(&db, "test");
 
     let locked = host.call(&call(
@@ -372,7 +381,7 @@ fn content_of_mutability(db: &Db, board: &Board) -> String {
 
 #[test]
 fn write_tools_get_board_reports_revision_and_mutability() {
-    let (db, board) = setup();
+    let (db, board) = setup("");
     let mut host = BoardWriteHost::new(&db, "test");
 
     let result = host.call(&call(
@@ -388,15 +397,64 @@ fn write_tools_get_board_reports_revision_and_mutability() {
 }
 
 #[test]
-fn write_tools_refuse_an_unknown_board_and_an_unknown_tool() {
-    let (db, _board) = setup();
+fn write_tools_get_board_reads_the_position_and_the_content() {
+    let (db, board) = setup("");
+    let mut host = BoardWriteHost::new(&db, "test");
+    host.call(&move_call(&board, "e4"));
+    let board = fresh(&db, &board);
+    host.call(&call(
+        "draw_arrow",
+        edit_args(&board, serde_json::json!({"from": "e7", "to": "e5"})),
+    ));
+    let board = fresh(&db, &board);
+    host.call(&call(
+        "write_note",
+        edit_args(&board, serde_json::json!({"markdown": "a plan"})),
+    ));
+
+    let result = host.call(&call(
+        "get_board",
+        serde_json::json!({"board_id": board.id}),
+    ));
+    let data = result.data.as_ref().expect("data");
+    assert_eq!(
+        data["fen"],
+        "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"
+    );
+    assert_eq!(data["turn"], "black");
+    assert_eq!(data["moves"], serde_json::json!(["e4"]));
+    assert_eq!(
+        data["arrows"],
+        serde_json::json!([{"from": "e7", "to": "e5", "color": "green"}])
+    );
+    assert_eq!(data["notes_md"], "a plan");
+}
+
+#[test]
+fn write_tools_do_not_blame_the_move_for_a_board_that_cannot_be_read() {
+    let (db, board) = setup("");
+    db.update_board_content(&board.id, 1, r#"{"moves":["Qh9"]}"#, None)
+        .expect("a corrupt list");
+    let board = fresh(&db, &board);
     let mut host = BoardWriteHost::new(&db, "test");
 
-    let missing = host.call(&call(
-        "get_board",
-        serde_json::json!({"board_id": "no-such-board"}),
-    ));
-    assert_eq!(missing.code, result_code::NOT_FOUND);
+    let result = host.call(&move_call(&board, "e4"));
+
+    assert_eq!(result.code, result_code::INTERNAL, "{}", result.summary);
+}
+
+#[test]
+fn write_tools_refuse_an_unknown_board_and_an_unknown_tool() {
+    let (db, _board) = setup("");
+    let mut host = BoardWriteHost::new(&db, "test");
+
+    for tool in ["get_board", "copy_board", "lock_board"] {
+        let missing = host.call(&call(
+            tool,
+            serde_json::json!({"board_id": "no-such-board"}),
+        ));
+        assert_eq!(missing.code, result_code::NOT_FOUND, "{tool}");
+    }
 
     let unknown = host.call(&call("summon_dragon", serde_json::json!({})));
     assert_eq!(unknown.code, result_code::NOT_FOUND);
@@ -405,7 +463,7 @@ fn write_tools_refuse_an_unknown_board_and_an_unknown_tool() {
 
 #[test]
 fn write_tools_create_a_study_in_draft_state() {
-    let (db, _board) = setup();
+    let (db, _board) = setup("");
     let mut host = BoardWriteHost::new(&db, "test");
 
     let result = host.call(&call(
@@ -425,9 +483,9 @@ fn write_tools_create_a_study_in_draft_state() {
 
 #[test]
 fn write_tools_read_back_the_board_content_after_a_move() {
-    let (db, board) = setup();
+    let (db, board) = setup("");
     let mut host = BoardWriteHost::new(&db, "test");
-    host.call(&call("play_move", move_args(&board, "e4")));
+    host.call(&move_call(&board, "e4"));
 
     let board = db.board(&board.id).expect("board").expect("row");
     let content = BoardContent::parse(&board.content_json).expect("content");

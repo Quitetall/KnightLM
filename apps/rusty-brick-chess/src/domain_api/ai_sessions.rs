@@ -385,12 +385,8 @@ async fn run_ai_turn(
         model.clone(),
         TurnContext {
             system: compiled.prompt.clone(),
-            context_json: serde_json::to_string(&compiled.data).unwrap_or_default(),
             context_sha256: compiled.sha256.clone(),
             spec_version: format!("{}@{}", compiled.spec_id, compiled.spec_version),
-            template_version: "rbc-prompt-v1".into(),
-            tool_schema_version: "1".into(),
-            engine_fingerprint: None,
             tokens_estimate: compiled.tokens,
         },
         body.message.clone(),
@@ -452,12 +448,11 @@ async fn run_ai_turn(
             // ends. Recording is best effort: a failing write must not lose
             // the answer itself.
             let log = rbc_ai::events::EventLog::new(&db_for_turn);
-            let stream = rbc_ai::events::StreamKey::session(plan_for_turn.session_id.clone());
             let outcome = AgentLoop::new(&provider, &registry, &mut host).run(
                 &plan_for_turn,
                 &cancel,
                 &mut |event| {
-                    let _ = log.append(&stream, &event);
+                    let _ = log.append(&plan_for_turn.session_id, &event);
                 },
             );
             Ok(outcome)
@@ -650,7 +645,7 @@ pub async fn replay_ai_turn(
     if let Some(data) = stored_context.as_object_mut() {
         data.remove("_rbc_packet");
     }
-    let diff = rbc_ai::context_diff::diff_contexts(&stored_context, &compiled.data);
+    let diff = rbc_context::diff_contexts(&stored_context, &compiled.data);
     Ok(Json(serde_json::json!({
         "seq": seq,
         "stored_sha256": turn.context_sha256,

@@ -5,6 +5,7 @@
 //! a stem, a code from [`crate::protocol::result_code`], a short summary and,
 //! when the tool wrote something, the new revision.
 
+use rbc_db::Refusal;
 use serde_json::Value;
 
 use crate::protocol::{ErrorInfo, ToolCall, ToolResult, result_code};
@@ -24,7 +25,7 @@ pub fn ok(call: &ToolCall, summary: impl Into<String>, data: Value) -> ToolResul
     }
 }
 
-/// A call that wrote: `ok`, carrying the new revision.
+/// A call on one board: `ok`, carrying the revision it read or wrote.
 pub fn applied(
     call: &ToolCall,
     revision: u64,
@@ -62,6 +63,30 @@ pub fn refused_with(
     }
 }
 
+/// A repository error: the caller's to fix when the database turned the request
+/// down, an internal failure otherwise.
+pub fn failed(call: &ToolCall, what: &str, error: anyhow::Error) -> ToolResult {
+    let code = match error.downcast_ref::<Refusal>() {
+        Some(Refusal::Invalid(_)) => result_code::INVALID_ARGUMENTS,
+        Some(Refusal::NotFound(_)) => result_code::NOT_FOUND,
+        Some(Refusal::Conflict(_)) => result_code::CONFLICT,
+        None => result_code::INTERNAL,
+    };
+    refused(call, code, format!("could not {what}: {error}"))
+}
+
+/// A write that needs a person, whose request could not be recorded.
+pub fn not_queued(call: &ToolCall) -> ToolResult {
+    refused(
+        call,
+        result_code::INTERNAL,
+        format!(
+            "{} needs approval, but the request could not be queued; it did not run",
+            call.name
+        ),
+    )
+}
+
 /// A failure the tool could not describe any other way.
 pub fn internal(call: &ToolCall, error: ErrorInfo) -> ToolResult {
     refused_with(call, &error.code, error.message.clone(), Value::Null).with_error(error)
@@ -81,5 +106,34 @@ impl ToolResult {
     fn with_error(mut self, error: ErrorInfo) -> Self {
         self.error = Some(error);
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anyhow::Context as _;
+
+    #[test]
+    fn a_repository_refusal_is_the_callers_to_fix_and_anything_else_is_not() {
+        let call = ToolCall::new("c1", "add_chapter", Value::Null);
+        let code = |error: anyhow::Error| failed(&call, "add the chapter", error).code;
+        let refusal = |refusal: Refusal| Err::<(), _>(refusal).context("chapter 2").unwrap_err();
+        assert_eq!(
+            code(refusal(Refusal::Invalid("no".into()))),
+            result_code::INVALID_ARGUMENTS
+        );
+        assert_eq!(
+            code(refusal(Refusal::NotFound("no".into()))),
+            result_code::NOT_FOUND
+        );
+        assert_eq!(
+            code(refusal(Refusal::Conflict("no".into()))),
+            result_code::CONFLICT
+        );
+        assert_eq!(
+            code(anyhow::anyhow!("disk I/O error")),
+            result_code::INTERNAL
+        );
     }
 }
