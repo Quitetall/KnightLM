@@ -500,8 +500,9 @@ fn not_found(what: &str, id: &str) -> Refusal {
     Refusal::NotFound(format!("{what} {id} not found"))
 }
 
-/// The study, if its content may change now. Every write to a study's content
-/// asks here under the write's own lock, whoever is writing.
+/// The study, if it may be edited now. Every write to a study's fields and
+/// chapters asks here under the write's own lock, whoever is writing. Writes to
+/// the boards in its chapters do not.
 fn editable_study(conn: &Connection, id: &str) -> Result<Study> {
     let study = read_study(conn, id)?.ok_or_else(|| not_found("study", id))?;
     anyhow::ensure!(
@@ -883,8 +884,10 @@ impl Db {
 
     /// Lock or unlock a study.
     ///
-    /// A lock refuses every write to the study's content, as publishing does,
-    /// but is independent of it: a draft can be locked and unlocked again.
+    /// A lock refuses changes to the study's fields, chapters, notes and order,
+    /// and refuses to publish it. It is independent of publishing: a draft can be
+    /// locked and unlocked again. The moves on its boards stay editable; a board
+    /// has its own lock, `set_board_mutability`.
     pub fn lock_study(&self, id: &str, locked: bool) -> Result<Study> {
         {
             let conn = self.conn();
