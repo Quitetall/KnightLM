@@ -46,6 +46,9 @@ impl Db {
 
     /// One setting, storing what `make` returns first when it is missing or
     /// blank. Callers that race to set it all get the value that was stored.
+    ///
+    /// It takes the write lock even when the setting is there, so a caller
+    /// that asks often reads it with [`Self::setting`] first.
     pub fn setting_or_insert_with(
         &self,
         key: &str,
