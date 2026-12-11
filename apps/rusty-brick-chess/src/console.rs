@@ -4,7 +4,7 @@
 use anyhow::{Context, Result, bail};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 pub struct Console {
@@ -12,7 +12,8 @@ pub struct Console {
     stdin: ChildStdin,
     lines: Receiver<String>,
     pub name: String,
-    pub path: String,
+    author: String,
+    options: Vec<EngineOptionInfo>,
 }
 
 impl Console {
@@ -46,30 +47,38 @@ impl Console {
                 }
             });
         }
+        drop(tx);
         let mut console = Self {
             child,
             stdin,
             lines: rx,
             name: String::new(),
-            path: path.to_owned(),
+            author: String::new(),
+            options: Vec::new(),
         };
         console.send("uci")?;
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut answered = false;
         while Instant::now() < deadline {
-            if let Ok(line) = console.lines.recv_timeout(Duration::from_millis(100)) {
-                if let Some(name) = line.strip_prefix("id name ") {
-                    console.name = name.trim().to_owned();
+            match console.lines.recv_timeout(Duration::from_millis(100)) {
+                Ok(line) => {
+                    if let Some(name) = line.strip_prefix("id name ") {
+                        console.name = name.trim().to_owned();
+                    } else if let Some(author) = line.strip_prefix("id author ") {
+                        console.author = author.trim().to_owned();
+                    } else if let Some(rest) = line.strip_prefix("option ") {
+                        console.options.push(parse_option(rest));
+                    } else if line.trim() == "uciok" {
+                        answered = true;
+                        break;
+                    }
                 }
-                if line.trim() == "uciok" {
-                    answered = true;
-                    break;
-                }
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => break,
             }
         }
         if !answered {
-            console.stop();
-            anyhow::bail!("That program did not answer as a UCI engine (no uciok within 5 s).");
+            bail!("That program did not answer as a UCI engine (no uciok within 5 s).");
         }
         console.send("isready")?;
         // Drain the handshake's readyok so the first user command starts clean.
@@ -77,8 +86,8 @@ impl Console {
         while Instant::now() < deadline {
             match console.lines.recv_timeout(Duration::from_millis(100)) {
                 Ok(line) if line.trim() == "readyok" => break,
-                Ok(_) => continue,
-                Err(_) => continue,
+                Ok(_) | Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => break,
             }
         }
         Ok(console)
@@ -109,8 +118,8 @@ impl Console {
                         break;
                     }
                 }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => break,
             }
         }
         Ok(out)
@@ -151,75 +160,27 @@ pub struct EngineInfo {
 
 /// Spawn an engine just long enough to read its UCI identity and options.
 pub fn probe(path: &str) -> EngineInfo {
-    let mut info = EngineInfo {
-        ok: false,
-        name: String::new(),
-        author: String::new(),
-        options: Vec::new(),
-        error: None,
+    let session = if path.trim().is_empty() {
+        Err("no engine path".to_owned())
+    } else {
+        Console::spawn(path).map_err(|error| format!("{error:#}"))
     };
-    if path.trim().is_empty() {
-        info.error = Some("no engine path".into());
-        return info;
+    match session {
+        Ok(mut console) => EngineInfo {
+            ok: true,
+            name: std::mem::take(&mut console.name),
+            author: std::mem::take(&mut console.author),
+            options: std::mem::take(&mut console.options),
+            error: None,
+        },
+        Err(error) => EngineInfo {
+            ok: false,
+            name: String::new(),
+            author: String::new(),
+            options: Vec::new(),
+            error: Some(error),
+        },
     }
-    let mut child = match Command::new(path)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    {
-        Ok(child) => child,
-        Err(error) => {
-            info.error = Some(error.to_string());
-            return info;
-        }
-    };
-    let Some(mut stdin) = child.stdin.take() else {
-        info.error = Some("no stdin".into());
-        return info;
-    };
-    let Some(stdout) = child.stdout.take() else {
-        info.error = Some("no stdout".into());
-        return info;
-    };
-    if stdin.write_all(b"uci\n").is_err() {
-        info.error = Some("could not send uci".into());
-        return info;
-    }
-    let _ = stdin.flush();
-    let (tx, rx): (Sender<String>, Receiver<String>) = channel();
-    std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if tx.send(line).is_err() {
-                break;
-            }
-        }
-    });
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline {
-        match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(line) => {
-                if let Some(name) = line.strip_prefix("id name ") {
-                    info.name = name.trim().to_owned();
-                } else if let Some(author) = line.strip_prefix("id author ") {
-                    info.author = author.trim().to_owned();
-                } else if let Some(rest) = line.strip_prefix("option ") {
-                    info.options.push(parse_option(rest));
-                } else if line.trim() == "uciok" {
-                    info.ok = true;
-                    break;
-                }
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-        }
-    }
-    let _ = stdin.write_all(b"quit\n");
-    knightlm_engine::reap(&mut child, knightlm_engine::QUIT_GRACE);
-    if !info.ok && info.error.is_none() {
-        info.error = Some("engine did not answer uci".into());
-    }
-    info
 }
 
 fn parse_option(rest: &str) -> EngineOptionInfo {
@@ -280,13 +241,6 @@ fn parse_option(rest: &str) -> EngineOptionInfo {
         min,
         max,
     }
-}
-
-pub fn require_path(path: &str) -> Result<()> {
-    if path.trim().is_empty() {
-        bail!("no engine path configured");
-    }
-    Ok(())
 }
 
 #[cfg(all(test, unix))]
