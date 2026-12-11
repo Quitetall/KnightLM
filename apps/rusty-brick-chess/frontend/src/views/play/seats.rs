@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 
-pub const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+pub use crate::model::START_FEN;
 /// The built-in test bot: random legal moves, always available.
 pub const BOT_PROVIDER: &str = "local:rbc-test-bot";
 pub const BOT_MODEL: &str = "rbc-test-bot";

@@ -46,11 +46,7 @@ struct Setup {
 
 impl Setup {
     fn load() -> Self {
-        let stored = web_sys::window()
-            .and_then(|w| w.local_storage().ok().flatten())
-            .and_then(|s| s.get_item(SETUP_KEY).ok().flatten())
-            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-            .unwrap_or(Value::Null);
+        let stored = crate::store::get_json::<Value>(SETUP_KEY).unwrap_or(Value::Null);
         let time = stored["time"].as_str().unwrap_or("5+3");
         let time = TIME_CONTROLS
             .iter()
@@ -91,9 +87,7 @@ impl Setup {
             "turn_board": self.turn_board.get_untracked(),
             "ai": self.ai_chosen.get_untracked().then(|| self.ai.get_untracked()),
         });
-        if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
-            let _ = storage.set_item(SETUP_KEY, &value.to_string());
-        }
+        crate::store::set(SETUP_KEY, &value.to_string());
     }
 
     /// Your colour for the next game; "random" is decided here.
@@ -1167,73 +1161,37 @@ fn premove_board(fen: &str, color: &str, queue: &[String]) -> Option<(String, bo
 /// piece. The side to move is left for `premove_fen`.
 fn premove_shown(fen: &str, uci: &str) -> Option<String> {
     let mut fields: Vec<String> = fen.split_whitespace().map(str::to_owned).collect();
-    let mut squares = [' '; 64];
-    for (row, rank) in fields.first()?.split('/').enumerate() {
-        let mut file = 0;
-        for c in rank.chars() {
-            if let Some(gap) = c.to_digit(10) {
-                file += gap as usize;
-            } else {
-                *squares.get_mut((7 - row) * 8 + file)? = c;
-                file += 1;
-            }
-        }
-    }
+    let mut squares = crate::model::pieces_from_fen(fen);
     let square = |name: &str| brick_chess::scene::name_to_index(name);
     let from = square(uci.get(0..2)?)?;
     let to = square(uci.get(2..4)?)?;
-    let piece = squares[from];
-    if piece == ' ' {
-        return None;
-    }
+    let piece = squares[from]?;
     let white = piece.is_ascii_uppercase();
     let lower = piece.to_ascii_lowercase();
-    if lower == 'p' && from % 8 != to % 8 && squares[to] == ' ' {
+    if lower == 'p' && from % 8 != to % 8 && squares[to].is_none() {
         // En passant: the pawn beside, if one of the other side's stands there.
         let beside = from / 8 * 8 + to % 8;
         let theirs = if white { 'p' } else { 'P' };
-        if squares[beside] == theirs {
-            squares[beside] = ' ';
+        if squares[beside] == Some(theirs) {
+            squares[beside] = None;
         }
     }
     if lower == 'k' && from / 8 == to / 8 && from.abs_diff(to) == 2 {
         let (rook_from, rook_to) = if to > from {
             (from + 3, from + 1)
         } else {
-            (from - 4, from - 1)
+            (from.checked_sub(4)?, from - 1)
         };
-        squares[rook_to] = squares[rook_from];
-        squares[rook_from] = ' ';
+        let rook = squares.get_mut(rook_from)?.take();
+        *squares.get_mut(rook_to)? = rook;
     }
-    squares[from] = ' ';
-    squares[to] = match uci.chars().nth(4) {
+    squares[from] = None;
+    squares[to] = Some(match uci.chars().nth(4) {
         Some(promoted) if white => promoted.to_ascii_uppercase(),
         Some(promoted) => promoted.to_ascii_lowercase(),
         None => piece,
-    };
-    let mut placement = String::new();
-    for row in 0..8 {
-        let mut gap = 0;
-        for file in 0..8 {
-            match squares[(7 - row) * 8 + file] {
-                ' ' => gap += 1,
-                c => {
-                    if gap > 0 {
-                        placement.push_str(&gap.to_string());
-                        gap = 0;
-                    }
-                    placement.push(c);
-                }
-            }
-        }
-        if gap > 0 {
-            placement.push_str(&gap.to_string());
-        }
-        if row < 7 {
-            placement.push('/');
-        }
-    }
-    fields[0] = placement;
+    });
+    *fields.first_mut()? = crate::model::placement_from_pieces(&squares);
     // Castling rights follow the pieces, as after a real move: a board will not
     // hold a position whose rights name a king or rook that has left home.
     if let Some(rights) = fields.get_mut(2) {
@@ -1264,20 +1222,12 @@ fn premove_shown(fen: &str, uci: &str) -> Option<String> {
 /// ← → step through the game, Home and End jump to its ends (your keybinds),
 /// Esc drops a queued premove. Keys typed into a field are text.
 fn play_keys(play: Play) {
-    use wasm_bindgen::JsCast;
     let keybinds = play.ctx.state.keybinds;
     let handle = window_event_listener(leptos::ev::keydown, move |ev| {
         if ev.default_prevented() || ev.ctrl_key() || ev.meta_key() || ev.alt_key() {
             return;
         }
-        let typing = ev
-            .target()
-            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-            .is_some_and(|el| {
-                matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT")
-                    || el.closest("[contenteditable]").ok().flatten().is_some()
-            });
-        if typing {
+        if crate::focus::typing(&ev) {
             return;
         }
         let key = ev.key();
@@ -1345,9 +1295,9 @@ fn board_state(play: Play) -> Option<BoardState> {
     let last_move = shown
         .checked_sub(1)
         .and_then(|index| payload["moves"][index]["uci"].as_str())
-        .filter(|uci| uci.len() >= 4)
-        .map(|uci| brick_chess::Shape::Highlight {
-            squares: vec![uci[0..2].to_string(), uci[2..4].to_string()],
+        .and_then(crate::board::uci_squares)
+        .map(|(from, to)| brick_chess::Shape::Highlight {
+            squares: vec![from.to_owned(), to.to_owned()],
             color: "last".into(),
         });
     let turn = payload["turn"].as_str().unwrap_or("white");
@@ -1367,9 +1317,9 @@ fn board_state(play: Play) -> Option<BoardState> {
     let fen = premove_state.map_or(fen, |(board, _)| board);
     let premove_marks = queued
         .iter()
-        .filter(|uci| uci.len() >= 4)
-        .map(|uci| brick_chess::Shape::Highlight {
-            squares: vec![uci[0..2].to_string(), uci[2..4].to_string()],
+        .filter_map(|uci| crate::board::uci_squares(uci))
+        .map(|(from, to)| brick_chess::Shape::Highlight {
+            squares: vec![from.to_owned(), to.to_owned()],
             color: "premove".into(),
         })
         .collect();

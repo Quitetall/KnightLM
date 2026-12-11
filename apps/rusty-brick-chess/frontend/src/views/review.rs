@@ -402,20 +402,12 @@ fn side(rv: Review) -> impl IntoView {
 /// ← → Home End step through the game (your keybinds), Esc leaves your own
 /// line, the flip key turns the board. Keys typed into a field are text.
 fn keys(rv: Review) {
-    use wasm_bindgen::JsCast;
     let keybinds = rv.ctx.state.keybinds;
     let handle = window_event_listener(leptos::ev::keydown, move |ev| {
         if ev.default_prevented() || ev.ctrl_key() || ev.meta_key() || ev.alt_key() {
             return;
         }
-        let typing = ev
-            .target()
-            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-            .is_some_and(|el| {
-                matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT")
-                    || el.closest("[contenteditable]").ok().flatten().is_some()
-            });
-        if typing {
+        if crate::focus::typing(&ev) {
             return;
         }
         let key = ev.key();
@@ -472,7 +464,7 @@ fn stage(rv: Review) -> impl IntoView {
             .flatten();
         if let (false, Some(played)) = (in_line, played) {
             let squares = |uci: &str| {
-                (uci.len() >= 4).then(|| (uci[0..2].to_string(), uci[2..4].to_string()))
+                crate::board::uci_squares(uci).map(|(from, to)| (from.to_owned(), to.to_owned()))
             };
             if let Some((from, to)) = squares(&played.uci) {
                 shapes.push(brick_chess::Shape::Highlight {

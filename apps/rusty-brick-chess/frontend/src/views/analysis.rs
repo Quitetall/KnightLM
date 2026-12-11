@@ -184,6 +184,10 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
             })
             .unwrap_or_else(|| "—".to_owned())
     };
+    // Whether White makes the game's first move; a line with no game starts
+    // from the standard position.
+    let white_first =
+        move || game_detail.with(|d| d.as_ref().is_none_or(|d| white_to_move(&d.fen)));
     let is_detailed = move || {
         ctx.detailed_workspaces
             .with(|set| set.contains(&ctx.active_ws.get()))
@@ -365,7 +369,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                     clock
                         .get()
                         .map(|(white, black)| {
-                            let black_turn = fen.get().split_whitespace().nth(1) == Some("b");
+                            let black_turn = !white_to_move(&fen.get());
                             let running = clock_active.get();
                             let mut white_cls = String::from("clock-chip");
                             let mut black_cls = String::from("clock-chip");
@@ -457,7 +461,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                     resize_key="analysis"
                     eval=Signal::derive(move || {
                         // Both are cleared when the position changes, so they belong to it.
-                        let white = fen.with(|f| f.split_whitespace().nth(1) != Some("b"));
+                        let white = fen.with(|f| white_to_move(f));
                         analysis
                             .with(|a| a.as_ref().and_then(|a| crate::model::eval_bar(a.score_cp, a.mate, white)))
                             .or_else(|| {
@@ -493,22 +497,20 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                         }
                     })
                     interaction_disabled=Signal::derive(move || {
+                        // The engine's turn: the side to move is not yours.
                         variant_only.get() || (vs_engine.get() && (thinking.get()
-                            || (fen.get().split_whitespace().nth(1) == Some("b"))
-                                != (play_as.get() == "black")))
+                            || white_to_move(&fen.get()) != (play_as.get() == "white")))
                     })
                     shapes=Signal::derive(move || {
                         let mut list = shapes.get();
                         list.extend(ai_shapes.get());
                         let brushes = ["green", "blue", "green"];
                         list.extend(hover_line.get().iter().take(3).zip(brushes).filter_map(|(uci, color)| {
-                            let b = uci.as_bytes();
                             // A drop (P@e4) has no from-square to draw from.
-                            (b.len() >= 4 && b[0].is_ascii_lowercase() && b[1].is_ascii_digit()
-                                && b[2].is_ascii_lowercase() && b[3].is_ascii_digit())
-                            .then(|| brick_chess::Shape::Arrow {
-                                from: uci[..2].to_owned(),
-                                to: uci[2..4].to_owned(),
+                            let (from, to) = crate::board::uci_squares(uci)?;
+                            Some(brick_chess::Shape::Arrow {
+                                from: from.to_owned(),
+                                to: to.to_owned(),
                                 color: color.into(),
                             })
                         }));
@@ -575,10 +577,9 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                             .into_any();
                         }
                         let n = rows.len().max(2) as f64;
-                        let white_first = game_detail
-                            .with(|d| d.as_ref().is_none_or(|d| white_to_move(&d.fen)));
+                        let first = white_first();
                         let pts: Vec<(f64, f64)> =
-                            rows.iter().map(|row| eval_point(row, white_first)).collect();
+                            rows.iter().map(|row| eval_point(row, first)).collect();
                         let poly = pts
                             .iter()
                             .map(|(ply, y)| {
@@ -992,9 +993,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                         .map(|r| {
                             let n = r.moves.len().max(2) as f64;
                             // White's chances after each move, so the line reads one way.
-                            let white_first = game_detail
-                                .with(|d| d.as_ref().is_none_or(|d| white_to_move(&d.fen)));
-                            let points = crate::review::white_series(&r, white_first)
+                            let points = crate::review::white_series(&r, white_first())
                                 .into_iter()
                                 .skip(1)
                                 .enumerate()
