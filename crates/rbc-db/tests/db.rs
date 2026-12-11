@@ -767,6 +767,33 @@ fn ai_sessions_persist_turns_in_order() {
 }
 
 #[test]
+fn a_long_event_log_is_read_in_pages() {
+    let db = Db::open_memory().unwrap();
+    let append = |stream: &str, kind: &str| {
+        db.append_ai_event("session", stream, &format!(r#"{{"type":"{kind}"}}"#))
+            .unwrap()
+            .event_id
+    };
+    assert_eq!(db.last_finished_ai_turn("session", "s").unwrap(), 0);
+    for _ in 0..600 {
+        append("s", "content_delta");
+    }
+    let done = append("s", "turn_done");
+    append("s", "turn_started");
+    append("other", "turn_done");
+
+    let first = db.ai_events("session", "s", 0).unwrap();
+    assert_eq!((first.len(), first[0].event_id), (500, 1));
+    let rest = db.ai_events("session", "s", first[499].event_id).unwrap();
+    assert_eq!((rest.len(), rest[0].event_id), (102, 501));
+    assert!(db.ai_events("session", "s", 602).unwrap().is_empty());
+
+    // Starting after the finished turn leaves only the one still running.
+    assert_eq!(db.last_finished_ai_turn("session", "s").unwrap(), done);
+    assert_eq!(db.ai_events("session", "s", done).unwrap().len(), 1);
+}
+
+#[test]
 fn ai_matches_save_state_and_pgn() {
     let db = Db::open_memory().unwrap();
     let session = db

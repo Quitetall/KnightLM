@@ -1745,10 +1745,9 @@ impl Db {
         )?)
     }
 
-    /// Every event on a stream after `after`, in order.
-    ///
-    /// `after = 0` replays the stream from the beginning, which is what a
-    /// client does when it has no cursor.
+    /// The next events on a stream after `after`, in order: at most 500, so a
+    /// long session does not hold the database for its whole log. Call again
+    /// from the last id for more; nothing left is an empty list.
     pub fn ai_events(
         &self,
         stream_kind: &str,
@@ -1759,11 +1758,29 @@ impl Db {
         let mut stmt = conn.prepare(&format!(
             "SELECT {AI_EVENT_COLUMNS} FROM ai_events
              WHERE stream_kind = ?1 AND stream_id = ?2 AND event_id > ?3
-             ORDER BY event_id"
+             ORDER BY event_id LIMIT 500"
         ))?;
         Ok(stmt
             .query_map(params![stream_kind, stream_id, after], ai_event_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Where the last finished turn on a stream ended, or 0 when none has. A
+    /// client with no cursor starts here: it has the finished turns already, and
+    /// a turn that is still running is replayed from its first event.
+    pub fn last_finished_ai_turn(&self, stream_kind: &str, stream_id: &str) -> Result<i64> {
+        let conn = self.conn();
+        Ok(conn
+            .query_row(
+                "SELECT event_id FROM ai_events
+                 WHERE stream_kind = ?1 AND stream_id = ?2
+                   AND json_extract(payload_json, '$.type') = 'turn_done'
+                 ORDER BY event_id DESC LIMIT 1",
+                params![stream_kind, stream_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(0))
     }
 
     /// The highest event id on a stream, or 0 when nothing was written.
