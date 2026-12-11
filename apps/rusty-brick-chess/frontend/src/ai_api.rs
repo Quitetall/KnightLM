@@ -6,7 +6,7 @@
 
 use crate::api::{delete, encode, get, post, post_empty, put};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 pub use rbc_wire::{
     AiMatch, AiSession as AiSessionInfo, AiTurn as AiTurnInfo, ApprovalRequest as ApprovalInfo,
@@ -210,7 +210,9 @@ pub async fn get_ai_match(id: &str) -> Result<MatchView, String> {
 pub async fn manage_lamu_model(action: &str, model: &str) -> Result<(), String> {
     post(
         &format!("/api/providers/lamu/{action}"),
-        &json!({ "model": model }),
+        &rbc_wire::LamuModel {
+            model: model.into(),
+        },
     )
     .done()
     .await

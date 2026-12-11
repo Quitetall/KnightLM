@@ -1,7 +1,7 @@
 use super::*;
 use rbc_wire::{
     AccountImport, AccountImported, AccountView, LinkAccount, SaveSession, SessionNotice,
-    StoredSession, UnlinkAccount,
+    SessionQuery, StoredSession, UnlinkAccount,
 };
 
 fn accounts_view(db: &Db) -> anyhow::Result<Vec<AccountView>> {
@@ -171,11 +171,6 @@ pub async fn import_account_games(
         skipped,
         provider: body.provider.to_lowercase(),
     }))
-}
-
-#[derive(Deserialize)]
-pub struct SessionQuery {
-    pub client: String,
 }
 
 fn valid_client(client: &str) -> bool {

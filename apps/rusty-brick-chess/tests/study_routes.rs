@@ -60,6 +60,34 @@ async fn a_study_body_of_the_wrong_shape_is_refused() {
     );
 }
 
+/// `/api/compare` answers rbc-wire's comparison document, or the same
+/// comparison as Markdown when asked for it.
+#[tokio::test]
+async fn a_comparison_is_the_wire_document_or_its_markdown() {
+    let state = state();
+    let left = state.db.create_study("Left", "").unwrap();
+    let right = state.db.create_study("Right", "").unwrap();
+    let path = format!("/api/compare?left={}&right={}&user=you", left.id, right.id);
+
+    let (status, body) = call(&state, "GET", &path, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let report: rbc_wire::DiffReport = serde_json::from_value(body).unwrap();
+    assert_eq!(
+        (report.left.title.as_str(), report.right.title.as_str()),
+        ("Left", "Right")
+    );
+    assert!(!report.identical);
+
+    let (status, body) = call(&state, "GET", &format!("{path}&format=markdown"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let reply: rbc_wire::CompareMarkdown = serde_json::from_value(body).unwrap();
+    assert!(
+        reply.markdown.starts_with("# Left ↔ Right"),
+        "{}",
+        reply.markdown
+    );
+}
+
 /// Each import route stores the study it reads: a chapter per game or per
 /// bundle chapter, each board holding its moves.
 #[tokio::test]

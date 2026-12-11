@@ -2,13 +2,12 @@
 
 use super::*;
 
+use rbc_wire::YouQuery;
 pub use rbc_wire::{You, YourGame, YourMistake};
 
 pub async fn you(player: &str) -> Result<You, String> {
-    let url = if player.is_empty() {
-        "/api/you".to_owned()
-    } else {
-        format!("/api/you?player={}", encode(player))
+    let query = YouQuery {
+        player: Some(player.to_owned()).filter(|player| !player.is_empty()),
     };
-    get(&url).json().await
+    get_with("/api/you", &query).json().await
 }

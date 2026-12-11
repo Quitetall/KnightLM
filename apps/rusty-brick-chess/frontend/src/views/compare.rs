@@ -7,7 +7,7 @@
 use crate::latest::{Latest, Tasks, spawn_detached};
 use leptos::prelude::*;
 
-use crate::api::{self, StudyInfo};
+use crate::api::{self, BoardDiff, DiffReport, StudyInfo};
 use crate::i18n;
 use crate::model::Tab;
 use crate::views::AppState;
@@ -20,7 +20,7 @@ pub fn CompareView(ctx: AppState) -> impl IntoView {
     let studies = RwSignal::new(Vec::<StudyInfo>::new());
     let left = RwSignal::new(None::<String>);
     let right = RwSignal::new(None::<String>);
-    let report = RwSignal::new(None::<serde_json::Value>);
+    let report = RwSignal::new(None::<DiffReport>);
     let active_scope = RwSignal::new(None::<(String, String)>);
     // The filter is what makes a long comparison readable: show only the kinds of
     // change you are interested in.
@@ -246,53 +246,25 @@ pub fn CompareView(ctx: AppState) -> impl IntoView {
                         <p class="compare-empty">{t("compare.pick")}</p>
                     }.into_any(),
                     Some(diff) => {
-                        let identical = diff.get("identical").and_then(|v| v.as_bool()).unwrap_or(false);
-                        let chapters = diff
-                            .get("chapters")
-                            .and_then(|c| c.as_array())
-                            .cloned()
-                            .unwrap_or_default();
                         view! {
                             <p class="compare-summary">
-                                {if identical { t("compare.same") } else { t("compare.different") }}
+                                {if diff.identical { t("compare.same") } else { t("compare.different") }}
                             </p>
                             <ul class="diff-rows">
-                                {chapters.into_iter().filter(|chapter| {
-                                    if _current_filter == "all" {
-                                        return true;
-                                    }
-                                    chapter.get("change").and_then(|c| c.as_str()) != Some("unchanged")
+                                {diff.chapters.into_iter().filter(|chapter| {
+                                    _current_filter == "all" || chapter.change.is_a_change()
                                 }).map(|chapter| {
-                                    let change = chapter
-                                        .get("change")
-                                        .and_then(|c| c.as_str())
-                                        .unwrap_or("unchanged")
-                                        .to_string();
-                                    let title = chapter
-                                        .get("title")
-                                        .and_then(|t| t.as_str())
-                                        .unwrap_or("")
-                                        .to_string();
+                                    let change = chapter.change.as_str();
                                     let boards_changed = chapter
-                                        .get("boards_changed")
-                                        .and_then(|b| b.as_array())
-                                        .map(|boards| {
-                                            boards
-                                                .iter()
-                                                .filter(|board| {
-                                                    board.get("change").and_then(|c| c.as_str())
-                                                        != Some("unchanged")
-                                                })
-                                                .count()
-                                        })
-                                        .unwrap_or(0);
-                                    let title_for_click = title.clone();
+                                        .boards_changed
+                                        .iter()
+                                        .filter(|board| board.change.is_a_change())
+                                        .count();
+                                    let title_for_click = chapter.title;
                                     let id_for_click = chapter
-                                        .get("left_id")
-                                        .and_then(|v| v.as_str())
-                                        .or_else(|| chapter.get("right_id").and_then(|v| v.as_str()))
-                                        .unwrap_or_default()
-                                        .to_string();
+                                        .left_id
+                                        .or(chapter.right_id)
+                                        .unwrap_or_default();
                                     let is_focused = {
                                         let id = id_for_click.clone();
                                         move || focused.get().as_deref() == Some(id.as_str())
@@ -303,26 +275,30 @@ pub fn CompareView(ctx: AppState) -> impl IntoView {
                                     // side. A changed chapter keeps them in
                                     // boards_changed; an added or removed chapter
                                     // keeps them in boards_added/boards_removed.
-                                    let board_entries: Vec<serde_json::Value> = ["boards_changed", "boards_added", "boards_removed"]
-                                        .into_iter()
-                                        .filter_map(|key| chapter.get(key).and_then(|b| b.as_array()).cloned())
-                                        .flatten()
+                                    let board_entries: Vec<&BoardDiff> = chapter
+                                        .boards_changed
+                                        .iter()
+                                        .chain(&chapter.boards_added)
+                                        .chain(&chapter.boards_removed)
                                         .collect();
-                                    let pick = |field: &str| -> String {
+                                    let pick = |side: fn(&BoardDiff) -> &str| -> String {
                                         board_entries
                                             .iter()
-                                            .filter_map(|board| board.get(field).and_then(|p| p.as_str()))
+                                            .map(|board| side(board))
                                             .find(|pgn| !pgn.trim().is_empty())
                                             .unwrap_or_default()
                                             .to_string()
                                     };
-                                    let pair_left = pick("left_pgn");
-                                    let pair_right = pick("right_pgn");
+                                    let pair_left = pick(|board| &board.left_pgn);
+                                    let pair_right = pick(|board| &board.right_pgn);
                                     let divergence = board_entries
                                         .iter()
-                                        .filter_map(|board| board.get("first_divergence").and_then(|d| d.as_u64()))
-                                        .map(|d| d as usize)
-                                        .fold(0usize, |acc, d| acc.max(d));
+                                        .filter_map(|board| board.first_divergence)
+                                        .fold(0usize, usize::max);
+                                    let done = chapter
+                                        .progress
+                                        .as_ref()
+                                        .is_some_and(|progress| progress.right_completed);
                                     view! {
                                         <li
                                             class=format!("diff-row {change}")
@@ -340,7 +316,7 @@ pub fn CompareView(ctx: AppState) -> impl IntoView {
                                                 }
                                             }
                                         >
-                                            <span class="diff-change">{change.clone()}</span>
+                                            <span class="diff-change">{change}</span>
                                             <span class="diff-title">{title_for_click}</span>
                                             <span class="diff-detail">
                                                 {format!("{boards_changed} board change(s)")}
@@ -348,16 +324,9 @@ pub fn CompareView(ctx: AppState) -> impl IntoView {
                                             // A badge, not a bar: the reader wants
                                             // to know whether this chapter is done,
                                             // not how done.
-                                            {move || {
-                                                let done = chapter
-                                                    .get("progress")
-                                                    .and_then(|p| p.get("right_completed"))
-                                                    .and_then(|c| c.as_bool())
-                                                    .unwrap_or(false);
-                                                done.then(|| view! {
-                                                    <span class="progress-badge">{t("compare.done")}</span>
-                                                })
-                                            }}
+                                            {move || done.then(|| view! {
+                                                <span class="progress-badge">{t("compare.done")}</span>
+                                            })}
                                         </li>
                                     }
                                 }).collect_view()}

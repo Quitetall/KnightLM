@@ -9,7 +9,7 @@
 
 use super::*;
 use brick_chess_analysis::{GameReport, LabelCounts, MoveLabel};
-use rbc_wire::{You, YourGame, YourMistake, YourOpening};
+use rbc_wire::{You, YouQuery, YourGame, YourMistake, YourOpening};
 
 /// Your latest games shown one by one.
 const RECENT: usize = 20;
@@ -150,13 +150,6 @@ fn your_names(db: &Db, player: Option<String>) -> anyhow::Result<Vec<String>> {
     names.sort();
     names.dedup();
     Ok(names)
-}
-
-#[derive(Deserialize)]
-pub struct YouQuery {
-    /// The player chosen in the profile, before it is saved.
-    #[serde(default)]
-    pub player: Option<String>,
 }
 
 pub async fn you(

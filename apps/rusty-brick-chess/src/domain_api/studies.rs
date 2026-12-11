@@ -2,8 +2,8 @@ use knightlm_core::state::START_FEN;
 
 use super::*;
 use rbc_wire::{
-    CreateChapter, CreateStudy, NewChapterBoard, PrimaryBoard, PublishStudy, ReorderChapters,
-    SetProgress, UpdateChapter, UpdateStudy,
+    CreateChapter, CreateStudy, NewChapterBoard, PrimaryBoard, ProgressQuery, PublishStudy,
+    ReorderChapters, SetProgress, UpdateChapter, UpdateStudy,
 };
 
 pub async fn list_studies(State(state): State<AppState>) -> Result<Json<Vec<Study>>, ApiError> {
@@ -65,16 +65,6 @@ pub async fn copy_study(
     Path(id): Path<String>,
 ) -> Result<Json<Study>, ApiError> {
     Ok(Json(state.with_db(move |db| db.copy_study(&id)).await?))
-}
-
-#[derive(Deserialize)]
-pub struct ProgressQuery {
-    #[serde(default = "default_user")]
-    pub user: String,
-}
-
-fn default_user() -> String {
-    rbc_wire::DEFAULT_READER.into()
 }
 
 pub async fn get_progress(

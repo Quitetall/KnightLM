@@ -3,12 +3,13 @@
 use super::*;
 
 pub use rbc_wire::{
-    Chapter as ChapterInfo, Study as StudyInfo, StudyProgress as StudyProgressInfo,
-    StudyVersion as StudyVersionInfo,
+    BoardDiff, Chapter as ChapterInfo, DiffReport, Study as StudyInfo,
+    StudyProgress as StudyProgressInfo, StudyVersion as StudyVersionInfo,
 };
 use rbc_wire::{
-    CompareMarkdown, CompareScope, CreateChapter, CreateStudy, NewChapterBoard, PrimaryBoard,
-    PublishStudy, ReorderChapters, ScopeState, SetProgress, UpdateChapter, UpdateStudy,
+    CompareMarkdown, CompareQuery, CompareScope, CreateChapter, CreateStudy, NewChapterBoard,
+    PrimaryBoard, ProgressQuery, PublishStudy, ReorderChapters, ScopeState, SetProgress,
+    UpdateChapter, UpdateStudy,
 };
 
 /// Progress rows are kept under this user, so changing it loses sight of the
@@ -185,11 +186,12 @@ fn chapter_key(study_id: &str) -> String {
 }
 
 pub async fn study_progress(study_id: &str) -> Result<Vec<StudyProgressInfo>, String> {
-    get(&format!(
-        "/api/studies/{study_id}/progress?user={PROGRESS_USER}"
-    ))
-    .json()
-    .await
+    let query = ProgressQuery {
+        user: PROGRESS_USER.into(),
+    };
+    get_with(&format!("/api/studies/{study_id}/progress"), &query)
+        .json()
+        .await
 }
 
 pub async fn set_study_progress(
@@ -232,23 +234,25 @@ pub async fn clear_compare_scope() -> Result<(), String> {
     delete("/api/compare/scope").done().await
 }
 
-fn compare_url(left: &str, right: &str) -> String {
-    format!(
-        "/api/compare?left={}&right={}&user={PROGRESS_USER}",
-        encode(left),
-        encode(right)
-    )
+pub(super) fn compare_query(left: &str, right: &str, format: Option<&str>) -> CompareQuery {
+    CompareQuery {
+        left: left.into(),
+        right: right.into(),
+        user: Some(PROGRESS_USER.into()),
+        format: format.map(str::to_owned),
+    }
 }
 
 /// The structural diff of two studies.
-pub async fn compare(left: &str, right: &str) -> Result<Value, String> {
-    get(&compare_url(left, right)).json().await
+pub async fn compare(left: &str, right: &str) -> Result<DiffReport, String> {
+    get_with("/api/compare", &compare_query(left, right, None))
+        .json()
+        .await
 }
 
 /// The same comparison as Markdown, for pasting into a review.
 pub async fn compare_markdown(left: &str, right: &str) -> Result<String, String> {
-    let reply: CompareMarkdown = get(&format!("{}&format=markdown", compare_url(left, right)))
-        .json()
-        .await?;
+    let query = compare_query(left, right, Some(CompareQuery::MARKDOWN));
+    let reply: CompareMarkdown = get_with("/api/compare", &query).json().await?;
     Ok(reply.markdown)
 }

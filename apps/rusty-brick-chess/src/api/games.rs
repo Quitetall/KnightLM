@@ -1,10 +1,7 @@
 use super::*;
-use rbc_wire::{AddTreeMove, PgnText, TreeMoveAdded, TreePath, TruncateMoves};
-
-#[derive(Deserialize)]
-pub struct ProfileQuery {
-    pub player: String,
-}
+use rbc_wire::{
+    AddTreeMove, PgnText, ProfileQuery, ReportQuery, TreeMoveAdded, TreePath, TruncateMoves,
+};
 
 pub async fn profile(
     State(state): State<AppState>,

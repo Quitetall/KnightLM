@@ -16,135 +16,14 @@
 use std::collections::HashSet;
 
 use anyhow::Result;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use rbc_db::{Db, Refusal};
+use rbc_wire::{
+    BoardDiff, Change, ChapterDiff, DiffReport, FieldChange, ProgressDiff, StudySummary, TextDiff,
+};
 
 use crate::game::{pgn_movetext, pgn_setup_tags};
-
-/// What happened to a thing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Change {
-    Added,
-    Removed,
-    Changed,
-    Unchanged,
-}
-
-impl Change {
-    /// Whether this entry is worth showing.
-    pub fn is_a_change(self) -> bool {
-        !matches!(self, Change::Unchanged)
-    }
-}
-
-/// One field that differs.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct FieldChange {
-    pub field: String,
-    pub left: String,
-    pub right: String,
-}
-
-/// A chapter and what became of it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ChapterDiff {
-    pub change: Change,
-    pub left_id: Option<String>,
-    pub right_id: Option<String>,
-    pub title: String,
-    /// Boards that only one side has. Full diffs, not just titles, so a UI can
-    /// show an added board's position instead of a name.
-    pub boards_removed: Vec<BoardDiff>,
-    pub boards_added: Vec<BoardDiff>,
-    pub boards_changed: Vec<BoardDiff>,
-    pub fields: Vec<FieldChange>,
-    pub notes: Option<TextDiff>,
-    /// Completion on each side, when a user was given.
-    pub progress: Option<ProgressDiff>,
-}
-
-/// A board inside a chapter.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BoardDiff {
-    pub change: Change,
-    pub title: String,
-    pub left_id: Option<String>,
-    pub right_id: Option<String>,
-    /// The ply at which the move trees first differ, if they do.
-    pub first_divergence: Option<usize>,
-    /// Moves present only on the left, at `first_divergence`.
-    pub moves_removed: Vec<String>,
-    pub moves_added: Vec<String>,
-    /// Arrows and circles: `(shape, side)` pairs that are not on both sides.
-    pub shapes_left_only: Vec<String>,
-    pub shapes_right_only: Vec<String>,
-    /// Annotations that differ, as `ply: comment` lines.
-    pub annotations_left_only: Vec<String>,
-    pub annotations_right_only: Vec<String>,
-    pub fields: Vec<FieldChange>,
-    pub notes: Option<TextDiff>,
-    /// The two sides as PGN, so a UI can show the positions without a second
-    /// round trip. Empty when that side has no board.
-    pub left_pgn: String,
-    pub right_pgn: String,
-}
-
-/// A markdown or text difference, as lines.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct TextDiff {
-    pub removed: Vec<String>,
-    pub added: Vec<String>,
-}
-
-impl TextDiff {
-    pub fn is_empty(&self) -> bool {
-        self.removed.is_empty() && self.added.is_empty()
-    }
-}
-
-/// One chapter's completion, on each side.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ProgressDiff {
-    pub user: String,
-    pub left_completed: bool,
-    pub right_completed: bool,
-    pub left_score: Option<f64>,
-    pub right_score: Option<f64>,
-}
-
-/// The whole report.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DiffReport {
-    pub left: StudySummary,
-    pub right: StudySummary,
-    pub chapters: Vec<ChapterDiff>,
-    pub fields: Vec<FieldChange>,
-    /// Reserved for R2: the Lua lesson engine. Present and null so a consumer can
-    /// read the field today and a later version can fill it without changing the
-    /// document's shape.
-    pub lua: Option<LuaDiff>,
-    /// True when the two sides have nothing worth reporting.
-    pub identical: bool,
-}
-
-/// Reserved: source, hooks and actions, compared when the Lua runtime lands.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct LuaDiff {
-    pub left: Option<Value>,
-    pub right: Option<Value>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct StudySummary {
-    pub id: String,
-    pub title: String,
-    pub lifecycle: String,
-    pub version: i64,
-    pub chapters: usize,
-}
 
 /// Compare two studies.
 ///
@@ -846,12 +725,7 @@ pub fn to_markdown(report: &DiffReport) -> String {
         out.push_str(&format!(
             "### {} ({})\n\n",
             chapter.title,
-            match chapter.change {
-                Change::Added => "added",
-                Change::Removed => "removed",
-                Change::Changed => "changed",
-                Change::Unchanged => "unchanged",
-            }
+            chapter.change.as_str()
         ));
         for field in &chapter.fields {
             out.push_str(&format!(

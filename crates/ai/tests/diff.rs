@@ -1,8 +1,9 @@
 //! The structural diff: alignment, what counts as a change, and that comparing
 //! never writes.
 
-use rbc_ai::diff::{Change, diff_studies, line_diff, normalize_fen};
+use rbc_ai::diff::{diff_studies, line_diff, normalize_fen};
 use rbc_db::{Db, Refusal};
+use rbc_wire::Change;
 
 const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
@@ -203,7 +204,8 @@ fn progress_travels_with_the_chapter_when_a_user_is_given() {
 
 // --- export -------------------------------------------------------------------
 
-use rbc_ai::diff::{DiffReport, to_markdown};
+use rbc_ai::diff::to_markdown;
+use rbc_wire::DiffReport;
 
 fn diff_of(db: &Db) -> DiffReport {
     let (left, right, _, _) = pair(db);

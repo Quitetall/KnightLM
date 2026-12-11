@@ -19,6 +19,12 @@ pub struct ModelCard {
     pub reasoning: bool,
 }
 
+/// `POST /api/providers/lamu/{load,unload}`: the LAMU model to load or unload.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LamuModel {
+    pub model: String,
+}
+
 /// `POST /api/providers`: a new provider, or a preset.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct NewProvider {

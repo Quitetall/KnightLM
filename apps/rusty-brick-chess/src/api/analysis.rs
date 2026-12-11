@@ -1,5 +1,8 @@
 use super::*;
-use rbc_wire::{AnalyzeBody, AnalyzeReply, EngineAnalysis, EngineLine, Engines, GameOver};
+use rbc_wire::{
+    AnalyzeBody, AnalyzeReply, CloudQuery, EngineAnalysis, EngineLine, Engines, GameOver,
+    OpeningQuery, ReportQuery,
+};
 
 /// What the engines say about a position.
 pub async fn analyze(
@@ -192,12 +195,6 @@ fn wire_line(line: knightlm_engine::Analysis) -> EngineLine {
         nps,
         multipv,
     }
-}
-
-#[derive(Deserialize)]
-pub struct ReportQuery {
-    #[serde(default)]
-    pub depth: Option<u32>,
 }
 
 /// Replay a stored game, evaluate every position with Stockfish, and classify
@@ -434,11 +431,6 @@ pub async fn tablebase(
     })
     .await??;
     Ok(Json(out))
-}
-
-#[derive(Deserialize)]
-pub struct CloudQuery {
-    pub fen: String,
 }
 
 /// Lichess cloud evaluation for a position (no key required).
