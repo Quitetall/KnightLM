@@ -9,6 +9,7 @@ mod ai;
 mod analysis;
 mod boards;
 mod games;
+mod runtime;
 mod settings;
 mod studies;
 mod training;
@@ -20,6 +21,7 @@ pub use games::{
     Annotation, Collection, Continuation, EvalRow, EventRow, Explorer, Game, PlayerRow,
     QueryResponse, Stats,
 };
+pub use runtime::{BaseModel, Code, Phase, PythonInfo, RuntimeMode, RuntimeStatus};
 pub use settings::{EngineEntry, Settings, SettingsInput, UI_LOOKS};
 pub use studies::{Chapter, Study, StudyProgress, StudyVersion};
 pub use training::{Puzzle, PuzzleAttempt, Repertoire, RepertoireCard};

@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use rbc_wire::PythonInfo;
 
 use super::Runtime;
 
@@ -213,15 +213,6 @@ pub fn host_target() -> Option<&'static str> {
 /// How long a Python may take to import the serving packages; torch's first import is slow on
 /// some machines. One that runs out counts as not ready, and installing then rebuilds the venv.
 const IMPORT_LIMIT: Duration = Duration::from_secs(300);
-
-#[derive(Debug, Clone, Serialize)]
-pub struct PythonInfo {
-    pub found: bool,
-    pub path: Option<String>,
-    /// Whether the serving dependencies import (torch etc., or fastapi in fake mode).
-    pub ready: bool,
-    pub cuda: bool,
-}
 
 impl Runtime {
     /// The private Python's interpreter, whether or not it is there yet.
