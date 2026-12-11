@@ -16,6 +16,7 @@ mod analysis;
 mod assets;
 mod boards;
 mod compare;
+mod context;
 mod dock;
 mod games;
 mod play;
@@ -32,9 +33,10 @@ pub use accounts::{
     AccountImport, AccountImported, AccountProfile, AccountView, LinkAccount, UnlinkAccount,
 };
 pub use ai::{
-    AiMatch, AiSession, AiTurn, ApprovalQueue, ApprovalRequest, ApprovalStatus, Cancelled,
-    CompileContext, CreateAiSession, Origin, PermissionScope, RenameAiSession, SendAiTurn,
-    SessionMode, SetAiTarget, SetPermissions,
+    AiEvent, AiEventPayload, AiMatch, AiSession, AiTurn, AiTurnReplayed, AiTurnSent, ApprovalQueue,
+    ApprovalRequest, ApprovalResolved, ApprovalStatus, Cancelled, CompileContext, CreateAiSession,
+    ErrorInfo, Origin, PermissionScope, RenameAiSession, SendAiTurn, SessionMode, SetAiTarget,
+    SetPermissions, StopReason, ToolResult, Usage,
 };
 pub use analysis::{
     AnalyzeBody, AnalyzeReply, CloudQuery, ConsoleCommand, ConsoleOutput, ConsoleStart,
@@ -49,6 +51,7 @@ pub use compare::{
     BoardDiff, Change, ChapterDiff, CompareMarkdown, CompareQuery, CompareScope, DiffReport,
     FieldChange, LuaDiff, ProgressDiff, ScopeState, StudySummary, TextDiff,
 };
+pub use context::{ContextDiff, ContextSection, ContextSummary, SectionChange};
 pub use dock::{Arrow, Circle, ClientAction, DEFAULT_COLOR, DockChat, DockReply};
 pub use games::{
     AddTreeMove, Annotation, Collection, Continuation, DatabaseInfo, EvalRow, EventRow, Explorer,

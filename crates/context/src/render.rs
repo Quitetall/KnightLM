@@ -361,7 +361,7 @@ pub(crate) fn turns(turns: &[Turn]) -> Result<Rendered> {
 }
 
 /// Concatenate included sections in their supplied (canonical) order.
-pub(crate) fn prompt(sections: &[crate::section::Section]) -> String {
+pub(crate) fn prompt(sections: &[rbc_wire::ContextSection]) -> String {
     let text = sections
         .iter()
         .filter(|section| section.included)

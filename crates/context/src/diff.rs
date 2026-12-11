@@ -6,34 +6,10 @@
 //! the sections that appeared, vanished or changed, and gives each a digest so
 //! a reader can see it is a different section rather than a different order.
 
-use serde::Serialize;
+use rbc_wire::{ContextDiff, SectionChange};
 use serde_json::{Map, Value};
 
 use crate::canonical::{canonical_json, sha256_hex};
-
-/// One section whose content differs between the two contexts.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct SectionChange {
-    /// The section id, for example `position` or `legal_moves`.
-    pub id: String,
-    /// `sha256:<hex>` of the stored content's canonical JSON.
-    pub stored_sha256: String,
-    /// The same of the rebuilt content.
-    pub rebuilt_sha256: String,
-}
-
-/// How a stored context differs from a rebuilt one.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ContextDiff {
-    /// True when both hold the same sections with the same content.
-    pub identical: bool,
-    /// Section ids only the rebuilt context has.
-    pub added: Vec<String>,
-    /// Section ids only the stored context has.
-    pub removed: Vec<String>,
-    /// Section ids in both with different content.
-    pub changed: Vec<SectionChange>,
-}
 
 /// Diff two compiled contexts (their canonical `data`, section by section).
 ///

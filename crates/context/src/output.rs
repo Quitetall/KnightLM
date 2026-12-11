@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::canonical::{canonical_bytes, sha256_hex};
-use crate::section::Section;
 use crate::spec::SCHEMA;
+use rbc_wire::ContextSection;
 
 /// The exact input an agent sees, plus the metadata needed to replay it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -15,7 +15,7 @@ pub struct CompiledContext {
     pub spec_id: String,
     pub spec_version: u32,
     pub tokenizer: String,
-    pub sections: Vec<Section>,
+    pub sections: Vec<ContextSection>,
     pub prompt: String,
     pub data: Value,
     pub tokens: u32,
@@ -50,7 +50,7 @@ impl CompiledContext {
         spec_id: String,
         spec_version: u32,
         tokenizer: String,
-        sections: Vec<Section>,
+        sections: Vec<ContextSection>,
         prompt: String,
         data: Value,
         tokens: u32,
@@ -75,7 +75,7 @@ struct HashPayload<'a> {
     spec_id: &'a str,
     spec_version: u32,
     tokenizer: &'a str,
-    sections: &'a [Section],
+    sections: &'a [ContextSection],
     prompt: &'a str,
     data: &'a Value,
     tokens: u32,

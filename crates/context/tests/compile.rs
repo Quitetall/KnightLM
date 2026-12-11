@@ -2,11 +2,12 @@ use std::collections::HashMap;
 
 use rbc_context::{
     Annotation, Annotations, Arrow, BoardSummary, ContextInput, ContextSpec, DatabaseEvidence,
-    DatabaseGame, EngineEvidence, EngineLine, Mode, OpeningRow, OpeningsEvidence, Section,
-    SectionId, Turn, TurnRole, compile,
+    DatabaseGame, EngineEvidence, EngineLine, Mode, OpeningRow, OpeningsEvidence, SectionId, Turn,
+    TurnRole, compile,
 };
+use rbc_wire::ContextSection;
 
-fn section<'a>(context: &'a rbc_context::CompiledContext, id: &str) -> &'a Section {
+fn section<'a>(context: &'a rbc_context::CompiledContext, id: &str) -> &'a ContextSection {
     context
         .sections
         .iter()
@@ -38,6 +39,39 @@ fn same_input_twenty_times_is_byte_identical() {
             next.canonical_bytes().expect("canonical")
         );
     }
+}
+
+/// Each stored turn keeps the hash of the context it was sent with, and Replay
+/// compares a rebuild against it, so the same input hashes the same in every
+/// build. A change to how a section or the packet serializes fails here.
+#[test]
+fn the_hash_of_a_context_is_the_one_stored_turns_recorded() {
+    let mut input = ContextInput::start();
+    input.history = start_history();
+    let context = compile(&ContextSpec::chat_v1(), &input).expect("compiles");
+    assert_eq!(
+        context.sha256,
+        "9dfaf81bf7f2860919ab6dc2f4aaa05080354686a9c51f91ec648f9b9a84ffb0"
+    );
+}
+
+/// A turn stores its whole context as `_rbc_packet`, and the Assistant reads
+/// that back as the wire summary it also gets from the send route.
+#[test]
+fn a_stored_context_reads_back_as_its_summary() {
+    let context = compile(&ContextSpec::chat_v1(), &ContextInput::start()).expect("compiles");
+    let stored = serde_json::to_value(&context).expect("serializes");
+    let summary: rbc_wire::ContextSummary = serde_json::from_value(stored).expect("reads back");
+    assert_eq!(
+        summary,
+        rbc_wire::ContextSummary {
+            sha256: context.sha256.clone(),
+            spec_id: context.spec_id.clone(),
+            spec_version: context.spec_version,
+            tokens: context.tokens,
+            sections: context.sections.clone(),
+        }
+    );
 }
 
 #[test]
