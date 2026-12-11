@@ -1,8 +1,9 @@
 //! Minimal UI translations. Keys are stable identifiers. `t` returns the row's
 //! string for the language (Spanish for "es", English otherwise) and an empty
 //! string for a key the table lacks. The tests below check that every key the
-//! sources name exists, that no key is defined twice, and that every row has
-//! both languages.
+//! sources name exists, that every row is named by a source, that no key is
+//! defined twice, and that every row has both languages. Keys are written out
+//! as literals, never built with `format!`, so those checks can see them.
 
 pub const LANGS: [(&str, &str); 2] = [("en", "English"), ("es", "Español")];
 
@@ -2435,14 +2436,46 @@ pub fn t(lang: &str, key: &str) -> &'static str {
 mod tests {
     use super::*;
 
+    /// The .rs files under src/ other than this one, as (path, text).
+    fn sources() -> Vec<(String, String)> {
+        let root = crate::source_rules::root();
+        let mut files = Vec::new();
+        crate::source_rules::rust_sources(&root.join("src"), &mut files);
+        files
+            .into_iter()
+            .filter(|path| !path.ends_with("i18n.rs"))
+            .map(|path| {
+                let text = std::fs::read_to_string(&path).expect("read source");
+                let file = path.strip_prefix(&root).unwrap_or(&path).display();
+                (file.to_string(), text)
+            })
+            .collect()
+    }
+
+    /// Every string literal in `source` made only of the characters a key
+    /// uses. Anchored on each quote, so a `'"'` char literal or an escaped
+    /// quote cannot put the scan out of step for the rest of a file.
+    fn key_shaped(source: &str) -> impl Iterator<Item = &str> {
+        source.match_indices('"').filter_map(|(open, _)| {
+            let body = &source[open + 1..];
+            let len = body
+                .bytes()
+                .take_while(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'.' || *b == b'_'
+                })
+                .count();
+            (body.as_bytes().get(len) == Some(&b'"')).then(|| &body[..len])
+        })
+    }
+
     /// Every key the sources name must exist in the table.
     ///
     /// `t` returns "" for a key it does not know, so a missing key renders as
-    /// a blank label rather than a crash, and nobody notices. This scans every
-    /// .rs file under src/ except this one. Any literal shaped like a known key
-    /// family (`"review.x"`, `"common.x"`, ...) must be a key, wherever it sits:
-    /// helpers, tables and matches pass keys around as data. Any literal handed
-    /// to `i18n::t` or `tf` must be a key, whatever its family.
+    /// a blank label rather than a crash, and nobody notices. Any literal
+    /// shaped like a known key family (`"review.x"`, `"common.x"`, ...) must
+    /// be a key, wherever it sits: helpers, tables and matches pass keys
+    /// around as data. Any literal handed to `i18n::t` or `tf` must be a key,
+    /// whatever its family.
     #[test]
     fn every_key_the_sources_name_exists() {
         let families: std::collections::BTreeSet<&str> = STRINGS
@@ -2450,57 +2483,44 @@ mod tests {
             .filter_map(|(key, _, _)| key.split_once('.').map(|(family, _)| family))
             .collect();
         let known = |key: &str| STRINGS.iter().any(|(k, _, _)| *k == key);
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut stack = vec![root];
         let mut missing: Vec<String> = Vec::new();
-        while let Some(dir) = stack.pop() {
-            for entry in std::fs::read_dir(&dir).expect("read src") {
-                let path = entry.expect("entry").path();
-                if path.is_dir() {
-                    stack.push(path);
-                    continue;
+        for (file, source) in sources() {
+            for piece in key_shaped(&source) {
+                if let Some((family, rest)) = piece.split_once('.')
+                    && families.contains(family)
+                    && !rest.is_empty()
+                    && !known(piece)
+                {
+                    missing.push(format!("{piece} in {file}"));
                 }
-                if path.extension().is_none_or(|ext| ext != "rs") || path.ends_with("i18n.rs") {
-                    continue;
-                }
-                let source = std::fs::read_to_string(&path).expect("read source");
-                let file = path
-                    .strip_prefix(env!("CARGO_MANIFEST_DIR"))
-                    .unwrap_or(&path)
-                    .display()
-                    .to_string();
-                // Anchored on each quote, so a `'"'` char literal or an escaped
-                // quote cannot put the scan out of step for the rest of a file.
-                for (open, _) in source.match_indices('"') {
-                    let body = &source[open + 1..];
-                    let len = body
-                        .bytes()
-                        .take_while(|b| {
-                            b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'.' || *b == b'_'
-                        })
-                        .count();
-                    if body.as_bytes().get(len) != Some(&b'"') {
-                        continue;
-                    }
-                    let piece = &body[..len];
-                    if let Some((family, rest)) = piece.split_once('.')
-                        && families.contains(family)
-                        && !rest.is_empty()
-                        && !known(piece)
-                    {
-                        missing.push(format!("{piece} in {file}"));
-                    }
-                }
-                for piece in literals_in(&source) {
-                    if !known(&piece) {
-                        missing.push(format!("{piece} in {file}"));
-                    }
+            }
+            for piece in literals_in(&source) {
+                if !known(&piece) {
+                    missing.push(format!("{piece} in {file}"));
                 }
             }
         }
         missing.sort();
         missing.dedup();
         assert!(missing.is_empty(), "keys with no string: {missing:#?}");
+    }
+
+    /// A row no source names is never shown, yet still asks to be translated
+    /// and kept in step. Keys are only ever written out as literals, so a
+    /// row whose key appears in no source is dead.
+    #[test]
+    fn every_row_is_named_by_a_source() {
+        let sources = sources();
+        let named: std::collections::BTreeSet<&str> = sources
+            .iter()
+            .flat_map(|(_, source)| key_shaped(source))
+            .collect();
+        let unused: Vec<&str> = STRINGS
+            .iter()
+            .map(|(key, _, _)| *key)
+            .filter(|key| !named.contains(key))
+            .collect();
+        assert!(unused.is_empty(), "rows no source names: {unused:?}");
     }
 
     /// `t` finds the first row of a key, so a second row is never shown.
@@ -2518,6 +2538,12 @@ mod tests {
     #[test]
     fn a_key_nobody_knows_returns_empty_rather_than_panicking() {
         assert_eq!(t("en", "no.such.key"), "");
+    }
+
+    #[test]
+    fn side_names_the_colour() {
+        assert_eq!(side("en", false), "Black");
+        assert_eq!(side("es", true), "Blancas");
     }
 
     /// Names come from PGN headers and file names, so a value may look like a
