@@ -105,37 +105,40 @@ pub(super) fn column(page: Page) -> impl IntoView {
         <section class="study-boards">
             {move || match (shown.get(), active_chapter.get()) {
                 (Some((study_id, published)), Some(chapter_id)) => {
-                    let chapter = chapters
-                        .get()
-                        .into_iter()
-                        .find(|c| c.id == chapter_id);
-                    let boards = chapter.as_ref().map(ChapterInfo::board_ids).unwrap_or_default();
-                    let primary = chapter
-                        .as_ref()
-                        .map(|c| c.primary_board_id.clone())
-                        .unwrap_or_default();
                     let study_id_add = study_id.clone();
                     let chapter_for_add = chapter_id.clone();
+                    let chapter_for_strip = chapter_id.clone();
                     view! {
                         <div class="board-strip">
-                            {boards.into_iter().enumerate().map(|(index, board_id)| {
-                                let id = board_id.clone();
-                                let id_for_click = board_id.clone();
-                                let label = format!("{}", index + 1);
-                                let is_primary = board_id == primary;
-                                let selected = move || active_board.get().as_deref() == Some(id.as_str());
-                                view! {
-                                    <button
-                                        class="strip-board"
-                                        class:selected=selected
-                                        class:primary=is_primary
-                                        on:click=move |_| active_board.set(Some(id_for_click.clone()))
-                                    >
-                                        {label}
-                                        {if is_primary { " ★" } else { "" }}
-                                    </button>
-                                }
-                            }).collect_view()}
+                            // Only the strip follows a chapters load: the board
+                            // below, its position and a practice run stay.
+                            {move || {
+                                let chapter = chapters
+                                    .with(|list| list.iter().find(|c| c.id == chapter_for_strip).cloned());
+                                let boards = chapter.as_ref().map(ChapterInfo::board_ids).unwrap_or_default();
+                                let primary = chapter
+                                    .as_ref()
+                                    .map(|c| c.primary_board_id.clone())
+                                    .unwrap_or_default();
+                                boards.into_iter().enumerate().map(|(index, board_id)| {
+                                    let id = board_id.clone();
+                                    let id_for_click = board_id.clone();
+                                    let label = format!("{}", index + 1);
+                                    let is_primary = board_id == primary;
+                                    let selected = move || active_board.get().as_deref() == Some(id.as_str());
+                                    view! {
+                                        <button
+                                            class="strip-board"
+                                            class:selected=selected
+                                            class:primary=is_primary
+                                            on:click=move |_| active_board.set(Some(id_for_click.clone()))
+                                        >
+                                            {label}
+                                            {if is_primary { " ★" } else { "" }}
+                                        </button>
+                                    }
+                                }).collect_view()
+                            }}
                             <button
                                 class="strip-add"
                                 prop:disabled=published

@@ -14,7 +14,7 @@ pub(super) fn column(page: Page) -> impl IntoView {
         chapters,
         active_chapter,
         active_board,
-        notes,
+        typed_notes,
         new_chapter,
         board_tick,
         progress,
@@ -140,7 +140,8 @@ pub(super) fn column(page: Page) -> impl IntoView {
                                                     active_chapter.set(Some(id.clone()));
                                                     let found = chapters
                                                         .with_untracked(|list| list.iter().find(|c| c.id == id).cloned());
-                                                    notes.set(found.as_ref().map(|c| c.notes_md.clone()).unwrap_or_default());
+                                                    // Choosing a chapter shows its stored notes.
+                                                    typed_notes.set(None);
                                                     // Selecting a chapter selects its first
                                                     // board and reloads it: the tree and the
                                                     // position belong to the chapter you are

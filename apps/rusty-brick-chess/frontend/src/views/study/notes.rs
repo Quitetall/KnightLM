@@ -12,9 +12,8 @@ pub(super) fn column(page: Page) -> impl IntoView {
         studies,
         study_id: open_id,
         shown,
-        chapters,
         active_chapter,
-        notes,
+        typed_notes,
         preview,
         ..
     } = page;
@@ -43,24 +42,16 @@ pub(super) fn column(page: Page) -> impl IntoView {
                                     let study_id = study_id.clone();
                                     let chapter_save = chapter_save.clone();
                                     move |_| {
-                                        let text = notes.get_untracked();
+                                        let text = untrack(|| page.notes_of(&chapter_save));
                                         let study_id = study_id.clone();
                                         let chapter_save = chapter_save.clone();
                                         // Outlives the view: a write is finished even if the view closes.
                                         spawn_detached(async move {
-                                            match api::update_chapter(&study_id, &chapter_save, None, Some(&text)).await {
-                                                Ok(_) => {
-                                                    // The cached copy is what a chapter click shows;
-                                                    // rows and board do not change, so no notification.
-                                                    let _ = chapters.try_update_untracked(|list| {
-                                                        if let Some(chapter) = list.iter_mut().find(|c| c.id == chapter_save) {
-                                                            chapter.notes_md = text;
-                                                        }
-                                                    });
-                                                    message.set("saved".to_string());
-                                                }
-                                                Err(error) => message.set(error),
+                                            let result = api::update_chapter(&study_id, &chapter_save, None, Some(&text)).await;
+                                            if result.is_ok() {
+                                                message.set("saved".to_string());
                                             }
+                                            page.reload_after(study_id, result);
                                         });
                                     }
                                 }
@@ -73,16 +64,18 @@ pub(super) fn column(page: Page) -> impl IntoView {
                             view! {
                                 <div
                                     class="notes-preview"
-                                    inner_html=crate::markdown::render(&notes.get())
+                                    inner_html=crate::markdown::render(&page.notes_of(&chapter_id))
                                 ></div>
                             }.into_any()
                         } else {
+                            let shown = chapter_id.clone();
+                            let typed = chapter_id.clone();
                             view! {
                                 <textarea
                                     class="notes-editor"
                                     prop:disabled=published
-                                    prop:value=move || notes.get()
-                                    on:input=move |event| notes.set(event_target_value(&event))
+                                    prop:value=move || page.notes_of(&shown)
+                                    on:input=move |event| typed_notes.set(Some((typed.clone(), event_target_value(&event))))
                                 ></textarea>
                             }.into_any()
                         }}

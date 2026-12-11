@@ -36,7 +36,10 @@ struct Page {
     chapters: RwSignal<Vec<ChapterInfo>>,
     active_chapter: RwSignal<Option<String>>,
     active_board: RwSignal<Option<String>>,
-    notes: RwSignal<String>,
+    /// The notes the person typed, and the chapter they typed them into: the
+    /// editor shows them instead of the chapter's stored notes until another
+    /// chapter or study is chosen. A load never touches them.
+    typed_notes: RwSignal<Option<(String, String)>>,
     preview: RwSignal<bool>,
     new_chapter: RwSignal<String>,
     board: RwSignal<Option<api::BoardInfo>>,
@@ -47,8 +50,8 @@ struct Page {
     /// The selected board's content and revision, for comments, marks and shapes.
     move_notes: Notes,
     practising: RwSignal<bool>,
-    /// Bumped whenever the chapters reload. The board effect watches it as well as
-    /// the selection, because reloading a chapter can bring a new revision of a
+    /// Bumped when a chapter is chosen. The board effect watches it as well as
+    /// the selection, so choosing a chapter again brings a new revision of a
     /// board whose id has not changed.
     board_tick: RwSignal<u32>,
     /// Progress is per chapter and per user, so it is loaded with the chapters and
@@ -73,7 +76,7 @@ pub fn study(ctx: AppState) -> impl IntoView {
         chapters: RwSignal::new(Vec::new()),
         active_chapter: RwSignal::new(None),
         active_board: RwSignal::new(None),
-        notes: RwSignal::new(String::new()),
+        typed_notes: RwSignal::new(None),
         preview: RwSignal::new(false),
         new_chapter: RwSignal::new(String::new()),
         board: RwSignal::new(None),
@@ -97,6 +100,7 @@ pub fn study(ctx: AppState) -> impl IntoView {
             page.chapters.set(Vec::new());
             page.progress.set(Vec::new());
             page.active_chapter.set(None);
+            page.typed_notes.set(None);
         }
         page.load_chapters();
         id
@@ -141,15 +145,15 @@ impl Page {
         self.reload_studies();
     }
 
-    /// Loads the open study's chapters and progress.
+    /// Loads the open study's chapters and progress. The answer changes what
+    /// the server holds and nothing the person chose or typed: the chapter and
+    /// board on screen stay while the study has them, and so do typed notes.
     fn load_chapters(self) {
         let Page {
             tasks,
             chapters,
             active_chapter,
             active_board,
-            notes,
-            board_tick,
             progress,
             chapters_load,
             ..
@@ -178,33 +182,20 @@ impl Page {
             }
             match answer {
                 Ok(list) => {
-                    // Keep the selection if it still exists; otherwise take the first.
-                    let previous = active_chapter.get_untracked();
-                    let still_there = previous
-                        .clone()
-                        .filter(|id| list.iter().any(|c| &c.id == id));
-                    let remembered =
-                        api::last_chapter(&study_id).filter(|id| list.iter().any(|c| &c.id == id));
-                    let chosen = still_there
-                        .or(remembered)
-                        .or_else(|| list.first().map(|c| c.id.clone()));
-                    if let Some(chapter) = list.iter().find(|c| Some(&c.id) == chosen.as_ref()) {
-                        // Notes that differ from the cached copy of the chapter
-                        // still open are an edit not saved yet: keep them.
-                        let unsaved = previous == chosen
-                            && chapters.with_untracked(|old| {
-                                old.iter().find(|c| c.id == chapter.id).is_some_and(|c| {
-                                    notes.with_untracked(|text| *text != c.notes_md)
-                                })
-                            });
-                        if !unsaved {
-                            notes.set(chapter.notes_md.clone());
-                        }
-                        active_board.set(Some(first_board(chapter)));
+                    let chosen = reselect(
+                        &list,
+                        active_chapter.get_untracked().as_deref(),
+                        api::last_chapter(&study_id).as_deref(),
+                        active_board.get_untracked().as_deref(),
+                    );
+                    // Set only when they change: the columns are drawn from
+                    // the chapter, and the board on screen from the board.
+                    let chapter = chosen.as_ref().map(|(chapter, _)| chapter.clone());
+                    active_chapter.maybe_update(|shown| replace(shown, chapter));
+                    if let Some((_, board)) = chosen {
+                        active_board.maybe_update(|shown| replace(shown, Some(board)));
                     }
-                    active_chapter.set(chosen);
                     chapters.set(list);
-                    board_tick.update(|tick| *tick = tick.wrapping_add(1));
                 }
                 Err(error) => message.set(error),
             }
@@ -219,6 +210,14 @@ impl Page {
             Ok(_) => {}
             Err(error) => self.ctx.shell.status.set(error),
         }
+    }
+
+    /// The notes the editor shows for `chapter`.
+    fn notes_of(self, chapter: &str) -> String {
+        self.typed_notes.with(|typed| {
+            self.chapters
+                .with(|list| notes_for(typed.as_ref(), list, chapter))
+        })
     }
 
     /// The open study's `field`, as the server last gave it. A memo of its
@@ -305,6 +304,50 @@ fn rail(page: Page) -> impl IntoView {
                 }).collect_view()}
             </ul>
         </aside>
+    }
+}
+
+/// After a chapters load, the chapter to show and its board: the chapter on
+/// screen while the study still has it, else the one last opened here, else
+/// the first; and the board on screen while that chapter still shows it, else
+/// the chapter's first. None when the study has no chapters.
+fn reselect(
+    list: &[ChapterInfo],
+    chapter: Option<&str>,
+    remembered: Option<&str>,
+    board: Option<&str>,
+) -> Option<(String, String)> {
+    let find = |id: Option<&str>| list.iter().find(|c| Some(c.id.as_str()) == id);
+    let (kept, chosen) = match find(chapter) {
+        Some(same) => (true, same),
+        None => (false, find(remembered).or(list.first())?),
+    };
+    let board = board
+        .filter(|board| {
+            kept && (chosen.board_ids().iter().any(|id| id == board)
+                || chosen.primary_board_id == **board)
+        })
+        .map_or_else(|| first_board(chosen), str::to_owned);
+    Some((chosen.id.clone(), board))
+}
+
+/// Puts `next` in `slot`, and says whether that changed it.
+fn replace<T: PartialEq>(slot: &mut T, next: T) -> bool {
+    let changed = *slot != next;
+    *slot = next;
+    changed
+}
+
+/// The notes the editor shows for `chapter`: what the person typed into it,
+/// else what the server holds.
+fn notes_for(typed: Option<&(String, String)>, list: &[ChapterInfo], chapter: &str) -> String {
+    match typed {
+        Some((id, text)) if id == chapter => text.clone(),
+        _ => list
+            .iter()
+            .find(|c| c.id == chapter)
+            .map(|c| c.notes_md.clone())
+            .unwrap_or_default(),
     }
 }
 
@@ -453,6 +496,73 @@ mod tests {
             record_progress(progress, study_id, "b", "b1".to_owned(), false);
             assert_eq!(progress.get_untracked(), [("b1".to_owned(), false)]);
         });
+    }
+
+    fn chapter_with(id: &str, boards: &[&str], notes: &str) -> ChapterInfo {
+        ChapterInfo {
+            id: id.to_owned(),
+            board_ids_json: serde_json::to_string(boards).unwrap(),
+            primary_board_id: boards.first().copied().unwrap_or_default().to_owned(),
+            notes_md: notes.to_owned(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_chapters_load_keeps_the_chapter_and_board_on_screen() {
+        let pair = |chapter: &str, board: &str| Some((chapter.to_owned(), board.to_owned()));
+        let list = [
+            chapter_with("a", &["a1", "a2"], ""),
+            chapter_with("b", &["b1"], ""),
+        ];
+        assert_eq!(
+            reselect(&list, Some("a"), None, Some("a2")),
+            pair("a", "a2")
+        );
+        assert_eq!(
+            reselect(&list, Some("a"), Some("b"), Some("b1")),
+            pair("a", "a1"),
+            "a board of another chapter is not this one's"
+        );
+        let a_lost_a2 = [
+            chapter_with("a", &["a1"], ""),
+            chapter_with("b", &["b1"], ""),
+        ];
+        assert_eq!(
+            reselect(&a_lost_a2, Some("a"), None, Some("a2")),
+            pair("a", "a1")
+        );
+        let a_deleted = [
+            chapter_with("b", &["b1"], ""),
+            chapter_with("c", &["c1"], ""),
+        ];
+        assert_eq!(
+            reselect(&a_deleted, Some("a"), Some("c"), Some("a2")),
+            pair("c", "c1")
+        );
+        assert_eq!(
+            reselect(&a_deleted, None, None, Some("a2")),
+            pair("b", "b1")
+        );
+        assert_eq!(reselect(&[], Some("a"), None, Some("a2")), None);
+    }
+
+    #[test]
+    fn typed_notes_outlive_a_chapters_load_that_answers_late() {
+        // The notes were typed and saved; then a load sent before the save
+        // answered, carrying the old notes.
+        let typed = ("a".to_owned(), "## New".to_owned());
+        let late = [
+            chapter_with("a", &["a1"], "old"),
+            chapter_with("b", &["b1"], "b's"),
+        ];
+        assert_eq!(notes_for(Some(&typed), &late, "a"), "## New");
+        assert_eq!(
+            notes_for(Some(&typed), &late, "b"),
+            "b's",
+            "typed into a, not b"
+        );
+        assert_eq!(notes_for(None, &late, "a"), "old");
     }
 
     #[test]
