@@ -142,7 +142,7 @@ pub(super) async fn watch_match_steps(
     let white_served = is_knightlm_provider(state, &seats.white);
     let black_served = is_knightlm_provider(state, &seats.black);
 
-    tokio::task::spawn_blocking(move || {
+    blocking(move || {
         let cancel = rbc_ai::provider::Cancellation::new();
         let mut steps = Vec::new();
         for _ in 0..plies {
@@ -170,8 +170,7 @@ pub(super) async fn watch_match_steps(
         }
         Ok::<_, String>((game, steps))
     })
-    .await
-    .map_err(|error| ApiError::Internal(anyhow::anyhow!(error)))?
+    .await?
     .map_err(ApiError::BadRequest)
 }
 

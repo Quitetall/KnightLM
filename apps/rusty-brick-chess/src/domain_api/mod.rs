@@ -26,12 +26,15 @@ fn write_error(error: BoardWriteError) -> ApiError {
 /// Run `work` on the blocking pool. The database is one connection behind a
 /// mutex, and a keyring lookup can wait on a person: either would otherwise
 /// hold an async worker, and every request queued behind it, while it waits.
+///
+/// Work that panicked answers "internal error": the panic hook has printed its
+/// message, which can name paths or SQL and is not the client's to read.
 pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, ApiError> {
     tokio::task::spawn_blocking(work)
         .await
-        .map_err(|error| ApiError::Internal(anyhow::anyhow!(error)))
+        .map_err(|error| ApiError::Internal(anyhow::Error::new(error).context("internal error")))
 }
 
 mod ai_sessions;
@@ -55,3 +58,23 @@ pub use studies::*;
 pub use tournaments::*;
 pub use watch::*;
 pub use workspaces::*;
+
+#[cfg(test)]
+mod tests {
+    use axum::response::IntoResponse;
+    use http_body_util::BodyExt;
+
+    #[tokio::test]
+    async fn work_that_panicked_answers_500_without_its_message() {
+        let error = super::blocking::<()>(|| panic!("secret /home/x/db.sqlite"))
+            .await
+            .expect_err("the work panicked");
+        let response = error.into_response();
+        assert_eq!(response.status(), 500);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(
+            String::from_utf8_lossy(&body),
+            r#"{"error":"internal error"}"#
+        );
+    }
+}

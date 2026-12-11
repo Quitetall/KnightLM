@@ -38,6 +38,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::api::{ApiError, AppState};
+use crate::domain_api::blocking;
 use crate::py_runtime::{self, Candidate, Kind};
 
 const EMBEDDED_MANIFEST: &str = include_str!("knightlm_manifest.json");
@@ -1481,15 +1482,6 @@ fn http_ok(url: &str) -> bool {
 
 fn runtime(state: &AppState) -> Result<Arc<Runtime>, ApiError> {
     Ok(runtime_for(&state.data_dir)?)
-}
-
-/// Run work off the async workers: it probes Python, waits on processes and reads the database.
-async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> T + Send + 'static,
-) -> Result<T, ApiError> {
-    tokio::task::spawn_blocking(work)
-        .await
-        .map_err(|e| ApiError::Internal(anyhow!(e)))
 }
 
 /// A failed start or install as the client sees it. What the runtime's state does not allow is a

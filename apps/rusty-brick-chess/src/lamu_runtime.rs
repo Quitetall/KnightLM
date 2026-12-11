@@ -165,13 +165,12 @@ pub(crate) async fn manage_model(
     } else {
         base_url()?
     };
-    tokio::task::spawn_blocking(move || {
+    crate::domain_api::blocking(move || {
         model_action(&base, &action, &selection.model)
             .map(Json)
             .map_err(upstream)
     })
-    .await
-    .context("LAMU model management task failed")?
+    .await?
 }
 
 fn model_action(base: &str, action: &str, model: &str) -> Result<Value> {

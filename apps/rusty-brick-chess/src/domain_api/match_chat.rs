@@ -183,7 +183,7 @@ pub async fn model_match_move(
     let summary_in = options.as_ref().and_then(|value| value.summary.clone());
     let (url, key) = seat_target(&state, settings.model_url.as_deref(), &answering).await?;
     let served = is_knightlm_provider(&state, &answering);
-    let playing = tokio::task::spawn_blocking(move || {
+    let playing = blocking(move || {
         let provider = provider_for(&url, &answering, true, native_thinking, key.as_deref())?;
         let cancel = rbc_ai::provider::Cancellation::new();
         let mut harness_report = None;
@@ -236,8 +236,7 @@ pub async fn model_match_move(
         };
         Ok::<_, String>((game, played, vote, harness_report))
     })
-    .await
-    .map_err(|error| ApiError::Internal(anyhow::anyhow!(error)))?
+    .await?
     .map_err(ApiError::BadRequest)?;
 
     let (game, played, vote, harness_report) = playing;
@@ -342,7 +341,7 @@ pub async fn chat_match(
         summary: summary.clone(),
         recent: recent.clone(),
     };
-    let reply = tokio::task::spawn_blocking(move || {
+    let reply = blocking(move || {
         let provider = provider_for(&url, &seat, false, false, key.as_deref())?;
         let cancel = rbc_ai::provider::Cancellation::new();
         if served {
@@ -361,8 +360,7 @@ pub async fn chat_match(
         rbc_ai::play::request_chat(&game, &*provider, &seat, &policy, &message, &cancel)
             .map_err(|error| error.message)
     })
-    .await
-    .map_err(|error| ApiError::Internal(anyhow::anyhow!(error)))?
+    .await?
     .map_err(ApiError::BadRequest)?;
 
     let mut history = body.history;
