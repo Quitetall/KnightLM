@@ -34,6 +34,9 @@ pub enum ToolEffect {
     Destructive,
     /// Queries an external source (engine, opening explorer, tablebase, database).
     External,
+    /// Changes only the board in the person's own client, which applies it: an
+    /// arrow, a circle, a move on an analysis line. The server stores nothing.
+    ClientBoard,
 }
 
 /// One versioned tool contract.
@@ -295,6 +298,12 @@ impl ToolRegistry {
             .validate()
             .expect("built-in tool registry must be valid");
         registry
+    }
+
+    /// The Analysis dock's tools, over the position on the person's own board
+    /// rather than a stored one; see [`crate::analysis_dock`].
+    pub fn analysis_dock() -> Self {
+        Self::new(analysis_dock_specs()).expect("analysis dock registry must be valid")
     }
 
     /// Validate every spec and enforce registry-wide invariants.
@@ -967,6 +976,81 @@ fn builtin_specs() -> Vec<ToolSpec> {
                     "expected_version": version_prop()
                 }),
                 &["study_id", "expected_version"],
+            ),
+        ),
+    ]
+}
+
+fn client_board(name: &str, description: &str, parameters: Value) -> ToolSpec {
+    spec(
+        name,
+        description,
+        parameters,
+        ToolEffect::ClientBoard,
+        ALL_MODES,
+    )
+}
+
+/// The dock works on the position the client sent, so no tool names a board,
+/// and its drawing and moves are the client's to apply.
+fn analysis_dock_specs() -> Vec<ToolSpec> {
+    vec![
+        read(
+            "get_position",
+            "The position on the board: FEN, side to move and piece count.",
+            object(json!({}), &[]),
+        ),
+        read(
+            "legal_moves",
+            "Every legal move in the current position, as SAN and UCI.",
+            object(json!({}), &[]),
+        ),
+        external(
+            "analyze",
+            "Run the engine on the current position and return the best move, score and line.",
+            object(
+                json!({
+                    "depth": {"type": "integer", "minimum": 1, "maximum": 30}
+                }),
+                &[],
+            ),
+        ),
+        client_board(
+            "draw_arrow",
+            "Draw an arrow on the board from one square to another, e.g. e2 to e4, to point something out.",
+            object(
+                json!({
+                    "from": square_prop(),
+                    "to": square_prop(),
+                    "color": color_prop()
+                }),
+                &["from", "to"],
+            ),
+        ),
+        client_board(
+            "draw_circle",
+            "Circle a square on the board.",
+            object(
+                json!({
+                    "square": square_prop(),
+                    "color": color_prop()
+                }),
+                &["square"],
+            ),
+        ),
+        client_board(
+            "clear_shapes",
+            "Remove every arrow and circle from the board.",
+            object(json!({}), &[]),
+        ),
+        client_board(
+            "play_move",
+            "Play a legal move on the board, as SAN or UCI, e.g. Nf3 or g1f3.",
+            object(
+                json!({
+                    "move": {"type": "string", "minLength": 1}
+                }),
+                &["move"],
             ),
         ),
     ]

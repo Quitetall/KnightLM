@@ -14,6 +14,7 @@
 //! |---|---|---|---|
 //! | `read` | allow | allow | allow |
 //! | `external` | allow | allow | allow |
+//! | `client-board` | allow | allow | allow |
 //! | `board-write` | approval unless `board-write` is auto-approved | allow | approval unless `board-write` is auto-approved |
 //! | `session-write` | approval unless `study-content` is auto-approved | denied by tool modes | approval unless `study-content` is auto-approved |
 //! | `destructive` | approval unless `destructive` is auto-approved | approval unless `destructive` is auto-approved | approval unless `destructive` is auto-approved |
@@ -165,8 +166,10 @@ impl PermissionProfile {
         }
 
         let auto_approved = match spec.effects {
-            // Reading a board or querying an external source does not mutate anything.
-            ToolEffect::Read | ToolEffect::External => true,
+            // Reading a board or querying an external source does not mutate
+            // anything, and a client-board change is the person's own client
+            // acting on the board they are looking at.
+            ToolEffect::Read | ToolEffect::External | ToolEffect::ClientBoard => true,
             // Moves, arrows, circles, annotations and notes are the flow of a
             // game, so Play/Watch never interrupt with a prompt.
             ToolEffect::BoardWrite => {
@@ -272,6 +275,20 @@ mod tests {
                 PolicyDecision::Allow,
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn client_board_changes_need_no_grant() {
+        let registry = ToolRegistry::analysis_dock();
+        for name in ["draw_arrow", "draw_circle", "clear_shapes", "play_move"] {
+            let spec = registry.get(name).unwrap();
+            assert_eq!(spec.effects, ToolEffect::ClientBoard, "{name}");
+            for origin in [Origin::InApp, Origin::Mcp] {
+                for mode in [Mode::Chat, Mode::Play, Mode::Watch] {
+                    assert!(allows(spec, mode, origin, None), "{name} {mode} {origin}");
+                }
+            }
         }
     }
 

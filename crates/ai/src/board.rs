@@ -295,7 +295,7 @@ struct PublishStudy {
     expected_version: i64,
 }
 
-fn args<T: DeserializeOwned>(call: &ToolCall) -> Result<T, ToolResult> {
+pub(crate) fn args<T: DeserializeOwned>(call: &ToolCall) -> Result<T, ToolResult> {
     T::deserialize(&call.arguments).map_err(|error| {
         refused(
             call,
@@ -919,11 +919,11 @@ fn start_fen(call: &ToolCall, fen: Option<String>) -> Result<String, ToolResult>
     Ok(fen)
 }
 
-fn parse_position(fen: &str) -> Result<(Chess, CastlingMode), String> {
+pub(crate) fn parse_position(fen: &str) -> Result<(Chess, CastlingMode), String> {
     knightlm_core::state::parse_chess(fen).map_err(|error| format!("invalid FEN: {error}"))
 }
 
-fn resolve_move(position: &Chess, mode: CastlingMode, text: &str) -> Option<Move> {
+pub(crate) fn resolve_move(position: &Chess, mode: CastlingMode, text: &str) -> Option<Move> {
     let wanted = text.trim().trim_end_matches(['!', '?', '+', '#']);
     for mv in position.legal_moves() {
         let uci = UciMove::from_move(mv, mode).to_string();
@@ -954,7 +954,7 @@ pub(crate) fn fen_of(position: &Chess) -> String {
     Fen::from_position(position, EnPassantMode::Legal).to_string()
 }
 
-fn square_ok(name: &str) -> bool {
+pub(crate) fn square_ok(name: &str) -> bool {
     let bytes = name.as_bytes();
     bytes.len() == 2 && (b'a'..=b'h').contains(&bytes[0]) && (b'1'..=b'8').contains(&bytes[1])
 }
@@ -974,7 +974,7 @@ fn board_data(board: &Board) -> Value {
 }
 
 /// A JSON object with the keys of another added.
-fn with(mut object: Value, more: Value) -> Value {
+pub(crate) fn with(mut object: Value, more: Value) -> Value {
     if let (Value::Object(object), Value::Object(more)) = (&mut object, more) {
         object.extend(more);
     }
