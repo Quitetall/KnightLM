@@ -11,7 +11,7 @@ use serde_json::Value;
 use wasm_bindgen::JsCast;
 
 use crate::ai_api;
-use crate::api::{self, Counts, You, YourGame, YourMistake};
+use crate::api::{self, LabelCounts, You, YourGame, YourMistake};
 use crate::board::Board;
 use crate::i18n;
 use crate::model::Tab;
@@ -313,7 +313,7 @@ fn last_hero(page: Page, game: YourGame) -> impl IntoView {
 }
 
 /// "3 best moves, 1 inaccuracy, 0 mistakes, 0 blunders" for your moves.
-fn counts_line(page: Page, counts: &Counts) -> String {
+fn counts_line(page: Page, counts: &LabelCounts) -> String {
     let part = |n: usize, one: &'static str, many: &'static str| {
         page.tf(if n == 1 { one } else { many }, &[("n", n.to_string())])
     };

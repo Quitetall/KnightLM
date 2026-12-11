@@ -693,7 +693,7 @@ fn ai(rv: Review) -> impl IntoView {
                             format!("Review: {} – {}", g.name(true, "en"), g.name(false, "en"))
                         })
                         .unwrap_or_else(|| "Review".into());
-                    crate::ai_api::create_ai_session(&title, "chat", None, None)
+                    crate::ai_api::create_ai_session(&title, "chat")
                         .await
                         .map(|s| {
                             session.set_value(Some(s.id.clone()));

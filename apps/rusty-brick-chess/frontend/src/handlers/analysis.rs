@@ -33,7 +33,6 @@ pub(crate) fn run_analysis(
                     let ply = position.ply as i64;
                     let row = api::EvalRow {
                         ply,
-                        depth: a.depth,
                         cp: a.score_cp,
                         mate: a.mate,
                     };

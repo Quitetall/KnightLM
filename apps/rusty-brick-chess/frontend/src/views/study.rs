@@ -56,7 +56,6 @@ pub fn StudyView(
     // Progress is per chapter and per user, so it is loaded with the chapters and
     // never mixed into the study's content.
     let progress = RwSignal::new(Vec::<(String, bool)>::new());
-    let progress_user = RwSignal::new("you".to_string());
 
     let reload_studies = move || {
         spawn_in_view(async move {
@@ -67,11 +66,10 @@ pub fn StudyView(
     };
 
     let load_chapters = move |study_id: String| {
-        let user = progress_user.get_untracked();
         let study_for_progress = study_id.clone();
         // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
-            if let Ok(rows) = api::study_progress(&study_for_progress, &user).await {
+            if let Ok(rows) = api::study_progress(&study_for_progress).await {
                 progress.set(
                     rows.into_iter()
                         .map(|row| (row.chapter_id, row.completed))
@@ -195,10 +193,9 @@ pub fn StudyView(
         ) else {
             return;
         };
-        let user = progress_user.get_untracked();
         // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
-            match api::set_study_progress(&study, &chapter, &board_id, &user, true).await {
+            match api::set_study_progress(&study, &chapter, &board_id, true).await {
                 Ok(()) => progress.update(|rows| {
                     if let Some(row) = rows.iter_mut().find(|(c, _)| *c == chapter) {
                         row.1 = true;
@@ -426,14 +423,12 @@ pub fn StudyView(
                                                                 let study_id = study_id.clone();
                                                                 let chapter_id = chapter_id.clone();
                                                                 let board = board.clone();
-                                                                let user = progress_user.get_untracked();
                                                                 // Outlives the view: a write is finished even if the view closes.
                                                                 spawn_local(async move {
                                                                     match api::set_study_progress(
                                                                         &study_id,
                                                                         &chapter_id,
                                                                         &board,
-                                                                        &user,
                                                                         completed,
                                                                     )
                                                                     .await

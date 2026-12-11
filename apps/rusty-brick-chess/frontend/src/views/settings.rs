@@ -815,22 +815,11 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                             // Outlives the view: a write is finished even if the view closes.
                                             spawn_local(async move {
                                                 match api::test_provider(&id).await {
-                                                    Ok(value) => provider_status.set(
-                                                        if value.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-                                                            format!(
-                                                                "ok: {} model(s) in {} ms",
-                                                                value.get("models").and_then(|v| v.as_u64()).unwrap_or(0),
-                                                                value.get("latency_ms").and_then(|v| v.as_u64()).unwrap_or(0),
-                                                            )
-                                                        } else {
-                                                            // A typed error: a stable code and a sentence.
-                                                            format!(
-                                                                "failed ({}): {}",
-                                                                value["error"]["code"].as_str().unwrap_or("unknown"),
-                                                                value["error"]["message"].as_str().unwrap_or(""),
-                                                            )
-                                                        },
-                                                    ),
+                                                    Ok(test) => provider_status.set(match test.error {
+                                                        None => format!("ok: {} model(s) in {} ms", test.models, test.latency_ms),
+                                                        // A typed error: a stable code and a sentence.
+                                                        Some(error) => format!("failed ({}): {}", error.code, error.message),
+                                                    }),
                                                     Err(error) => provider_status.set(error),
                                                 }
                                                 provider_busy.set(false);

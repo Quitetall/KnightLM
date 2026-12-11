@@ -6,7 +6,7 @@ use crate::latest::spawn_in_view;
 use leptos::prelude::*;
 use serde_json::Value;
 
-use crate::i18n;
+use crate::{api, i18n};
 
 /// A failure as a sentence: a body that is JSON (or empty) never reaches the screen.
 pub fn plain(error: &str) -> String {
@@ -16,18 +16,6 @@ pub fn plain(error: &str) -> String {
     } else {
         text.to_string()
     }
-}
-
-async fn runtime_call(method: &str, path: &str) -> Result<Value, String> {
-    let request = if method == "POST" {
-        gloo_net::http::Request::post(path)
-    } else {
-        gloo_net::http::Request::get(path)
-    };
-    let response = request.send().await.map_err(|e| e.to_string())?;
-    let response = crate::api::checked(response).await?;
-    let text = response.text().await.map_err(|e| e.to_string())?;
-    Ok(serde_json::from_str::<Value>(&text).unwrap_or(Value::Null))
 }
 
 fn mb(bytes: u64) -> String {
@@ -79,7 +67,7 @@ impl Runtime {
         self.polling.set(true);
         spawn_in_view(async move {
             loop {
-                match runtime_call("GET", "/api/knightlm/runtime").await {
+                match api::knightlm_runtime().await {
                     Ok(value) => {
                         let active = matches!(
                             value["phase"]["state"].as_str().unwrap_or(""),
@@ -101,7 +89,7 @@ impl Runtime {
     pub fn install(self) {
         self.error.set(String::new());
         spawn_in_view(async move {
-            match runtime_call("POST", "/api/knightlm/runtime/install").await {
+            match api::install_knightlm_runtime().await {
                 Ok(value) => self.status.set(value),
                 Err(error) => self.error.set(plain(&error)),
             }
@@ -111,7 +99,7 @@ impl Runtime {
 
     /// Start the model and return the provider reference its seat uses.
     pub async fn start(self) -> Result<String, String> {
-        match runtime_call("POST", "/api/knightlm/runtime/start").await {
+        match api::start_knightlm_runtime().await {
             Ok(value) => {
                 let provider = value["provider_id"]
                     .as_str()

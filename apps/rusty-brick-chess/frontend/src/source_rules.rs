@@ -18,29 +18,24 @@ fn rust_sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// A failed request is turned into words in one place, `api::checked`, so no
-/// screen shows a raw JSON body or an empty message. Code that inspects a
-/// response's status by hand would bypass it.
+/// Every request is an `api::Call`, which turns a failure into words in one
+/// place, so no screen shows a raw JSON body, an empty message or a failure as
+/// a success. Code that sends its own request would bypass it.
 #[test]
-fn requests_report_failures_through_api_checked() {
+fn requests_go_through_api_call() {
     let mut files = Vec::new();
     rust_sources(&root().join("src"), &mut files);
-    let mut offenders = Vec::new();
-    for path in files {
-        if path.ends_with("api/mod.rs") || path.ends_with("source_rules.rs") {
-            continue;
-        }
-        let text = std::fs::read_to_string(&path).expect("read source");
-        for (n, line) in text.lines().enumerate() {
-            if line.contains(".ok()") && (line.contains("resp.") || line.contains("response.")) {
-                offenders.push(format!("{}:{}: {}", path.display(), n + 1, line.trim()));
-            }
-        }
-    }
+    files.retain(|path| !path.ends_with("api/mod.rs") && !path.ends_with("source_rules.rs"));
+    let offenders: Vec<_> = files
+        .iter()
+        .filter(|path| {
+            let text = std::fs::read_to_string(path).expect("read source");
+            text.contains("gloo_net")
+        })
+        .collect();
     assert!(
         offenders.is_empty(),
-        "check responses with api::checked instead:\n{}",
-        offenders.join("\n")
+        "send these with the functions in api/mod.rs: {offenders:?}"
     );
 }
 

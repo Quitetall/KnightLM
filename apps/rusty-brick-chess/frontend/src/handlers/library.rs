@@ -476,11 +476,7 @@ pub(crate) fn import_online(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Co
         let max = online_max.get_untracked();
         status.set(i18n::t(&language.get(), "status.m11").into());
         spawn_local(async move {
-            let result = match provider.as_str() {
-                "chesscom" => api::import_chesscom(user.trim(), max).await,
-                _ => api::import_lichess(user.trim(), max).await,
-            };
-            match result {
+            match api::import_online(&provider, user.trim(), max).await {
                 Ok((n, skipped)) => {
                     status.set(if skipped > 0 {
                         i18n::tf(

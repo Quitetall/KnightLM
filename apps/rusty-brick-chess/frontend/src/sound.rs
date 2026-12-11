@@ -12,13 +12,10 @@ pub enum SoundEvent {
     Capture,
     Check,
     Checkmate,
-    LowTime,
     Error,
     Victory,
-    Defeat,
     Draw,
     Select,
-    Confirmation,
 }
 
 impl SoundEvent {
@@ -28,13 +25,10 @@ impl SoundEvent {
             SoundEvent::Capture => "Capture",
             SoundEvent::Check => "Check",
             SoundEvent::Checkmate => "Checkmate",
-            SoundEvent::LowTime => "LowTime",
             SoundEvent::Error => "Error",
             SoundEvent::Victory => "Victory",
-            SoundEvent::Defeat => "Defeat",
             SoundEvent::Draw => "Draw",
             SoundEvent::Select => "Select",
-            SoundEvent::Confirmation => "Confirmation",
         }
     }
 }

@@ -30,7 +30,6 @@ pub(crate) fn persist_settings(s: AppState) -> impl Fn() + Copy + 'static {
         settings_hash,
         settings_light,
         settings_model,
-        settings_online,
         settings_pieces,
         settings_status,
         settings_syzygy,
@@ -76,7 +75,6 @@ pub(crate) fn persist_settings(s: AppState) -> impl Fn() + Copy + 'static {
                 let v = settings_variant_engine.get_untracked();
                 if v.trim().is_empty() { None } else { Some(v) }
             },
-            online_explorer: settings_online.get_untracked(),
             animate_last_move: animate_last_move.get_untracked(),
             sound_enabled: sound_enabled.get_untracked(),
             sound_theme: sound_theme.get_untracked(),

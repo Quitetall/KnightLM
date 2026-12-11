@@ -13,14 +13,12 @@ pub struct Analysis {
 }
 
 pub async fn analyze(fen: &str, depth: u32, variant: &str) -> Result<Analysis, String> {
-    let resp = Request::post("/api/analyze")
-        .json(&serde_json::json!({ "fen": fen, "depth": depth, "variant": variant }))
-        .map_err(|e| e.to_string())?
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
-    resp.json().await.map_err(|e| e.to_string())
+    post(
+        "/api/analyze",
+        &json!({ "fen": fen, "depth": depth, "variant": variant }),
+    )
+    .json()
+    .await
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -45,12 +43,12 @@ pub async fn explore(fen: &str, source: Option<&str>) -> Result<Explorer, String
     if let Some(source) = source {
         url.push_str(&format!("&source={}", encode(source)));
     }
-    let resp = Request::get(&url).send().await.map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
-    resp.json().await.map_err(|e| e.to_string())
+    get(&url).json().await
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+/// How many moves the review gave each label.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
 pub struct LabelCounts {
     pub best: usize,
     pub excellent: usize,
@@ -134,23 +132,10 @@ struct ReportResponse {
 }
 
 pub async fn game_report(id: i64, depth: u32) -> Result<GameReport, String> {
-    let resp = Request::get(&format!("/api/games/{id}/report?depth={depth}"))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
-    let r: ReportResponse = resp.json().await.map_err(|e| e.to_string())?;
+    let r: ReportResponse = get(&format!("/api/games/{id}/report?depth={depth}"))
+        .json()
+        .await?;
     Ok(r.report)
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct EngineLine {
-    pub best_move: String,
-    pub score_cp: Option<i32>,
-    pub mate: Option<i32>,
-    pub depth: u32,
-    pub pv: Vec<String>,
-    pub multipv: Option<u16>,
 }
 
 pub async fn engine_lines(
@@ -158,47 +143,29 @@ pub async fn engine_lines(
     depth: u32,
     lines: u32,
     variant: &str,
-) -> Result<Vec<EngineLine>, String> {
-    let resp = Request::get(&format!(
+) -> Result<Vec<Analysis>, String> {
+    get(&format!(
         "/api/analyze/lines?fen={}&depth={depth}&lines={lines}&variant={}",
         encode(fen),
         encode(variant)
     ))
-    .send()
+    .json()
     .await
-    .map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
-    resp.json().await.map_err(|e| e.to_string())
 }
 
 pub async fn chat(fen: &str, message: &str) -> Result<ChatReply, String> {
-    let resp = Request::post("/api/chat")
-        .json(&serde_json::json!({ "message": message, "fen": fen }))
-        .map_err(|e| e.to_string())?
-        .send()
+    post("/api/chat", &json!({ "message": message, "fen": fen }))
+        .json()
         .await
-        .map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
-    let r: ChatReply = resp.json().await.map_err(|e| e.to_string())?;
-    Ok(r)
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ChatReply {
     pub reply: String,
     #[serde(default)]
-    pub actions: Vec<serde_json::Value>,
+    pub actions: Vec<Value>,
     #[serde(default)]
     pub tools: Vec<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct EngineOptionInfo {
-    pub name: String,
-    pub kind: String,
-    pub default: Option<String>,
-    pub min: Option<String>,
-    pub max: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -206,67 +173,44 @@ pub struct EngineInfo {
     pub ok: bool,
     pub name: String,
     pub author: String,
-    pub options: Vec<EngineOptionInfo>,
+    /// Only counted.
+    pub options: Vec<serde::de::IgnoredAny>,
     pub error: Option<String>,
 }
 
 pub async fn test_engine(path: &str) -> Result<EngineInfo, String> {
-    let resp = Request::post("/api/engines/test")
-        .json(&serde_json::json!({ "path": path }))
-        .map_err(|e| e.to_string())?
-        .send()
+    post("/api/engines/test", &json!({ "path": path }))
+        .json()
         .await
-        .map_err(|e| e.to_string())?;
-    resp.json().await.map_err(|e| e.to_string())
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ConsoleStatus {
-    pub running: bool,
     pub name: String,
 }
 
-pub async fn console_status() -> Result<ConsoleStatus, String> {
-    let resp = Request::get("/api/engine/console/status")
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    resp.json().await.map_err(|e| e.to_string())
-}
-
 pub async fn console_start(path: Option<&str>) -> Result<ConsoleStatus, String> {
-    let resp = Request::post("/api/engine/console/start")
-        .json(&serde_json::json!({ "path": path }))
-        .map_err(|e| e.to_string())?
-        .send()
+    post("/api/engine/console/start", &json!({ "path": path }))
+        .json()
         .await
-        .map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
-    resp.json().await.map_err(|e| e.to_string())
 }
 
 pub async fn console_command(command: &str, wait_ms: u64) -> Result<Vec<String>, String> {
-    let resp = Request::post("/api/engine/console/command")
-        .json(&serde_json::json!({ "command": command, "wait_ms": wait_ms }))
-        .map_err(|e| e.to_string())?
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
     #[derive(Deserialize)]
     struct Output {
         output: Vec<String>,
     }
-    let out: Output = resp.json().await.map_err(|e| e.to_string())?;
+    let out: Output = post(
+        "/api/engine/console/command",
+        &json!({ "command": command, "wait_ms": wait_ms }),
+    )
+    .json()
+    .await?;
     Ok(out.output)
 }
 
 pub async fn console_stop() -> Result<(), String> {
-    Request::post("/api/engine/console/stop")
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    post_empty("/api/engine/console/stop").done().await
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -278,23 +222,19 @@ pub struct Tablebase {
 }
 
 pub async fn tablebase(fen: &str, variant: &str) -> Result<Tablebase, String> {
-    let resp = Request::get(&format!(
+    get(&format!(
         "/api/tablebase?fen={}&variant={}",
         encode(fen),
         encode(variant)
     ))
-    .send()
+    .json()
     .await
-    .map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
-    resp.json().await.map_err(|e| e.to_string())
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct EngineAnalysis {
     pub name: String,
-    pub path: String,
-    pub lines: Vec<EngineLine>,
+    pub lines: Vec<Analysis>,
     pub error: Option<String>,
 }
 
@@ -304,36 +244,28 @@ pub async fn analyze_engines(
     lines: u32,
     variant: &str,
 ) -> Result<Vec<EngineAnalysis>, String> {
-    let resp = Request::get(&format!(
+    get(&format!(
         "/api/analyze/engines?fen={}&depth={depth}&lines={lines}&variant={}",
         encode(fen),
         encode(variant)
     ))
-    .send()
+    .json()
     .await
-    .map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
-    resp.json().await.map_err(|e| e.to_string())
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct EngineMove {
     pub best_move: String,
-    pub score_cp: Option<i32>,
-    pub mate: Option<i32>,
-    pub pv: Vec<String>,
     pub game_over: Option<String>,
 }
 
 pub async fn analyze_engine(fen: &str, depth: u32, engine: &str) -> Result<EngineMove, String> {
-    let resp = Request::post("/api/analyze/engine")
-        .json(&serde_json::json!({ "fen": fen, "depth": depth, "engine": engine }))
-        .map_err(|e| e.to_string())?
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
-    resp.json().await.map_err(|e| e.to_string())
+    post(
+        "/api/analyze/engine",
+        &json!({ "fen": fen, "depth": depth, "engine": engine }),
+    )
+    .json()
+    .await
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -348,12 +280,9 @@ pub struct CloudEval {
 }
 
 pub async fn cloud_eval(fen: &str) -> Result<CloudEval, String> {
-    let resp = Request::get(&format!("/api/cloud-eval?fen={}", encode(fen.trim())))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
-    let value: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    let value: Value = get(&format!("/api/cloud-eval?fen={}", encode(fen.trim())))
+        .json()
+        .await?;
     if value.get("available").and_then(|v| v.as_bool()) == Some(false) {
         return Ok(CloudEval::default());
     }
@@ -362,7 +291,7 @@ pub async fn cloud_eval(fen: &str) -> Result<CloudEval, String> {
         .and_then(|v| v.as_array())
         .and_then(|list| list.first())
         .cloned()
-        .unwrap_or(serde_json::Value::Null);
+        .unwrap_or(Value::Null);
     Ok(CloudEval {
         available: true,
         depth: value

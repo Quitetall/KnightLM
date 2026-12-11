@@ -15,9 +15,9 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
     let board_rows = RwSignal::new(Vec::<ai_api::LeaderboardRow>::new());
     let board_metrics = RwSignal::new(Vec::<ai_api::ModelMetrics>::new());
     let board_filter = RwSignal::new(String::new());
-    let tournaments = RwSignal::new(Vec::<serde_json::Value>::new());
+    let tournaments = RwSignal::new(Vec::<ai_api::TournamentRow>::new());
     let tournament_id = RwSignal::new(None::<String>);
-    let tournament_detail = RwSignal::new(None::<serde_json::Value>);
+    let tournament_detail = RwSignal::new(None::<ai_api::TournamentDetail>);
     let tour_name = RwSignal::new(String::new());
     let tour_format = RwSignal::new("double-round-robin".to_string());
     let tour_competitors = RwSignal::new(String::new());
@@ -66,32 +66,25 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
             let response = ai_api::tournament_action(&id, action).await;
             if tournament_id.try_get_untracked().flatten().as_deref() == Some(&id) {
                 match response {
-                    Ok(value) => {
-                        let status = value["status"].as_str().unwrap_or_default();
+                    Ok(done) => {
                         let line = if action == "step" {
-                            let started = value["started"].as_array().map_or(0, Vec::len);
-                            let advanced = value["advanced"].as_u64().unwrap_or_default();
-                            let completed = value["completed"].as_u64().unwrap_or_default();
                             format!(
-                                "step: started {started} game(s), advanced {advanced}, completed {completed}"
+                                "step: started {} game(s), advanced {}, completed {}",
+                                done.started.len(),
+                                done.advanced,
+                                done.completed
                             )
                         } else {
-                            format!("{action}: {status}")
+                            format!("{action}: {}", done.status)
                         };
-                        let errors: Vec<_> = value["errors"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .filter_map(serde_json::Value::as_str)
-                            .collect();
-                        message.set(if errors.is_empty() {
+                        message.set(if done.errors.is_empty() {
                             line.clone()
                         } else {
-                            errors.join(" · ")
+                            done.errors.join(" · ")
                         });
                         tour_log.update(|lines| {
                             lines.push(line);
-                            lines.extend(errors.into_iter().map(str::to_owned));
+                            lines.extend(done.errors);
                         });
                         load_tournament(id);
                     }
@@ -224,12 +217,10 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
                                     // Outlives the view: a write is finished even if the view closes.
                                     spawn_local(async move {
                                         match ai_api::create_tournament(&name, &format, &competitors).await {
-                                            Ok(value) => {
+                                            Ok(created) => {
                                                 reload_tournaments();
-                                                if let Some(id) = value.get("id").and_then(|id| id.as_str()) {
-                                                    tournament_id.set(Some(id.to_string()));
-                                                    log.update(|lines| lines.push(format!("created {name} ({format})")));
-                                                }
+                                                tournament_id.set(Some(created.id));
+                                                log.update(|lines| lines.push(format!("created {name} ({format})")));
                                             }
                                             Err(error) => message.set(error),
                                         }
@@ -274,10 +265,8 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
                                     return view! { <li class="muted">{move || i18n::t(&language.get(), "play.no_tournaments")}</li> }.into_any();
                                 }
                                 list.into_iter().map(|row| {
-                                    let id = row.get("id").and_then(|id| id.as_str()).unwrap_or("").to_string();
+                                    let ai_api::TournamentRow { id, name, status } = row;
                                     let id_click = id.clone();
-                                    let name = row.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
-                                    let status = row.get("status").and_then(|s| s.as_str()).unwrap_or("").to_string();
                                     view! {
                                         <li>
                                             <button
@@ -296,32 +285,18 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
                                 }).collect_view().into_any()
                             }}
                         </ul>
-                        {move || tournament_detail.get().map(|detail| {
-                            let rounds = detail
-                                .get("tournament")
-                                .and_then(|t| t.get("schedule"))
-                                .and_then(|s| s.get("rounds"))
-                                .and_then(|r| r.as_array())
-                                .cloned()
-                                .unwrap_or_default();
-                            let last = rounds.last().cloned().unwrap_or(serde_json::Value::Null);
-                            let pairings = last
-                                .get("games")
-                                .and_then(|g| g.as_array())
-                                .cloned()
-                                .unwrap_or_default();
+                        {move || tournament_detail.get().map(|mut detail| {
+                            let pairings = detail.tournament.schedule.rounds.pop().map(|round| round.games).unwrap_or_default();
                             view! {
                                 <ol class="pairings">
                                     {pairings.into_iter().map(|game| {
-                                        let white = game.get("white").and_then(|w| w.as_str()).unwrap_or("").to_string();
-                                        let black = game.get("black").and_then(|b| b.as_str()).unwrap_or("").to_string();
-                                        let outcome = match game.get("outcome").and_then(|o| o.as_str()) {
-                                            Some("White") => "1-0",
-                                            Some("Black") => "0-1",
-                                            Some("Draw") => "½-½",
-                                            _ => "·",
+                                        let outcome = match game.outcome {
+                                            Some(ai_api::TournamentOutcome::White) => "1-0",
+                                            Some(ai_api::TournamentOutcome::Black) => "0-1",
+                                            Some(ai_api::TournamentOutcome::Draw) => "½-½",
+                                            None => "·",
                                         };
-                                        view! { <li class="pairing">{format!("{white} — {black}  {outcome}")}</li> }
+                                        view! { <li class="pairing">{format!("{} — {}  {outcome}", game.white, game.black)}</li> }
                                     }).collect_view()}
                                 </ol>
                             }.into_any()
@@ -335,7 +310,6 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
                             })
                         }}
                         {move || tournament_detail.get().map(|detail| {
-                            let rows = detail.get("standings").and_then(|s| s.as_array()).cloned().unwrap_or_default();
                             view! {
                                 <table class="standings-table">
                                     <thead>
@@ -347,17 +321,13 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {rows.into_iter().map(|row| {
-                                            let name = row.get("competitor").and_then(|c| c.as_str()).unwrap_or("").to_string();
-                                            let points = row.get("points").and_then(|p| p.as_f64()).unwrap_or(0.0);
-                                            let wins = row.get("wins").and_then(|w| w.as_i64()).unwrap_or(0);
-                                            let buchholz = row.get("buchholz").and_then(|b| b.as_f64()).unwrap_or(0.0);
+                                        {detail.standings.into_iter().map(|row| {
                                             view! {
                                                 <tr>
-                                                    <td>{name}</td>
-                                                    <td>{format!("{points}")}</td>
-                                                    <td>{wins}</td>
-                                                    <td>{format!("{buchholz:.1}")}</td>
+                                                    <td>{row.competitor}</td>
+                                                    <td>{format!("{}", row.points)}</td>
+                                                    <td>{row.wins}</td>
+                                                    <td>{format!("{:.1}", row.buchholz)}</td>
                                                 </tr>
                                             }
                                         }).collect_view()}

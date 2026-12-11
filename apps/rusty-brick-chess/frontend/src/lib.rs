@@ -1,12 +1,12 @@
 //! RustyBrickChess frontend — a Leptos, En-Croissant-shaped app.
 
-pub mod ai_api;
-pub mod api;
-pub mod board;
+mod ai_api;
+mod api;
+mod board;
 mod handlers;
-pub mod i18n;
-pub mod markdown;
-pub mod sound;
+mod i18n;
+mod markdown;
+mod sound;
 mod views;
 
 use gloo_timers::future::TimeoutFuture;
@@ -63,7 +63,6 @@ pub fn App() -> impl IntoView {
         settings_hash,
         settings_syzygy,
         settings_variant_engine,
-        settings_online,
         animate_last_move,
         sound_enabled,
         sound_theme,
@@ -167,7 +166,6 @@ pub fn App() -> impl IntoView {
                 settings_hash.set(s.hash_mb);
                 settings_syzygy.set(s.syzygy_path.unwrap_or_default());
                 settings_variant_engine.set(s.variant_engine_path.unwrap_or_default());
-                settings_online.set(s.online_explorer);
                 animate_last_move.set(s.animate_last_move);
                 sound_enabled.set(s.sound_enabled);
                 sound_theme.set(s.sound_theme);

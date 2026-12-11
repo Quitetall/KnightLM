@@ -891,7 +891,6 @@ mod tests {
     fn an_eval_is_plotted_for_white_whoever_moved_first() {
         let row = |ply| api::EvalRow {
             ply,
-            depth: 10,
             cp: Some(100),
             mate: None,
         };
