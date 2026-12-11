@@ -33,7 +33,7 @@ pub struct PuzzleAttempt {
 impl Db {
     pub(crate) fn seed_puzzles(&self) -> Result<()> {
         let count: i64 = {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn();
             conn.query_row("SELECT COUNT(*) FROM puzzles", [], |row| row.get(0))?
         };
         if count == 0 {
@@ -44,7 +44,7 @@ impl Db {
 
     /// Import a Lichess puzzle CSV (`PuzzleId,FEN,Moves,Rating,...`).
     pub fn import_puzzles_csv(&self, csv: &str) -> Result<usize> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         // One transaction for the whole file: row by row, every insert is its own commit and
         // disk sync, which makes the 200-row seed on each new database slow on a busy disk and a
         // full Lichess export (millions of rows) take hours. Short rows are still skipped; an SQL
@@ -90,7 +90,7 @@ impl Db {
 
     /// A puzzle, nearest to `rating` when given, filtered by theme when given.
     pub fn next_puzzle(&self, rating: Option<i32>, theme: Option<&str>) -> Result<Option<Puzzle>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut sql = String::from(
             "SELECT id, fen, moves, rating, rating_deviation, popularity, nb_plays,
                     themes, game_url, opening_tags
@@ -113,7 +113,7 @@ impl Db {
     }
 
     pub fn get_puzzle(&self, id: &str) -> Result<Option<Puzzle>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let row = conn
             .query_row(
                 "SELECT id, fen, moves, rating, rating_deviation, popularity, nb_plays,
@@ -128,7 +128,7 @@ impl Db {
 
     /// Every theme in the puzzle set, most common first.
     pub fn puzzle_themes(&self) -> Result<Vec<(String, i64)>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut stmt = conn.prepare("SELECT themes FROM puzzles WHERE themes IS NOT NULL")?;
         let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
         let mut counts: BTreeMap<String, i64> = BTreeMap::new();
@@ -144,7 +144,7 @@ impl Db {
 
     /// The user's local puzzle rating (default 1500).
     pub fn puzzle_rating(&self) -> Result<i32> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let value: Option<String> = conn
             .query_row(
                 "SELECT value FROM settings WHERE key = 'puzzle_rating'",
@@ -168,7 +168,7 @@ impl Db {
         puzzle_rating: i32,
         solved: bool,
     ) -> Result<(i32, i32)> {
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn();
         let tx = conn.transaction()?;
         let before: i32 = tx
             .query_row(
@@ -203,7 +203,7 @@ impl Db {
 
     /// Recent puzzle attempts, newest first.
     pub fn puzzle_attempts(&self, limit: u32) -> Result<Vec<PuzzleAttempt>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT id, puzzle_id, solved, rating_before, rating_after, at
              FROM puzzle_attempts ORDER BY id DESC LIMIT ?1",

@@ -39,7 +39,7 @@ pub struct EvalRow {
 impl Db {
     /// Keep a game's review (a report as JSON), replacing an earlier one.
     pub fn save_review(&self, game_id: i64, depth: u32, report_json: &str) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         conn.execute(
             "INSERT OR REPLACE INTO game_reviews (game_id, depth, report_json)
              SELECT id, ?2, ?3 FROM games WHERE id = ?1",
@@ -50,7 +50,7 @@ impl Db {
 
     /// A game's kept review, as JSON.
     pub fn review(&self, game_id: i64) -> Result<Option<String>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         Ok(conn
             .query_row(
                 "SELECT report_json FROM game_reviews WHERE game_id = ?1",
@@ -66,7 +66,7 @@ impl Db {
         depth: u32,
         evals: &[(i64, Option<i32>, Option<i32>)],
     ) -> Result<()> {
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn();
         let tx = conn.transaction()?;
         tx.execute(
             "DELETE FROM evals WHERE game_id = ?1 AND depth = ?2",
@@ -86,7 +86,7 @@ impl Db {
     }
 
     pub fn evals(&self, game_id: i64, depth: u32) -> Result<Vec<EvalRow>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT ply, depth, cp, mate FROM evals
              WHERE game_id = ?1 AND depth = ?2 ORDER BY ply",
@@ -104,7 +104,7 @@ impl Db {
 
     /// Evals from the most recently written depth for this game.
     pub fn evals_latest(&self, game_id: i64) -> Result<Vec<EvalRow>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let depth: Option<u32> = conn
             .query_row(
                 "SELECT depth FROM evals WHERE game_id = ?1 ORDER BY rowid DESC LIMIT 1",
@@ -164,7 +164,7 @@ impl Db {
         }
         args.push(Value::Integer(id));
         let sql = format!("UPDATE games SET {} WHERE id = ?", sets.join(", "));
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         Ok(conn.execute(&sql, params_from_iter(args))? > 0)
     }
 }

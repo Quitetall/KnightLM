@@ -169,3 +169,39 @@ fn every_multi_write_function_uses_a_transaction() {
         offenders.join("\n")
     );
 }
+
+/// One panic must not take the database down for every later call, and the write
+/// it interrupted must not survive.
+#[test]
+fn a_panic_under_the_lock_is_rolled_back_and_the_database_keeps_working() {
+    let db = Db::open_memory().unwrap();
+    db.set_setting("kept", "yes").unwrap();
+    let other = db.clone();
+    let panicked = std::thread::spawn(move || {
+        let conn = other.connection_for_test();
+        conn.execute_batch("BEGIN; DELETE FROM settings;").unwrap();
+        panic!("while holding the lock");
+    })
+    .join();
+    assert!(panicked.is_err());
+    assert_eq!(db.setting("kept").unwrap().as_deref(), Some("yes"));
+    db.set_setting("after", "saved").unwrap();
+    assert_eq!(db.setting("after").unwrap().as_deref(), Some("saved"));
+}
+
+/// `Db::conn` recovers from a poisoned lock; a lock taken anywhere else with
+/// `expect` or `unwrap` would bring back the panic on every later call.
+#[test]
+fn no_lock_is_taken_with_expect_or_unwrap() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut offenders = Vec::new();
+    for entry in std::fs::read_dir(&src).unwrap().flatten() {
+        let text = std::fs::read_to_string(entry.path()).unwrap();
+        let text = text.split("#[cfg(test)]").next().unwrap_or_default();
+        let packed: String = text.split_whitespace().collect();
+        if packed.contains(".lock().expect(") || packed.contains(".lock().unwrap(") {
+            offenders.push(entry.path().display().to_string());
+        }
+    }
+    assert!(offenders.is_empty(), "use self.conn(): {offenders:?}");
+}

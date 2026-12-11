@@ -185,7 +185,7 @@ impl Db {
         let Some(game) = self.get(id)? else {
             anyhow::bail!("game not found");
         };
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn();
         let tx = conn.transaction()?;
         tx.execute(
             "UPDATE games SET moves = ?2, movetext = ?3, ply_count = ?4 WHERE id = ?1",
@@ -211,7 +211,7 @@ impl Db {
     /// Export one game as PGN, preserving variations, comments and NAGs.
     pub fn export_pgn(&self, id: i64) -> Result<Option<String>> {
         let (game, annotations) = {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn();
             let Some(game) = get_game(&conn, id)? else {
                 return Ok(None);
             };
