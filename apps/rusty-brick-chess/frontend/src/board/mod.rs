@@ -1419,7 +1419,7 @@ pub fn Board(
                         {crate::views::icons::icon("next")}
                     </button>
                     <button on:click=flip>{move || crate::i18n::t(&lang(), "board.flip")}</button>
-                    <button on:click=reset>{move || crate::i18n::t(&lang(), "board.reset")}</button>
+                    <button on:click=reset>{move || crate::i18n::t(&lang(), "common.reset")}</button>
                 </div>
                 <label class="load-label" for=fen_id.clone()>{move || crate::i18n::t(&lang(), "board.position")}</label>
                 <div class="load">

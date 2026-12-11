@@ -327,7 +327,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                                             });
                                                         }
                                                     >
-                                                        {move || i18n::t(&language.get(), "db.delete")}
+                                                        {move || i18n::t(&language.get(), "common.delete")}
                                                     </button>
                                                 </div>
                                             }

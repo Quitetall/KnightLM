@@ -520,7 +520,7 @@ impl Mine {
                             <Show when=move || self.next().is_some()>
                                 <button class=move || if solver.done() { "primary" } else { "" } data-mine="next"
                                     on:click=move |_| if let Some(m) = self.next() { self.start(m) }>
-                                    {move || self.tr(if solver.done() { "you.next" } else { "puzzles.skip" })}
+                                    {move || self.tr(if solver.done() { "puzzles.next" } else { "puzzles.skip" })}
                                 </button>
                             </Show>
                         </div>

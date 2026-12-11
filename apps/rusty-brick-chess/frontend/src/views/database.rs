@@ -301,8 +301,8 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
             <div class="table lib-table">
                 <div class="row head">
                     <span>{move || i18n::t(&language.get(), "db.date")}</span>
-                    <span>{move || i18n::t(&language.get(), "db.white")}</span>
-                    <span>{move || i18n::t(&language.get(), "db.black")}</span>
+                    <span>{move || i18n::t(&language.get(), "common.white")}</span>
+                    <span>{move || i18n::t(&language.get(), "common.black")}</span>
                     <span>{move || i18n::t(&language.get(), "db.result")}</span>
                     <span>{move || i18n::t(&language.get(), "db.moves")}</span>
                     <span>{move || i18n::t(&language.get(), "db.event")}</span>

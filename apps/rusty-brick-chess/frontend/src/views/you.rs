@@ -555,7 +555,7 @@ fn solver(page: Page, mistake: YourMistake, left: Memo<Vec<YourMistake>>) -> imp
                                 solver.start(m);
                             }
                         }>
-                            {move || page.tr("you.next")}
+                            {move || page.tr("puzzles.next")}
                         </button>
                     </Show>
                     <button class="btn" on:click={
@@ -573,7 +573,7 @@ fn solver(page: Page, mistake: YourMistake, left: Memo<Vec<YourMistake>>) -> imp
                         {move || page.tr("review.open")}
                     </button>
                     <button class="btn" data-home="close" on:click=move |_| solver.close()>
-                        {move || page.tr("you.close")}
+                        {move || page.tr("common.close")}
                     </button>
                 </div>
             </div>

@@ -451,7 +451,7 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
                                                         {move || i18n::t(&language.get(), "db.import_pgn")}
                                                     </button>
                                                     <button on:click=move |_| delete_rep(for_delete)>
-                                                        {move || i18n::t(&language.get(), "db.delete")}
+                                                        {move || i18n::t(&language.get(), "common.delete")}
                                                     </button>
                                                 </div>
                                             }

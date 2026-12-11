@@ -1876,11 +1876,11 @@ fn game_panel(play: Play, payload: Value) -> impl IntoView {
                     <button type="button" class="btn match-step-5" disabled=move || play.busy.get()
                         on:click=move |_| play.act("watch/step", json!({"plies": 5}))>{t("play.step5")}</button>
                     <button type="button" class="btn match-pause"
-                        on:click=move |_| play.act("watch/pause", json!({}))>{t("play.pause")}</button>
+                        on:click=move |_| play.act("watch/pause", json!({}))>{t("common.pause")}</button>
                     <button type="button" class="btn match-resume"
                         on:click=move |_| play.act("watch/resume", json!({}))>{t("play.resume")}</button>
                     <button type="button" class="btn match-reset"
-                        on:click=move |_| play.act("watch/reset", json!({}))>{t("play.reset")}</button>
+                        on:click=move |_| play.act("watch/reset", json!({}))>{t("common.reset")}</button>
                 })}
             </div>
             {(has_model && !watching).then(|| chat_box(play))}

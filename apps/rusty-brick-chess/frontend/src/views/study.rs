@@ -804,7 +804,7 @@ pub fn StudyView(
                                             });
                                         }
                                     }
-                                >{move || t("study.save")}</button>
+                                >{move || t("common.save")}</button>
                             </div>
                             {move || if preview.get() {
                                 // `render` escapes every character the note contains
