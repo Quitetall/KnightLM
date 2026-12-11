@@ -192,7 +192,8 @@ pub async fn tournament_action(
                                 }
                                 Err(error) => {
                                     let message = match error {
-                                        ApiError::BadRequest(message) => message,
+                                        ApiError::BadRequest(message)
+                                        | ApiError::Upstream(message) => message,
                                         ApiError::Unavailable(message) => message.into(),
                                         _ => "match could not advance".into(),
                                     };

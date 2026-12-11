@@ -126,8 +126,9 @@ pub async fn engine_match_move(
         ));
     };
     let mv = crate::api::engine_seat_move(&state, &game.fen(), &engine, elo).await?;
+    // The engine is a separate program; a move it should not have made is its failure.
     game.apply_at(&mv, now_ms())
-        .map_err(|error| ApiError::Internal(anyhow::anyhow!("engine move {mv}: {error}")))?;
+        .map_err(|error| ApiError::Upstream(format!("engine move {mv}: {error}")))?;
     save_match_after(&state, &id, &row.state_json, &game)?;
     Ok(Json(match_payload(&id, &game)))
 }
