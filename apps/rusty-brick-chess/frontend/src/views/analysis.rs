@@ -1146,7 +1146,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                             let options = ['K', 'Q', 'R', 'B', 'N', 'P', 'k', 'q', 'r', 'b', 'n', 'p'];
                             view! {
                                 <div class="editor">
-                                    <div class="palette">
+                                    <div class="editor-palette">
                                         {options
                                             .into_iter()
                                             .map(|ch| {
