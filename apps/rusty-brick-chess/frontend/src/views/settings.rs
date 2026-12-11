@@ -1,8 +1,10 @@
+use std::future::Future;
+
 use crate::api;
 use crate::board::Keybinds;
 use crate::focus::focus_soon;
 use crate::i18n;
-use crate::latest::spawn_in_view;
+use crate::latest::{Latest, spawn_in_view};
 use crate::views::AppCtx;
 use crate::views::AppState;
 use crate::views::number_input::{on_number_commit, on_number_input};
@@ -101,15 +103,23 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
     // resolves without ever showing its value.
     let providers = RwSignal::new(Vec::<api::ProviderInfo>::new());
     let provider_status = RwSignal::new(String::new());
-    let provider_busy = RwSignal::new(false);
+    // Provider tests running; a second test must not clear the first's "testing…".
+    let provider_busy = RwSignal::new(0_u32);
     let new_provider_label = RwSignal::new(String::new());
     let new_provider_url = RwSignal::new(String::new());
     let new_provider_key = RwSignal::new(String::new());
     let local_endpoints = RwSignal::new(Vec::<api::LocalEndpoint>::new());
 
+    // Asked again after every write, so two lists can be on their way at once.
+    let providers_load = Latest::new();
     let load_providers = move || {
+        let ticket = providers_load.ticket();
         spawn_in_view(async move {
-            match api::list_providers().await {
+            let result = api::list_providers().await;
+            if !ticket.current() {
+                return;
+            }
+            match result {
                 Ok(list) => providers.set(list),
                 Err(error) => provider_status.set(error),
             }
@@ -119,8 +129,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
 
     let scan_local = move || {
         provider_status.set("scanning…".to_string());
-        // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_in_view(async move {
             match api::scan_local_providers().await {
                 Ok(found) => {
                     let responding = found.iter().filter(|endpoint| endpoint.responding).count();
@@ -785,7 +794,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                     <div class="row-btns">
                                         <button class="provider-test" on:click=move |_| {
                                             let id = id_test.clone();
-                                            provider_busy.set(true);
+                                            provider_busy.update(|n| *n += 1);
                                             // Outlives the view: a write is finished even if the view closes.
                                             spawn_local(async move {
                                                 match api::test_provider(&id).await {
@@ -796,28 +805,16 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                                     }),
                                                     Err(error) => provider_status.set(error),
                                                 }
-                                                provider_busy.set(false);
+                                                provider_busy.update(|n| *n = n.saturating_sub(1));
                                             });
                                         }>{move || i18n::t(&language.get(), "settings.test")}</button>
                                         <button class="provider-refresh" on:click=move |_| {
                                             let id = id_models.clone();
-                                            // Outlives the view: a write is finished even if the view closes.
-                                            spawn_local(async move {
-                                                match api::refresh_provider_models(&id).await {
-                                                    Ok(_) => load_providers(),
-                                                    Err(error) => provider_status.set(error),
-                                                }
-                                            });
+                                            provider_write(async move { api::refresh_provider_models(&id).await }, provider_status, load_providers);
                                         }>{move || i18n::t(&language.get(), "settings.fetch_models")}</button>
                                         <button class="provider-delete" on:click=move |_| {
                                             let id = id_remove.clone();
-                                            // Outlives the view: a write is finished even if the view closes.
-                                            spawn_local(async move {
-                                                match api::delete_provider(&id).await {
-                                                    Ok(()) => load_providers(),
-                                                    Err(error) => provider_status.set(error),
-                                                }
-                                            });
+                                            provider_write(async move { api::delete_provider(&id).await }, provider_status, load_providers);
                                         }>{move || i18n::t(&language.get(), "common.delete")}</button>
                                     </div>
                                     <div class="provider-model-list muted">
@@ -858,31 +855,17 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                             let url = new_provider_url.get_untracked();
                             let key = new_provider_key.get_untracked();
                             let key = if key.trim().is_empty() { None } else { Some(key) };
-                            // Outlives the view: a write is finished even if the view closes.
-                            spawn_local(async move {
-                                match api::add_provider(&label, &url, key.as_deref()).await {
-                                    Ok(_) => {
-                                        new_provider_label.set(String::new());
-                                        new_provider_url.set(String::new());
-                                        new_provider_key.set(String::new());
-                                        provider_status.set(String::new());
-                                        load_providers();
-                                    }
-                                    Err(error) => provider_status.set(error),
-                                }
-                            });
+                            let add = async move {
+                                api::add_provider(&label, &url, key.as_deref()).await?;
+                                new_provider_label.set(String::new());
+                                new_provider_url.set(String::new());
+                                new_provider_key.set(String::new());
+                                Ok(())
+                            };
+                            provider_write(add, provider_status, load_providers);
                         }>{move || i18n::t(&language.get(), "settings.add_provider")}</button>
                         <button class="provider-preset-knightlm" on:click=move |_| {
-                            // Outlives the view: a write is finished even if the view closes.
-                            spawn_local(async move {
-                                match api::add_provider_preset("knightlm").await {
-                                    Ok(_) => {
-                                        provider_status.set(String::new());
-                                        load_providers();
-                                    }
-                                    Err(error) => provider_status.set(error),
-                                }
-                            });
+                            provider_write(api::add_provider_preset("knightlm"), provider_status, load_providers);
                         }>{move || i18n::t(&language.get(), "settings.add_knightlm")}</button>
                         <button class="provider-scan" on:click=move |_| scan_local()>
                             {move || i18n::t(&language.get(), "settings.scan_local")}
@@ -902,13 +885,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                         <button class="local-add" on:click=move |_| {
                                             let label = add_label.clone();
                                             let url = add_url.clone();
-                                            // Outlives the view: a write is finished even if the view closes.
-                                            spawn_local(async move {
-                                                match api::add_provider(&label, &url, None).await {
-                                                    Ok(_) => load_providers(),
-                                                    Err(error) => provider_status.set(error),
-                                                }
-                                            });
+                                            provider_write(async move { api::add_provider(&label, &url, None).await }, provider_status, load_providers);
                                         }>{move || i18n::t(&language.get(), "settings.add_provider")}</button>
                                     })}
                                 </li>
@@ -916,7 +893,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                         }).collect_view()}
                     </ul>
                     <div class="status">{move || provider_status.get()}</div>
-                    <div class="status">{move || if provider_busy.get() { "testing…".to_string() } else { String::new() }}</div>
+                    <div class="status">{move || if provider_busy.get() > 0 { "testing…" } else { "" }}</div>
                 </div>
         </section>
     }
@@ -931,6 +908,25 @@ fn dialog_after_removal(open: Option<usize>, removed: usize) -> Option<usize> {
         Some(row) if row > removed => Some(row - 1),
         other => other,
     }
+}
+
+/// A change to the provider list: afterwards the list is fetched again and the
+/// status cleared, or the status says why it failed.
+fn provider_write<T: 'static>(
+    write: impl Future<Output = Result<T, String>> + 'static,
+    provider_status: RwSignal<String>,
+    load_providers: impl Fn() + 'static,
+) {
+    // Outlives the view: a write is finished even if the view closes.
+    spawn_local(async move {
+        match write.await {
+            Ok(_) => {
+                provider_status.set(String::new());
+                load_providers();
+            }
+            Err(error) => provider_status.set(error),
+        }
+    });
 }
 
 /// Highlight and arrow colours, each over the look's own until you change it.
