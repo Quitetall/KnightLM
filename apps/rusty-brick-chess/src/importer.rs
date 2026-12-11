@@ -115,7 +115,10 @@ pub fn import_dump(options: &DumpOptions, filters: &DumpFilters) -> Result<()> {
                     skipped += misses as u64;
                     pending += ids.len();
                 }
-                Err(_) => skipped += 1,
+                // Only an unreadable game may be skipped. After a failed write the
+                // rest would fail too, and the run would still report success.
+                Err(error) if error.is::<rbc_db::Refusal>() => skipped += 1,
+                Err(error) => return Err(error.context("store a game")),
             }
             if options.max_games > 0 && imported as usize >= options.max_games {
                 done = true;
@@ -143,7 +146,7 @@ pub fn import_dump(options: &DumpOptions, filters: &DumpFilters) -> Result<()> {
         }
     }
     db.commit_bulk()?;
-    eprintln!("  building indexes…");
+    eprintln!("  updating the player and event lists…");
     db.finish_bulk()?;
     if options.index_positions {
         eprintln!("  building opening index…");
