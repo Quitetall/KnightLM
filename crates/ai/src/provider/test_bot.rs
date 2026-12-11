@@ -14,10 +14,6 @@ use crate::provider::{
 
 /// The seat provider id of the test bot.
 pub const TEST_BOT_PROVIDER: &str = "local:rbc-test-bot";
-/// The seat model id of the test bot.
-pub const TEST_BOT_MODEL: &str = "rbc-test-bot";
-/// The label every surface shows for it.
-pub const TEST_BOT_LABEL: &str = "Test bot (random moves)";
 /// The `knightlm.manifest_hash` it reports, so a record never reads as a model's.
 pub const TEST_BOT_MANIFEST: &str = "rbc-test-bot";
 /// The `knightlm.path` it reports.

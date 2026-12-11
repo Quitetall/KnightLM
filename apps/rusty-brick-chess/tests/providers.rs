@@ -157,12 +157,36 @@ async fn a_label_is_required_and_a_duplicate_is_refused() {
     )
     .await;
     assert_eq!(first, StatusCode::OK);
-    let (second, _) = add(
-        state,
+    let (second, body) = add(
+        state.clone(),
         r#"{"label":"One","base_url":"http://127.0.0.1:9/v2"}"#,
     )
     .await;
-    assert_ne!(second, StatusCode::OK, "two providers cannot share a label");
+    assert_eq!(
+        second,
+        StatusCode::CONFLICT,
+        "two providers cannot share a label"
+    );
+    assert!(!body.contains("UNIQUE"), "{body}");
+
+    let (_, body) = add(
+        state.clone(),
+        r#"{"label":"Two","base_url":"http://127.0.0.1:9/v2"}"#,
+    )
+    .await;
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let path = format!("/api/providers/{id}");
+    let (status, _) = call(state.clone(), "PUT", &path, Some(r#"{"label":"  "}"#)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "a label cannot be blanked");
+    let (status, _) = call(state.clone(), "PUT", &path, Some(r#"{"label":" One "}"#)).await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "a padded label is the same label"
+    );
 }
 
 #[tokio::test]

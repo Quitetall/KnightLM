@@ -76,17 +76,6 @@ async fn plies(state: &rusty_brick_chess::api::AppState, id: &str) -> usize {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_test_bot_is_labelled_and_always_available() {
-    let state = state();
-    let (status, info) = call(&state, "GET", "/api/ai/test-bot", None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(info["provider"], BOT);
-    assert_eq!(info["is_model"], false);
-    assert_eq!(info["available"], true);
-    assert!(info["label"].as_str().unwrap().contains("Test bot"));
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_test_bot_plays_and_talks_with_chat_off_and_on() {
     let state = state();
     let human = json!({"kind": "human", "name": "You"});

@@ -25,18 +25,10 @@ pub(super) fn match_endpoint(
     if seat.provider == rbc_ai::provider::SERVE_PROVIDER {
         return Ok(crate::providers::knightlm_serve_url());
     }
-    if seat.provider == rbc_ai::provider::LAMU_PROVIDER {
-        return Ok(format!(
-            "{}/chat/completions",
-            crate::lamu_runtime::base_url()?
-        ));
-    }
     if let Some(label) = seat.provider.strip_prefix("local:") {
-        return crate::providers::LOCAL_CANDIDATES
-            .iter()
-            .find(|(candidate, _)| *candidate == label)
-            .map(|(_, base)| format!("{base}/chat/completions"))
-            .ok_or_else(|| ApiError::BadRequest("unknown local model provider".into()));
+        let base = crate::providers::local_base(label)
+            .ok_or_else(|| ApiError::BadRequest("unknown local model provider".into()))??;
+        return Ok(format!("{base}/chat/completions"));
     }
     default
         .map(str::to_owned)
