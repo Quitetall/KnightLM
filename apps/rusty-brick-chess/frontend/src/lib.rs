@@ -18,6 +18,7 @@ use wasm_bindgen::closure::Closure;
 use board::Keybinds;
 
 mod colors;
+mod focus;
 mod latest;
 mod look;
 mod model;
@@ -1085,13 +1086,7 @@ fn global_keys(state: AppState) {
         let key = ev.key();
         let ctrl = ev.ctrl_key() || ev.meta_key();
         let alt = ev.alt_key();
-        let typing = ev
-            .target()
-            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-            .is_some_and(|el| {
-                matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT")
-                    || el.closest("[contenteditable]").ok().flatten().is_some()
-            });
+        let typing = focus::typing(&ev);
         if state.palette_open.get_untracked() || state.keys_open.get_untracked() {
             if key == "Escape" {
                 ev.prevent_default();

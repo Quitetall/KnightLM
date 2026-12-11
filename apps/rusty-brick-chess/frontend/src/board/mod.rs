@@ -2,6 +2,7 @@ use brick_chess::pieces::{PieceSet, piece_markup};
 use brick_chess::scene::{Color, Kind, index_to_name, name_to_index};
 use brick_chess::{Command, Orientation, Shape, Widget};
 
+use crate::focus::focus_soon;
 use crate::model::white_to_move;
 use crate::sound::{self, SoundEvent};
 use gloo_timers::callback::Timeout;
@@ -264,25 +265,17 @@ pub fn Board(
     });
     let promotion_ref = NodeRef::<Div>::new();
     let focus_square = move |idx: usize| {
-        later(0, alive, move || {
-            if let Some(board) = board_ref.try_get_untracked().flatten()
-                && let Ok(Some(square)) =
-                    board.query_selector(&format!("[data-square='{}']", index_to_name(idx)))
-                && let Ok(square) = square.dyn_into::<web_sys::HtmlElement>()
-            {
-                let _ = square.focus();
-            }
+        focus_soon(move || {
+            let board = board_ref.try_get_untracked().flatten()?;
+            let square = format!("[data-square='{}']", index_to_name(idx));
+            board.query_selector(&square).ok().flatten()
         });
     };
     Effect::new(move |_| {
         if promo.get().is_some() {
-            later(0, alive, move || {
-                if let Some(dialog) = promotion_ref.try_get_untracked().flatten()
-                    && let Ok(Some(button)) = dialog.query_selector("button")
-                    && let Ok(button) = button.dyn_into::<web_sys::HtmlElement>()
-                {
-                    let _ = button.focus();
-                }
+            focus_soon(move || {
+                let dialog = promotion_ref.try_get_untracked().flatten()?;
+                dialog.query_selector("button").ok().flatten()
             });
         }
     });
