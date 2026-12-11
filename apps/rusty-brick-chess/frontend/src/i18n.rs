@@ -2294,8 +2294,8 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     (
         "assistant.no_provider",
-        "Choose KnightLM (LAMU), or configure another provider in Settings.",
-        "Elige KnightLM (LAMU) o configura otro proveedor en Ajustes.",
+        "Choose KnightLM (LAMU), or set Model URL (chat) in Settings.",
+        "Elige KnightLM (LAMU) o indica la URL del modelo (chat) en Ajustes.",
     ),
     (
         "assistant.context_too_large",

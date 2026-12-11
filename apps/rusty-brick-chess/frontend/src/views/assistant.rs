@@ -131,6 +131,8 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
         ai_target_board,
         workspaces,
         active_ws,
+        settings_loaded,
+        settings_model,
         ..
     } = ctx.state;
     let pin_session = ctx.pin_session;
@@ -164,10 +166,15 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
     // Empty means "whatever the session is configured with".
     let model_override = RwSignal::new(String::new());
     let reference_source = RwSignal::new(Vec::<(String, String)>::new());
-    // Whether anything is configured to answer: a provider registry row, or the
-    // MODEL_URL this build was started with. Without one, the composer still
-    // works and every send fails, so say so before it does.
-    let has_provider = RwSignal::new(true);
+    // A turn is answered by LAMU when KnightLM is picked, otherwise only through
+    // the Model URL (the saved one, else the MODEL_URL the server started with;
+    // Settings shows the one in effect). Without either, every send fails, so
+    // say so before it does.
+    let no_model = move || {
+        settings_loaded.get()
+            && settings_model.with(|url| url.trim().is_empty())
+            && model_override.get() != super::play::seats::LAMU_KNIGHTLM
+    };
 
     // --- composer helpers -----------------------------------------------
     // Slash commands are prompts the app ships, not model features: picking one
@@ -179,14 +186,6 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
         ("/explain", "assistant.cmd_explain"),
         ("/drills", "assistant.cmd_drills"),
     ];
-
-    spawn_in_view(async move {
-        let configured = api::list_providers()
-            .await
-            .map(|list| !list.is_empty())
-            .unwrap_or(false);
-        has_provider.set(configured);
-    });
 
     // The reference list behind `@`: boards and studies, loaded once.
     spawn_in_view(async move {
@@ -1519,7 +1518,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                         }.into_any()
                     })}
                 </div>
-                {move || (!has_provider.get() && model_override.get() != super::play::seats::LAMU_KNIGHTLM).then(|| view! {
+                {move || no_model().then(|| view! {
                     <div class="provider-missing" role="status">
                         {move || i18n::t(&language.get(), "assistant.no_provider")}
                     </div>
