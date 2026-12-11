@@ -16,8 +16,8 @@ use axum::{
 use serde_json::{Value, json};
 use std::sync::PoisonError;
 
+use crate::api::blocking;
 use crate::api::{ApiError, AppState};
-use crate::domain_api::blocking;
 
 /// The setting the token lives under. Generated on first use.
 const TOKEN_KEY: &str = "mcp_token";

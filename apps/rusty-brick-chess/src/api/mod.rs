@@ -81,8 +81,22 @@ impl AppState {
         work: impl FnOnce(&Db) -> anyhow::Result<T> + Send + 'static,
     ) -> Result<T, ApiError> {
         let db = self.db.clone();
-        Ok(tokio::task::spawn_blocking(move || work(&db)).await??)
+        Ok(blocking(move || work(&db)).await??)
     }
+}
+
+/// Run `work` on the blocking pool. The database is one connection behind a
+/// mutex, and a keyring lookup can wait on a person: either would otherwise
+/// hold an async worker, and every request queued behind it, while it waits.
+///
+/// Work that panicked answers "internal error": the panic hook has printed its
+/// message, which can name paths or SQL and is not the client's to read.
+pub(crate) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|error| ApiError::Internal(anyhow::Error::new(error).context("internal error")))
 }
 
 #[derive(Debug)]

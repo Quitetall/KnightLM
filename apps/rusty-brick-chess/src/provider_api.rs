@@ -10,8 +10,8 @@ use axum::extract::{Path, State};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::api::blocking;
 use crate::api::{ApiError, AppState};
-use crate::domain_api::blocking;
 use crate::providers::{
     LOCAL_CANDIDATES, LocalEndpoint, ModelCard, ProbeError, Probed, acceptable_base_url,
     capabilities_of, probe_endpoint_models, resolve_secret, validate_key_ref,

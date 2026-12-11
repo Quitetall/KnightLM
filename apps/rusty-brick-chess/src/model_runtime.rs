@@ -37,8 +37,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::api::blocking;
 use crate::api::{ApiError, AppState};
-use crate::domain_api::blocking;
 use crate::py_runtime::{self, Candidate, Kind};
 
 const EMBEDDED_MANIFEST: &str = include_str!("knightlm_manifest.json");

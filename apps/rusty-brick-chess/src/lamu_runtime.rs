@@ -165,7 +165,7 @@ pub(crate) async fn manage_model(
     } else {
         base_url()?
     };
-    crate::domain_api::blocking(move || {
+    crate::api::blocking(move || {
         model_action(&base, &action, &selection.model)
             .map(Json)
             .map_err(upstream)
