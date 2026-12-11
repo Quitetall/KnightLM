@@ -95,7 +95,6 @@ pub fn home(ctx: AppCtx) -> impl IntoView {
                                 .into_iter()
                                 .map(|g| {
                                     let summary = g.clone();
-                                    let title = format!("{} vs {} · {}", g.white, g.black, g.result);
                                     view! {
                                         <button
                                             class="row game"
@@ -110,7 +109,6 @@ pub fn home(ctx: AppCtx) -> impl IntoView {
                                             <span>{g.black}</span>
                                             <span>{g.result}</span>
                                             <span class="muted">{g.event.unwrap_or_default()}</span>
-                                            <span class="hidden-title">{title}</span>
                                         </button>
                                     }
                                 })

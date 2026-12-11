@@ -600,7 +600,6 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                         let marker = hover.map(|h| {
                             (h as f64 * 100.0 / (n - 1.0), pts[h].1)
                         });
-                        let area = format!("0,100 {poly} 100,100");
                         let readout = hover.map(|h| {
                             let san = report
                                 .get()
@@ -648,7 +647,6 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                                     }
                                 }
                             >
-                                <polygon class="review-area" points=area></polygon>
                                 <line class="review-mid" x1="0" y1="50" x2="100" y2="50" vector-effect="non-scaling-stroke"></line>
                                 <polyline class="review-curve" points=poly vector-effect="non-scaling-stroke"></polyline>
                                 {marker

@@ -931,7 +931,6 @@ fn graph(rv: Review) -> impl IntoView {
             .map(|(i, w)| format!("{:.2},{:.2}", x(i), 100.0 - w))
             .collect::<Vec<_>>()
             .join(" ");
-        let area = format!("0,100 {points} 100,100");
         let dots = report
             .moves
             .iter()
@@ -961,7 +960,6 @@ fn graph(rv: Review) -> impl IntoView {
             <div class="review-graph-wrap">
                 <div class="review-graph" role="img" aria-label=tr("review.graph") title=tr("review.graph") on:click=jump>
                     <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-                        <polygon class="review-area" points=area></polygon>
                         <line class="review-mid" x1="0" x2="100" y1="50" y2="50" vector-effect="non-scaling-stroke"></line>
                         <polyline class="review-curve" points=points vector-effect="non-scaling-stroke"></polyline>
                     </svg>
