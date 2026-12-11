@@ -1,14 +1,25 @@
 use crate::api;
 use crate::board::Keybinds;
+use crate::focus::focus_soon;
 use crate::i18n;
 use crate::latest::spawn_in_view;
 use crate::views::AppCtx;
 use crate::views::AppState;
 use crate::views::number_input::{on_number_commit, on_number_input};
-use gloo_timers::callback::Timeout;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use wasm_bindgen::JsCast;
+
+/// Where one rebindable key is kept.
+type KeyField = fn(&mut Keybinds) -> &mut String;
+
+/// The keys you can rebind, in the order Settings lists them.
+const KEYBINDS: [(&str, KeyField); 5] = [
+    ("settings.previous", |k| &mut k.previous),
+    ("settings.next", |k| &mut k.next),
+    ("settings.start", |k| &mut k.start),
+    ("settings.end", |k| &mut k.end),
+    ("settings.flip", |k| &mut k.flip),
+];
 
 pub fn settings(ctx: AppCtx) -> impl IntoView {
     let AppState {
@@ -53,15 +64,14 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
     let engine_dialog_ref = NodeRef::<leptos::html::Div>::new();
     Effect::new(move |_| {
         if engine_dialog.get().is_some() {
-            Timeout::new(0, move || {
-                if let Some(dialog) = engine_dialog_ref.try_get_untracked().flatten()
-                    && let Ok(Some(input)) = dialog.query_selector("input")
-                    && let Ok(input) = input.dyn_into::<web_sys::HtmlElement>()
-                {
-                    let _ = input.focus();
-                }
-            })
-            .forget();
+            focus_soon(move || {
+                engine_dialog_ref
+                    .try_get_untracked()
+                    .flatten()?
+                    .query_selector("input")
+                    .ok()
+                    .flatten()
+            });
         }
     });
     let close_engine_dialog = move || {
@@ -69,16 +79,12 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
         engine_dialog.set(None);
         engine_test.set(None);
         if let Some(index) = index {
-            Timeout::new(0, move || {
-                if let Some(document) = web_sys::window().and_then(|window| window.document())
-                    && let Ok(Some(button)) =
-                        document.query_selector(&format!("[data-engine-index='{index}'] button"))
-                    && let Ok(button) = button.dyn_into::<web_sys::HtmlElement>()
-                {
-                    let _ = button.focus();
-                }
-            })
-            .forget();
+            focus_soon(move || {
+                document()
+                    .query_selector(&format!("[data-engine-index='{index}'] button"))
+                    .ok()
+                    .flatten()
+            });
         }
     };
     let add_engine = move |a| ctx.add_engine.run(a);
@@ -399,61 +405,22 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                     </label>
                     <div class="panel-sub">{move || i18n::t(&language.get(), "settings.keybinds")}</div>
                     <div class="keybinds">
-                        <label>
-                            {move || i18n::t(&language.get(), "settings.previous")}
-                            <input
-                                type="text"
-                                prop:value=move || keybinds.get().previous
-                                on:change=move |ev| {
-                                    let v = event_target_value(&ev);
-                                    keybinds.update(|k| k.previous = v);
-                                }
-                            />
-                        </label>
-                        <label>
-                            {move || i18n::t(&language.get(), "settings.next")}
-                            <input
-                                type="text"
-                                prop:value=move || keybinds.get().next
-                                on:change=move |ev| {
-                                    let v = event_target_value(&ev);
-                                    keybinds.update(|k| k.next = v);
-                                }
-                            />
-                        </label>
-                        <label>
-                            {move || i18n::t(&language.get(), "common.start")}
-                            <input
-                                type="text"
-                                prop:value=move || keybinds.get().start
-                                on:change=move |ev| {
-                                    let v = event_target_value(&ev);
-                                    keybinds.update(|k| k.start = v);
-                                }
-                            />
-                        </label>
-                        <label>
-                            {move || i18n::t(&language.get(), "settings.end")}
-                            <input
-                                type="text"
-                                prop:value=move || keybinds.get().end
-                                on:change=move |ev| {
-                                    let v = event_target_value(&ev);
-                                    keybinds.update(|k| k.end = v);
-                                }
-                            />
-                        </label>
-                        <label>
-                            {move || i18n::t(&language.get(), "settings.flip")}
-                            <input
-                                type="text"
-                                prop:value=move || keybinds.get().flip
-                                on:change=move |ev| {
-                                    let v = event_target_value(&ev);
-                                    keybinds.update(|k| k.flip = v);
-                                }
-                            />
-                        </label>
+                        {KEYBINDS
+                            .into_iter()
+                            .map(|(label, field)| view! {
+                                <label>
+                                    {move || i18n::t(&language.get(), label)}
+                                    <input
+                                        type="text"
+                                        prop:value=move || field(&mut keybinds.get()).clone()
+                                        on:change=move |ev| {
+                                            let v = event_target_value(&ev);
+                                            keybinds.update(|k| *field(k) = v);
+                                        }
+                                    />
+                                </label>
+                            })
+                            .collect_view()}
                     </div>
                     <div class="muted">
                         {move || i18n::t(&language.get(), "settings.keybind_hint")}
