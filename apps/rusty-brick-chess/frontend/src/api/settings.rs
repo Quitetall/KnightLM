@@ -106,6 +106,15 @@ pub async fn save_settings(settings: &Settings) -> Result<Settings, String> {
     Ok(saved)
 }
 
+/// The desktop menu saved an engine and this page now shows it, so clearing
+/// the field must unset it.
+pub fn note_engine_held() {
+    let mut held = HELD.get();
+    // engine_path comes first in `optional`.
+    held[0] = true;
+    HELD.set(held);
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct VisionStatus {
     pub installed: bool,
@@ -216,11 +225,10 @@ pub async fn save_session(client: &str, payload: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::Settings;
+    use super::{HELD, Settings, note_engine_held};
 
-    #[test]
-    fn only_a_setting_this_page_held_is_sent_as_cleared() {
-        let mut settings: Settings = serde_json::from_value(serde_json::json!({
+    fn server_settings() -> Settings {
+        serde_json::from_value(serde_json::json!({
             "engine_path": "/usr/bin/stockfish", "model_url": null, "depth": 15,
             "theme": "look", "pieces": "cburnett", "board_light": "#eeeed2",
             "board_dark": "#769656", "show_coords": true, "language": "en",
@@ -230,7 +238,12 @@ mod tests {
             "profile_name": "Player", "profile_player": "me", "keybinds": "{}",
             "engines": [],
         }))
-        .expect("the server's settings");
+        .expect("the server's settings")
+    }
+
+    #[test]
+    fn only_a_setting_this_page_held_is_sent_as_cleared() {
+        let mut settings = server_settings();
         let held = settings.held();
         settings.profile_player = None;
         let sent = serde_json::to_value(settings.to_send(held)).expect("the settings to save");
@@ -240,5 +253,17 @@ mod tests {
             assert!(sent[never_held].is_null(), "{never_held}");
         }
         assert!(sent.get("puzzle_rating").is_none());
+    }
+
+    #[test]
+    fn an_engine_picked_in_the_desktop_menu_can_be_cleared() {
+        let mut settings = server_settings();
+        settings.engine_path = None;
+        HELD.set(settings.held());
+        note_engine_held();
+        let sent =
+            serde_json::to_value(settings.to_send(HELD.get())).expect("the settings to save");
+        assert_eq!(sent["engine_path"], "");
+        assert!(sent["model_url"].is_null());
     }
 }

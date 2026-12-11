@@ -1,9 +1,7 @@
 //! The command bar (`/` or Ctrl+K): go to a page, run an action, or type a move
 //! (`Nf3`, `e2e4`) on the Analysis board. And the `?` sheet of keyboard shortcuts.
 
-use gloo_timers::callback::Timeout;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 
 use crate::i18n;
 use crate::model::Tab;
@@ -11,7 +9,7 @@ use crate::views::AppCtx;
 use crate::views::AppState;
 
 /// One thing the command bar can do.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum Action {
     Go(Tab),
     NewTab,
@@ -22,7 +20,7 @@ enum Action {
     Move(String),
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Item {
     label: String,
     hint: String,
@@ -93,13 +91,13 @@ fn items(ctx: AppCtx, query: &str) -> Vec<Item> {
     });
     if ctx.state.active_ws.get_untracked() != 0 {
         all.push(Item {
-            label: t("cmd.close_tab"),
+            label: t("ws.close"),
             hint: "Ctrl W".into(),
             action: Action::CloseTab,
         });
     }
     all.push(Item {
-        label: t("cmd.shortcuts"),
+        label: t("keys.title"),
         hint: "?".into(),
         action: Action::Shortcuts,
     });
@@ -109,9 +107,9 @@ fn items(ctx: AppCtx, query: &str) -> Vec<Item> {
         hint: act.clone(),
         action: Action::TextMode(!text_on),
     });
-    for look in crate::look::LOOKS {
+    for (look, key) in crate::look::LOOKS {
         all.push(Item {
-            label: format!("{}: {}", t("settings.look"), t(&format!("look.{look}"))),
+            label: format!("{}: {}", t("settings.look"), t(key)),
             hint: act.clone(),
             action: Action::Look(look),
         });
@@ -158,15 +156,7 @@ fn run(ctx: AppCtx, action: Action) {
                 ctx.switch_tab.run(Tab::Analysis);
             }
         }
-        Action::Look(look) => {
-            state.ui_look.set(look.to_string());
-            // Outlives the view: a write is finished even if the view closes.
-            spawn_local(async move {
-                if let Err(error) = crate::api::save_ui_look(look).await {
-                    state.status.set(error);
-                }
-            });
-        }
+        Action::Look(look) => crate::handlers::set_look(state, look.to_string(), state.status),
         Action::Move(text) => {
             let pos = ctx.analysis_position.get_untracked();
             if let Some(uci) =
@@ -192,27 +182,22 @@ pub fn command_bar(ctx: AppCtx) -> impl IntoView {
         palette_open.track();
         let q = query.get();
         items(ctx, &q)
-            .into_iter()
-            .map(|i| (i.label, i.hint))
-            .collect::<Vec<_>>()
     });
     Effect::new(move |_| {
         if palette_open.get() {
             query.set(String::new());
             selected.set(0);
-            Timeout::new(0, move || {
-                if let Some(input) = input_ref.get_untracked() {
-                    let _ = input.focus();
-                }
-            })
-            .forget();
+            crate::focus::focus_soon(move || {
+                input_ref.try_get_untracked().flatten().map(Into::into)
+            });
         }
     });
+    // The row on screen is the one that runs, not a list built again.
     let choose = move |index: usize| {
-        let picked = items(ctx, &query.get_untracked()).into_iter().nth(index);
+        let picked = results.with_untracked(|list| list.get(index).map(|item| item.action.clone()));
         palette_open.set(false);
-        if let Some(item) = picked {
-            run(ctx, item.action);
+        if let Some(action) = picked {
+            run(ctx, action);
         }
     };
     let tr = move |key: &'static str| i18n::t(&language.get(), key);
@@ -274,7 +259,7 @@ pub fn command_bar(ctx: AppCtx) -> impl IntoView {
                                 }
                                 list.into_iter()
                                     .enumerate()
-                                    .map(|(i, (label, hint))| {
+                                    .map(|(i, Item { label, hint, .. })| {
                                         view! {
                                             <li
                                                 id=format!("palette-opt-{i}")
@@ -312,12 +297,9 @@ pub fn shortcut_sheet(ctx: AppCtx) -> impl IntoView {
     let close_ref = NodeRef::<leptos::html::Button>::new();
     Effect::new(move |_| {
         if keys_open.get() {
-            Timeout::new(0, move || {
-                if let Some(b) = close_ref.get_untracked() {
-                    let _ = b.focus();
-                }
-            })
-            .forget();
+            crate::focus::focus_soon(move || {
+                close_ref.try_get_untracked().flatten().map(Into::into)
+            });
         }
     });
     move || {
@@ -336,8 +318,8 @@ pub fn shortcut_sheet(ctx: AppCtx) -> impl IntoView {
                 (format!("{}  {}", key_name(&kb.previous), key_name(&kb.next)), "keys.step"),
                 (format!("{}  {}", key_name(&kb.start), key_name(&kb.end)), "keys.ends"),
                 (key_name(&kb.flip), "keys.flip"),
-                ("Ctrl T  ·  Alt T".into(), "keys.new_tab"),
-                ("Ctrl W  ·  Alt W".into(), "keys.close_tab"),
+                ("Ctrl T  ·  Alt T".into(), "ws.new_tab"),
+                ("Ctrl W  ·  Alt W".into(), "ws.close"),
                 ("Ctrl Tab  ·  Ctrl Shift Tab".into(), "keys.cycle"),
                 ("Ctrl 1–9  ·  Alt 1–9".into(), "keys.position"),
                 ("F2".into(), "keys.rename"),

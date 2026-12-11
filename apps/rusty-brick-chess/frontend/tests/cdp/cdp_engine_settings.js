@@ -3,7 +3,7 @@ const { symlinkSync } = require("node:fs");
 const { join } = require("node:path");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, clickText, destination, setField, view }) => {
+withBrowser(async ({ command, evaluate, clickText, destination, setField, view, open }) => {
   const stockfish = process.env.STOCKFISH_PATH;
   if (!stockfish) throw new Error("Set STOCKFISH_PATH to a local UCI engine");
   const engine = join(process.env.TMPDIR, "configured-stockfish");
@@ -21,9 +21,7 @@ withBrowser(async ({ command, evaluate, click, clickText, destination, setField,
   if (!seeded) throw new Error("could not seed legacy engine options");
   await command("Page.reload");
   await view("home");
-  await destination("workbench");
-  await click('[data-open-view="engines"]');
-  await view("engines");
+  await open("workbench", "engines");
   await clickText(".destination-grid button", "Configure");
   await view("settings");
   await waitFor(() => evaluate('document.querySelector(".engine-list")?.textContent.includes("Legacy fixture")'), "legacy engine did not load");
@@ -76,9 +74,7 @@ withBrowser(async ({ command, evaluate, click, clickText, destination, setField,
       settings.hash_mb === 64 && settings.syzygy_path === process.env.TMPDIR &&
       settings.variant_engine_path === engine;
   }, "global engine configuration did not persist");
-  await destination("workbench");
-  await click('[data-open-view="analysis"]');
-  await view("analysis");
+  await open("workbench", "analysis");
   await clickText(".simple-analysis button", "Analyze");
   await waitFor(() => evaluate('!!document.querySelector(".simple-analysis p")?.textContent'), "selected engine did not produce a suggestion");
   await destination("settings");

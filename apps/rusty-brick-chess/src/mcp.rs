@@ -6,109 +6,78 @@
 //! which is the design's "one registry, one queue, one audit log".
 
 use axum::{
-    Json,
-    extract::State,
-    http::{HeaderMap, StatusCode},
-    response::IntoResponse,
+    Extension, Json,
+    extract::{ConnectInfo, State},
+    http::{
+        HeaderMap, StatusCode,
+        header::{AUTHORIZATION, HOST},
+    },
 };
 use serde_json::{Value, json};
 
-use crate::api::{ApiError, AppState};
+use crate::api::{ApiError, AppState, blocking, lock};
 
 /// The setting the token lives under. Generated on first use.
 const TOKEN_KEY: &str = "mcp_token";
 
-/// The setting holding the scopes MCP may take without asking.
+/// The setting holding the scopes MCP may take without asking: names such as
+/// `board-write`, comma separated. Nothing in the app writes it yet; a person
+/// sets it by hand.
 ///
 /// Empty by default: the design's rule is that board writes prompt for MCP and
 /// study/destructive always do, so an auto-approve is something a person turns
 /// on deliberately.
 const SCOPES_KEY: &str = "mcp_auto_approve";
 
-fn mcp_profile(state: &AppState) -> rbc_ai::policy::PermissionProfile {
-    let granted = state
-        .db
-        .setting(SCOPES_KEY)
-        .ok()
-        .flatten()
-        .unwrap_or_default();
+/// The scopes MCP may take without asking, the same for both transports.
+fn mcp_profile(db: &rbc_db::Db) -> rbc_ai::policy::PermissionProfile {
+    let granted = db.setting(SCOPES_KEY).ok().flatten().unwrap_or_default();
     let mut profile = rbc_ai::policy::PermissionProfile::default();
-    for name in granted.split(',').map(str::trim).filter(|n| !n.is_empty()) {
-        let scope = match name {
-            "board-write" => rbc_ai::policy::PermissionScope::BoardWrite,
-            "study-content" => rbc_ai::policy::PermissionScope::StudyContent,
-            "destructive" => rbc_ai::policy::PermissionScope::Destructive,
-            _ => continue,
-        };
-        profile.grant(rbc_ai::policy::Origin::Mcp, scope);
+    for name in granted.split(',').map(str::trim) {
+        if let Some(scope) = rbc_ai::policy::PermissionScope::parse(name) {
+            profile.grant(rbc_ai::policy::Origin::Mcp, scope);
+        }
     }
     profile
 }
 
-/// The design's per-connection budget: generous for a working agent, a wall for
+/// The design's per-client budget: generous for a working agent, a wall for
 /// one stuck in a loop.
 const REQUESTS_PER_MINUTE: u32 = 240;
 
-/// The process-wide limiter, keyed by connection.
-fn rate_limit(state: &AppState) -> &'static RateLimiter {
+/// The process-wide limiter, keyed by client address.
+fn rate_limit() -> &'static RateLimiter {
     use std::sync::OnceLock;
-    let _ = state;
     static LIMITER: OnceLock<RateLimiter> = OnceLock::new();
     LIMITER
         .get_or_init(|| RateLimiter::new(REQUESTS_PER_MINUTE, std::time::Duration::from_secs(60)))
 }
 
-fn token_of(state: &AppState) -> Result<String, ApiError> {
-    Ok(state.db.setting(TOKEN_KEY)?.unwrap_or_default())
-}
-
 /// The token, generating one the first time it is asked for.
-fn ensure_token(state: &AppState) -> Result<String, ApiError> {
-    let existing = token_of(state)?;
+fn ensure_token(db: &rbc_db::Db) -> anyhow::Result<String> {
+    let existing = db.setting(TOKEN_KEY)?.unwrap_or_default();
     if !existing.trim().is_empty() {
         return Ok(existing);
     }
-    // The token only has to be unguessable on loopback; a monotonic millisecond
-    // stamp is not enough on its own, so it is salted with the database path.
-    let token = new_token();
-    state.db.set_setting(TOKEN_KEY, &token)?;
+    let token = new_token()?;
+    db.set_setting(TOKEN_KEY, &token)?;
     Ok(token)
 }
 
-/// A fresh token: time plus a per-process counter, so two rotations in the same
-/// millisecond still differ.
-fn new_token() -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!(
-        "mcp-{}-{}-{}",
-        crate::ai_host::now_ms(),
-        counter,
-        std::process::id()
-    )
+/// A fresh token: "mcp-" and the launch guard's 256 random bits.
+fn new_token() -> std::io::Result<String> {
+    Ok(format!("mcp-{}", crate::launch_guard::new_token()?))
 }
 
-/// Compare the presented bearer token with the stored one.
-///
-/// Length-independent: every byte is compared and the differences accumulated,
-/// so a near miss is not a timing signal about how much matched.
+/// Compare the presented bearer token with the stored one, in constant time
+/// over equal lengths.
 fn token_matches(presented: Option<&str>, expected: &str) -> bool {
-    let Some(value) = presented else {
-        return false;
-    };
-    let value = value.strip_prefix("Bearer ").unwrap_or(value);
-    if value.len() != expected.len() {
-        return false;
-    }
-    value
-        .bytes()
-        .zip(expected.bytes())
-        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-        == 0
+    presented.is_some_and(|value| {
+        crate::launch_guard::same(value.strip_prefix("Bearer ").unwrap_or(value), expected)
+    })
 }
 
-/// A per-connection rate limit: a fixed window, because a local agent either
+/// A per-client rate limit: a fixed window, because a local agent either
 /// bursts briefly or is stuck in a loop, and a window is enough to tell them
 /// apart.
 pub struct RateLimiter {
@@ -118,7 +87,7 @@ pub struct RateLimiter {
 }
 
 impl RateLimiter {
-    /// `limit` requests per `window`, per connection.
+    /// `limit` requests per `window`, per client.
     pub fn new(limit: u32, window: std::time::Duration) -> Self {
         Self {
             window,
@@ -127,14 +96,14 @@ impl RateLimiter {
         }
     }
 
-    /// Whether this connection may make another call now.
-    pub fn allow(&self, connection: &str) -> bool {
+    /// Whether this client may make another call now.
+    pub fn allow(&self, client: &str) -> bool {
         let now = std::time::Instant::now();
-        let mut seen = self.seen.lock().expect("rate limiter");
-        // Forget connections that have been quiet for a window, so the map does
+        let mut seen = lock(&self.seen);
+        // Forget clients that have been quiet for a window, so the map does
         // not grow with every client that ever connected.
         seen.retain(|_, (started, _)| now.duration_since(*started) < self.window);
-        let entry = seen.entry(connection.to_string()).or_insert((now, 0));
+        let entry = seen.entry(client.to_string()).or_insert((now, 0));
         if now.duration_since(entry.0) >= self.window {
             *entry = (now, 0);
         }
@@ -145,9 +114,9 @@ impl RateLimiter {
         true
     }
 
-    /// How many connections are inside the current window.
+    /// How many clients are inside the current window.
     pub fn connections(&self) -> usize {
-        self.seen.lock().expect("rate limiter").len()
+        lock(&self.seen).len()
     }
 }
 
@@ -157,59 +126,73 @@ impl RateLimiter {
 /// same response, which is what an agent needs and what a `tools/call` produces.
 pub async fn mcp_http(
     State(state): State<AppState>,
+    peer: Option<Extension<ConnectInfo<std::net::SocketAddr>>>,
     headers: HeaderMap,
     body: axum::body::Bytes,
-) -> Result<impl IntoResponse, ApiError> {
-    let expected = ensure_token(&state)?;
+) -> Result<(StatusCode, Json<Value>), ApiError> {
     let presented = headers
-        .get("authorization")
-        .and_then(|value| value.to_str().ok());
-    if !token_matches(presented, &expected) {
-        // Not 401 with a body: a caller without the token learns nothing else.
-        return Err(ApiError::Unauthorized);
-    }
-    if body.len() > rbc_ai::mcp::MAX_MESSAGE_BYTES {
-        return Err(ApiError::BadRequest("message too large".into()));
-    }
-
-    // The connection is the peer address: enough to separate two local agents,
-    // and the only identity a tokenless stdio client would not have anyway.
-    let connection = headers
-        .get("x-forwarded-for")
+        .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
-        .unwrap_or("loopback")
-        .to_string();
-    if !rate_limit(&state).allow(&connection) {
-        return Err(ApiError::TooManyRequests);
-    }
-
-    let request: Value = serde_json::from_slice(&body)
-        .map_err(|error| ApiError::BadRequest(format!("invalid JSON: {error}")))?;
-    let registry = rbc_ai::tools::ToolRegistry::builtin();
-    let info = rbc_ai::mcp::ServerInfo::default();
-    let mut host = crate::ai_host::SessionHost::new(
-        &state.db,
-        "mcp",
-        None,
-        "mcp",
-        rbc_ai::policy::Origin::Mcp,
+        .map(str::to_owned);
+    // The client is the peer's address, not a header it chooses, and not its
+    // port, so reconnecting buys no fresh budget. Every loopback client shares
+    // one; a router driven without connection info (tests) shares one too.
+    let client = peer.map_or_else(
+        || "loopback".to_owned(),
+        |Extension(ConnectInfo(addr))| addr.ip().to_string(),
     );
-    let id = request.get("id").cloned();
-    let resources = BoardResources { db: &state.db };
-    let profile = mcp_profile(&state);
-    let dispatched =
-        rbc_ai::mcp::dispatch(&request, &registry, &mut host, &resources, &profile, &info);
-    match rbc_ai::mcp::response(id.as_ref(), dispatched) {
-        Some(reply) => Ok((StatusCode::OK, Json(reply))),
-        // A notification: accepted, nothing to say.
-        None => Ok((StatusCode::ACCEPTED, Json(json!(null)))),
-    }
+    // A tool call reads and writes the database, so the whole message is
+    // answered off the async workers.
+    blocking(move || {
+        let expected = ensure_token(&state.db)?;
+        if !token_matches(presented.as_deref(), &expected) {
+            // Not 401 with a body: a caller without the token learns nothing else.
+            return Err(ApiError::Unauthorized);
+        }
+        if body.len() > rbc_ai::mcp::MAX_MESSAGE_BYTES {
+            return Err(ApiError::BadRequest("message too large".into()));
+        }
+        if !rate_limit().allow(&client) {
+            return Err(ApiError::TooManyRequests);
+        }
+        let request: Value = serde_json::from_slice(&body)
+            .map_err(|error| ApiError::BadRequest(format!("invalid JSON: {error}")))?;
+        let registry = rbc_ai::tools::ToolRegistry::builtin();
+        let info = rbc_ai::mcp::ServerInfo::default();
+        let mut host = crate::ai_host::SessionHost::new(
+            &state.db,
+            "mcp",
+            None,
+            "mcp",
+            rbc_ai::policy::Origin::Mcp,
+        );
+        let id = request.get("id").cloned();
+        let resources = BoardResources { db: &state.db };
+        let profile = mcp_profile(&state.db);
+        let dispatched =
+            rbc_ai::mcp::dispatch(&request, &registry, &mut host, &resources, &profile, &info);
+        Ok(match rbc_ai::mcp::response(id.as_ref(), dispatched) {
+            Some(reply) => (StatusCode::OK, Json(reply)),
+            // A notification: accepted, nothing to say.
+            None => (StatusCode::ACCEPTED, Json(json!(null))),
+        })
+    })
+    .await?
 }
 
 /// `GET /api/mcp/config` — what a client needs to connect, never more.
-pub async fn mcp_config(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
-    let token = ensure_token(&state)?;
-    let addr = std::env::var("RBC_ADDR").unwrap_or_else(|_| "127.0.0.1:8090".into());
+pub async fn mcp_config(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let token = state.with_db(ensure_token).await?;
+    // Where this request arrived is where a client can connect: in the desktop
+    // app that is its own port, not RBC_ADDR.
+    let addr = headers
+        .get(HOST)
+        .and_then(|host| host.to_str().ok())
+        .filter(|host| !host.is_empty())
+        .map_or_else(crate::addr_from_env, str::to_owned);
     Ok(Json(json!({
         "http": format!("http://{addr}/mcp"),
         "stdio": "rusty-brick-chess mcp",
@@ -217,14 +200,17 @@ pub async fn mcp_config(State(state): State<AppState>) -> Result<Json<Value>, Ap
         "protocol": rbc_ai::mcp::PROTOCOL_VERSION,
         "max_message_bytes": rbc_ai::mcp::MAX_MESSAGE_BYTES,
         "requests_per_minute": REQUESTS_PER_MINUTE,
-        "connections": rate_limit(&state).connections(),
+        "connections": rate_limit().connections(),
     })))
 }
 
 /// `POST /api/mcp/rotate` — a new token, invalidating the old one.
 pub async fn mcp_rotate(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
-    let token = new_token();
-    state.db.set_setting(TOKEN_KEY, &token)?;
+    let token = new_token()?;
+    let stored = token.clone();
+    state
+        .with_db(move |db| db.set_setting(TOKEN_KEY, &stored))
+        .await?;
     Ok(Json(json!({ "token": token })))
 }
 
@@ -233,6 +219,7 @@ pub async fn mcp_rotate(State(state): State<AppState>) -> Result<Json<Value>, Ap
 /// stdio inherits process trust, so there is no token here; the parent process
 /// already runs as this user with this database.
 pub fn serve_stdio(db: &rbc_db::Db) -> anyhow::Result<()> {
+    use rbc_ai::mcp::{RpcError, error_response};
     use std::io::{BufRead, Write};
     let registry = rbc_ai::tools::ToolRegistry::builtin();
     let info = rbc_ai::mcp::ServerInfo::default();
@@ -244,11 +231,7 @@ pub fn serve_stdio(db: &rbc_db::Db) -> anyhow::Result<()> {
             continue;
         }
         if line.len() > rbc_ai::mcp::MAX_MESSAGE_BYTES {
-            let error = json!({
-                "jsonrpc": "2.0",
-                "id": null,
-                "error": {"code": -32600, "message": "message too large"},
-            });
+            let error = error_response(RpcError::invalid_request("message too large"));
             writeln!(stdout, "{error}")?;
             stdout.flush()?;
             continue;
@@ -256,11 +239,7 @@ pub fn serve_stdio(db: &rbc_db::Db) -> anyhow::Result<()> {
         let request: Value = match serde_json::from_str(&line) {
             Ok(value) => value,
             Err(error) => {
-                let reply = json!({
-                    "jsonrpc": "2.0",
-                    "id": null,
-                    "error": {"code": -32700, "message": format!("invalid JSON: {error}")},
-                });
+                let reply = error_response(RpcError::parse(format!("invalid JSON: {error}")));
                 writeln!(stdout, "{reply}")?;
                 stdout.flush()?;
                 continue;
@@ -272,18 +251,7 @@ pub fn serve_stdio(db: &rbc_db::Db) -> anyhow::Result<()> {
         let resources = BoardResources { db };
         // stdio inherits process trust, so it may take the scopes a person
         // granted for MCP without asking again.
-        let mut profile = rbc_ai::policy::PermissionProfile::default();
-        if let Ok(Some(granted)) = db.setting(SCOPES_KEY) {
-            for name in granted.split(',').map(str::trim).filter(|n| !n.is_empty()) {
-                let scope = match name {
-                    "board-write" => rbc_ai::policy::PermissionScope::BoardWrite,
-                    "study-content" => rbc_ai::policy::PermissionScope::StudyContent,
-                    "destructive" => rbc_ai::policy::PermissionScope::Destructive,
-                    _ => continue,
-                };
-                profile.grant(rbc_ai::policy::Origin::Mcp, scope);
-            }
-        }
+        let profile = mcp_profile(db);
         let dispatched =
             rbc_ai::mcp::dispatch(&request, &registry, &mut host, &resources, &profile, &info);
         if let Some(reply) = rbc_ai::mcp::response(id.as_ref(), dispatched) {
@@ -474,7 +442,7 @@ mod tests {
     }
 
     fn rbc_core_fen() -> &'static str {
-        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+        knightlm_core::state::START_FEN
     }
 
     #[test]
@@ -559,5 +527,45 @@ mod tests {
         assert_eq!(limiter.connections(), 1);
         // Another connection has its own budget.
         assert!(limiter.allow("b"));
+    }
+
+    #[test]
+    fn a_new_token_is_the_launch_guards_random_one() {
+        let (first, second) = (new_token().expect("token"), new_token().expect("token"));
+        assert_ne!(first, second);
+        let hex = first.strip_prefix("mcp-").expect("prefix");
+        assert_eq!(hex.len(), 64);
+        assert!(hex.bytes().all(|b| b.is_ascii_hexdigit()));
+    }
+
+    #[tokio::test]
+    async fn a_forwarded_for_header_or_a_new_port_buys_no_fresh_budget() {
+        let state = AppState::new(db(), std::env::temp_dir(), std::env::temp_dir());
+        let token = ensure_token(&state.db).expect("token");
+        let mut answers = Vec::new();
+        for i in 0..=REQUESTS_PER_MINUTE {
+            let mut headers = HeaderMap::new();
+            headers.insert(AUTHORIZATION, format!("Bearer {token}").parse().unwrap());
+            headers.insert(
+                "x-forwarded-for",
+                format!("10.0.{}.1", i % 200).parse().unwrap(),
+            );
+            let port = 40_000 + i as u16;
+            let peer = Extension(ConnectInfo(std::net::SocketAddr::from((
+                [127, 0, 0, 1],
+                port,
+            ))));
+            let body = axum::body::Bytes::from_static(br#"{"jsonrpc":"2.0","method":"ping"}"#);
+            answers.push(mcp_http(State(state.clone()), Some(peer), headers, body).await);
+        }
+        assert!(
+            answers[..REQUESTS_PER_MINUTE as usize]
+                .iter()
+                .all(Result::is_ok)
+        );
+        assert!(matches!(
+            answers.last(),
+            Some(Err(ApiError::TooManyRequests))
+        ));
     }
 }

@@ -1,34 +1,14 @@
 //! `/api/you`: your record, openings and mistakes, from your own games only.
 
-use axum::body::Body;
-use axum::http::Request;
-use http_body_util::BodyExt;
-use serde_json::{Value, json};
-use tower::ServiceExt;
+mod common;
 
-fn state() -> rusty_brick_chess::api::AppState {
-    rusty_brick_chess::api::AppState {
-        tournament_actions: Default::default(),
-        db: rbc_db::Db::open_memory().expect("memory database"),
-        db_dir: std::env::temp_dir(),
-        data_dir: std::env::temp_dir(),
-        engine_path: None,
-        model_url: None,
-        default_depth: 8,
-        console: Default::default(),
-        turn_cancels: Default::default(),
-        lamu_child: Default::default(),
-    }
-}
+use common::state;
+use serde_json::{Value, json};
 
 async fn you(state: &rusty_brick_chess::api::AppState) -> Value {
-    let response = rusty_brick_chess::router(state.clone())
-        .oneshot(Request::get("/api/you").body(Body::empty()).unwrap())
-        .await
-        .unwrap();
-    assert!(response.status().is_success());
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    serde_json::from_slice(&bytes).unwrap()
+    let (status, body) = common::call(state, "GET", "/api/you", None).await;
+    assert!(status.is_success(), "{body}");
+    body
 }
 
 fn add(
@@ -166,5 +146,22 @@ async fn mistakes_are_your_moves_from_kept_reviews() {
             .as_str()
             .unwrap()
             .starts_with("rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w")
+    );
+}
+
+/// Openings and recent games come from your newest games, but the record
+/// counts every one.
+#[tokio::test]
+async fn your_record_counts_every_game() {
+    let state = state();
+    let game = |result: &str| {
+        format!("[White \"You\"]\n[Black \"Bob\"]\n[Result \"{result}\"]\n\n1. e4 e5 {result}\n\n")
+    };
+    let pgn = game("1-0").repeat(400) + &game("0-1").repeat(200);
+    assert_eq!(state.db.import_pgn(&pgn, None).unwrap().len(), 600);
+    let got = you(&state).await;
+    assert_eq!(
+        (&got["wins"], &got["draws"], &got["losses"]),
+        (&json!(400), &json!(0), &json!(200))
     );
 }

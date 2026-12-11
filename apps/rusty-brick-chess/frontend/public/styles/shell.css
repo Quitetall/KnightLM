@@ -658,6 +658,8 @@ kbd {
 /* Narrow: one scrolling column. */
 @media (max-width: 860px) {
   .study-view { display: flex; flex-direction: column; align-items: stretch; overflow-y: auto; }
+  /* The shell stacks above the study here; the board fits in the height left. */
+  .study-board-slot .layout { max-width: min(620px, 100dvh - 380px); }
   .study-view > * { flex: none; max-height: none; }
 }
 
@@ -687,7 +689,7 @@ kbd {
 .skip-link + .skip-link:focus { top: 2.4rem; }
 
 /* ---- Review: ask the coach (shown only with a model set up). ---- */
-.sr-only, .review-pane > .review-sheet > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .review-ai { display: grid; gap: .55rem; margin-top: .9rem; padding-top: .8rem; border-top: 1px solid var(--line); }
 .review-ai h3 { margin: 0; font-size: 1rem; }
 .review-ai-turns { list-style: none; margin: 0; padding: 0; display: grid; gap: .45rem; max-height: 22rem; overflow-y: auto; }
@@ -766,3 +768,5 @@ kbd {
 .app-notice-close:hover { background: var(--surface); color: var(--ink); }
 .app-notice-close svg { width: 16px; height: 16px; }
 @keyframes app-notice-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+/* Shown by the panic hook: the app no longer answers, so it sits above everything. */
+.crash-notice { position: fixed; inset: 0 0 auto 0; z-index: 1000; }

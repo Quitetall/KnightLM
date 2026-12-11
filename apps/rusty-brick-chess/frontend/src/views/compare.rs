@@ -4,7 +4,7 @@
 //! sees as a compact directory, so the question you ask about a comparison is
 //! about the comparison you are looking at.
 
-use crate::latest::spawn_in_view;
+use crate::latest::{Latest, spawn_in_view};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -14,12 +14,9 @@ use crate::model::Tab;
 use crate::views::AppCtx;
 
 #[component]
-pub fn CompareView(
-    language: RwSignal<String>,
-    message: RwSignal<String>,
-    /// The app context, so this view can hand the comparison to the assistant.
-    ctx: AppCtx,
-) -> impl IntoView {
+pub fn CompareView(ctx: AppCtx) -> impl IntoView {
+    let language = ctx.language;
+    let message = ctx.status;
     let studies = RwSignal::new(Vec::<StudyInfo>::new());
     let left = RwSignal::new(None::<String>);
     let right = RwSignal::new(None::<String>);
@@ -33,49 +30,66 @@ pub fn CompareView(
     // the same move number means the same thing on both sides.
     let ply = RwSignal::new(0usize);
     let focused_pair = RwSignal::new(None::<(String, String, usize)>);
-
-    let load_scope = move || {
-        // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
-            if let Ok(scope) = api::compare_scope().await
-                && scope.get("active").and_then(|a| a.as_bool()) == Some(true)
-            {
-                let l = scope
-                    .get("left")
-                    .and_then(|v| v.as_str())
-                    .map(str::to_string);
-                let r = scope
-                    .get("right")
-                    .and_then(|v| v.as_str())
-                    .map(str::to_string);
-                if let (Some(l), Some(r)) = (l, r) {
-                    left.set(Some(l.clone()));
-                    right.set(Some(r.clone()));
-                    active_scope.set(Some((l, r)));
-                }
-            }
-        });
-    };
+    // Which comparison the view shows: the scope restored on mount, a run or a
+    // clear. Only the newest applies, so a slow answer for an earlier pair
+    // cannot land under a later pair's chip.
+    let shown = Latest::new();
 
     spawn_in_view(async move {
-        if let Ok(list) = api::list_studies().await {
-            studies.set(list);
+        match api::list_studies().await {
+            Ok(list) => studies.set(list),
+            Err(error) => message.set(error),
         }
     });
-    load_scope();
+    let restore = shown.ticket();
+    spawn_in_view(async move {
+        let scope = api::compare_scope().await;
+        // Studies the person picked meanwhile win over the restored scope.
+        if !restore.current()
+            || left.with_untracked(Option::is_some)
+            || right.with_untracked(Option::is_some)
+        {
+            return;
+        }
+        if let Ok(scope) = scope
+            && scope.get("active").and_then(|a| a.as_bool()) == Some(true)
+        {
+            let l = scope
+                .get("left")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            let r = scope
+                .get("right")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            if let (Some(l), Some(r)) = (l, r) {
+                left.set(Some(l.clone()));
+                right.set(Some(r.clone()));
+                active_scope.set(Some((l, r)));
+            }
+        }
+    });
 
     let run = move || {
         let (Some(l), Some(r)) = (left.get_untracked(), right.get_untracked()) else {
             message.set("pick two studies".to_string());
             return;
         };
+        let ticket = shown.ticket();
         // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
             match api::set_compare_scope(&l, &r).await {
                 Ok(_) => {
+                    if !ticket.current() {
+                        return;
+                    }
                     active_scope.set(Some((l.clone(), r.clone())));
                     match api::compare(&l, &r).await {
-                        Ok(diff) => report.set(Some(diff)),
+                        Ok(diff) => {
+                            if ticket.current() {
+                                report.set(Some(diff));
+                            }
+                        }
                         Err(error) => message.set(error),
                     }
                 }
@@ -84,7 +98,6 @@ pub fn CompareView(
         });
     };
 
-    let tab = ctx.tab;
     let assistant_draft = ctx.assistant_draft;
 
     let t = move |key: &'static str| i18n::t(&language.get(), key);
@@ -150,7 +163,7 @@ pub fn CompareView(
                             name(&l),
                             name(&r)
                         ));
-                        tab.set(Tab::Assistant);
+                        ctx.switch_tab.run(Tab::Assistant);
                     }
                 >
                     {move || t("compare.ask")}
@@ -165,7 +178,7 @@ pub fn CompareView(
                         // Outlives the view: a write is finished even if the view closes.
                         spawn_local(async move {
                             match api::compare_markdown(&l, &r).await {
-                                Ok(markdown) => download_markdown(&markdown),
+                                Ok(markdown) => crate::model::download("diff.md", &markdown),
                                 Err(error) => message.set(error),
                             }
                         });
@@ -213,12 +226,16 @@ pub fn CompareView(
                             <button
                                 class="scope-clear"
                                 on:click=move |_| {
+                                    let ticket = shown.ticket();
                                     // Outlives the view: a write is finished even if the view closes.
                                     spawn_local(async move {
                                         // Clear only what the server cleared, or the
                                         // scope would come back on the next visit.
                                         if let Err(error) = api::clear_compare_scope().await {
                                             message.set(error);
+                                            return;
+                                        }
+                                        if !ticket.current() {
                                             return;
                                         }
                                         active_scope.set(None);
@@ -421,29 +438,4 @@ pub fn CompareView(
             </section>
         </div>
     }
-}
-
-/// Hand the Markdown to the browser as a download.
-fn download_markdown(markdown: &str) {
-    let Some(window) = web_sys::window() else {
-        return;
-    };
-    let Ok(blob) = web_sys::Blob::new_with_str_sequence(&js_sys::Array::of1(&markdown.into()))
-    else {
-        return;
-    };
-    let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob) else {
-        return;
-    };
-    if let Some(document) = window.document()
-        && let Ok(element) = document.create_element("a")
-    {
-        let _ = element.set_attribute("href", &url);
-        let _ = element.set_attribute("download", "diff.md");
-        if let Some(anchor) = wasm_bindgen::JsCast::dyn_ref::<web_sys::HtmlAnchorElement>(&element)
-        {
-            anchor.click();
-        }
-    }
-    web_sys::Url::revoke_object_url(&url).ok();
 }

@@ -92,11 +92,7 @@ pub(crate) fn add_line_to_repertoire(
             status.set(i18n::t(&language.get(), "status.m25").into());
             return;
         }
-        let pgn = line_pgn(
-            &detail.fen,
-            &line,
-            detail.variant.as_deref().unwrap_or("standard"),
-        );
+        let pgn = line_pgn(&detail.fen, &line, detail.variant_name());
         spawn_local(async move {
             match api::import_repertoire_pgn(repertoire, &pgn).await {
                 Ok(n) => {
@@ -119,7 +115,7 @@ pub(crate) fn adopt_detail(s: AppState) -> impl Fn(api::GameDetail) + Copy + 'st
     let AppState {
         ann_ply,
         annotations,
-        edit_moves_open,
+        edit_moves_for,
         evals,
         game_detail,
         goto_sig,
@@ -127,7 +123,6 @@ pub(crate) fn adopt_detail(s: AppState) -> impl Fn(api::GameDetail) + Copy + 'st
         play_uci,
         selected_moves,
         selected_pgn,
-        selected_title,
         selected_game_id,
         tree_current,
         tree_ply,
@@ -137,12 +132,12 @@ pub(crate) fn adopt_detail(s: AppState) -> impl Fn(api::GameDetail) + Copy + 'st
         // A tree edit's answer for a game you have since left is not this
         // game's tree: adopting it would show A's moves on B and send B's id
         // with A's paths on the next edit.
-        if selected_game_id.get_untracked() != Some(d.id) {
+        let id = d.id;
+        if selected_game_id.get_untracked() != Some(id) {
             return;
         }
         selected_pgn.set(d.pgn());
         selected_moves.set(d.sans());
-        selected_title.set(format!("{} vs {} · {}", d.white, d.black, d.result));
         game_detail.set(Some(d));
         evals.set(Vec::new());
         annotations.set(Vec::new());
@@ -152,41 +147,66 @@ pub(crate) fn adopt_detail(s: AppState) -> impl Fn(api::GameDetail) + Copy + 'st
         load_fen_sig.set(None);
         play_uci.set(None);
         goto_sig.set(Some(0));
-        edit_moves_open.set(false);
+        edit_moves_for.set(None);
+        // The server keeps the notes on the moves an edit left in place.
+        spawn_local(async move {
+            if let Ok(list) = api::annotations(id).await
+                && selected_game_id.get_untracked() == Some(id)
+            {
+                annotations.set(list);
+            }
+        });
     }
 }
 
-pub(crate) fn apply_moves(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
+/// One move-tree edit of the open game: adopt the answer, say `done`, and
+/// refresh the Library list.
+fn tree_edit(
+    s: AppState,
+    edit: impl std::future::Future<Output = Result<api::GameDetail, String>> + 'static,
+    done: impl FnOnce(&str) -> String + 'static,
+) {
     let AppState {
-        language,
+        language, status, ..
+    } = s;
+    let adopt_detail = adopt_detail(s);
+    let reload = crate::handlers::reload(s);
+    spawn_local(async move {
+        match edit.await {
+            Ok(d) => {
+                adopt_detail(d);
+                status.set(done(&language.get_untracked()));
+                reload();
+            }
+            Err(e) => status.set(e),
+        }
+    });
+}
+
+pub(crate) fn apply_moves(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
+    let AppState {
+        edit_moves_for,
         moves_text,
         selected_game_id,
-        status,
         ..
     } = s;
-    let adopt_detail = crate::handlers::adopt_detail(s);
-    let reload = crate::handlers::reload(s);
-    move |_: leptos::ev::MouseEvent| {
-        let Some(id) = selected_game_id.get() else {
+    move |_| {
+        // The box holds the moves of the game it was opened for, and only
+        // that game's.
+        let Some(id) = selected_game_id
+            .get_untracked()
+            .filter(|id| edit_moves_for.get_untracked() == Some(*id))
+        else {
             return;
         };
-        let pgn = moves_text.get();
-        spawn_local(async move {
-            match api::update_tree(id, &pgn).await {
-                Ok(d) => {
-                    adopt_detail(d);
-                    status.set(i18n::t(&language.get(), "status.m29").into());
-                    reload();
-                }
-                Err(e) => status.set(e),
-            }
+        let pgn = moves_text.get_untracked();
+        tree_edit(s, async move { api::update_tree(id, &pgn).await }, |lang| {
+            i18n::t(lang, "status.m29").into()
         });
     }
 }
 
-pub(crate) fn delete_tree_from_here(
-    s: AppState,
-) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
+pub(crate) fn delete_tree_from_here(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
     let AppState {
         language,
         selected_game_id,
@@ -194,31 +214,24 @@ pub(crate) fn delete_tree_from_here(
         tree_current,
         ..
     } = s;
-    let adopt_detail = crate::handlers::adopt_detail(s);
-    let reload = crate::handlers::reload(s);
-    move |_: leptos::ev::MouseEvent| {
-        let Some(id) = selected_game_id.get() else {
+    move |_| {
+        let Some(id) = selected_game_id.get_untracked() else {
             return;
         };
-        let path = tree_current.get();
+        let path = tree_current.get_untracked();
         if path.is_empty() {
-            status.set(i18n::t(&language.get(), "status.m24").into());
+            status.set(i18n::t(&language.get_untracked(), "status.m24").into());
             return;
         }
-        spawn_local(async move {
-            match api::delete_tree_node(id, &path).await {
-                Ok(d) => {
-                    adopt_detail(d);
-                    status.set(i18n::t(&language.get(), "status.m12").into());
-                    reload();
-                }
-                Err(e) => status.set(e),
-            }
-        });
+        tree_edit(
+            s,
+            async move { api::delete_tree_node(id, &path).await },
+            |lang| i18n::t(lang, "status.m12").into(),
+        );
     }
 }
 
-pub(crate) fn promote_selected(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
+pub(crate) fn promote_selected(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
     let AppState {
         language,
         selected_game_id,
@@ -226,58 +239,42 @@ pub(crate) fn promote_selected(s: AppState) -> impl Fn(leptos::ev::MouseEvent) +
         tree_current,
         ..
     } = s;
-    let adopt_detail = crate::handlers::adopt_detail(s);
-    let reload = crate::handlers::reload(s);
-    move |_: leptos::ev::MouseEvent| {
-        let Some(id) = selected_game_id.get() else {
+    move |_| {
+        let Some(id) = selected_game_id.get_untracked() else {
             return;
         };
-        let path = tree_current.get();
+        let path = tree_current.get_untracked();
         if !path.contains('~') {
-            status.set(i18n::t(&language.get(), "status.m26").into());
+            status.set(i18n::t(&language.get_untracked(), "status.m26").into());
             return;
         }
-        spawn_local(async move {
-            match api::promote_variation(id, &path).await {
-                Ok(d) => {
-                    adopt_detail(d);
-                    status.set(i18n::t(&language.get(), "status.m31").into());
-                    reload();
-                }
-                Err(e) => status.set(e),
-            }
-        });
+        tree_edit(
+            s,
+            async move { api::promote_variation(id, &path).await },
+            |lang| i18n::t(lang, "status.m31").into(),
+        );
     }
 }
 
-pub(crate) fn truncate_moves(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
+pub(crate) fn truncate_moves(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
     let AppState {
-        language,
         selected_game_id,
-        status,
+        tree_current,
         tree_ply,
         ..
     } = s;
-    let adopt_detail = crate::handlers::adopt_detail(s);
-    let reload = crate::handlers::reload(s);
-    move |_: leptos::ev::MouseEvent| {
-        let Some(id) = selected_game_id.get() else {
+    move |_| {
+        let Some(id) = selected_game_id.get_untracked() else {
             return;
         };
-        let ply = tree_ply.get();
-        spawn_local(async move {
-            match api::truncate_moves(id, ply).await {
-                Ok(d) => {
-                    adopt_detail(d);
-                    status.set(i18n::tf(
-                        &language.get(),
-                        "status.d12",
-                        &[("ply", ply.to_string())],
-                    ));
-                    reload();
-                }
-                Err(e) => status.set(e),
-            }
+        // Inside a variation the board's ply counts along that line, so it
+        // names no move of the main line.
+        if tree_current.get_untracked().contains('~') {
+            return;
+        }
+        let ply = tree_ply.get_untracked();
+        tree_edit(s, api::truncate_moves(id, ply), move |lang| {
+            i18n::tf(lang, "status.d12", &[("ply", ply.to_string())])
         });
     }
 }
@@ -450,29 +447,20 @@ pub(crate) fn select_node(s: AppState) -> impl Fn(TreeItem) + Copy + 'static {
         clock_active.set(false);
         if item.depth == 0 {
             let full = game_detail
-                .get()
-                .map(|d| {
-                    let sans: Vec<String> = d.moves.split_whitespace().map(str::to_owned).collect();
-                    line_pgn(&d.fen, &sans, d.variant.as_deref().unwrap_or("standard"))
-                })
+                .with_untracked(|d| d.as_ref().map(api::GameDetail::pgn))
                 .unwrap_or_default();
             if !full.is_empty() && full != selected_pgn.get_untracked() {
                 selected_pgn.set(full);
             }
             goto_sig.set(Some(item.ply + 1));
         } else {
-            let fen = game_detail.get().map(|d| d.fen).unwrap_or_else(|| {
-                "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".into()
-            });
-            selected_pgn.set(line_pgn(
-                &fen,
-                &item.line,
-                game_detail
-                    .get()
-                    .and_then(|d| d.variant)
-                    .as_deref()
-                    .unwrap_or("standard"),
-            ));
+            let (fen, variant) = game_detail
+                .with_untracked(|d| {
+                    d.as_ref()
+                        .map(|d| (d.fen.clone(), d.variant_name().to_owned()))
+                })
+                .unwrap_or_else(|| (START_FEN.into(), "standard".into()));
+            selected_pgn.set(line_pgn(&fen, &item.line, &variant));
             goto_sig.set(Some(item.line.len()));
         }
     }
@@ -496,6 +484,7 @@ pub(crate) fn tree_nodes(s: AppState) -> impl Fn() -> AnyView + Copy + 'static {
     let select_node = crate::handlers::select_node(s);
     move || {
         let detail = game_detail.get();
+        let start_fen = detail.as_ref().map(|d| d.fen.clone()).unwrap_or_default();
         let mut items = detail
             .as_ref()
             .and_then(|d| d.movetext.as_deref())
@@ -537,12 +526,7 @@ pub(crate) fn tree_nodes(s: AppState) -> impl Fn() -> AnyView + Copy + 'static {
                     label,
                     if item.depth > 0 { " variation" } else { "" },
                 );
-                let number = item.ply / 2 + 1;
-                let prefix = if item.ply % 2 == 0 {
-                    format!("{number}. ")
-                } else {
-                    format!("{number}… ")
-                };
+                let prefix = format!("{} ", crate::review::move_number(item.ply, &start_fen));
                 let text = if marked {
                     format!("{prefix}{} •", item.san)
                 } else {
@@ -575,15 +559,7 @@ pub(crate) fn tree_nodes(s: AppState) -> impl Fn() -> AnyView + Copy + 'static {
                             return;
                         }
                         let full = game_detail
-                            .get()
-                            .map(|d| {
-                                let sans: Vec<String> = d
-                                    .moves
-                                    .split_whitespace()
-                                    .map(str::to_owned)
-                                    .collect();
-                                line_pgn(&d.fen, &sans, d.variant.as_deref().unwrap_or("standard"))
-                            })
+                            .with_untracked(|d| d.as_ref().map(api::GameDetail::pgn))
                             .unwrap_or_default();
                         if !full.is_empty() {
                             selected_pgn.set(full);

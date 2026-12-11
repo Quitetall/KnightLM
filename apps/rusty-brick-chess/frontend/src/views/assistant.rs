@@ -2,8 +2,9 @@
 //!
 //! This is the first functional slice of the assistant workspace described in
 //! `30-assistant-ux.md`. It talks to the `/api/ai/*` routes and keeps its own
-//! view state; the shared `AppCtx` only supplies the current language and the
-//! position the analysis tab is showing.
+//! view state. From the app it reads the language, the position the analysis
+//! tab is showing and the tab's pinned conversation, and it publishes the open
+//! session and its target board back for the board strip.
 
 use crate::latest::spawn_in_view;
 use leptos::prelude::*;
@@ -16,47 +17,8 @@ use wasm_bindgen::closure::Closure;
 use crate::ai_api;
 use crate::board::Board;
 use crate::i18n;
-use crate::model::line_pgn;
-use crate::views::AppCtx;
-
-const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-
-/// The only shared state the Assistant needs from the app.
-#[derive(Clone)]
-pub struct AssistantCtx {
-    pub assistant_draft: RwSignal<String>,
-    pub language: RwSignal<String>,
-    pub fen: RwSignal<String>,
-    pub selected_pgn: RwSignal<String>,
-    /// The conversation this tab is pinned to, when it is a pinned tab.
-    pub pinned: Option<String>,
-    /// Open a conversation in a tab of its own.
-    pub pin_session: UnsyncCallback<String, ()>,
-    /// Published back to the shell so the board strip can mark the target.
-    pub ai_session_id: RwSignal<Option<String>>,
-    pub ai_target_board: RwSignal<Option<String>>,
-}
-
-impl AssistantCtx {
-    fn from_app(ctx: AppCtx) -> Self {
-        let pinned = ctx
-            .workspaces
-            .get_untracked()
-            .into_iter()
-            .find(|ws| ws.key == ctx.active_ws.get_untracked())
-            .and_then(|ws| ws.session_id);
-        Self {
-            assistant_draft: ctx.assistant_draft,
-            language: ctx.language,
-            fen: ctx.fen,
-            selected_pgn: ctx.selected_pgn,
-            pinned,
-            pin_session: ctx.pin_session,
-            ai_session_id: ctx.ai_session_id,
-            ai_target_board: ctx.ai_target_board,
-        }
-    }
-}
+use crate::model::{START_FEN, line_pgn};
+use crate::views::{AppCtx, AppState};
 
 /// One tool call as a card: what ran, and what it answered.
 #[derive(Clone, Debug)]
@@ -159,23 +121,37 @@ fn sha8(sha: &str) -> String {
 }
 
 pub fn assistant(ctx: AppCtx) -> impl IntoView {
-    let AssistantCtx {
-        assistant_draft,
+    let AppState {
+        assistant_draft: draft,
         language,
         fen,
-        pin_session,
+        selected_pgn,
+        // Published back to the shell so the board strip can mark the target.
         ai_session_id,
         ai_target_board,
-        pinned,
-        selected_pgn,
-    } = AssistantCtx::from_app(ctx);
+        workspaces,
+        active_ws,
+        settings_loaded,
+        ..
+    } = ctx.state;
+    let pin_session = ctx.pin_session;
+    // The conversation this tab is pinned to, when it is a pinned tab.
+    let active = active_ws.get_untracked();
+    let pinned = workspaces.with_untracked(|list| {
+        list.iter()
+            .find(|ws| ws.key == active)
+            .and_then(|ws| ws.session_id.clone())
+    });
 
     // Sessions and the selected conversation.
     let sessions = RwSignal::new(Vec::<ai_api::AiSessionInfo>::new());
     let selected = RwSignal::new(None::<String>);
     let turns = RwSignal::new(Vec::<ai_api::AiTurnInfo>::new());
-    let draft = assistant_draft;
-    let sending = RwSignal::new(false);
+    // The session whose turn is running in this view, if any: one turn at a time.
+    let in_flight = RwSignal::new(None::<String>);
+    // Whether the conversation on screen is the one whose turn is running.
+    let sending_here =
+        move || in_flight.with(|running| running.is_some() && *running == selected.get());
     let error = RwSignal::new(String::new());
     // --- composer state -------------------------------------------------
     // Attachments are references the model should see in the turn: a board, a
@@ -189,10 +165,13 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
     // Empty means "whatever the session is configured with".
     let model_override = RwSignal::new(String::new());
     let reference_source = RwSignal::new(Vec::<(String, String)>::new());
-    // Whether anything is configured to answer: a provider registry row, or the
-    // MODEL_URL this build was started with. Without one, the composer still
-    // works and every send fails, so say so before it does.
-    let has_provider = RwSignal::new(true);
+    // A turn is answered by LAMU when KnightLM is picked, otherwise only through
+    // the Model URL. Without either, every send fails, so say so before it does.
+    let no_model = move || {
+        settings_loaded.get()
+            && !ctx.state.chat_model_configured()
+            && model_override.get() != super::play::seats::LAMU_KNIGHTLM
+    };
 
     // --- composer helpers -----------------------------------------------
     // Slash commands are prompts the app ships, not model features: picking one
@@ -204,14 +183,6 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
         ("/explain", "assistant.cmd_explain"),
         ("/drills", "assistant.cmd_drills"),
     ];
-
-    spawn_in_view(async move {
-        let configured = api::list_providers()
-            .await
-            .map(|list| !list.is_empty())
-            .unwrap_or(false);
-        has_provider.set(configured);
-    });
 
     // The reference list behind `@`: boards and studies, loaded once.
     spawn_in_view(async move {
@@ -346,7 +317,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
     let inspector_open = RwSignal::new(false);
     let inspector = RwSignal::new(None::<ai_api::AiCompiledContext>);
     let legacy_context = RwSignal::new(None::<String>);
-    let replay = RwSignal::new(None::<serde_json::Value>);
+    let replay = RwSignal::new(None::<Result<serde_json::Value, String>>);
     // Pinned shows the exact context that was sent; live rebuilds it for the
     // position on the board right now, which is how drift becomes visible.
     let context_live = RwSignal::new(false);
@@ -357,8 +328,9 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
     let approvals_msg = RwSignal::new(String::new());
     let approvals_load_error = RwSignal::new(None::<String>);
     let refresh_approvals = RwSignal::new(0u64);
-    // Scopes this session may take without asking, per origin.
-    let in_app_grants = RwSignal::new(Vec::<String>::new());
+    // Scopes this session may take without asking, with the session they were
+    // read for; None until read.
+    let in_app_grants = RwSignal::new(None::<(String, Vec<String>)>);
     let source = StoredValue::new(None::<web_sys::EventSource>);
     // Current while this panel exists: a reply that arrives after you left
     // is stored by the server and shown next time, not applied to a gone view.
@@ -426,6 +398,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
         last_ctx.set(None);
         inspector.set(None);
         legacy_context.set(None);
+        replay.set(None);
         spawn_in_view(async move {
             match ai_api::list_ai_turns(&id).await {
                 // Ignore a late response for a session the user already left.
@@ -455,7 +428,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
     });
 
     let new_chat = move || {
-        if sending.get_untracked() {
+        if in_flight.with_untracked(Option::is_some) {
             return;
         }
         let title = i18n::t(&language.get_untracked(), "assistant.new_chat").to_string();
@@ -473,19 +446,25 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
         });
     };
 
-    let send = move || {
+    // Sends the composer's draft, or `resend`: a stored message sent again as
+    // it is, which already carries its attachments and leaves the draft alone.
+    let send = move |resend: Option<String>| {
         let Some(id) = selected.get_untracked() else {
             error.set(i18n::t(&language.get_untracked(), "assistant.no_session").to_string());
             return;
         };
-        let mut message = draft.get_untracked().trim().to_owned();
-        if message.is_empty() || sending.get_untracked() {
+        let from_composer = resend.is_none();
+        let mut message = resend
+            .unwrap_or_else(|| draft.get_untracked())
+            .trim()
+            .to_owned();
+        if message.is_empty() || in_flight.with_untracked(Option::is_some) {
             return;
         }
         // Attachments travel in the message text, in a block the model can read
         // and a person can see in the transcript afterwards.
         let attached = attachments.get_untracked();
-        if !attached.is_empty() {
+        if from_composer && !attached.is_empty() {
             let refs = attached
                 .iter()
                 .map(|(kind, label, value)| format!("- {kind}: {label} ({value})"))
@@ -495,17 +474,20 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
         }
         let fen = fen.get_untracked();
         let fen = (!fen.trim().is_empty()).then_some(fen);
-        draft.set(String::new());
+        if from_composer {
+            draft.set(String::new());
+        }
         error.set(String::new());
-        sending.set(true);
+        in_flight.set(Some(id.clone()));
         live_text.set(String::new());
         live_reasoning.set(String::new());
         live_tools.set(Vec::new());
 
-        // Watch the session's event stream while the turn runs. Events for
-        // turns that are already stored are replayed too; the highest stored
-        // sequence tells us which ones to ignore, so history is not rendered
-        // twice.
+        // Watch the session's event stream while the turn runs. The server
+        // picks where the stream starts, and it may replay turns the
+        // transcript already shows (one still running, one that never
+        // finished); only a turn above the highest stored sequence is live, so
+        // history is never rendered twice.
         let known_seq = turns
             .get_untracked()
             .iter()
@@ -513,6 +495,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
             .max()
             .unwrap_or(0);
         let mut live = false;
+        let stream_session = id.clone();
         if let Ok(stream) = web_sys::EventSource::new(&ai_api::stream_url(&id)) {
             let on_message = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(
                 move |event: web_sys::MessageEvent| {
@@ -554,7 +537,14 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                     stream.close();
                                 }
                             });
-                            refresh.update(|count| *count += 1);
+                            // Reload only the transcript of this turn's session,
+                            // not one opened meanwhile.
+                            if selected.try_with_untracked(|open| {
+                                open.as_deref() == Some(stream_session.as_str())
+                            }) == Some(true)
+                            {
+                                refresh.update(|count| *count += 1);
+                            }
                         }
                         _ => {}
                     }
@@ -565,7 +555,8 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
             let _ =
                 stream.add_event_listener_with_callback("ai", on_message.as_ref().unchecked_ref());
             // The listener lives as long as the page; the stream is closed when
-            // the turn finishes or the session changes.
+            // the turn finishes or the view closes. While another session is
+            // shown, its events are kept but not rendered.
             on_message.forget();
             source.set_value(Some(stream));
         }
@@ -587,7 +578,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
             if !alive.current() {
                 return;
             }
-            sending.set(false);
+            in_flight.set(None);
             // The turn may have queued a write while the panel stayed open.
             refresh_approvals.update(|revision| *revision += 1);
             source.with_value(|held| {
@@ -624,31 +615,21 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
     };
 
     // Publish the session and its target so the board strip can mark the board
-    // the assistant is writing to, even when it is not the one on screen.
-    {
-        Effect::new(move |_| {
-            let id = selected.get();
-            ai_session_id.set(id.clone());
-            let Some(id) = id else {
-                ai_target_board.set(None);
-                return;
-            };
-            spawn_in_view(async move {
-                if let Ok(session) = ai_api::get_ai_session(&id).await {
-                    ai_target_board.set(session.target_board_id);
-                }
-            });
-        });
-    }
-
-    // Read the session's auto-approve scopes when it changes.
+    // the assistant is writing to, even when it is not the one on screen, and
+    // read its auto-approve scopes: one read serves both. A switch clears both
+    // first, so one session's target or grants are never shown (or written
+    // back) for another; the read is cancelled when the selection changes again.
     Effect::new(move |_| {
-        let Some(id) = selected.get() else {
-            in_app_grants.set(Vec::new());
+        let id = selected.get();
+        ai_session_id.set(id.clone());
+        ai_target_board.set(None);
+        in_app_grants.set(None);
+        let Some(id) = id else {
             return;
         };
         spawn_in_view(async move {
             if let Ok(session) = ai_api::get_ai_session(&id).await {
+                ai_target_board.set(session.target_board_id);
                 let profile: serde_json::Value =
                     serde_json::from_str(&session.permissions_json).unwrap_or_default();
                 let scopes = profile
@@ -660,7 +641,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                             .collect::<Vec<_>>()
                     })
                     .unwrap_or_default();
-                in_app_grants.set(scopes);
+                in_app_grants.set(Some((id, scopes)));
             }
         });
     });
@@ -736,10 +717,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                 <div class="panel-head">
                     <h2>{move || i18n::t(&language.get(), "assistant.sessions")}</h2>
                 </div>
-                <button
-                    style="padding:.45rem .7rem;background:#2f4a35;color:#eaf5ec;border:1px solid #3f5f45;border-radius:7px;cursor:pointer;"
-                    on:click=move |_| new_chat()
-                >
+                <button on:click=move |_| new_chat()>
                     {move || i18n::t(&language.get(), "assistant.new_chat")}
                 </button>
                 <input
@@ -748,7 +726,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                     aria-label=move || i18n::t(&language.get(), "assistant.search")
                     prop:value=move || query.get()
                     on:input=move |event| query.set(event_target_value(&event))
-                    style="padding:.35rem .5rem;border-radius:7px;border:1px solid #3f5f45;background:#1b2620;color:#eaf5ec;"
+                    class="assistant-field"
                 />
                 {move || match renaming.get() {
                     Some(id) => {
@@ -758,35 +736,45 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                             <div style="display:flex;gap:.3rem;">
                                 <input
                                     type="text"
-                                    aria-label=move || i18n::t(&language.get(), "assistant.rename")
+                                    aria-label=move || i18n::t(&language.get(), "common.rename")
                                     prop:value=move || rename_text.get()
                                     on:input=move |event| rename_text.set(event_target_value(&event))
-                                    style="flex:1 1 auto;min-width:0;padding:.3rem .4rem;border-radius:7px;border:1px solid #3f5f45;background:#1b2620;color:#eaf5ec;"
+                                    class="assistant-field"
+                                    style="flex:1 1 auto;min-width:0;"
                                 />
                                 <button
                                     on:click=move |_| {
                                         let id = id_save.clone();
-                                        let title = rename_text.get_untracked();
-                                        if title.trim().is_empty() {
+                                        let title = rename_text.get_untracked().trim().to_string();
+                                        if title.is_empty() {
                                             return;
                                         }
+                                        // The editor stays open until the rename lands, so a
+                                        // refused one can be corrected and saved again.
                                         // Outlives the view: a write is finished even if the view closes.
                                         spawn_local(async move {
-                                            if ai_api::rename_ai_session(&id, title.trim()).await.is_ok() {
-                                                sessions.update(|list| {
-                                                    if let Some(session) = list.iter_mut().find(|s| s.id == id) {
-                                                        session.title = title.trim().to_string();
+                                            match ai_api::rename_ai_session(&id, &title).await {
+                                                Ok(_) => {
+                                                    sessions.update(|list| {
+                                                        if let Some(session) = list.iter_mut().find(|s| s.id == id) {
+                                                            session.title = title;
+                                                        }
+                                                    });
+                                                    if alive.current() && renaming.get_untracked().as_deref() == Some(id.as_str()) {
+                                                        renaming.set(None);
                                                     }
-                                                });
+                                                }
+                                                Err(failure) => {
+                                                    let _ = error.try_set(failure);
+                                                }
                                             }
                                         });
-                                        renaming.set(None);
                                     }
                                 >
-                                    {move || i18n::t(&language.get(), "assistant.save")}
+                                    {move || i18n::t(&language.get(), "common.save")}
                                 </button>
                                 <button on:click=move |_| renaming.set(None)>
-                                    {move || i18n::t(&language.get(), "assistant.cancel")}
+                                    {move || i18n::t(&language.get(), "common.cancel")}
                                 </button>
                             </div>
                         }.into_any()
@@ -835,8 +823,8 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                             <span class="muted">{mode}</span>
                                         </button>
                                         <button
-                                            title=move || i18n::t(&language.get(), "assistant.rename")
-                                            aria-label=move || i18n::t(&language.get(), "assistant.rename")
+                                            title=move || i18n::t(&language.get(), "common.rename")
+                                            aria-label=move || i18n::t(&language.get(), "common.rename")
                                             on:click=move |_| {
                                                 rename_text.set(title_for_rename.clone());
                                                 renaming.set(Some(id_rename.clone()));
@@ -858,14 +846,20 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                                 let id = id_archive.clone();
                                                 // Outlives the view: a write is finished even if the view closes.
                                                 spawn_local(async move {
-                                                    if ai_api::archive_ai_session(&id).await.is_ok() && alive.current() {
-                                                        sessions_for_archive.update(|list| list.retain(|s| s.id != id));
-                                                        if selected_for_archive.get_untracked().as_deref() == Some(id.as_str()) {
-                                                            let next = sessions_for_archive
-                                                                .get_untracked()
-                                                                .first()
-                                                                .map(|s| s.id.clone());
-                                                            selected_for_archive.set(next);
+                                                    match ai_api::archive_ai_session(&id).await {
+                                                        Ok(()) if alive.current() => {
+                                                            sessions_for_archive.update(|list| list.retain(|s| s.id != id));
+                                                            if selected_for_archive.get_untracked().as_deref() == Some(id.as_str()) {
+                                                                let next = sessions_for_archive
+                                                                    .get_untracked()
+                                                                    .first()
+                                                                    .map(|s| s.id.clone());
+                                                                selected_for_archive.set(next);
+                                                            }
+                                                        }
+                                                        Ok(()) => {}
+                                                        Err(failure) => {
+                                                            let _ = error.try_set(failure);
                                                         }
                                                     }
                                                 });
@@ -899,11 +893,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                     <h2>{move || i18n::t(&language.get(), "assistant.board")}</h2>
                     <span class="muted">{move || selected_title()}</span>
                 </div>
-                <Board
-                    pgn=board_pgn
-                    read_only=true
-                    lang=Signal::derive(move || language.get())
-                />
+                <Board pgn=board_pgn read_only=true />
             </div>
 
             <aside class="engine-pane" style="min-height:0;overflow:hidden;">
@@ -996,7 +986,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                         let text = live_text.get();
                         let reasoning = live_reasoning.get();
                         let tools = live_tools.get();
-                        (!text.is_empty() || !tools.is_empty()).then(|| view! {
+                        (sending_here() && (!text.is_empty() || !tools.is_empty())).then(|| view! {
                             <div class="chat-msg assistant streaming">
                                 {(!reasoning.is_empty()).then(|| view! {
                                     <details class="chat-reasoning" open=show_reasoning.get()>
@@ -1021,7 +1011,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                         })
                     }}
                     {move || {
-                        (turns.get().is_empty() && error.get().is_empty() && !sending.get())
+                        (turns.get().is_empty() && error.get().is_empty() && !sending_here())
                             .then(|| view! {
                                 <div class="muted">
                                     {i18n::t(&language.get(), "assistant.no_turns")}
@@ -1029,7 +1019,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                             })
                     }}
                     {move || {
-                        sending.get().then(|| view! {
+                        sending_here().then(|| view! {
                             <div class="muted" role="status" aria-live="polite">
                                 {i18n::t(&language.get(), "assistant.sending")}
                             </div>
@@ -1101,10 +1091,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                 let replay = replay;
                                 let position = fen.get_untracked();
                                 spawn_in_view(async move {
-                                    match ai_api::replay_ai_turn(&id, seq, &position).await {
-                                        Ok(value) => replay.set(Some(value)),
-                                        Err(error) => replay.set(Some(serde_json::json!({"error": error}))),
-                                    }
+                                    replay.set(Some(ai_api::replay_ai_turn(&id, seq, &position).await));
                                 });
                             }>
                                 {move || i18n::t(&language.get(), "assistant.replay")}
@@ -1233,17 +1220,23 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                         <label class="muted" style="display:flex;gap:.25rem;align-items:center;">
                                             <input
                                                 type="checkbox"
-                                                prop:checked=move || in_app_grants.get().iter().any(|s| s == &name_for_check)
+                                                prop:checked=move || in_app_grants.with(|grants| {
+                                                    grants.as_ref().is_some_and(|(_, scopes)| scopes.iter().any(|s| s == &name_for_check))
+                                                })
+                                                prop:disabled=move || in_app_grants.with(Option::is_none)
                                                 on:change=move |event| {
                                                     let granted = event_target_checked(&event);
                                                     let name = name_for_change.clone();
-                                                    let Some(id) = selected.get_untracked() else { return };
-                                                    let mut scopes = in_app_grants.get_untracked();
+                                                    // The grants of the session on screen, or none to write.
+                                                    let Some((id, mut scopes)) = in_app_grants.get_untracked() else { return };
+                                                    if selected.get_untracked().as_deref() != Some(id.as_str()) {
+                                                        return;
+                                                    }
                                                     scopes.retain(|scope| scope != &name);
                                                     if granted {
                                                         scopes.push(name.clone());
                                                     }
-                                                    in_app_grants.set(scopes.clone());
+                                                    in_app_grants.set(Some((id.clone(), scopes.clone())));
                                                     let msg = approvals_msg;
                                                     // Outlives the view: a write is finished even if the view closes.
                                                     spawn_local(async move {
@@ -1360,19 +1353,28 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                     }
                                 })
                             }}
-                            {move || replay.get().map(|value| {
-                                let identical = value.get("diff")
-                                    .and_then(|diff| diff.get("identical"))
-                                    .and_then(|flag| flag.as_bool())
-                                    .unwrap_or(false);
-                                if identical {
-                                    view! { <div class="muted">"replay · identical"</div> }.into_any()
-                                } else {
-                                    let changed = value.get("diff").cloned().unwrap_or(serde_json::Value::Null);
-                                    view! {
-                                        <div class="muted">"replay · differs"</div>
-                                        <pre style="white-space:pre-wrap;">{changed.to_string()}</pre>
-                                    }.into_any()
+                            {move || replay.get().map(|answer| match answer {
+                                // The server's own words: explain() would call a
+                                // context that failed to compile "too large".
+                                Err(failure) => view! {
+                                    <div class="muted" role="alert">
+                                        {move || i18n::t(&language.get(), "assistant.replay_failed")}": "{failure}
+                                    </div>
+                                }.into_any(),
+                                Ok(value) => {
+                                    let identical = value.get("diff")
+                                        .and_then(|diff| diff.get("identical"))
+                                        .and_then(|flag| flag.as_bool())
+                                        .unwrap_or(false);
+                                    if identical {
+                                        view! { <div class="muted">{move || i18n::t(&language.get(), "assistant.replay_identical")}</div> }.into_any()
+                                    } else {
+                                        let changed = value.get("diff").cloned().unwrap_or(serde_json::Value::Null);
+                                        view! {
+                                            <div class="muted">{move || i18n::t(&language.get(), "assistant.replay_differs")}</div>
+                                            <pre style="white-space:pre-wrap;">{changed.to_string()}</pre>
+                                        }.into_any()
+                                    }
                                 }
                             })}
                         </div>
@@ -1446,32 +1448,32 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                             let Some(file) = files.get(0) else {
                                 return;
                             };
-                            let reader = web_sys::FileReader::new().ok();
-                            let Some(reader) = reader else { return };
-                            let reader_for_load = reader.clone();
-                            let onload = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
-                                if let Ok(result) = reader_for_load.result()
-                                    && let Some(data) = result.as_string() {
-                                        // Outlives the view: a write is finished even if the view closes.
-                                        spawn_local(async move {
-                                            match api::recognize_image(&data).await {
-                                                Ok(vision) => {
-                                                    attachments.update(|list| {
-                                                        list.push((
-                                                            "position".into(),
-                                                            format!("from image ({:.0}%)", vision.confidence * 100.0),
-                                                            vision.placement,
-                                                        ));
-                                                    });
-                                                }
-                                                Err(failure) => error.set(failure),
-                                            }
-                                        });
+                            let name = file.name();
+                            crate::model::read_file_as(&file, crate::model::ReadAs::DataUrl, move |data| {
+                                let Some(data) = data else {
+                                    let _ = error.try_set(i18n::tf(
+                                        &language.get_untracked(),
+                                        "assistant.image_unreadable",
+                                        &[("name", name)],
+                                    ));
+                                    return;
+                                };
+                                // Outlives the view: a write is finished even if the view closes.
+                                spawn_local(async move {
+                                    match api::recognize_image(&data).await {
+                                        Ok(vision) => {
+                                            attachments.update(|list| {
+                                                list.push((
+                                                    "position".into(),
+                                                    format!("from image ({:.0}%)", vision.confidence * 100.0),
+                                                    vision.placement,
+                                                ));
+                                            });
+                                        }
+                                        Err(failure) => error.set(failure),
                                     }
+                                });
                             });
-                            reader.set_onload(Some(onload.as_ref().unchecked_ref()));
-                            onload.forget();
-                            let _ = reader.read_as_data_url(&file);
                         }
                     />
                 </div>
@@ -1513,7 +1515,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                         }.into_any()
                     })}
                 </div>
-                {move || (!has_provider.get() && model_override.get() != super::play::seats::LAMU_KNIGHTLM).then(|| view! {
+                {move || no_model().then(|| view! {
                     <div class="provider-missing" role="status">
                         {move || i18n::t(&language.get(), "assistant.no_provider")}
                     </div>
@@ -1549,7 +1551,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                         }
                                     } else {
                                         ev.prevent_default();
-                                        send();
+                                        send(None);
                                     }
                                 }
                                 "Escape" => {
@@ -1580,23 +1582,23 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                         class="composer-send"
                         disabled=move || selected.get().is_none()
                         on:click=move |_| {
-                            if sending.get_untracked() {
-                                if let Some(id) = selected.get_untracked() {
-                                    // Ask the server to stop the turn; the
-                                    // stream closes when the turn reports done.
-                                    // Outlives the view: a write is finished even if the view closes.
-                                    spawn_local(async move {
-                                        if let Err(error_text) = ai_api::cancel_ai_turn(&id).await {
-                                            let _ = error.try_set(error_text);
-                                        }
-                                    });
-                                }
+                            // Stop always stops the running turn, whichever
+                            // session is on screen.
+                            if let Some(id) = in_flight.get_untracked() {
+                                // Ask the server to stop the turn; the
+                                // stream closes when the turn reports done.
+                                // Outlives the view: a write is finished even if the view closes.
+                                spawn_local(async move {
+                                    if let Err(error_text) = ai_api::cancel_ai_turn(&id).await {
+                                        let _ = error.try_set(error_text);
+                                    }
+                                });
                             } else {
-                                send();
+                                send(None);
                             }
                         }
                     >
-                        {move || if sending.get() {
+                        {move || if in_flight.with(Option::is_some) {
                             i18n::t(&language.get(), "assistant.stop")
                         } else {
                             i18n::t(&language.get(), "assistant.send")
@@ -1615,7 +1617,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                     </label>
                     <button type="button" class="composer-knightlm"
                         aria-pressed=move || if model_override.get() == super::play::seats::LAMU_KNIGHTLM { "true" } else { "false" }
-                        disabled=move || sending.get()
+                        disabled=move || in_flight.with(Option::is_some)
                         on:click=move |_| model_override.set(super::play::seats::LAMU_KNIGHTLM.into())>
                         "KnightLM (LAMU)"
                     </button>
@@ -1640,7 +1642,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                     </label>
                     <button
                         class="composer-regenerate"
-                        disabled=move || sending.get() || selected.get().is_none()
+                        disabled=move || in_flight.with(Option::is_some) || selected.get().is_none()
                         on:click=move |_| {
                             // Regenerate asks again with the last thing a person
                             // said; the previous answer stays in the transcript.
@@ -1649,8 +1651,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                 .into_iter().rfind(|turn| turn.role == "user")
                                 .map(|turn| turn.content);
                             if let Some(content) = last_user {
-                                draft.set(content);
-                                send();
+                                send(Some(content));
                             }
                         }
                     >

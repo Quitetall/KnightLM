@@ -1,11 +1,9 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ evaluate, click, clickText, setField, destination, view }) => {
+withBrowser(async ({ evaluate, click, clickText, setField, view, open }) => {
   await view("home");
-  await destination("workbench");
-  await click('[data-open-view="assistant"]');
-  await view("assistant");
+  await open("workbench", "assistant");
   await clickText("button", "New chat");
   await waitFor(() => evaluate('!!document.querySelector(".dock-tab.active")'), "new chat missing");
   await click('button[aria-label="Rename"]');

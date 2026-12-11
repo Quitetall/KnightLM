@@ -1,11 +1,9 @@
 // RBCUI-LIB-01. Import through the actual Library controls and verify isolation.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ evaluate, click, clickText, setField, destination, view }) => {
+withBrowser(async ({ evaluate, click, clickText, setField, view, open }) => {
   await view("home");
-  await destination("workbench");
-  await click('[data-open-view="database"]');
-  await view("database");
+  await open("workbench", "database");
   const selector = '.dbs:has(input[placeholder="New database…"]) select';
   const selected = () => evaluate(`document.querySelector(${JSON.stringify(selector)})?.value`);
   await waitFor(async () => !!await selected(), "initial database missing");

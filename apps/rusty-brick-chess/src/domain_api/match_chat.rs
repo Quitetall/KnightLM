@@ -75,7 +75,7 @@ fn rolled_json(
 /// The endpoint and key of a seat that names a registered provider
 /// (`provider:<id>`), or `None` for every other kind of seat. The key is read
 /// from its reference here and goes no further than the provider's header.
-pub(super) fn registered_seat(
+pub(super) async fn registered_seat(
     state: &AppState,
     seat: &rbc_ai::protocol::ModelRef,
 ) -> Result<Option<(String, Option<String>)>, ApiError> {
@@ -85,12 +85,15 @@ pub(super) fn registered_seat(
     else {
         return Ok(None);
     };
+    let id = id.to_owned();
     let row = state
-        .db
-        .provider(id)?
+        .with_db(move |db| db.provider(&id))
+        .await?
         .ok_or_else(|| ApiError::BadRequest("the seat's provider is not registered".into()))?;
-    let key = match row.key_ref.as_deref() {
-        Some(reference) => crate::providers::resolve_secret(reference)
+    let key = match row.key_ref.clone() {
+        // A keyring lookup can wait for a person to unlock it.
+        Some(reference) => blocking(move || crate::providers::resolve_secret(&reference))
+            .await?
             .map_err(ApiError::BadRequest)?
             .map(|(value, _)| value),
         None => None,
@@ -102,14 +105,27 @@ pub(super) fn registered_seat(
 /// Whether a seat names a registered provider that is a KnightLM server. Such a seat is
 /// answered through the seam contract (`MoveHarness::Served*`); every other seat keeps the
 /// generic prompts.
-pub(super) fn is_knightlm_provider(state: &AppState, seat: &rbc_ai::protocol::ModelRef) -> bool {
+pub(super) async fn is_knightlm_provider(
+    state: &AppState,
+    seat: &rbc_ai::protocol::ModelRef,
+) -> bool {
     // The built-in test bot speaks the same contract (it is not a model).
-    rbc_ai::provider::is_test_bot(&seat.provider)
-        || seat
-            .provider
-            .strip_prefix(crate::provider_api::REGISTERED_PREFIX)
-            .and_then(|id| state.db.provider(id).ok().flatten())
-            .is_some_and(|row| row.kind == crate::providers::KNIGHTLM_KIND)
+    if rbc_ai::provider::is_test_bot(&seat.provider) {
+        return true;
+    }
+    let Some(id) = seat
+        .provider
+        .strip_prefix(crate::provider_api::REGISTERED_PREFIX)
+        .map(str::to_owned)
+    else {
+        return false;
+    };
+    state
+        .with_db(move |db| db.provider(&id))
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|row| row.kind == crate::providers::KNIGHTLM_KIND)
 }
 
 /// `POST /api/ai/matches/{id}/model-move`
@@ -122,10 +138,8 @@ pub async fn model_match_move(
     Path(id): Path<String>,
     options: Option<Json<ModelMoveOptions>>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let settings = crate::api::effective(&state);
-    let row = interactive_match(&state, &id)?;
-    let snapshot: MatchSnapshot = serde_json::from_str(&row.state_json)?;
-    let mut game = Match::from_snapshot(snapshot)?;
+    let settings = crate::api::effective(&state).await?;
+    let (row, mut game) = interactive_match(&state, &id).await?;
     let mut policy = play_policy(&game);
     let Some(seat) = rbc_ai::play::model_seat(game.config()) else {
         return Err(ApiError::BadRequest(
@@ -136,14 +150,14 @@ pub async fn model_match_move(
     let options = options.map(|Json(options)| options);
     let longer =
         options.as_ref().is_some_and(|options| options.thinking) && policy.request_reasoning;
-    let knightlm =
-        seat.provider == "local:LAMU" && seat.model == crate::lamu_runtime::KNIGHTLM_MODEL;
-    let native_thinking = longer && seat.provider == "local:LAMU" && !knightlm;
+    let lamu = seat.provider == rbc_ai::provider::LAMU_PROVIDER;
+    let knightlm = rbc_ai::provider::is_lamu_knightlm(&seat);
+    let native_thinking = longer && lamu && !knightlm;
     let sampled = longer && knightlm;
-    if seat.provider == "local:LAMU" {
+    if lamu {
         policy.request_reasoning = native_thinking;
     }
-    let stored = crate::provider_api::load_seats(&state.db);
+    let stored = crate::provider_api::stored_seats(&state).await?;
     // Chat on is a coach turn; chat off is the competition (play) harness. A
     // game that forbids chat (rated) is always off.
     let chat_on = options
@@ -181,15 +195,9 @@ pub async fn model_match_move(
         .map(|value| value.history.clone())
         .unwrap_or_default();
     let summary_in = options.as_ref().and_then(|value| value.summary.clone());
-    let (url, key) = match registered_seat(&state, &answering)? {
-        Some(target) => target,
-        None => (
-            move_endpoint(&state, settings.model_url.as_deref(), &answering).await?,
-            None,
-        ),
-    };
-    let served = is_knightlm_provider(&state, &answering);
-    let playing = tokio::task::spawn_blocking(move || {
+    let (url, key) = seat_target(&state, settings.model_url.as_deref(), &answering).await?;
+    let served = is_knightlm_provider(&state, &answering).await;
+    let playing = blocking(move || {
         let provider = provider_for(&url, &answering, true, native_thinking, key.as_deref())?;
         let cancel = rbc_ai::provider::Cancellation::new();
         let mut harness_report = None;
@@ -242,12 +250,11 @@ pub async fn model_match_move(
         };
         Ok::<_, String>((game, played, vote, harness_report))
     })
-    .await
-    .map_err(|error| ApiError::Internal(anyhow::anyhow!(error)))?
+    .await?
     .map_err(ApiError::BadRequest)?;
 
     let (game, played, vote, harness_report) = playing;
-    save_match_after(&state, &id, &row.state_json, &game)?;
+    save_match_after(&state, &id, &row.state_json, &game).await?;
     // The chat after this turn: the coach's reply joins the history, then it is
     // rolled again so the client can send it back next time.
     let chat = harness_report
@@ -287,9 +294,7 @@ pub async fn takeback_match_move(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let row = interactive_match(&state, &id)?;
-    let snapshot: MatchSnapshot = serde_json::from_str(&row.state_json)?;
-    let mut game = Match::from_snapshot(snapshot)?;
+    let (row, mut game) = interactive_match(&state, &id).await?;
     let policy = play_policy(&game);
     if let Some(refusal) = policy.check(rbc_ai::play::PlayAction::Takeback) {
         return Err(ApiError::BadRequest(refusal.message));
@@ -297,7 +302,7 @@ pub async fn takeback_match_move(
     let taken = game
         .takeback()
         .ok_or_else(|| ApiError::BadRequest("there is no move to take back".to_string()))?;
-    save_match_after(&state, &id, &row.state_json, &game)?;
+    save_match_after(&state, &id, &row.state_json, &game).await?;
     Ok(Json(serde_json::json!({
         "match": match_payload(&id, &game),
         "taken_back": taken,
@@ -313,10 +318,9 @@ pub async fn chat_match(
     Path(id): Path<String>,
     Json(body): Json<MatchChatBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let settings = crate::api::effective(&state);
-    let row = state.db.ai_match(&id)?.ok_or(ApiError::NotFound)?;
-    let snapshot: MatchSnapshot = serde_json::from_str(&row.state_json)?;
-    let game = Match::from_snapshot(snapshot)?;
+    let settings = crate::api::effective(&state).await?;
+    let row = stored_match(&state, &id).await?;
+    let game = stored_game(&row)?;
     let policy = play_policy(&game);
     if let Some(refusal) = policy.check(rbc_ai::play::PlayAction::Chat) {
         return Err(ApiError::BadRequest(refusal.message));
@@ -326,14 +330,15 @@ pub async fn chat_match(
             "this match has no model seat".to_string(),
         ));
     };
-    let stored = crate::provider_api::load_seats(&state.db);
+    let stored = crate::provider_api::stored_seats(&state).await?;
     let seat = body
         .coach
         .clone()
         .or(stored.coach)
         .map(|coach| rbc_ai::protocol::ModelRef::new(coach.provider, coach.model))
         .unwrap_or(seat);
-    let (url, key) = match registered_seat(&state, &seat)? {
+    // A chat goes to the seat's chat endpoint, never KnightLM's move one.
+    let (url, key) = match registered_seat(&state, &seat).await? {
         Some(target) => target,
         None => (match_endpoint(settings.model_url.as_deref(), &seat)?, None),
     };
@@ -345,12 +350,12 @@ pub async fn chat_match(
     let message = format!("{context}{}", body.message);
     let user_text = body.message;
     let user_text_for_chat = user_text.clone();
-    let served = is_knightlm_provider(&state, &seat);
+    let served = is_knightlm_provider(&state, &seat).await;
     let coach_context = rbc_ai::play::CoachContext {
         summary: summary.clone(),
         recent: recent.clone(),
     };
-    let reply = tokio::task::spawn_blocking(move || {
+    let reply = blocking(move || {
         let provider = provider_for(&url, &seat, false, false, key.as_deref())?;
         let cancel = rbc_ai::provider::Cancellation::new();
         if served {
@@ -369,8 +374,7 @@ pub async fn chat_match(
         rbc_ai::play::request_chat(&game, &*provider, &seat, &policy, &message, &cancel)
             .map_err(|error| error.message)
     })
-    .await
-    .map_err(|error| ApiError::Internal(anyhow::anyhow!(error)))?
+    .await?
     .map_err(ApiError::BadRequest)?;
 
     let mut history = body.history;

@@ -10,16 +10,14 @@ use serde::Deserialize;
 
 use rbc_ai::game::{Match, MatchConfig, MatchSnapshot, Player};
 
-use crate::api::{ApiError, AppState};
+use crate::ai_host::now_ms;
+use crate::api::{ApiError, AppState, blocking};
 
 fn write_error(error: BoardWriteError) -> ApiError {
     match error {
-        BoardWriteError::NotFound(id) => ApiError::BadRequest(format!("board {id} not found")),
-        BoardWriteError::Conflict { current } => {
-            ApiError::BadRequest(format!("board revision conflict (current {current})"))
-        }
-        BoardWriteError::CopyRequired => {
-            ApiError::BadRequest("board is locked or published; copy it to edit".into())
+        BoardWriteError::NotFound(_) => ApiError::NotFound,
+        BoardWriteError::Conflict { .. } | BoardWriteError::CopyRequired => {
+            ApiError::Conflict(error.to_string())
         }
         BoardWriteError::Db(message) => ApiError::Internal(anyhow::anyhow!(message)),
     }
@@ -47,10 +45,28 @@ pub use tournaments::*;
 pub use watch::*;
 pub use workspaces::*;
 
-/// The wall clock, in Unix milliseconds.
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as i64)
-        .unwrap_or(0)
+#[cfg(test)]
+mod tests {
+    /// A handler reaches the database through `AppState::with_db` or a clone
+    /// it moves to the blocking pool, so a lock held by an import never stalls
+    /// an async worker.
+    #[test]
+    fn domain_handlers_use_the_database_off_the_async_workers() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/domain_api");
+        // Built here so this file does not match itself.
+        let field = format!("{}.db", "state");
+        let mut direct = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            // Without whitespace, so a call split over lines is seen too.
+            let text: String = std::fs::read_to_string(&path)
+                .unwrap()
+                .split_whitespace()
+                .collect();
+            if text.matches(&field).count() > text.matches(&format!("{field}.clone()")).count() {
+                direct.push(path.display().to_string());
+            }
+        }
+        assert!(direct.is_empty(), "use with_db in {direct:?}");
+    }
 }

@@ -8,7 +8,9 @@ use super::*;
 pub async fn list_ratings(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<rbc_ai::ratings::LeaderboardRow>>, ApiError> {
-    Ok(Json(rbc_ai::ratings::leaderboard_rows(&state.db)?))
+    Ok(Json(
+        state.with_db(rbc_ai::ratings::leaderboard_rows).await?,
+    ))
 }
 
 /// `GET /api/ai/metrics`
@@ -17,10 +19,17 @@ pub async fn list_ratings(
 pub async fn list_metrics(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<rbc_ai::ratings::ModelMetrics>>, ApiError> {
-    Ok(Json(rbc_ai::ratings::metrics(&state.db)?))
+    Ok(Json(state.with_db(rbc_ai::ratings::metrics).await?))
 }
 
 // --- tournaments -----------------------------------------------------------
+
+/// A double round robin schedules every pairing twice and works the whole
+/// schedule out again on every step, so the field is bounded.
+const MAX_COMPETITORS: usize = 64;
+/// Each game of a step's batch makes a provider call while the tournament
+/// lock is held.
+const MAX_CONCURRENCY: u32 = 8;
 
 #[derive(Deserialize)]
 pub struct CreateTournament {
@@ -51,7 +60,8 @@ fn parse_format(
     })
 }
 
-/// `POST /api/ai/tournaments`
+/// `POST /api/ai/tournaments` — at most [`MAX_COMPETITORS`] competitors, and a
+/// concurrency of at most [`MAX_CONCURRENCY`].
 pub async fn create_tournament(
     State(state): State<AppState>,
     Json(body): Json<CreateTournament>,
@@ -61,6 +71,11 @@ pub async fn create_tournament(
         return Err(ApiError::BadRequest(
             "a tournament needs at least two competitors".into(),
         ));
+    }
+    if body.competitors.len() > MAX_COMPETITORS {
+        return Err(ApiError::BadRequest(format!(
+            "a tournament takes at most {MAX_COMPETITORS} competitors"
+        )));
     }
     let unique: std::collections::HashSet<_> =
         body.competitors.iter().map(|id| id.trim()).collect();
@@ -88,10 +103,10 @@ pub async fn create_tournament(
     );
     let mut running = Running::new(id, body.name.clone(), schedule);
     if let Some(concurrency) = body.concurrency {
-        running.concurrency = concurrency.max(1);
+        running.concurrency = concurrency.clamp(1, MAX_CONCURRENCY);
     }
     let _action = state.tournament_actions.lock().await;
-    rbc_ai::tournament_store::save(&state.db, &running)?;
+    save_tournament(&state, &running).await?;
     Ok(Json(running))
 }
 
@@ -99,7 +114,7 @@ pub async fn create_tournament(
 pub async fn list_tournaments(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<rbc_ai::tournament::Running>>, ApiError> {
-    Ok(Json(rbc_ai::tournament_store::all(&state.db)?))
+    Ok(Json(state.with_db(rbc_ai::tournament_store::all).await?))
 }
 
 /// `GET /api/ai/tournaments/{id}`
@@ -107,12 +122,43 @@ pub async fn get_tournament(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let running = rbc_ai::tournament_store::load(&state.db, &id)?.ok_or(ApiError::NotFound)?;
-    let standings = rbc_ai::tournament_store::standings(&state.db, &id)?;
+    let (running, standings) = state
+        .with_db(move |db| {
+            let Some(running) = rbc_ai::tournament_store::load(db, &id)? else {
+                return Ok(None);
+            };
+            Ok(Some((
+                running,
+                rbc_ai::tournament_store::standings(db, &id)?,
+            )))
+        })
+        .await?
+        .ok_or(ApiError::NotFound)?;
     Ok(Json(serde_json::json!({
         "tournament": running,
         "standings": standings,
     })))
+}
+
+async fn load_tournament(
+    state: &AppState,
+    id: &str,
+) -> Result<rbc_ai::tournament::Running, ApiError> {
+    let id = id.to_owned();
+    state
+        .with_db(move |db| rbc_ai::tournament_store::load(db, &id))
+        .await?
+        .ok_or(ApiError::NotFound)
+}
+
+async fn save_tournament(
+    state: &AppState,
+    running: &rbc_ai::tournament::Running,
+) -> Result<(), ApiError> {
+    let running = running.clone();
+    state
+        .with_db(move |db| rbc_ai::tournament_store::save(db, &running))
+        .await
 }
 
 fn tournament_seat(competitor: &str) -> rbc_ai::game::Player {
@@ -144,7 +190,7 @@ pub async fn tournament_action(
     Path((id, action)): Path<(String, String)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let _action = state.tournament_actions.lock().await;
-    let mut running = rbc_ai::tournament_store::load(&state.db, &id)?.ok_or(ApiError::NotFound)?;
+    let mut running = load_tournament(&state, &id).await?;
     let mut started = Vec::new();
     let mut advanced = 0;
     let mut completed = 0;
@@ -156,7 +202,7 @@ pub async fn tournament_action(
             let batch = running.next_batch();
             // Persist the round before inserting any match. A retry uses the
             // same round and board IDs even if only some inserts succeeded.
-            rbc_ai::tournament_store::save(&state.db, &running)?;
+            save_tournament(&state, &running).await?;
             let mut results = Vec::new();
             if let Some(round) = running.schedule.rounds.last() {
                 for (board, pairing) in round.games.iter().enumerate() {
@@ -168,19 +214,24 @@ pub async fn tournament_action(
                         continue;
                     }
                     let match_id = tournament_match_id(&id, round.number, board);
-                    if let Some(row) = state.db.ai_match(&match_id)? {
-                        let mut game =
-                            Match::from_snapshot(serde_json::from_str(&row.state_json)?)?;
+                    let stored = {
+                        let match_id = match_id.clone();
+                        state.with_db(move |db| db.ai_match(&match_id)).await?
+                    };
+                    if let Some(row) = stored {
+                        let mut game = stored_game(&row)?;
                         if game.result().is_none() {
                             match watch_match_steps(&state, game, 1).await {
                                 Ok((played, _)) => {
                                     game = played;
-                                    save_match_after(&state, &match_id, &row.state_json, &game)?;
+                                    save_match_after(&state, &match_id, &row.state_json, &game)
+                                        .await?;
                                     advanced += 1;
                                 }
                                 Err(error) => {
                                     let message = match error {
-                                        ApiError::BadRequest(message) => message,
+                                        ApiError::BadRequest(message)
+                                        | ApiError::Upstream(message) => message,
                                         ApiError::Unavailable(message) => message.into(),
                                         _ => "match could not advance".into(),
                                     };
@@ -206,14 +257,20 @@ pub async fn tournament_action(
                             ..MatchConfig::default()
                         })?;
                         let config = game.config();
-                        if state.db.ensure_tournament_match(
-                            &match_id,
-                            &serde_json::to_string(&config.white)?,
-                            &serde_json::to_string(&config.black)?,
-                            &serde_json::to_string(config)?,
-                            &serde_json::to_string(&game.snapshot())?,
-                            &game.pgn(),
-                        )? {
+                        let id = match_id.clone();
+                        let white = serde_json::to_string(&config.white)?;
+                        let black = serde_json::to_string(&config.black)?;
+                        let config = serde_json::to_string(config)?;
+                        let snapshot = serde_json::to_string(&game.snapshot())?;
+                        let pgn = game.pgn();
+                        let inserted = state
+                            .with_db(move |db| {
+                                db.ensure_tournament_match(
+                                    &id, &white, &black, &config, &snapshot, &pgn,
+                                )
+                            })
+                            .await?;
+                        if inserted {
                             started.push(serde_json::json!({
                                 "white": pairing.white,
                                 "black": pairing.black,
@@ -229,7 +286,7 @@ pub async fn tournament_action(
         }
         other => return Err(ApiError::BadRequest(format!("unknown action {other}"))),
     }
-    rbc_ai::tournament_store::save(&state.db, &running)?;
+    save_tournament(&state, &running).await?;
     Ok(Json(serde_json::json!({
         "status": running.status.as_str(),
         "started": started,
@@ -245,29 +302,36 @@ pub async fn tournament_pgn(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<String, ApiError> {
-    let running = rbc_ai::tournament_store::load(&state.db, &id)?.ok_or(ApiError::NotFound)?;
-    let mut moves = Vec::new();
-    for round in &running.schedule.rounds {
-        let mut board_moves = Vec::new();
-        for (board, _) in round.games.iter().enumerate() {
-            let match_id = tournament_match_id(&id, round.number, board);
-            let movetext = state.db.ai_match(&match_id)?.and_then(|row| {
-                let (_, text) = row.pgn.split_once("\n\n")?;
-                // The exporter supplies the result from the tournament schedule.
-                Some(
-                    text.trim()
-                        .rsplit_once(' ')
-                        .map_or("", |(moves, _)| moves)
-                        .to_owned(),
-                )
-            });
-            board_moves.push(movetext.unwrap_or_default());
-        }
-        moves.push(board_moves);
-    }
-    Ok(rbc_ai::tournament::combined_pgn(
-        &running.name,
-        &running.schedule.rounds,
-        &moves,
-    ))
+    state
+        .with_db(move |db| {
+            let Some(running) = rbc_ai::tournament_store::load(db, &id)? else {
+                return Ok(None);
+            };
+            let mut moves = Vec::new();
+            for round in &running.schedule.rounds {
+                let mut board_moves = Vec::new();
+                for (board, _) in round.games.iter().enumerate() {
+                    let match_id = tournament_match_id(&id, round.number, board);
+                    let movetext = db.ai_match(&match_id)?.and_then(|row| {
+                        let (_, text) = row.pgn.split_once("\n\n")?;
+                        // The exporter supplies the result from the tournament schedule.
+                        Some(
+                            text.trim()
+                                .rsplit_once(' ')
+                                .map_or("", |(moves, _)| moves)
+                                .to_owned(),
+                        )
+                    });
+                    board_moves.push(movetext.unwrap_or_default());
+                }
+                moves.push(board_moves);
+            }
+            Ok(Some(rbc_ai::tournament::combined_pgn(
+                &running.name,
+                &running.schedule.rounds,
+                &moves,
+            )))
+        })
+        .await?
+        .ok_or(ApiError::NotFound)
 }

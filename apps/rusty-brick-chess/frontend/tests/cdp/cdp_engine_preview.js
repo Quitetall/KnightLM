@@ -1,7 +1,7 @@
 // Exercise real engine lines, recorded position preservation, and stale responses.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ evaluate, click, clickText, setField, destination, view, screenshot }) => {
+withBrowser(async ({ evaluate, click, clickText, setField, view, open, watchFetch, fetched, hold, release, screenshot }) => {
   await view("home");
   const engine = process.env.STOCKFISH_PATH;
   if (!engine) throw new Error("Set STOCKFISH_PATH to a local UCI engine for this suite");
@@ -28,9 +28,7 @@ withBrowser(async ({ evaluate, click, clickText, setField, destination, view, sc
   // Reload loads the fixture depth and engine settings through the app's normal path.
   await evaluate("location.reload(); true");
   await view("home");
-  await destination("workbench");
-  await click('[data-open-view="database"]');
-  await view("database");
+  await open("workbench", "database");
   await waitFor(() => evaluate(`!!document.querySelector('[data-game-id="${game}"]')`), "game not listed");
   await click(`[data-game-id="${game}"]`);
   await view("analysis");
@@ -51,22 +49,16 @@ withBrowser(async ({ evaluate, click, clickText, setField, destination, view, sc
   if (origin === position) throw new Error("fixture did not advance");
   await waitFor(() => evaluate('document.querySelector(".analysis")?.dataset.analysisMode === "simple"'), "review did not open in Simple");
   await mode("detailed");
-  await evaluate(`(() => {
-    const original = window.fetch.bind(window);
-    window.fetch = async (...args) => {
-      const request = args[0] instanceof Request ? args[0].clone() : new Request(...args);
-      const analyze = new URL(request.url).pathname === "/api/analyze";
-      if (analyze) window.lastAnalyze = await request.clone().json();
-      const response = await original(...args);
-      if (analyze && !window.releaseSingle) await new Promise(resolve => { window.releaseSingle = resolve; });
-      return response;
-    };
-  })()`);
+  const analyze = "/api/analyze", lines = "/api/analyze/lines";
+  const held = async route => (await fetched(route)).some(call => call.held);
+  const lastAnalyzed = async () => (await fetched(analyze)).at(-1)?.request;
+  await watchFetch(analyze);
+  await hold(analyze);
   await waitFor(() => engineButton("Analyze"), "could not start single analysis");
-  await waitFor(() => evaluate('!!window.releaseSingle && [...document.querySelectorAll(".detailed-analysis button")].some(button => button.disabled && button.textContent.includes("Analyzing"))'), "analysis busy state missing");
-  const analyzed = await evaluate("window.lastAnalyze");
+  await waitFor(async () => await held(analyze) && await evaluate('[...document.querySelectorAll(".detailed-analysis button")].some(button => button.disabled && button.textContent.includes("Analyzing"))'), "analysis busy state missing");
+  const analyzed = await lastAnalyzed();
   if (analyzed.fen !== origin || analyzed.variant !== "standard") throw new Error("wrong analyzed FEN or variant");
-  await evaluate("window.releaseSingle()");
+  await release(analyze);
   await waitFor(() => evaluate(`!!document.querySelector(".detailed-analysis .engine-body .preview-engine-line")
     && /depth \\d+/.test(document.querySelector(".detailed-analysis .eval-card")?.textContent)
     && /\\d+ nodes/.test(document.querySelector(".detailed-analysis .engine-body")?.textContent)`), "single engine score, depth, or nodes missing");
@@ -78,6 +70,12 @@ withBrowser(async ({ evaluate, click, clickText, setField, destination, view, sc
   await click(".engine-group .preview-engine-line");
   const previewBoard = ".engine-line-preview .board";
   await waitFor(() => evaluate(`!!document.querySelector("${previewBoard}") && document.querySelector(".recorded-board").hidden`), "preview did not replace the visible board");
+  await waitFor(() => evaluate(`(() => {
+    const lines = [...document.querySelectorAll(".analysis .line .preview-engine-line")];
+    const pressed = lines.find(line => line.getAttribute("aria-pressed") === "true");
+    const other = lines.find(line => line.getAttribute("aria-pressed") !== "true");
+    return pressed && other && getComputedStyle(pressed).backgroundColor !== getComputedStyle(other).backgroundColor;
+  })()`), "the previewed engine line does not look pressed");
   const previewSquares = () => evaluate(`[...document.querySelectorAll("${previewBoard} [data-square]")].map(square => square.getAttribute("aria-label")).join("|")`);
   const recordedSquares = await evaluate('[...document.querySelectorAll(".recorded-board [data-square]")].map(square => square.getAttribute("aria-label")).join("|")');
   await waitFor(async () => await previewSquares() !== recordedSquares, "first preview move was not applied");
@@ -96,21 +94,13 @@ withBrowser(async ({ evaluate, click, clickText, setField, destination, view, sc
 
   // Delay a real response after the server has computed it. Move to another ply
   // before releasing it, then ensure the old PV cannot reappear at that ply.
-  await evaluate(`(() => {
-    const original = window.fetch.bind(window);
-    window.fetch = async (...args) => {
-      const result = await original(...args);
-      if (new URL(args[0].url || args[0], location.href).pathname === "/api/analyze/lines") {
-        await new Promise(resolve => { window.releaseOldLine = resolve; });
-      }
-      return result;
-    };
-  })()`);
+  await watchFetch(lines);
+  await hold(lines);
   await waitFor(() => engineButton("Lines"), "could not request delayed line");
-  await waitFor(() => evaluate('!!window.releaseOldLine'), "server did not return delayed line");
+  await waitFor(() => held(lines), "server did not return delayed line");
   await nextRecorded();
   await waitFor(async () => (await boardFen()) !== origin, "did not navigate from the analyzed ply");
-  await evaluate("window.releaseOldLine()");
+  await release(lines);
   // Allow the released promise and reactive update to complete.
   await evaluate("new Promise(resolve => setTimeout(resolve, 400))");
   if (await evaluate('!!document.querySelector(".lines .preview-engine-line")')) throw new Error("stale result appeared at another ply");
@@ -152,16 +142,14 @@ withBrowser(async ({ evaluate, click, clickText, setField, destination, view, sc
     return (await response.json()).imported?.[0];
   })()`);
   if (!variantId) throw new Error("could not seed Chess960 game");
-  await destination("workbench");
-  await click('[data-open-view="database"]');
-  await view("database");
+  await open("workbench", "database");
   await click(".lib-search button");
   await waitFor(() => evaluate(`!!document.querySelector('[data-game-id="${variantId}"]')`), "variant game missing");
   await click(`[data-game-id="${variantId}"]`);
   await view("analysis");
   await mode("detailed");
   await waitFor(() => engineButton("Analyze"), "could not start Chess960 analysis");
-  await waitFor(() => evaluate('window.lastAnalyze?.variant === "chess960" && !!document.querySelector(".detailed-analysis .engine-body .preview-engine-line")'), "variant engine request or output missing");
+  await waitFor(async () => (await lastAnalyzed())?.variant === "chess960" && await evaluate('!!document.querySelector(".detailed-analysis .engine-body .preview-engine-line")'), "variant engine request or output missing");
   await click(".detailed-analysis .engine-body .preview-engine-line");
   await waitFor(() => evaluate('!!document.querySelector(".engine-line-preview .board")'), "Chess960 preview missing");
   await click(".engine-line-preview button:first-child");

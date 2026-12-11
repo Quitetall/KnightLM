@@ -128,6 +128,25 @@ pub const LOCAL_CANDIDATES: &[(&str, &str)] = &[
     ("Jan", "http://127.0.0.1:1337/v1"),
 ];
 
+/// The base URL a scanned candidate answers on: LAMU follows `RBC_LAMU_PORT`,
+/// the others are where they listen by default.
+pub fn candidate_base(label: &str, default: &str) -> anyhow::Result<String> {
+    if label == "LAMU" {
+        crate::lamu_runtime::base_url()
+    } else {
+        Ok(default.to_owned())
+    }
+}
+
+/// The base URL of a `local:<label>` seat; `None` for a label this app does
+/// not scan for.
+pub fn local_base(label: &str) -> Option<anyhow::Result<String>> {
+    LOCAL_CANDIDATES
+        .iter()
+        .find(|(candidate, _)| *candidate == label)
+        .map(|(candidate, default)| candidate_base(candidate, default))
+}
+
 /// The seed of the built-in test bot's random moves. `RBC_TEST_BOT_SEED` fixes it (tests);
 /// otherwise it follows the clock, so two games differ.
 pub fn test_bot_seed() -> u64 {
@@ -166,13 +185,12 @@ pub fn models_url(base: &str) -> String {
     format!("{trimmed}/models")
 }
 
-/// The label, model name and base URL of the "KnightLM server" preset.
+/// The label and base URL of the "KnightLM server" preset.
 ///
 /// It is an ordinary OpenAI-compatible provider row: the base URL is the served
 /// checkpoint's loopback `/v1`, so the chat route is `<base>/chat/completions`.
 /// `RBC_KNIGHTLM_SERVE_URL` moves it (the same variable the move seat reads).
 pub const KNIGHTLM_PRESET_LABEL: &str = "KnightLM server";
-pub const KNIGHTLM_PRESET_MODEL: &str = "knightlm";
 /// The provider `kind` of a KnightLM server. Everything else is `openai_compatible`.
 /// A KnightLM provider is answered through the seam contract (docs/model/seam.md).
 pub const KNIGHTLM_KIND: &str = "knightlm";
@@ -188,27 +206,25 @@ pub fn knightlm_preset_base_url() -> String {
 }
 
 /// A named starting point for a provider row. It carries no secret.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone)]
 pub struct ProviderPreset {
     pub id: &'static str,
     /// The provider kind a row made from this preset gets.
     pub kind: &'static str,
     pub label: String,
     pub base_url: String,
-    pub model: String,
     pub key_ref: Option<String>,
-    pub note: &'static str,
 }
 
-pub fn presets() -> Vec<ProviderPreset> {
+/// The "KnightLM server" preset: a checkpoint served locally
+/// (`python -m model.serve.server`), which speaks the OpenAI-compatible API.
+fn presets() -> Vec<ProviderPreset> {
     vec![ProviderPreset {
         id: "knightlm",
         kind: KNIGHTLM_KIND,
         label: KNIGHTLM_PRESET_LABEL.into(),
         base_url: knightlm_preset_base_url(),
-        model: KNIGHTLM_PRESET_MODEL.into(),
         key_ref: None,
-        note: "A KnightLM checkpoint served locally (python -m model.serve.server). It speaks the same OpenAI-compatible API as any other provider.",
     }]
 }
 
@@ -524,7 +540,6 @@ mod tests {
     fn the_knightlm_preset_points_at_the_local_chat_base() {
         let preset = preset("knightlm").expect("preset");
         assert_eq!(preset.label, "KnightLM server");
-        assert_eq!(preset.model, "knightlm");
         assert!(preset.base_url.ends_with("/v1"), "{}", preset.base_url);
         assert!(preset.key_ref.is_none());
         assert!(super::preset("nope").is_none());

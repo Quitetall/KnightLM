@@ -6,7 +6,7 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, destination, view, screenshot }) => {
+withBrowser(async ({ command, evaluate, click, destination, view, open, clickSquare, screenshot }) => {
   const has = sel => evaluate(`!!document.querySelector(${JSON.stringify(sel)})`);
   const text = sel => evaluate(`document.querySelector(${JSON.stringify(sel)})?.textContent.trim() || ""`);
   const source = () => evaluate('document.querySelector(".puzzles-page")?.dataset.puzzleSource');
@@ -15,12 +15,7 @@ withBrowser(async ({ command, evaluate, click, destination, view, screenshot }) 
     await command("Page.reload");
     await waitFor(() => evaluate('!window.beforeReload && document.querySelector("main")?.dataset.view'), "no reload");
   };
-  const puzzles = async () => {
-    await destination("train");
-    await view("train");
-    await click('[data-open-view="puzzles"]');
-    await view("puzzles");
-  };
+  const puzzles = () => open("train", "puzzles");
 
   await view("home");
   await destination("train");
@@ -59,10 +54,7 @@ withBrowser(async ({ command, evaluate, click, destination, view, screenshot }) 
   await click('[data-mine="hint"]');
   await waitFor(() => has(`${board} .shapes circle`), "the hint marked nothing");
   await screenshot("puzzles-mine-hint");
-  const square = async name => {
-    const p = await evaluate(`(() => { const el = document.querySelector('${board} [data-square="${name}"]'); el.scrollIntoView({block: "center"}); const r = el.getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()`);
-    for (const type of ["mousePressed", "mouseReleased"]) await command("Input.dispatchMouseEvent", { type, ...p, button: "left", clickCount: 1 });
-  };
+  const square = name => clickSquare(board, name);
   // The move you made in the game is always wrong (2.g4 allows mate).
   assert.equal(mistake.played, "g4", "the puzzle is not about 2.g4");
   const wrong = ["g2", "g4"];

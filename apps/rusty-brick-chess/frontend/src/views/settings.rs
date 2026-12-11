@@ -1,13 +1,27 @@
+use std::future::Future;
+
 use crate::api;
 use crate::board::Keybinds;
+use crate::focus::focus_soon;
 use crate::i18n;
-use crate::latest::spawn_in_view;
+use crate::latest::{Latest, spawn_in_view};
 use crate::views::AppCtx;
 use crate::views::AppState;
-use gloo_timers::callback::Timeout;
+use crate::views::number_input::{on_number_commit, on_number_input};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use wasm_bindgen::JsCast;
+
+/// Where one rebindable key is kept.
+type KeyField = fn(&mut Keybinds) -> &mut String;
+
+/// The keys you can rebind, in the order Settings lists them.
+const KEYBINDS: [(&str, KeyField); 5] = [
+    ("settings.previous", |k| &mut k.previous),
+    ("settings.next", |k| &mut k.next),
+    ("settings.start", |k| &mut k.start),
+    ("settings.end", |k| &mut k.end),
+    ("settings.flip", |k| &mut k.flip),
+];
 
 pub fn settings(ctx: AppCtx) -> impl IntoView {
     let AppState {
@@ -16,6 +30,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
         engine_dialog,
         engine_test,
         engine_test_busy,
+        engine_test_load,
         engines,
         keybinds,
         language,
@@ -52,32 +67,35 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
     let engine_dialog_ref = NodeRef::<leptos::html::Div>::new();
     Effect::new(move |_| {
         if engine_dialog.get().is_some() {
-            Timeout::new(0, move || {
-                if let Some(dialog) = engine_dialog_ref.try_get_untracked().flatten()
-                    && let Ok(Some(input)) = dialog.query_selector("input")
-                    && let Ok(input) = input.dyn_into::<web_sys::HtmlElement>()
-                {
-                    let _ = input.focus();
-                }
-            })
-            .forget();
+            focus_soon(move || {
+                engine_dialog_ref
+                    .try_get_untracked()
+                    .flatten()?
+                    .query_selector("input")
+                    .ok()
+                    .flatten()
+            });
         }
     });
+    // The dialog closed, moved to another engine or changed its path: a test in
+    // flight answers for nothing now, and must not keep the next test waiting
+    // behind a busy button.
+    let end_engine_test = move || {
+        engine_test_load.cancel();
+        engine_test.set(None);
+        engine_test_busy.set(false);
+    };
     let close_engine_dialog = move || {
         let index = engine_dialog.get_untracked();
         engine_dialog.set(None);
-        engine_test.set(None);
+        end_engine_test();
         if let Some(index) = index {
-            Timeout::new(0, move || {
-                if let Some(document) = web_sys::window().and_then(|window| window.document())
-                    && let Ok(Some(button)) =
-                        document.query_selector(&format!("[data-engine-index='{index}'] button"))
-                    && let Ok(button) = button.dyn_into::<web_sys::HtmlElement>()
-                {
-                    let _ = button.focus();
-                }
-            })
-            .forget();
+            focus_soon(move || {
+                document()
+                    .query_selector(&format!("[data-engine-index='{index}'] button"))
+                    .ok()
+                    .flatten()
+            });
         }
     };
     let add_engine = move |a| ctx.add_engine.run(a);
@@ -94,15 +112,23 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
     // resolves without ever showing its value.
     let providers = RwSignal::new(Vec::<api::ProviderInfo>::new());
     let provider_status = RwSignal::new(String::new());
-    let provider_busy = RwSignal::new(false);
+    // Provider tests running; a second test must not clear the first's "testing…".
+    let provider_busy = RwSignal::new(0_u32);
     let new_provider_label = RwSignal::new(String::new());
     let new_provider_url = RwSignal::new(String::new());
     let new_provider_key = RwSignal::new(String::new());
     let local_endpoints = RwSignal::new(Vec::<api::LocalEndpoint>::new());
 
+    // Asked again after every write, so two lists can be on their way at once.
+    let providers_load = Latest::new();
     let load_providers = move || {
+        let ticket = providers_load.ticket();
         spawn_in_view(async move {
-            match api::list_providers().await {
+            let result = api::list_providers().await;
+            if !ticket.current() {
+                return;
+            }
+            match result {
                 Ok(list) => providers.set(list),
                 Err(error) => provider_status.set(error),
             }
@@ -112,8 +138,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
 
     let scan_local = move || {
         provider_status.set("scanning…".to_string());
-        // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_in_view(async move {
             match api::scan_local_providers().await {
                 Ok(found) => {
                     let responding = found.iter().filter(|endpoint| endpoint.responding).count();
@@ -161,21 +186,13 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                 class="look-picker"
                                 prop:value=move || ui_look.get()
                                 on:change=move |ev| {
-                                    let look = event_target_value(&ev);
-                                    ui_look.set(look.clone());
-                                    // Outlives the view: a write is finished even if the view closes.
-                                    spawn_local(async move {
-                                        if let Err(error) = api::save_ui_look(&look).await {
-                                            settings_status.set(error);
-                                        }
-                                    });
+                                    crate::handlers::set_look(ctx.state, event_target_value(&ev), settings_status)
                                 }
                             >
                                 {crate::look::LOOKS
                                     .into_iter()
-                                    .map(|l| {
-                                        let key = format!("look.{l}");
-                                        view! { <option value=l>{move || i18n::t(&language.get(), &key)}</option> }
+                                    .map(|(look, key)| view! {
+                                        <option value=look>{move || i18n::t(&language.get(), key)}</option>
                                     })
                                     .collect_view()}
                             </select>
@@ -188,10 +205,12 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                 prop:value=move || settings_theme.get()
                                 on:change=move |ev| settings_theme.set(event_target_value(&ev))
                             >
-                                <option value="look">{move || i18n::t(&language.get(), "theme.look")}</option>
-                                <option value="green">{move || i18n::t(&language.get(), "theme.green")}</option>
-                                <option value="brown">{move || i18n::t(&language.get(), "theme.brown")}</option>
-                                <option value="blue">{move || i18n::t(&language.get(), "theme.blue")}</option>
+                                {crate::look::BOARD_THEMES
+                                    .into_iter()
+                                    .map(|(theme, key)| view! {
+                                        <option value=theme>{move || i18n::t(&language.get(), key)}</option>
+                                    })
+                                    .collect_view()}
                                 <option value="custom">"Custom"</option>
                             </select>
                         </label>
@@ -310,7 +329,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                                             });
                                                         }
                                                     >
-                                                        {move || i18n::t(&language.get(), "db.delete")}
+                                                        {move || i18n::t(&language.get(), "common.delete")}
                                                     </button>
                                                 </div>
                                             }
@@ -398,61 +417,22 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                     </label>
                     <div class="panel-sub">{move || i18n::t(&language.get(), "settings.keybinds")}</div>
                     <div class="keybinds">
-                        <label>
-                            {move || i18n::t(&language.get(), "settings.previous")}
-                            <input
-                                type="text"
-                                prop:value=move || keybinds.get().previous
-                                on:change=move |ev| {
-                                    let v = event_target_value(&ev);
-                                    keybinds.update(|k| k.previous = v);
-                                }
-                            />
-                        </label>
-                        <label>
-                            {move || i18n::t(&language.get(), "settings.next")}
-                            <input
-                                type="text"
-                                prop:value=move || keybinds.get().next
-                                on:change=move |ev| {
-                                    let v = event_target_value(&ev);
-                                    keybinds.update(|k| k.next = v);
-                                }
-                            />
-                        </label>
-                        <label>
-                            {move || i18n::t(&language.get(), "common.start")}
-                            <input
-                                type="text"
-                                prop:value=move || keybinds.get().start
-                                on:change=move |ev| {
-                                    let v = event_target_value(&ev);
-                                    keybinds.update(|k| k.start = v);
-                                }
-                            />
-                        </label>
-                        <label>
-                            {move || i18n::t(&language.get(), "settings.end")}
-                            <input
-                                type="text"
-                                prop:value=move || keybinds.get().end
-                                on:change=move |ev| {
-                                    let v = event_target_value(&ev);
-                                    keybinds.update(|k| k.end = v);
-                                }
-                            />
-                        </label>
-                        <label>
-                            {move || i18n::t(&language.get(), "settings.flip")}
-                            <input
-                                type="text"
-                                prop:value=move || keybinds.get().flip
-                                on:change=move |ev| {
-                                    let v = event_target_value(&ev);
-                                    keybinds.update(|k| k.flip = v);
-                                }
-                            />
-                        </label>
+                        {KEYBINDS
+                            .into_iter()
+                            .map(|(label, field)| view! {
+                                <label>
+                                    {move || i18n::t(&language.get(), label)}
+                                    <input
+                                        type="text"
+                                        prop:value=move || field(&mut keybinds.get()).clone()
+                                        on:change=move |ev| {
+                                            let v = event_target_value(&ev);
+                                            keybinds.update(|k| *field(k) = v);
+                                        }
+                                    />
+                                </label>
+                            })
+                            .collect_view()}
                     </div>
                     <div class="muted">
                         {move || i18n::t(&language.get(), "settings.keybind_hint")}
@@ -497,9 +477,8 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                             min="1"
                             max="30"
                             prop:value=move || settings_depth.get().to_string()
-                            on:input=move |ev| {
-                                settings_depth.set(event_target_value(&ev).parse().unwrap_or(15))
-                            }
+                            on:input=on_number_input(settings_depth)
+                            on:change=on_number_commit(settings_depth, 1, 30)
                         />
                     </label>
                     <div class="settings-row">
@@ -510,9 +489,8 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                 min="0"
                                 max="256"
                                 prop:value=move || settings_threads.get().to_string()
-                                on:input=move |ev| {
-                                    settings_threads.set(event_target_value(&ev).parse().unwrap_or(0))
-                                }
+                                on:input=on_number_input(settings_threads)
+                                on:change=on_number_commit(settings_threads, 0, 256)
                             />
                         </label>
                         <label>
@@ -522,9 +500,8 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                 min="0"
                                 max="65536"
                                 prop:value=move || settings_hash.get().to_string()
-                                on:input=move |ev| {
-                                    settings_hash.set(event_target_value(&ev).parse().unwrap_or(0))
-                                }
+                                on:input=on_number_input(settings_hash)
+                                on:change=on_number_commit(settings_hash, 0, 65536)
                             />
                         </label>
                     </div>
@@ -606,6 +583,8 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                                         item.path = value;
                                                     }
                                                 });
+                                                // A test of the old path says nothing about the new one.
+                                                end_engine_test();
                                             }
                                         />
                                     </label>
@@ -629,10 +608,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                         i18n::t(&language.get(), "settings.test_engine")
                                     }}
                                     </button>
-                                    <button on:click=move |_| {
-                                        persist_settings();
-                                        settings_status.set(i18n::t(&language.get(), "status.m08").into());
-                                    }>{move || i18n::t(&language.get(), "common.save")}</button>
+                                    <button on:click=move |_| persist_settings()>{move || i18n::t(&language.get(), "common.save")}</button>
                                     <span class="status">{move || settings_status.get()}</span>
                                 </div>
                                 {test.map(|info| view! {
@@ -718,7 +694,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                             </span>
                                             <button
                                                 on:click=move |_| {
-                                                    engine_test.set(None);
+                                                    end_engine_test();
                                                     engine_dialog.set(Some(i));
                                                 }
                                             >
@@ -738,11 +714,21 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                             </button>
                                             <button
                                                 on:click=move |_| {
-                                                    engines.update(|v| {
-                                                        if i < v.len() {
-                                                            v.remove(i);
+                                                    let removed = engines
+                                                        .try_update(|v| (i < v.len()).then(|| v.remove(i)).is_some())
+                                                        .unwrap_or(false);
+                                                    // The dialog is keyed by row: follow its engine, or
+                                                    // close it with the engine it was open on.
+                                                    if removed {
+                                                        let open = engine_dialog.get_untracked();
+                                                        let after = dialog_after_removal(open, i);
+                                                        if after != open {
+                                                            engine_dialog.set(after);
                                                         }
-                                                    });
+                                                        if after.is_none() {
+                                                            end_engine_test();
+                                                        }
+                                                    }
                                                     persist_settings();
                                                 }
                                             >
@@ -811,7 +797,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                     <div class="row-btns">
                                         <button class="provider-test" on:click=move |_| {
                                             let id = id_test.clone();
-                                            provider_busy.set(true);
+                                            provider_busy.update(|n| *n += 1);
                                             // Outlives the view: a write is finished even if the view closes.
                                             spawn_local(async move {
                                                 match api::test_provider(&id).await {
@@ -822,28 +808,16 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                                     }),
                                                     Err(error) => provider_status.set(error),
                                                 }
-                                                provider_busy.set(false);
+                                                provider_busy.update(|n| *n = n.saturating_sub(1));
                                             });
                                         }>{move || i18n::t(&language.get(), "settings.test")}</button>
                                         <button class="provider-refresh" on:click=move |_| {
                                             let id = id_models.clone();
-                                            // Outlives the view: a write is finished even if the view closes.
-                                            spawn_local(async move {
-                                                match api::refresh_provider_models(&id).await {
-                                                    Ok(_) => load_providers(),
-                                                    Err(error) => provider_status.set(error),
-                                                }
-                                            });
+                                            provider_write(async move { api::refresh_provider_models(&id).await }, provider_status, load_providers);
                                         }>{move || i18n::t(&language.get(), "settings.fetch_models")}</button>
                                         <button class="provider-delete" on:click=move |_| {
                                             let id = id_remove.clone();
-                                            // Outlives the view: a write is finished even if the view closes.
-                                            spawn_local(async move {
-                                                match api::delete_provider(&id).await {
-                                                    Ok(()) => load_providers(),
-                                                    Err(error) => provider_status.set(error),
-                                                }
-                                            });
+                                            provider_write(async move { api::delete_provider(&id).await }, provider_status, load_providers);
                                         }>{move || i18n::t(&language.get(), "common.delete")}</button>
                                     </div>
                                     <div class="provider-model-list muted">
@@ -884,31 +858,17 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                             let url = new_provider_url.get_untracked();
                             let key = new_provider_key.get_untracked();
                             let key = if key.trim().is_empty() { None } else { Some(key) };
-                            // Outlives the view: a write is finished even if the view closes.
-                            spawn_local(async move {
-                                match api::add_provider(&label, &url, key.as_deref()).await {
-                                    Ok(_) => {
-                                        new_provider_label.set(String::new());
-                                        new_provider_url.set(String::new());
-                                        new_provider_key.set(String::new());
-                                        provider_status.set(String::new());
-                                        load_providers();
-                                    }
-                                    Err(error) => provider_status.set(error),
-                                }
-                            });
+                            let add = async move {
+                                api::add_provider(&label, &url, key.as_deref()).await?;
+                                new_provider_label.set(String::new());
+                                new_provider_url.set(String::new());
+                                new_provider_key.set(String::new());
+                                Ok(())
+                            };
+                            provider_write(add, provider_status, load_providers);
                         }>{move || i18n::t(&language.get(), "settings.add_provider")}</button>
                         <button class="provider-preset-knightlm" on:click=move |_| {
-                            // Outlives the view: a write is finished even if the view closes.
-                            spawn_local(async move {
-                                match api::add_provider_preset("knightlm").await {
-                                    Ok(_) => {
-                                        provider_status.set(String::new());
-                                        load_providers();
-                                    }
-                                    Err(error) => provider_status.set(error),
-                                }
-                            });
+                            provider_write(api::add_provider_preset("knightlm"), provider_status, load_providers);
                         }>{move || i18n::t(&language.get(), "settings.add_knightlm")}</button>
                         <button class="provider-scan" on:click=move |_| scan_local()>
                             {move || i18n::t(&language.get(), "settings.scan_local")}
@@ -928,13 +888,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                         <button class="local-add" on:click=move |_| {
                                             let label = add_label.clone();
                                             let url = add_url.clone();
-                                            // Outlives the view: a write is finished even if the view closes.
-                                            spawn_local(async move {
-                                                match api::add_provider(&label, &url, None).await {
-                                                    Ok(_) => load_providers(),
-                                                    Err(error) => provider_status.set(error),
-                                                }
-                                            });
+                                            provider_write(async move { api::add_provider(&label, &url, None).await }, provider_status, load_providers);
                                         }>{move || i18n::t(&language.get(), "settings.add_provider")}</button>
                                     })}
                                 </li>
@@ -942,11 +896,40 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                         }).collect_view()}
                     </ul>
                     <div class="status">{move || provider_status.get()}</div>
-                    <div class="status">{move || if provider_busy.get() { "testing…".to_string() } else { String::new() }}</div>
+                    <div class="status">{move || if provider_busy.get() > 0 { "testing…" } else { "" }}</div>
                 </div>
         </section>
     }
     .into_any()
+}
+
+/// The engine row the dialog shows after row `removed` goes: the same engine,
+/// one row up if it was below, or none if it was the one removed.
+fn dialog_after_removal(open: Option<usize>, removed: usize) -> Option<usize> {
+    match open {
+        Some(row) if row == removed => None,
+        Some(row) if row > removed => Some(row - 1),
+        other => other,
+    }
+}
+
+/// A change to the provider list: afterwards the list is fetched again and the
+/// status cleared, or the status says why it failed.
+fn provider_write<T: 'static>(
+    write: impl Future<Output = Result<T, String>> + 'static,
+    provider_status: RwSignal<String>,
+    load_providers: impl Fn() + 'static,
+) {
+    // Outlives the view: a write is finished even if the view closes.
+    spawn_local(async move {
+        match write.await {
+            Ok(_) => {
+                provider_status.set(String::new());
+                load_providers();
+            }
+            Err(error) => provider_status.set(error),
+        }
+    });
 }
 
 /// Highlight and arrow colours, each over the look's own until you change it.
@@ -980,5 +963,30 @@ fn board_colors(language: RwSignal<String>) -> impl IntoView {
                 }
             }).collect_view()}
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dialog_after_removal;
+
+    #[test]
+    fn the_engine_dialog_stays_on_its_engine_when_a_row_goes() {
+        assert_eq!(
+            dialog_after_removal(Some(2), 0),
+            Some(1),
+            "a row above: follow it up"
+        );
+        assert_eq!(
+            dialog_after_removal(Some(2), 3),
+            Some(2),
+            "a row below: unchanged"
+        );
+        assert_eq!(
+            dialog_after_removal(Some(2), 2),
+            None,
+            "its own engine: closed"
+        );
+        assert_eq!(dialog_after_removal(None, 0), None);
     }
 }

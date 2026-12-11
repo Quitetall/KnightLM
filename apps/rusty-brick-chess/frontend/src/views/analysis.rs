@@ -1,48 +1,15 @@
 use crate::api;
 use crate::board::Board;
 use crate::i18n;
-use crate::latest::spawn_in_view;
+use crate::latest::{Latest, spawn_in_view};
 use crate::model::*;
 use crate::views::AppCtx;
 use crate::views::AppState;
+use crate::views::number_input::{on_number_commit, on_number_input};
 use brick_chess::scene::index_to_name;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
-
-fn preview_positions(fen: &str, variant: &str, moves: &[String]) -> Option<Vec<String>> {
-    use brick_chess::{Command, Event, Widget};
-    let mut board = Widget::new();
-    let mut valid = |command| {
-        !board
-            .apply(command)
-            .iter()
-            .any(|event| matches!(event, Event::Error { .. }))
-    };
-    if moves.is_empty()
-        || !valid(Command::SetVariant {
-            variant: variant.into(),
-        })
-        || !valid(Command::LoadFen { fen: fen.into() })
-    {
-        return None;
-    }
-    let mut positions = vec![board.fen()];
-    for uci in moves {
-        if !board
-            .apply(Command::Play {
-                uci: Some(uci.clone()),
-                san: None,
-            })
-            .iter()
-            .any(|event| matches!(event, Event::Move { .. }))
-        {
-            return None;
-        }
-        positions.push(board.fen());
-    }
-    Some(positions)
-}
 
 struct LinePreview {
     position: AnalysisPosition,
@@ -80,7 +47,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
         console_path,
         console_running,
         dock,
-        edit_moves_open,
+        edit_moves_for,
         editor_castling,
         editor_ep,
         editor_open,
@@ -111,9 +78,6 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
         selected_moves,
         selected_pgn,
         selected_title,
-        settings_coords,
-        settings_dark,
-        settings_light,
         settings_pieces,
         settings_theme,
         shapes,
@@ -131,6 +95,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
         tb_result,
         tb_status,
         thinking,
+        tree_current,
         tree_ply,
         variant_only,
         vision_msg,
@@ -169,20 +134,20 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
     let toggle_vs_engine = move |a| ctx.toggle_vs_engine.run(a);
     let tree_nodes = move || ctx.tree_nodes.run(());
     let truncate_moves = move |a| ctx.truncate_moves.run(a);
+    let moves_box_open = move || {
+        let open = edit_moves_for.get();
+        open.is_some() && open == selected_game_id.get()
+    };
     let score = move || {
         analysis
             .get()
-            .map(|a| {
-                if let Some(m) = a.mate {
-                    format!("M{m}")
-                } else if let Some(c) = a.score_cp {
-                    format!("{:+.2}", c as f64 / 100.0)
-                } else {
-                    "—".to_owned()
-                }
-            })
+            .map(|a| score_text(a.score_cp, a.mate))
             .unwrap_or_else(|| "—".to_owned())
     };
+    // Whether White makes the game's first move; a line with no game starts
+    // from the standard position.
+    let white_first =
+        move || game_detail.with(|d| d.as_ref().is_none_or(|d| white_to_move(&d.fen)));
     let is_detailed = move || {
         ctx.detailed_workspaces
             .with(|set| set.contains(&ctx.active_ws.get()))
@@ -240,18 +205,17 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
     };
     // The opening explorer for the board's position, fetched while its tab is open.
     let explored = RwSignal::new(None::<Result<api::Explorer, String>>);
-    let explore_seq = RwSignal::new(0_u64);
+    let explore = Latest::new();
     Effect::new(move |_| {
         if pane.get() != "explorer" {
             return;
         }
         let position = ctx.analysis_position.get();
-        let seq = explore_seq.get_untracked() + 1;
-        explore_seq.set(seq);
+        let ticket = explore.ticket();
         explored.set(None);
         spawn_in_view(async move {
             let result = api::explore(&position.fen, None).await;
-            if explore_seq.get_untracked() == seq {
+            if ticket.current() {
                 explored.set(Some(result));
             }
         });
@@ -314,6 +278,26 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
             </div>
         }
     };
+    // Opens the selected Library game in a review tab, from the simple and the Tools pane.
+    let review_button = move || {
+        view! {
+            <button
+                class="review-open"
+                hidden=move || selected_game_id.get().is_none()
+                on:click=move |_| {
+                    if let Some(id) = selected_game_id.get_untracked() {
+                        let title = i18n::tf(
+                            &language.get_untracked(), "review.tab_named",
+                            &[("title", selected_title.get_untracked())],
+                        );
+                        ctx.open_review.run((id, title));
+                    }
+                }
+            >
+                {move || i18n::t(&language.get(), "review.open")}
+            </button>
+        }
+    };
     let preview_button = move |moves: Vec<String>| {
         // Shown as numbered SAN from the position the line was computed for;
         // the raw UCI only if it does not replay (a stale or odd line).
@@ -345,7 +329,15 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                         return;
                     }
                     let position = ctx.analysis_position.get_untracked();
-                    if let Some(fens) = preview_positions(&position.fen, &position.variant, &moves) {
+                    let fens = (!moves.is_empty())
+                        .then(|| crate::review::play_line(&position.fen, &moves, &position.variant))
+                        .flatten()
+                        .map(|line| {
+                            std::iter::once(position.fen.clone())
+                                .chain(line.into_iter().map(|(_, fen)| fen))
+                                .collect::<Vec<_>>()
+                        });
+                    if let Some(fens) = fens {
                         preview_ply.set(1);
                         preview.set(Some(LinePreview { position, moves: moves.clone(), fens }));
                     } else {
@@ -364,7 +356,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                     clock
                         .get()
                         .map(|(white, black)| {
-                            let black_turn = fen.get().split_whitespace().nth(1) == Some("b");
+                            let black_turn = !white_to_move(&fen.get());
                             let running = clock_active.get();
                             let mut white_cls = String::from("clock-chip");
                             let mut black_cls = String::from("clock-chip");
@@ -428,9 +420,8 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                                         max="86400"
                                         title=move || i18n::t(&language.get(), "clock.base")
                                         prop:value=move || clock_base_input.get().to_string()
-                                        on:input=move |ev| {
-                                            clock_base_input.set(event_target_value(&ev).parse().unwrap_or(180))
-                                        }
+                                        on:input=on_number_input(clock_base_input)
+                                        on:change=on_number_commit(clock_base_input, 0, 86400)
                                     />
                                     <input
                                         type="number"
@@ -438,9 +429,8 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                                         max="300"
                                         title=move || i18n::t(&language.get(), "clock.increment")
                                         prop:value=move || clock_inc_input.get().to_string()
-                                        on:input=move |ev| {
-                                            clock_inc_input.set(event_target_value(&ev).parse().unwrap_or(0))
-                                        }
+                                        on:input=on_number_input(clock_inc_input)
+                                        on:change=on_number_commit(clock_inc_input, 0, 300)
                                     />
                                 </div>
                             }
@@ -456,7 +446,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                     resize_key="analysis"
                     eval=Signal::derive(move || {
                         // Both are cleared when the position changes, so they belong to it.
-                        let white = fen.with(|f| f.split_whitespace().nth(1) != Some("b"));
+                        let white = fen.with(|f| white_to_move(f));
                         analysis
                             .with(|a| a.as_ref().and_then(|a| crate::model::eval_bar(a.score_cp, a.mate, white)))
                             .or_else(|| {
@@ -492,22 +482,20 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                         }
                     })
                     interaction_disabled=Signal::derive(move || {
+                        // The engine's turn: the side to move is not yours.
                         variant_only.get() || (vs_engine.get() && (thinking.get()
-                            || (fen.get().split_whitespace().nth(1) == Some("b"))
-                                != (play_as.get() == "black")))
+                            || white_to_move(&fen.get()) != (play_as.get() == "white")))
                     })
                     shapes=Signal::derive(move || {
                         let mut list = shapes.get();
                         list.extend(ai_shapes.get());
                         let brushes = ["green", "blue", "green"];
                         list.extend(hover_line.get().iter().take(3).zip(brushes).filter_map(|(uci, color)| {
-                            let b = uci.as_bytes();
                             // A drop (P@e4) has no from-square to draw from.
-                            (b.len() >= 4 && b[0].is_ascii_lowercase() && b[1].is_ascii_digit()
-                                && b[2].is_ascii_lowercase() && b[3].is_ascii_digit())
-                            .then(|| brick_chess::Shape::Arrow {
-                                from: uci[..2].to_owned(),
-                                to: uci[2..4].to_owned(),
+                            let (from, to) = crate::board::uci_squares(uci)?;
+                            Some(brick_chess::Shape::Arrow {
+                                from: from.to_owned(),
+                                to: to.to_owned(),
                                 color: color.into(),
                             })
                         }));
@@ -516,12 +504,6 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                     on_shape=Callback::new(move |s: brick_chess::Shape| {
                         shapes.update(|v| v.push(s));
                     })
-                    theme=Signal::derive(move || settings_theme.get())
-                    pieces=Signal::derive(move || settings_pieces.get())
-                                    light_color=Signal::derive(move || settings_light.get())
-                                    dark_color=Signal::derive(move || settings_dark.get())
-                                    coords=Signal::derive(move || settings_coords.get())
-                                    lang=Signal::derive(move || language.get())
                     on_theme=Callback::new(move |v: String| {
                         settings_theme.set(v);
                         persist_settings();
@@ -565,12 +547,6 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                                 let ply = preview_ply.get();
                                 Some((line.fens.get(ply)?.clone(), line.position.variant.clone()))
                             }))
-                            theme=Signal::derive(move || settings_theme.get())
-                            pieces=Signal::derive(move || settings_pieces.get())
-                            light_color=Signal::derive(move || settings_light.get())
-                            dark_color=Signal::derive(move || settings_dark.get())
-                            coords=Signal::derive(move || settings_coords.get())
-                            lang=Signal::derive(move || language.get())
                         />
                     </section>
                 </Show>
@@ -586,10 +562,9 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                             .into_any();
                         }
                         let n = rows.len().max(2) as f64;
-                        let white_first = game_detail
-                            .with(|d| d.as_ref().is_none_or(|d| white_to_move(&d.fen)));
+                        let first = white_first();
                         let pts: Vec<(f64, f64)> =
-                            rows.iter().map(|row| eval_point(row, white_first)).collect();
+                            rows.iter().map(|row| eval_point(row, first)).collect();
                         let poly = pts
                             .iter()
                             .map(|(ply, y)| {
@@ -678,21 +653,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                     <button on:click=run_analysis disabled=move || analyzing.get() || variant_only.get()>
                         {move || i18n::t(&language.get(), if analyzing.get() { "analysis.analyzing" } else { "analysis.analyze" })}
                     </button>
-                    <button
-                        class="review-open"
-                        hidden=move || selected_game_id.get().is_none()
-                        on:click=move |_| {
-                            if let Some(id) = selected_game_id.get_untracked() {
-                                let title = i18n::tf(
-                                    &language.get_untracked(), "review.tab_named",
-                                    &[("title", selected_title.get_untracked())],
-                                );
-                                ctx.open_review.run((id, title));
-                            }
-                        }
-                    >
-                        {move || i18n::t(&language.get(), "review.open")}
-                    </button>
+                    {review_button}
                 </div>
                 <div class="detailed-analysis" hidden=move || !is_detailed()>
                 {pane_tabs}
@@ -752,11 +713,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                                 }
                                     .into_any();
                             }
-                            let score = c
-                                .mate
-                                .map(|m| format!("M{m}"))
-                                .or_else(|| c.cp.map(|cp| format!("{:+.2}", cp as f64 / 100.0)))
-                                .unwrap_or_else(|| "—".to_owned());
+                            let score = score_text(c.cp, c.mate);
                             view! {
                                 <div class="engine-body">
                                     <div class="best">{format!("Cloud {score}")}</div>
@@ -825,13 +782,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                                                         .lines
                                                         .into_iter()
                                                         .map(|l| {
-                                                            let score = if let Some(m) = l.mate {
-                                                                format!("M{m}")
-                                                            } else if let Some(c) = l.score_cp {
-                                                                format!("{:+.2}", c as f64 / 100.0)
-                                                            } else {
-                                                                "—".to_owned()
-                                                            };
+                                                            let score = score_text(l.score_cp, l.mate);
                                                             view! {
                                                                 <div class="line">
                                                                     <span class="line-score">{score}</span>
@@ -859,13 +810,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                             {ls
                                 .into_iter()
                                 .map(|l| {
-                                    let score = if let Some(m) = l.mate {
-                                        format!("M{m}")
-                                    } else if let Some(c) = l.score_cp {
-                                        format!("{:+.2}", c as f64 / 100.0)
-                                    } else {
-                                        "—".to_owned()
-                                    };
+                                    let score = score_text(l.score_cp, l.mate);
                                     view! {
                                         <div class="line">
                                             <span class="line-score">{score}</span>
@@ -925,21 +870,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                 <div class="an-pane" data-pane="tools" hidden=move || pane.get() != "tools">
                 <div class="panel-sub">{move || i18n::t(&language.get(), "analysis.move_classification")}</div>
                 <div class="row-btns">
-                    <button
-                        class="review-open"
-                        hidden=move || selected_game_id.get().is_none()
-                        on:click=move |_| {
-                            if let Some(id) = selected_game_id.get_untracked() {
-                                let title = i18n::tf(
-                                    &language.get_untracked(), "review.tab_named",
-                                    &[("title", selected_title.get_untracked())],
-                                );
-                                ctx.open_review.run((id, title));
-                            }
-                        }
-                    >
-                        {move || i18n::t(&language.get(), "review.open")}
-                    </button>
+                    {review_button}
                     <button on:click=export_report disabled=move || report.get().is_none()>
                         {move || i18n::t(&language.get(), "analysis.export_report")}
                     </button>
@@ -1003,9 +934,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                         .map(|r| {
                             let n = r.moves.len().max(2) as f64;
                             // White's chances after each move, so the line reads one way.
-                            let white_first = game_detail
-                                .with(|d| d.as_ref().is_none_or(|d| white_to_move(&d.fen)));
-                            let points = crate::review::white_series(&r, white_first)
+                            let points = crate::review::white_series(&r, white_first())
                                 .into_iter()
                                 .skip(1)
                                 .enumerate()
@@ -1042,7 +971,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                                         )}
                                     </div>
                                     <svg class="spark" viewBox="0 0 400 100" preserveAspectRatio="none">
-                                        <polyline points=points fill="none" stroke="#7fd18a" stroke-width="2"></polyline>
+                                        <polyline points=points fill="none" stroke-width="2"></polyline>
                                     </svg>
                                     <div class="mv-list">
                                         {r
@@ -1142,7 +1071,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                             let options = ['K', 'Q', 'R', 'B', 'N', 'P', 'k', 'q', 'r', 'b', 'n', 'p'];
                             view! {
                                 <div class="editor">
-                                    <div class="palette">
+                                    <div class="editor-palette">
                                         {options
                                             .into_iter()
                                             .map(|ch| {
@@ -1212,15 +1141,10 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                                                 prop:value=move || editor_variant.get()
                                                 on:change=move |ev| editor_variant.set(event_target_value(&ev))
                                             >
-                                                <option value="standard">"Standard"</option>
-                                                <option value="chess960">"Chess960"</option>
-                                                <option value="atomic">"Atomic"</option>
-                                                <option value="antichess">"Antichess"</option>
-                                                <option value="kingofthehill">"King of the Hill"</option>
-                                                <option value="3check">"Three-check"</option>
-                                                <option value="crazyhouse">"Crazyhouse"</option>
-                                                <option value="racingkings">"Racing Kings"</option>
-                                                <option value="horde">"Horde"</option>
+                                                {VARIANTS
+                                                    .into_iter()
+                                                    .map(|(value, label)| view! { <option value=value>{label}</option> })
+                                                    .collect_view()}
                                             </select>
                                         </label>
                                     </div>
@@ -1258,30 +1182,46 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                 <div class="panel-sub">{move || i18n::t(&language.get(), "analysis.edit_moves")}</div>
                 <div class="row-btns">
                     <button
+                        disabled=move || selected_game_id.get().is_none()
                         on:click=move |_| {
-                            if !edit_moves_open.get_untracked()
-                                && let Some(id) = selected_game_id.get_untracked() {
-                                    // Outlives the view: a write is finished even if the view closes.
-                                    spawn_local(async move {
-                                        if let Ok(text) = api::game_pgn_text(id).await {
-                                            moves_text.set(text);
-                                        }
-                                    });
+                            let Some(id) = selected_game_id.get_untracked() else { return };
+                            if edit_moves_for.get_untracked() == Some(id) {
+                                edit_moves_for.set(None);
+                                return;
+                            }
+                            edit_moves_for.set(Some(id));
+                            moves_text.set(String::new());
+                            let status = ctx.status;
+                            // Outlives the view: the box and its text are app state, and a box
+                            // left open without its game's text would save nothing useful.
+                            spawn_local(async move {
+                                let loaded = api::game_pgn_text(id).await;
+                                // Only into the box still open for this game.
+                                if edit_moves_for.get_untracked() != Some(id) {
+                                    return;
                                 }
-                            edit_moves_open.update(|v| *v = !*v);
+                                match loaded {
+                                    Ok(text) => moves_text.set(text),
+                                    Err(error) => status.set(error),
+                                }
+                            });
                         }
                     >
-                        {move || if edit_moves_open.get() {
+                        {move || if moves_box_open() {
                             i18n::t(&language.get(), "editor.close")
                         } else {
                             i18n::t(&language.get(), "analysis.edit_moves")
                         }}
                     </button>
-                    <button on:click=truncate_moves disabled=move || variant_only.get()>{move || i18n::t(&language.get(), "analysis.keep_up")}</button>
+                    // The cut is made on the main line at the board's ply, which
+                    // inside a variation names another move.
+                    <button on:click=truncate_moves
+                        disabled=move || variant_only.get() || tree_current.get().contains('~')>
+                        {move || i18n::t(&language.get(), "analysis.keep_up")}
+                    </button>
                 </div>
                 {move || {
-                    edit_moves_open
-                        .get()
+                    moves_box_open()
                         .then(|| {
                             view! {
                                 <div class="pgn-box">

@@ -6,7 +6,7 @@ const { withBrowser, waitFor } = require("./browser");
 const { playHelpers } = require("./play");
 
 withBrowser(async (ctx) => {
-  const { command, evaluate, click, clickText, destination, view, screenshot } = ctx;
+  const { command, evaluate, click, clickText, destination, view, open, clickSquare, watchFetch, fetched, screenshot } = ctx;
   await view("home");
   const game = await evaluate(`(async () => {
     await fetch("/api/settings", {method:"PUT",headers:{"content-type":"application/json"},body:JSON.stringify({depth:8})});
@@ -15,34 +15,21 @@ withBrowser(async (ctx) => {
     return (await r.json()).imported?.[0];
   })()`);
   assert.ok(game, "could not seed the game");
-  await evaluate(`window.reports = 0`);
   await command("Page.reload");
   await view("home");
-  await evaluate(`(() => {
-    window.reports = 0;
-    const original = window.fetch.bind(window);
-    window.fetch = (...args) => {
-      if (/\\/report(\\?|$)/.test(args[0].url || args[0])) window.reports += 1;
-      return original(...args);
-    };
-  })()`);
+  await watchFetch("/api/games/{id}/report");
+  const reports = async () => (await fetched("/api/games/{id}/report")).length;
 
   const text = sel => evaluate(`document.querySelector(${JSON.stringify(sel)})?.textContent.trim() || ""`);
   const at = () => evaluate(`document.querySelector(".review-sheet [aria-current]")?.dataset.ply || "0"`);
   const key = k => evaluate(`document.body.dispatchEvent(new KeyboardEvent("keydown", {key: ${JSON.stringify(k)}, bubbles: true, cancelable: true}))`);
   const piece = sq => evaluate(`!!document.querySelector('.review [data-square="${sq}"] svg')`);
-  const square = async (root, name) => {
-    const p = await evaluate(`(() => { const r = document.querySelector('${root} [data-square="${name}"]').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()`);
-    for (const type of ["mousePressed", "mouseReleased"]) await command("Input.dispatchMouseEvent", { type, ...p, button: "left", clickCount: 1 });
-  };
-  const move = async (from, to) => { await square(".review", from); await square(".review", to); };
+  const move = async (from, to) => { await clickSquare(".review", from); await clickSquare(".review", to); };
   const cell = (label, side) => evaluate(`Number(document.querySelector('.review-table [data-label="${label}"] td:nth-of-type(${side === "white" ? 1 : 2})')?.textContent)`);
   const accuracy = side => evaluate(`parseInt(document.querySelector('[data-accuracy="${side}"]')?.textContent)`);
 
   // Library game -> Analysis -> Review.
-  await destination("workbench");
-  await click('[data-open-view="database"]');
-  await view("database");
+  await open("workbench", "database");
   await waitFor(() => evaluate(`!!document.querySelector('[data-game-id="${game}"]')`), "game not listed");
   await click(`[data-game-id="${game}"]`);
   await view("analysis");
@@ -117,13 +104,13 @@ withBrowser(async (ctx) => {
   assert.equal(await text(".review-line"), "", "the game's own move started a line");
 
   // Leaving and coming back reuses the verdict; the New tab card finds the same tab.
-  assert.equal(await evaluate("window.reports"), 1, "the engine ran more than once");
+  assert.equal(await reports(), 1, "the engine ran more than once");
   await destination("home");
   await view("home");
   await destination("workbench");
   await click('[data-open-view="review"]');
   await waitFor(() => evaluate(`!!document.querySelector('[data-accuracy="white"]')`), "the review did not come back");
-  assert.equal(await evaluate("window.reports"), 1, "coming back ran the engine again");
+  assert.equal(await reports(), 1, "coming back ran the engine again");
   const tabs = () => evaluate(`document.querySelectorAll(".ws-kind.kind-review").length`);
   assert.equal(await tabs(), 1, "one game has more than one review tab");
   await command("Page.reload");

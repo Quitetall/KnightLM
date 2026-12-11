@@ -46,11 +46,7 @@ struct Setup {
 
 impl Setup {
     fn load() -> Self {
-        let stored = web_sys::window()
-            .and_then(|w| w.local_storage().ok().flatten())
-            .and_then(|s| s.get_item(SETUP_KEY).ok().flatten())
-            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-            .unwrap_or(Value::Null);
+        let stored = crate::store::get_json::<Value>(SETUP_KEY).unwrap_or(Value::Null);
         let time = stored["time"].as_str().unwrap_or("5+3");
         let time = TIME_CONTROLS
             .iter()
@@ -91,9 +87,7 @@ impl Setup {
             "turn_board": self.turn_board.get_untracked(),
             "ai": self.ai_chosen.get_untracked().then(|| self.ai.get_untracked()),
         });
-        if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
-            let _ = storage.set_item(SETUP_KEY, &value.to_string());
-        }
+        crate::store::set(SETUP_KEY, &value.to_string());
     }
 
     /// Your colour for the next game; "random" is decided here.
@@ -118,9 +112,8 @@ struct Models {
     runtime: Runtime,
     /// Chat on is a coach turn (the model may talk and draw on the board).
     chat_on: RwSignal<bool>,
-    /// 0 is the opponent itself; k + 1 is the k-th model of `coach_options`.
-    coach_choice: RwSignal<usize>,
-    stored_coach: RwSignal<Option<(String, String)>>,
+    /// The coach model as (provider, model); None is the opponent itself.
+    coach: RwSignal<Option<(String, String)>>,
     thinking: RwSignal<bool>,
     samples: RwSignal<u8>,
     temperature: RwSignal<f32>,
@@ -136,8 +129,7 @@ impl Models {
             scanning: RwSignal::new(false),
             runtime: Runtime::new(),
             chat_on: RwSignal::new(true),
-            coach_choice: RwSignal::new(0),
-            stored_coach: RwSignal::new(None),
+            coach: RwSignal::new(None),
             thinking: RwSignal::new(false),
             samples: RwSignal::new(5),
             temperature: RwSignal::new(0.6),
@@ -147,7 +139,9 @@ impl Models {
 
     fn scan(self) {
         self.scanning.set(true);
-        // Outlives the view: a write is finished even if the view closes.
+        // Outlives the view: `scanning` is Play's, but the Scan button sits in a panel that
+        // is rebuilt when the opponent or the game changes; cancelled with that panel, the
+        // scan would leave `scanning` set and the button disabled.
         spawn_local(async move {
             if let Ok(endpoints) = db_api::scan_local_providers().await {
                 let responding: Vec<_> = endpoints.into_iter().filter(|e| e.responding).collect();
@@ -192,7 +186,10 @@ impl Models {
                 if let Some(chat) = chat {
                     self.chat_on.set(chat);
                 }
-                self.stored_coach.set(coach);
+                // A pick made while the seats loaded wins.
+                if self.coach.get_untracked().is_none() {
+                    self.coach.set(coach);
+                }
             }
         });
     }
@@ -244,13 +241,16 @@ impl Models {
         options
     }
 
+    /// The coach a turn uses: the one chosen, while it is on offer (the coach
+    /// list shows "same as opponent" otherwise).
     fn coach_seat(self) -> Option<(String, String)> {
-        let index = self.coach_choice.get_untracked().checked_sub(1)?;
-        self.coach_options().into_iter().nth(index)
+        self.coach
+            .get_untracked()
+            .filter(|coach| self.coach_options().contains(coach))
     }
 
     fn save_chat(self) {
-        let (chat, coach) = (self.chat_on.get_untracked(), self.coach_seat());
+        let (chat, coach) = (self.chat_on.get_untracked(), self.coach.get_untracked());
         // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
             if let Err(error) = db_api::save_chat_seats(chat, coach).await {
@@ -292,11 +292,11 @@ impl Models {
     }
 
     /// The seat for an AI key, starting or loading the model if it needs it.
-    async fn seat_for(self, key: &str, default_model: &str) -> Result<Value, String> {
+    async fn seat_for(self, key: &str, default_model: &str, lang: &str) -> Result<Value, String> {
         match key {
             "bot" => Ok(model_seat(BOT_PROVIDER, BOT_MODEL)),
             "knightlm" => {
-                let provider = self.runtime.start().await?;
+                let provider = self.runtime.start(lang).await?;
                 Ok(model_seat(&provider, "knightlm"))
             }
             "lamu" => {
@@ -364,8 +364,9 @@ struct Play {
     live: RwSignal<Option<String>>,
     /// Wall-clock time, refreshed while a timed game runs.
     now: RwSignal<i64>,
-    /// The game and ply a timeout was already reported for.
-    flagged: RwSignal<Option<(String, usize)>>,
+    /// The game and ply a timeout was reported for, and the time (ms) before
+    /// which it is not reported again.
+    flagged: RwSignal<Option<(String, usize, i64)>>,
 }
 
 impl Play {
@@ -381,9 +382,14 @@ impl Play {
         });
     }
 
+    /// Whether the game `id` is still the one on the board.
+    fn on_board(self, id: &str) -> bool {
+        self.id().as_deref() == Some(id)
+    }
+
     /// Show a payload if it is still the game on the board.
     fn show(self, id: &str, payload: Value) {
-        if self.id().as_deref() == Some(id) && payload.get("id").is_some() {
+        if self.on_board(id) && payload.get("id").is_some() {
             self.detail.set(Some(payload));
         }
     }
@@ -392,7 +398,11 @@ impl Play {
         spawn_in_view(async move {
             match ai_api::get_ai_match(&id).await {
                 Ok(value) => self.show(&id, value),
-                Err(error) => self.message.set(plain(&error)),
+                Err(error) => {
+                    if self.on_board(&id) {
+                        self.message.set(plain(&error));
+                    }
+                }
             }
         });
     }
@@ -470,6 +480,10 @@ impl Play {
                 return;
             }
             self.busy.set(false);
+            // Another game (or the setup) is on the board now: this answer is not its.
+            if !self.on_board(&id) {
+                return;
+            }
             match reply {
                 Ok(reply) => {
                     if route == "model-move" {
@@ -540,12 +554,13 @@ impl Play {
             Opponent::Ai => {
                 let key = self.setup.ai.get_untracked();
                 let default_model = self.ctx.state.settings_model.get_untracked();
+                let lang = self.language.get_untracked();
                 self.busy.set(true);
                 self.message.set(String::new());
                 // Outlives the view: "Use the test bot" starts a game and is removed by its own
                 // click, which would cancel the start and leave Play busy for good.
                 spawn_local(async move {
-                    let seat = self.models.seat_for(&key, &default_model).await;
+                    let seat = self.models.seat_for(&key, &default_model, &lang).await;
                     if !self.alive.current() {
                         return;
                     }
@@ -564,10 +579,25 @@ impl Play {
 
     /// Two models play each other; the game is stepped by hand.
     fn watch(self) {
+        if self.busy.get_untracked() {
+            return;
+        }
         let key = self.setup.ai.get_untracked();
         let default_model = self.ctx.state.settings_model.get_untracked();
-        spawn_in_view(async move {
-            match self.models.seat_for(&key, &default_model).await {
+        let lang = self.language.get_untracked();
+        self.busy.set(true);
+        self.message.set(String::new());
+        // Outlives the view: as in `start`, the setup panel that holds the
+        // button may be rebuilt while the model starts, which would cancel this
+        // and leave Play busy for good.
+        spawn_local(async move {
+            let seat = self.models.seat_for(&key, &default_model, &lang).await;
+            if !self.alive.current() {
+                return;
+            }
+            // Back to idle first: `create` does nothing while Play is busy.
+            self.busy.set(false);
+            match seat {
                 Ok(seat) => {
                     let mut config = match_config(Opponent::Ai, seat.clone(), "white", "none");
                     config["white"] = seat;
@@ -621,9 +651,10 @@ impl Play {
                 return;
             }
             self.busy.set(false);
+            let current = self.on_board(&id);
             match reply {
                 Ok(value) => {
-                    if action == "watch/step" {
+                    if action == "watch/step" && current {
                         self.apply_turn(&value);
                     }
                     match value.get("match").cloned().unwrap_or(value) {
@@ -632,7 +663,11 @@ impl Play {
                     }
                     self.reload_list();
                 }
-                Err(error) => self.message.set(plain(&error)),
+                Err(error) => {
+                    if current {
+                        self.message.set(plain(&error));
+                    }
+                }
             }
         });
     }
@@ -720,7 +755,7 @@ impl Play {
         let Some(payload) = self.detail.get_untracked() else {
             return;
         };
-        let pgn = seats::with_seat_names(payload["pgn"].as_str().unwrap_or(""), &payload);
+        let pgn = named_pgn(&payload);
         let ply = self
             .replay_ply
             .get_untracked()
@@ -788,7 +823,15 @@ impl Play {
         let body = json!({"message": text, "coach": coach, "summary": summary, "history": history});
         // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
-            match ai_api::match_action(&id, "chat", body).await {
+            let reply = ai_api::match_action(&id, "chat", body).await;
+            if !self.alive.current() {
+                return;
+            }
+            self.busy.set(false);
+            if !self.on_board(&id) {
+                return;
+            }
+            match reply {
                 Ok(value) => {
                     if let Some(reply) = value["reply"].as_str() {
                         self.chat_log
@@ -798,7 +841,6 @@ impl Play {
                 }
                 Err(error) => self.message.set(plain(&error)),
             }
-            self.busy.set(false);
         });
     }
 
@@ -810,7 +852,8 @@ impl Play {
         if !payload["result"].is_null() {
             return;
         }
-        let Some((white, black)) = live_clocks(&payload, now_ms()) else {
+        let now = now_ms();
+        let Some((white, black)) = live_clocks(&payload, now) else {
             return;
         };
         let out = if payload["turn"] == "black" {
@@ -822,15 +865,41 @@ impl Play {
             return;
         };
         let plies = payload["moves"].as_array().map_or(0, Vec::len);
-        if out > 0 || self.flagged.get_untracked() == Some((id.clone(), plies)) {
+        let due = self
+            .flagged
+            .with_untracked(|flagged| flag_due(flagged.as_ref(), &id, plies, now));
+        if out > 0 || !due {
             return;
         }
-        self.flagged.set(Some((id.clone(), plies)));
+        // In flight: the 200 ms timer must not send a second report meanwhile.
+        self.flagged.set(Some((id.clone(), plies, i64::MAX)));
         // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
-            if let Ok(value) = ai_api::match_action(&id, "tick", json!({})).await {
-                self.show(&id, value);
-                self.reload_list();
+            let reply = ai_api::match_action(&id, "tick", json!({})).await;
+            if !self.alive.current() {
+                return;
+            }
+            let over = reply.as_ref().is_ok_and(|value| !value["result"].is_null());
+            if !over {
+                // Again in a second: the report failed, or the server's clock
+                // still had time left.
+                self.flagged
+                    .set(Some((id.clone(), plies, now_ms() + 1_000)));
+            }
+            match reply {
+                Ok(value) => {
+                    // Over on time: an error the live game showed is moot now.
+                    if over && self.on_board(&id) {
+                        self.message.set(String::new());
+                    }
+                    self.show(&id, value);
+                    self.reload_list();
+                }
+                Err(error) => {
+                    if self.on_board(&id) {
+                        self.message.set(plain(&error));
+                    }
+                }
             }
         });
     }
@@ -913,16 +982,6 @@ pub fn play(ctx: AppCtx) -> impl IntoView {
             play.setup.ai.set("knightlm".into());
         }
     });
-    // The stored coach seat selects its option once the lists have loaded.
-    Effect::new(move |_| {
-        let options = play.models.coach_options();
-        if let Some(stored) = play.models.stored_coach.get()
-            && play.models.coach_choice.get_untracked() == 0
-            && let Some(index) = options.iter().position(|option| *option == stored)
-        {
-            play.models.coach_choice.set(index + 1);
-        }
-    });
     // The clocks run between server updates.
     if let Ok(handle) = set_interval_with_handle(
         move || {
@@ -967,6 +1026,14 @@ pub fn play(ctx: AppCtx) -> impl IntoView {
             </aside>
         </section>
     }
+}
+
+/// Whether a flag at `plies` in game `id` is to be reported at `now`: not
+/// while an earlier report for it is in flight or waits out its retry delay.
+fn flag_due(flagged: Option<&(String, usize, i64)>, id: &str, plies: usize, now: i64) -> bool {
+    !flagged.is_some_and(|(flagged_id, flagged_plies, not_before)| {
+        flagged_id == id && *flagged_plies == plies && now < *not_before
+    })
 }
 
 fn other(color: &'static str) -> &'static str {
@@ -1106,73 +1173,37 @@ fn premove_board(fen: &str, color: &str, queue: &[String]) -> Option<(String, bo
 /// piece. The side to move is left for `premove_fen`.
 fn premove_shown(fen: &str, uci: &str) -> Option<String> {
     let mut fields: Vec<String> = fen.split_whitespace().map(str::to_owned).collect();
-    let mut squares = [' '; 64];
-    for (row, rank) in fields.first()?.split('/').enumerate() {
-        let mut file = 0;
-        for c in rank.chars() {
-            if let Some(gap) = c.to_digit(10) {
-                file += gap as usize;
-            } else {
-                *squares.get_mut((7 - row) * 8 + file)? = c;
-                file += 1;
-            }
-        }
-    }
+    let mut squares = crate::model::pieces_from_fen(fen);
     let square = |name: &str| brick_chess::scene::name_to_index(name);
     let from = square(uci.get(0..2)?)?;
     let to = square(uci.get(2..4)?)?;
-    let piece = squares[from];
-    if piece == ' ' {
-        return None;
-    }
+    let piece = squares[from]?;
     let white = piece.is_ascii_uppercase();
     let lower = piece.to_ascii_lowercase();
-    if lower == 'p' && from % 8 != to % 8 && squares[to] == ' ' {
+    if lower == 'p' && from % 8 != to % 8 && squares[to].is_none() {
         // En passant: the pawn beside, if one of the other side's stands there.
         let beside = from / 8 * 8 + to % 8;
         let theirs = if white { 'p' } else { 'P' };
-        if squares[beside] == theirs {
-            squares[beside] = ' ';
+        if squares[beside] == Some(theirs) {
+            squares[beside] = None;
         }
     }
     if lower == 'k' && from / 8 == to / 8 && from.abs_diff(to) == 2 {
         let (rook_from, rook_to) = if to > from {
             (from + 3, from + 1)
         } else {
-            (from - 4, from - 1)
+            (from.checked_sub(4)?, from - 1)
         };
-        squares[rook_to] = squares[rook_from];
-        squares[rook_from] = ' ';
+        let rook = squares.get_mut(rook_from)?.take();
+        *squares.get_mut(rook_to)? = rook;
     }
-    squares[from] = ' ';
-    squares[to] = match uci.chars().nth(4) {
+    squares[from] = None;
+    squares[to] = Some(match uci.chars().nth(4) {
         Some(promoted) if white => promoted.to_ascii_uppercase(),
         Some(promoted) => promoted.to_ascii_lowercase(),
         None => piece,
-    };
-    let mut placement = String::new();
-    for row in 0..8 {
-        let mut gap = 0;
-        for file in 0..8 {
-            match squares[(7 - row) * 8 + file] {
-                ' ' => gap += 1,
-                c => {
-                    if gap > 0 {
-                        placement.push_str(&gap.to_string());
-                        gap = 0;
-                    }
-                    placement.push(c);
-                }
-            }
-        }
-        if gap > 0 {
-            placement.push_str(&gap.to_string());
-        }
-        if row < 7 {
-            placement.push('/');
-        }
-    }
-    fields[0] = placement;
+    });
+    *fields.first_mut()? = crate::model::placement_from_pieces(&squares);
     // Castling rights follow the pieces, as after a real move: a board will not
     // hold a position whose rights name a king or rook that has left home.
     if let Some(rights) = fields.get_mut(2) {
@@ -1203,20 +1234,12 @@ fn premove_shown(fen: &str, uci: &str) -> Option<String> {
 /// ← → step through the game, Home and End jump to its ends (your keybinds),
 /// Esc drops a queued premove. Keys typed into a field are text.
 fn play_keys(play: Play) {
-    use wasm_bindgen::JsCast;
     let keybinds = play.ctx.state.keybinds;
     let handle = window_event_listener(leptos::ev::keydown, move |ev| {
         if ev.default_prevented() || ev.ctrl_key() || ev.meta_key() || ev.alt_key() {
             return;
         }
-        let typing = ev
-            .target()
-            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-            .is_some_and(|el| {
-                matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT")
-                    || el.closest("[contenteditable]").ok().flatten().is_some()
-            });
-        if typing {
+        if crate::focus::typing(&ev) {
             return;
         }
         let key = ev.key();
@@ -1284,9 +1307,9 @@ fn board_state(play: Play) -> Option<BoardState> {
     let last_move = shown
         .checked_sub(1)
         .and_then(|index| payload["moves"][index]["uci"].as_str())
-        .filter(|uci| uci.len() >= 4)
-        .map(|uci| brick_chess::Shape::Highlight {
-            squares: vec![uci[0..2].to_string(), uci[2..4].to_string()],
+        .and_then(crate::board::uci_squares)
+        .map(|(from, to)| brick_chess::Shape::Highlight {
+            squares: vec![from.to_owned(), to.to_owned()],
             color: "last".into(),
         });
     let turn = payload["turn"].as_str().unwrap_or("white");
@@ -1329,9 +1352,9 @@ fn board_state(play: Play) -> Option<BoardState> {
     let fen = premove_state.map_or(fen, |(board, _)| board);
     let premove_marks = queued
         .iter()
-        .filter(|uci| uci.len() >= 4)
-        .map(|uci| brick_chess::Shape::Highlight {
-            squares: vec![uci[0..2].to_string(), uci[2..4].to_string()],
+        .filter_map(|uci| crate::board::uci_squares(uci))
+        .map(|(from, to)| brick_chess::Shape::Highlight {
+            squares: vec![from.to_owned(), to.to_owned()],
             color: "premove".into(),
         })
         .collect();
@@ -1366,7 +1389,6 @@ fn board(play: Play) -> impl IntoView {
                     board_only=true
                     resize_key="play"
                     read_only=true
-                    lang=language.into()
                 />
             </div>
         }
@@ -1413,7 +1435,6 @@ fn board(play: Play) -> impl IntoView {
                     shapes.extend(play.marks.get());
                     shapes
                 })
-                lang=language.into()
                 // Right-drag draws an arrow, a right-click marks a square (again
                 // removes it); with premoves queued a right-click cancels them instead.
                 on_shape=Callback::new(move |shape: brick_chess::Shape| {
@@ -1626,15 +1647,28 @@ fn ai_fields(play: Play) -> impl IntoView {
             <summary>{t("play.model_settings")}</summary>
             <label class="lab">
                 {t("play.coach_model")}
+                // An option's value is "provider|model"; providers hold no '|'.
                 <select class="play-coach" disabled=move || !models.chat_on.get()
-                    prop:value=move || models.coach_choice.get().to_string()
+                    prop:value=move || {
+                        models.coach.get()
+                            .filter(|coach| models.coach_options().contains(coach))
+                            .map(|(provider, model)| format!("{provider}|{model}"))
+                            .unwrap_or_default()
+                    }
                     on:change=move |event| {
-                        models.coach_choice.set(event_target_value(&event).parse().unwrap_or(0));
+                        let picked = event_target_value(&event);
+                        models.coach.set(
+                            picked.split_once('|').map(|(provider, model)| (provider.to_string(), model.to_string())),
+                        );
                         models.save_chat();
                     }>
-                    <option value="0">{t("play.coach_same")}</option>
-                    {move || models.coach_options().into_iter().enumerate().map(|(index, (_, model))| view! {
-                        <option value=index + 1 selected=move || models.coach_choice.get() == index + 1>{model}</option>
+                    <option value="">{t("play.coach_same")}</option>
+                    {move || models.coach_options().into_iter().map(|(provider, model)| {
+                        let value = format!("{provider}|{model}");
+                        let pair = (provider, model.clone());
+                        view! {
+                            <option value=value selected=move || models.coach.get().as_ref() == Some(&pair)>{model}</option>
+                        }
                     }).collect_view()}
                 </select>
             </label>
@@ -1807,20 +1841,16 @@ fn game_panel(play: Play, payload: Value) -> impl IntoView {
     let state = payload["state"].as_str().unwrap_or("").replace('_', " ");
     let status = move || {
         let lang = language.get();
+        let side_turn = || {
+            let side = i18n::side(&lang, turn != "black");
+            i18n::tf(&lang, "play.side_turn", &[("side", side.to_string())])
+        };
         if tournament {
             i18n::t(&lang, "play.tournament_step_hint").to_string()
         } else if watching {
-            format!("{state} · {turn} to move")
+            format!("{state} · {}", side_turn())
         } else if local {
-            let side = i18n::t(
-                &lang,
-                if turn == "black" {
-                    "common.black"
-                } else {
-                    "common.white"
-                },
-            );
-            i18n::tf(&lang, "play.side_turn", &[("side", side.to_string())])
+            side_turn()
         } else if !machine_turn {
             i18n::t(&lang, "play.your_turn").to_string()
         } else if play.busy.get() {
@@ -1835,11 +1865,12 @@ fn game_panel(play: Play, payload: Value) -> impl IntoView {
             <h2>{title}</h2>
             <div class="match-status" role="status">{status}</div>
             {move || play.vote.get().map(|vote| {
-                let summary = i18n::t(&language.get(), "play.knightlm_vote")
-                    .replace("{votes}", &vote["winning_votes"].to_string())
-                    .replace("{legal}", &vote["legal_samples"].to_string())
-                    .replace("{samples}", &vote["samples"].to_string())
-                    .replace("{direct}", vote["direct_move"].as_str().unwrap_or(""));
+                let summary = i18n::tf(&language.get(), "play.knightlm_vote", &[
+                    ("votes", vote["winning_votes"].to_string()),
+                    ("legal", vote["legal_samples"].to_string()),
+                    ("samples", vote["samples"].to_string()),
+                    ("direct", vote["direct_move"].as_str().unwrap_or("").to_string()),
+                ]);
                 view! { <p class="hint">{summary}</p> }
             })}
             {scoresheet(play, &payload)}
@@ -1880,11 +1911,11 @@ fn game_panel(play: Play, payload: Value) -> impl IntoView {
                     <button type="button" class="btn match-step-5" disabled=move || play.busy.get()
                         on:click=move |_| play.act("watch/step", json!({"plies": 5}))>{t("play.step5")}</button>
                     <button type="button" class="btn match-pause"
-                        on:click=move |_| play.act("watch/pause", json!({}))>{t("play.pause")}</button>
+                        on:click=move |_| play.act("watch/pause", json!({}))>{t("common.pause")}</button>
                     <button type="button" class="btn match-resume"
                         on:click=move |_| play.act("watch/resume", json!({}))>{t("play.resume")}</button>
                     <button type="button" class="btn match-reset"
-                        on:click=move |_| play.act("watch/reset", json!({}))>{t("play.reset")}</button>
+                        on:click=move |_| play.act("watch/reset", json!({}))>{t("common.reset")}</button>
                 })}
             </div>
             {(has_model && !watching).then(|| chat_box(play))}
@@ -1915,7 +1946,6 @@ fn chat_box(play: Play) -> impl IntoView {
                                 load_fen=Signal::derive(move || Some((fen.clone(), "standard".into())))
                                 board_only=true
                                 read_only=true
-                                lang=language.into()
                             />
                         </div>
                     })}
@@ -1941,7 +1971,8 @@ fn result_panel(play: Play, payload: Value) -> impl IntoView {
     let t = move |key: &'static str| move || i18n::t(&language.get(), key);
     let (head, why) = result_keys(&payload).unwrap_or(("play.result_over", "play.game_over"));
     let plies = payload["moves"].as_array().map_or(0, Vec::len);
-    let pgn = payload["pgn"].as_str().unwrap_or("").to_string();
+    // The names the screen shows, as in the Library copy.
+    let pgn = named_pgn(&payload);
     let tournament = payload["tournament"] == true;
     // A finished game goes to the Library by itself; tournament games are kept
     // by the tournament.
@@ -1954,9 +1985,8 @@ fn result_panel(play: Play, payload: Value) -> impl IntoView {
         <div class="play-result">
             <p class="result-head" role="status">{t(head)}</p>
             <p class="result-why">
-                {move || i18n::tf(&language.get(), if plies.div_ceil(2) == 1 { "play.result_line_one" } else { "play.result_line" }, &[
+                {move || i18n::tn(&language.get(), plies.div_ceil(2), "play.result_line_1", "play.result_line", &[
                     ("why", i18n::t(&language.get(), why).to_string()),
-                    ("moves", plies.div_ceil(2).to_string()),
                 ])}
             </p>
             <div class="result-actions">
@@ -1989,8 +2019,8 @@ enum Then {
 }
 
 #[cfg(test)]
-mod premove_tests {
-    use super::{after_move, premove_board, premove_fen, premove_legal};
+mod tests {
+    use super::{after_move, flag_due, premove_board, premove_fen, premove_legal, premove_shown};
 
     const AFTER_E4: &str = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1";
 
@@ -2050,11 +2080,6 @@ mod premove_tests {
         assert!(!more, "a third premove was allowed after a check");
         assert!(board.contains(" b "), "{board}");
     }
-}
-
-#[cfg(test)]
-mod premove_shown_tests {
-    use super::{premove_board, premove_shown};
 
     #[test]
     fn a_premove_capture_is_shown_on_an_empty_square() {
@@ -2089,10 +2114,18 @@ mod premove_shown_tests {
     }
 
     #[test]
-    fn a_premove_giving_check_ends_the_queue() {
-        // Qh5xf7+ would leave Black in check with White to move: no more premoves.
-        let fen = "rnbqkbnr/pppp1ppp/8/4p2Q/4P3/8/PPPP1PPP/RNB1KBNR b KQkq - 1 2";
-        let (_, more) = premove_board(fen, "white", &["h5f7".into()]).unwrap();
-        assert!(!more);
+    fn a_flag_is_reported_again_until_the_game_ends() {
+        let id = "m1";
+        assert!(flag_due(None, id, 10, 5_000));
+        // In flight: not again until it answers.
+        let sent = (id.to_string(), 10, i64::MAX);
+        assert!(!flag_due(Some(&sent), id, 10, 5_000));
+        // It failed, or came too early: again once the delay is over.
+        let retry = (id.to_string(), 10, 6_000);
+        assert!(!flag_due(Some(&retry), id, 10, 5_999));
+        assert!(flag_due(Some(&retry), id, 10, 6_000));
+        // Another ply or another game is a new flag.
+        assert!(flag_due(Some(&sent), id, 11, 5_000));
+        assert!(flag_due(Some(&sent), "m2", 10, 5_000));
     }
 }

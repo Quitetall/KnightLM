@@ -1,3 +1,5 @@
+// Vision through a real download: the 104 MB board model from Hugging Face, twice.
+// It needs the internet, so it runs only when named.
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 const { createHash } = require("node:crypto");
@@ -85,10 +87,10 @@ withBrowser(async ({ base, command, evaluate, click, clickText, setField, destin
   await waitFor(() => evaluate('document.querySelector(".editor")?.textContent.includes("pieces detected")'), "scan review feedback missing");
 
   // Correct the review to a known legal position through the palette.
-  await clickText(".editor .palette button", "⌫");
+  await clickText(".editor .editor-palette button", "⌫");
   await evaluate('[...document.querySelectorAll("[data-edit-square]")].forEach(cell=>cell.click())');
   for (const [index, squares] of [[1,["e1"]],[3,["a1","h1"]],[7,["e8"]],[6,["d5"]],[12,["e5"]]]) {
-    await click(`.editor .palette button:nth-child(${index})`);
+    await click(`.editor .editor-palette button:nth-child(${index})`);
     for (const square of squares) await click(`[data-edit-square="${square}"]`);
   }
   const placement = () => evaluate('[...document.querySelectorAll("[data-edit-square]")].map(cell=>cell.textContent).join("")');

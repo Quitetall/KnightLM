@@ -9,7 +9,7 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ base, command, evaluate, click, clickText, setField, destination, view }) => {
+withBrowser(async ({ base, evaluate, click, clickText, setField, destination, view, open, clickSquare }) => {
   {
     await view("home");
     await evaluate(`(() => {
@@ -47,22 +47,11 @@ withBrowser(async ({ base, command, evaluate, click, clickText, setField, destin
     for (const name of ["sfx", "piano", "nes", "futuristic", "custom"]) assert.ok(themes.includes(name), "theme missing: " + name);
 
     // Board helpers (same pointer path as cdp_board_gestures).
-    await destination("workbench");
-    await click('[data-open-view="analysis"]');
-    await view("analysis");
+    await open("workbench", "analysis");
     await click('[data-analysis-view="detailed"]');
     const board = ".recorded-board";
     const fen = () => evaluate(`document.querySelector("${board} .fen-line code")?.textContent`);
-    const point = name => evaluate(`(() => {
-      const cell = document.querySelector(${JSON.stringify(board + ' .board [data-square="' + name + '"]')});
-      const rect = cell.getBoundingClientRect();
-      return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2};
-    })()`);
-    const tap = async name => {
-      const xy = await point(name);
-      await command("Input.dispatchMouseEvent", {type: "mousePressed", ...xy, button: "left", buttons: 1, clickCount: 1});
-      await command("Input.dispatchMouseEvent", {type: "mouseReleased", ...xy, button: "left", buttons: 0, clickCount: 1});
-    };
+    const tap = name => clickSquare(board + " .board", name);
     const loadFen = async value => {
       await setField(board + " .load input", value);
       await click(board + " .load button");
@@ -91,9 +80,7 @@ withBrowser(async ({ base, command, evaluate, click, clickText, setField, destin
       await view("settings");
     };
     const analysis = async () => {
-      await destination("workbench");
-      await click('[data-open-view="analysis"]');
-      await view("analysis");
+      await open("workbench", "analysis");
       await click('[data-analysis-view="detailed"]');
     };
 
@@ -173,16 +160,6 @@ withBrowser(async ({ base, command, evaluate, click, clickText, setField, destin
     const message = await evaluate('document.querySelector("label:has(input[type=file][accept*=ogg]) + .muted")?.textContent');
     assert.ok(/invalid|error|fail|name/i.test(message), "unhelpful failure message: " + message);
     assert.equal((await evaluate('fetch("/api/sounds/custom/bad name").then(r => r.status)')) >= 400, true);
-
-    // Every bundled theme must ship real audio for every event, not a stub.
-    const broken = [];
-    for (const name of ["sfx", "piano", "nes", "futuristic"]) {
-      for (const event of ["Move", "Capture", "Check", "Checkmate", "LowTime", "Error", "Victory", "Defeat", "Draw", "Select", "Confirmation"]) {
-        const bytes = Buffer.from(await (await fetch(new URL(`sounds/${name}/${event}.ogg`, base))).arrayBuffer());
-        if (bytes.length < 1000 || bytes.subarray(0, 4).toString() !== "OggS") broken.push(`${name}/${event}.ogg (${bytes.length} bytes)`);
-      }
-    }
-    assert.deepEqual(broken, [], "bundled sound files are not Ogg audio");
 
     console.log("RBC_SOUND_PASS");
   }

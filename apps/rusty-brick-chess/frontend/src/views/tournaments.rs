@@ -1,7 +1,7 @@
 //! The Tournaments page: model tournaments, their pairings and standings, and the
 //! leaderboard across every rated game.
 
-use crate::latest::spawn_in_view;
+use crate::latest::{Latest, spawn_in_view};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -15,7 +15,8 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
     let board_rows = RwSignal::new(Vec::<ai_api::LeaderboardRow>::new());
     let board_metrics = RwSignal::new(Vec::<ai_api::ModelMetrics>::new());
     let board_filter = RwSignal::new(String::new());
-    let tournaments = RwSignal::new(Vec::<ai_api::TournamentRow>::new());
+    // None until the list has loaded once, so a failed load is not shown as "none yet".
+    let tournaments = RwSignal::new(None::<Vec<ai_api::TournamentRow>>);
     let tournament_id = RwSignal::new(None::<String>);
     let tournament_detail = RwSignal::new(None::<ai_api::TournamentDetail>);
     let tour_name = RwSignal::new(String::new());
@@ -26,26 +27,37 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
 
     let reload_board = move || {
         spawn_in_view(async move {
-            if let Ok(rows) = ai_api::leaderboard().await {
-                board_rows.set(rows);
+            match ai_api::leaderboard().await {
+                Ok(rows) => board_rows.set(rows),
+                Err(error) => message.set(error),
             }
-            if let Ok(rows) = ai_api::metrics().await {
-                board_metrics.set(rows);
+            match ai_api::metrics().await {
+                Ok(rows) => board_metrics.set(rows),
+                Err(error) => message.set(error),
             }
         });
     };
+    let tournaments_load = Latest::new();
     let reload_tournaments = move || {
+        let ticket = tournaments_load.ticket();
         spawn_in_view(async move {
-            if let Ok(list) = ai_api::list_tournaments().await {
-                tournaments.set(list);
+            let list = ai_api::list_tournaments().await;
+            if !ticket.current() {
+                return;
+            }
+            match list {
+                Ok(list) => tournaments.set(Some(list)),
+                Err(error) => message.set(error),
             }
         });
     };
 
+    // Also called after an action's await, where no view owner is current, so
+    // this task is not cancelled with the view: read only with try_.
     let load_tournament = move |id: String| {
         spawn_in_view(async move {
             let detail = ai_api::tournament_detail(&id).await;
-            if tournament_id.get_untracked().as_deref() == Some(&id) {
+            if tournament_id.try_get_untracked().flatten().as_deref() == Some(&id) {
                 match detail {
                     Ok(detail) => tournament_detail.set(Some(detail)),
                     Err(error) => message.set(error),
@@ -144,13 +156,11 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
                                         .into_iter()
                                         .filter(|row| filter.is_empty() || row.competitor.to_lowercase().contains(&filter))
                                         .map(|row| {
-                                            let legal = metrics
-                                                .iter()
-                                                .find(|m| row.competitor.contains(&m.model))
+                                            let matched = metrics.iter().find(|m| row.competitor.contains(&m.model));
+                                            let legal = matched
                                                 .and_then(|m| m.legal_rate)
                                                 .map(|rate| format!("{:.0}%", rate * 100.0))
                                                 .unwrap_or_else(|| "—".to_string());
-                                            let matched = metrics.iter().find(|m| row.competitor.contains(&m.model));
                                             let turns = matched.map(|m| m.turns).unwrap_or(0);
                                             let tokens = matched
                                                 .map(|m| m.tokens_in + m.tokens_out)
@@ -237,7 +247,7 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
                             <button class="tournament-pause"
                                 disabled=move || tour_busy.get() || tournament_id.get().is_none()
                                 on:click=move |_| act("pause")>
-                                {move || i18n::t(&language.get(), "play.pause")}
+                                {move || i18n::t(&language.get(), "common.pause")}
                             </button>
                             <button class="tournament-export" on:click=move |_| {
                                 if let Some(id) = tournament_id.get_untracked() {
@@ -260,7 +270,9 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
                         </div>
                         <ul class="tournament-list">
                             {move || {
-                                let list = tournaments.get();
+                                let Some(list) = tournaments.get() else {
+                                    return ().into_any();
+                                };
                                 if list.is_empty() {
                                     return view! { <li class="muted">{move || i18n::t(&language.get(), "play.no_tournaments")}</li> }.into_any();
                                 }

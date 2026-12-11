@@ -20,7 +20,6 @@ pub struct SettingsResponse {
     pub hash_mb: u32,
     pub syzygy_path: Option<String>,
     pub variant_engine_path: Option<String>,
-    pub online_explorer: bool,
     pub animate_last_move: bool,
     pub sound_enabled: bool,
     pub sound_theme: String,
@@ -33,10 +32,13 @@ pub struct SettingsResponse {
     pub engines: Vec<EngineEntry>,
 }
 
-pub(crate) fn effective(state: &AppState) -> SettingsResponse {
-    let stored = state.db.settings().unwrap_or_default();
+/// The settings in force: each stored value, else its default. A failed read
+/// is an error and not the defaults, which a save would write over the stored
+/// values.
+pub(crate) async fn effective(state: &AppState) -> Result<SettingsResponse, ApiError> {
+    let stored = state.with_db(|db| db.settings()).await?;
     let get = |k: &str| stored.get(k).cloned().filter(|v| !v.trim().is_empty());
-    SettingsResponse {
+    Ok(SettingsResponse {
         engine_path: get("engine_path").or_else(|| state.engine_path.clone()),
         model_url: get("model_url").or_else(|| state.model_url.clone()),
         depth: get("depth")
@@ -55,7 +57,6 @@ pub(crate) fn effective(state: &AppState) -> SettingsResponse {
         hash_mb: get("hash_mb").and_then(|v| v.parse().ok()).unwrap_or(0),
         syzygy_path: get("syzygy_path"),
         variant_engine_path: get("variant_engine_path"),
-        online_explorer: get("online_explorer").as_deref() == Some("true"),
         animate_last_move: get("animate_last_move").as_deref() == Some("true"),
         sound_enabled: get("sound_enabled").as_deref() != Some("false"),
         sound_theme: get("sound_theme").unwrap_or_else(|| "sfx".into()),
@@ -105,11 +106,13 @@ pub(crate) fn effective(state: &AppState) -> SettingsResponse {
                     })
                     .unwrap_or_default()
             }),
-    }
+    })
 }
 
-pub async fn get_settings(State(state): State<AppState>) -> Json<SettingsResponse> {
-    Json(effective(&state))
+pub async fn get_settings(
+    State(state): State<AppState>,
+) -> Result<Json<SettingsResponse>, ApiError> {
+    Ok(Json(effective(&state).await?))
 }
 
 #[derive(Deserialize)]
@@ -143,8 +146,6 @@ pub struct SettingsInput {
     #[serde(default)]
     pub variant_engine_path: Option<String>,
     #[serde(default)]
-    pub online_explorer: Option<bool>,
-    #[serde(default)]
     pub animate_last_move: Option<bool>,
     #[serde(default)]
     pub sound_enabled: Option<bool>,
@@ -168,97 +169,67 @@ pub async fn put_settings(
     State(state): State<AppState>,
     Json(body): Json<SettingsInput>,
 ) -> Result<Json<SettingsResponse>, ApiError> {
-    if let Some(v) = body.engine_path {
-        state.db.set_setting("engine_path", v.trim())?;
+    // Everything that can be refused is checked before anything is written.
+    let ui_look = body.ui_look.map(|v| v.trim().to_owned());
+    if let Some(look) = ui_look.as_deref().filter(|look| !UI_LOOKS.contains(look)) {
+        return Err(ApiError::BadRequest(format!("unknown look: {look}")));
     }
-    if let Some(v) = body.model_url {
-        state.db.set_setting("model_url", v.trim())?;
-    }
-    if let Some(d) = body.depth {
-        state.db.set_setting("depth", &d.to_string())?;
-    }
-    if let Some(v) = body.ui_look {
-        let v = v.trim();
-        if !UI_LOOKS.contains(&v) {
-            return Err(ApiError::BadRequest(format!("unknown look: {v}")));
-        }
-        state.db.set_setting("ui_look", v)?;
-    }
-    if let Some(v) = body.theme {
-        state.db.set_setting("theme", v.trim())?;
-    }
-    if let Some(v) = body.pieces {
-        state.db.set_setting("pieces", v.trim())?;
-    }
-    if let Some(v) = body.board_light {
-        state.db.set_setting("board_light", v.trim())?;
-    }
-    if let Some(v) = body.board_dark {
-        state.db.set_setting("board_dark", v.trim())?;
-    }
-    if let Some(v) = body.show_coords {
-        state
-            .db
-            .set_setting("show_coords", if v { "true" } else { "false" })?;
-    }
-    if let Some(v) = body.language {
-        state.db.set_setting("language", v.trim())?;
-    }
-    if let Some(v) = body.threads {
-        state.db.set_setting("threads", &v.to_string())?;
-    }
-    if let Some(v) = body.hash_mb {
-        state.db.set_setting("hash_mb", &v.to_string())?;
-    }
-    if let Some(v) = body.syzygy_path {
-        state.db.set_setting("syzygy_path", v.trim())?;
-    }
-    if let Some(v) = body.variant_engine_path {
-        state.db.set_setting("variant_engine_path", v.trim())?;
-    }
-    if let Some(v) = body.online_explorer {
-        state
-            .db
-            .set_setting("online_explorer", if v { "true" } else { "false" })?;
-    }
-    if let Some(v) = body.animate_last_move {
-        state
-            .db
-            .set_setting("animate_last_move", if v { "true" } else { "false" })?;
-    }
-    if let Some(v) = body.sound_enabled {
-        state
-            .db
-            .set_setting("sound_enabled", if v { "true" } else { "false" })?;
-    }
-    if let Some(v) = body.sound_theme {
-        state.db.set_setting("sound_theme", v.trim())?;
-    }
-    if let Some(v) = body.sound_volume {
-        state
-            .db
-            .set_setting("sound_volume", &v.min(100).to_string())?;
-    }
-    if let Some(v) = body.piece_animation_ms {
-        state
-            .db
-            .set_setting("piece_animation_ms", &v.min(1000).to_string())?;
-    }
-    if let Some(v) = body.profile_name {
-        state.db.set_setting("profile_name", v.trim())?;
-    }
-    if let Some(v) = body.profile_player {
-        state.db.set_setting("profile_player", v.trim())?;
-    }
-    if let Some(v) = body.keybinds {
-        let parsed: serde_json::Value =
-            serde_json::from_str(&v).map_err(|e| ApiError::BadRequest(format!("keybinds: {e}")))?;
-        state.db.set_setting("keybinds", &parsed.to_string())?;
-    }
-    if let Some(v) = body.engines {
-        state
-            .db
-            .set_setting("engines", &serde_json::to_string(&v)?)?;
-    }
-    Ok(Json(effective(&state)))
+    let keybinds = body
+        .keybinds
+        .map(|v| match serde_json::from_str::<serde_json::Value>(&v) {
+            Ok(parsed) => Ok(parsed.to_string()),
+            Err(e) => Err(ApiError::BadRequest(format!("keybinds: {e}"))),
+        })
+        .transpose()?;
+    let engines = body
+        .engines
+        .map(|v| serde_json::to_string(&v))
+        .transpose()?;
+    let text = |v: Option<String>| v.map(|v| v.trim().to_owned());
+    let number = |v: Option<u32>| v.map(|v| v.to_string());
+    let flag = |v: Option<bool>| v.map(|v| v.to_string());
+    let changes: Vec<(&str, String)> = [
+        ("engine_path", text(body.engine_path)),
+        ("model_url", text(body.model_url)),
+        ("depth", number(body.depth)),
+        ("ui_look", ui_look),
+        ("theme", text(body.theme)),
+        ("pieces", text(body.pieces)),
+        ("board_light", text(body.board_light)),
+        ("board_dark", text(body.board_dark)),
+        ("show_coords", flag(body.show_coords)),
+        ("language", text(body.language)),
+        ("threads", number(body.threads)),
+        ("hash_mb", number(body.hash_mb)),
+        ("syzygy_path", text(body.syzygy_path)),
+        ("variant_engine_path", text(body.variant_engine_path)),
+        ("animate_last_move", flag(body.animate_last_move)),
+        ("sound_enabled", flag(body.sound_enabled)),
+        ("sound_theme", text(body.sound_theme)),
+        (
+            "sound_volume",
+            number(body.sound_volume.map(|v| v.min(100))),
+        ),
+        (
+            "piece_animation_ms",
+            number(body.piece_animation_ms.map(|v| v.min(1000))),
+        ),
+        ("profile_name", text(body.profile_name)),
+        ("profile_player", text(body.profile_player)),
+        ("keybinds", keybinds),
+        ("engines", engines),
+    ]
+    .into_iter()
+    .filter_map(|(key, value)| Some((key, value?)))
+    .collect();
+    state
+        .with_db(move |db| {
+            let changes: Vec<_> = changes
+                .iter()
+                .map(|(k, v)| (*k, Some(v.as_str())))
+                .collect();
+            db.set_settings(&changes)
+        })
+        .await?;
+    Ok(Json(effective(&state).await?))
 }

@@ -1,7 +1,7 @@
 // RBCUI-LIB-05. Verify local profile and per-database statistics against known results.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, clickText, setField, destination, view }) => {
+withBrowser(async ({ command, evaluate, click, clickText, setField, destination, view, open }) => {
   await view("home");
   const seed = games => evaluate(`(async () => {
     const pgn = ${JSON.stringify(games)}.map(([white,black,result,event],index)=>
@@ -44,11 +44,7 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
   await select();
   for (const item of ["Profile Player","1W · 1D · 1L","50.0% score · 3 games","2 as White · 2 as Black · 1 unfinished"]) await profile(item);
 
-  const library = async () => {
-    await destination("workbench");
-    await click('[data-open-view="database"]');
-    await view("database");
-  };
+  const library = () => open("workbench", "database");
   const stats = async expected => {
     await clickText("main button", "Statistics");
     await view("stats");

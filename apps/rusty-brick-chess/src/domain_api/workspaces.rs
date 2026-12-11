@@ -14,21 +14,18 @@ fn default_workspace_kind() -> String {
 pub async fn list_workspaces(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<Workspace>>, ApiError> {
-    Ok(Json(state.db.workspaces(true)?))
+    Ok(Json(state.with_db(|db| db.workspaces(true)).await?))
 }
 
 pub async fn create_workspace(
     State(state): State<AppState>,
     Json(body): Json<CreateWorkspace>,
 ) -> Result<Json<Workspace>, ApiError> {
-    Ok(Json(state.db.create_workspace(&body.title, &body.kind)?))
-}
-
-pub async fn get_workspace(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Result<Json<Workspace>, ApiError> {
-    state.db.workspace(&id)?.map(Json).ok_or(ApiError::NotFound)
+    Ok(Json(
+        state
+            .with_db(move |db| db.create_workspace(&body.title, &body.kind))
+            .await?,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -55,35 +52,46 @@ pub async fn list_boards(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<Board>>, ApiError> {
-    Ok(Json(state.db.boards("workspace", &id)?))
+    Ok(Json(
+        state.with_db(move |db| db.boards("workspace", &id)).await?,
+    ))
 }
 
 pub async fn create_board(
     State(state): State<AppState>,
     Json(body): Json<CreateBoard>,
 ) -> Result<Json<Board>, ApiError> {
-    Ok(Json(state.db.create_board(
-        &body.parent_kind,
-        &body.parent_id,
-        &body.kind,
-        &body.title,
-        &body.start_fen,
-        &body.content_json,
-    )?))
+    Ok(Json(
+        state
+            .with_db(move |db| {
+                db.create_board(
+                    &body.parent_kind,
+                    &body.parent_id,
+                    &body.kind,
+                    &body.title,
+                    &body.start_fen,
+                    &body.content_json,
+                )
+            })
+            .await?,
+    ))
 }
 
 pub async fn get_board(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Board>, ApiError> {
-    state.db.board(&id)?.map(Json).ok_or(ApiError::NotFound)
+    state
+        .with_db(move |db| db.board(&id))
+        .await?
+        .map(Json)
+        .ok_or(ApiError::NotFound)
 }
 
 #[derive(Deserialize)]
 pub struct UpdateBoard {
     pub expected_revision: i64,
     pub content_json: String,
-    pub actor: Option<String>,
 }
 
 pub async fn update_board(
@@ -91,14 +99,9 @@ pub async fn update_board(
     Path(id): Path<String>,
     Json(body): Json<UpdateBoard>,
 ) -> Result<Json<Board>, ApiError> {
-    state
-        .db
-        .update_board_content(
-            &id,
-            body.expected_revision,
-            &body.content_json,
-            body.actor.as_deref(),
-        )
+    let db = state.db.clone();
+    blocking(move || db.update_board_content(&id, body.expected_revision, &body.content_json, None))
+        .await?
         .map(Json)
         .map_err(write_error)
 }
@@ -115,12 +118,18 @@ pub async fn copy_board(
     Path(id): Path<String>,
     Json(body): Json<CopyBoard>,
 ) -> Result<Json<Board>, ApiError> {
-    Ok(Json(state.db.copy_board(
-        &id,
-        body.parent_kind.as_deref(),
-        body.parent_id.as_deref(),
-        body.title.as_deref(),
-    )?))
+    Ok(Json(
+        state
+            .with_db(move |db| {
+                db.copy_board(
+                    &id,
+                    body.parent_kind.as_deref(),
+                    body.parent_id.as_deref(),
+                    body.title.as_deref(),
+                )
+            })
+            .await?,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -140,28 +149,38 @@ pub async fn reparent_board(
     Path(id): Path<String>,
     Json(body): Json<ReparentBoard>,
 ) -> Result<Json<Board>, ApiError> {
-    let board = state
-        .db
-        .reparent_board(
+    let db = state.db.clone();
+    blocking(move || {
+        db.reparent_board(
             &id,
             &body.parent_kind,
             &body.parent_id,
             body.expected_revision,
         )
-        .map_err(write_error)?;
-    Ok(Json(board))
+    })
+    .await?
+    .map(Json)
+    .map_err(write_error)
 }
 
 pub async fn lock_board(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Board>, ApiError> {
-    Ok(Json(state.db.set_board_mutability(&id, "locked")?))
+    Ok(Json(
+        state
+            .with_db(move |db| db.set_board_mutability(&id, "locked"))
+            .await?,
+    ))
 }
 
 pub async fn unlock_board(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Board>, ApiError> {
-    Ok(Json(state.db.set_board_mutability(&id, "mutable")?))
+    Ok(Json(
+        state
+            .with_db(move |db| db.set_board_mutability(&id, "mutable"))
+            .await?,
+    ))
 }

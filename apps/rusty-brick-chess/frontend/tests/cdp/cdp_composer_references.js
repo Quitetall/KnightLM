@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ evaluate, click, destination, view, setField, command }) => {
+withBrowser(async ({ evaluate, click, view, open, setField, command, watchFetch, fetched, hold, release }) => {
   await view("home");
   await evaluate(`(async () => {
     const post = async (path,body) => {
@@ -12,20 +12,14 @@ withBrowser(async ({ evaluate, click, destination, view, setField, command }) =>
     const workspace = await post("/api/workspaces",{title:"References",kind:"analysis"});
     window.refBoard = await post("/api/boards",{parent_kind:"workspace",parent_id:workspace.id,kind:"analysis",title:"MentionBoard",start_fen:"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"});
     window.refStudy = await post("/api/studies",{title:"MentionStudy"});
-    const original = window.fetch.bind(window);
-    window.fetch = async (...args) => {
-      const response = await original(...args);
-      const path = new URL(args[0].url || args[0],location.href).pathname;
-      if (path === "/api/studies") await new Promise(resolve=>{window.releaseReferences = resolve});
-      return response;
-    };
   })()`);
-  await destination("workbench");
-  await click('[data-open-view="assistant"]');
-  await view("assistant");
+  // The assistant loads its @ references once, when it opens.
+  await watchFetch("/api/studies");
+  await hold("/api/studies");
+  await open("workbench", "assistant");
   await setField(".composer","@MentionBoard");
-  await waitFor(() => evaluate('!!window.releaseReferences'),"references request did not arrive");
-  await evaluate("window.releaseReferences()");
+  await waitFor(async () => (await fetched("/api/studies")).some(call => call.held),"references request did not arrive");
+  await release("/api/studies");
   try {
     await waitFor(() => evaluate('!!document.querySelector(".composer-palette.mention .item")'),"references did not refresh palette");
   } catch (error) {

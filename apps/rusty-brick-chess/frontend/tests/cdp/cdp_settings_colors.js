@@ -6,7 +6,7 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, setField, destination, view, screenshot }) => {
+withBrowser(async ({ command, evaluate, click, setField, destination, view, open, drag, screenshot }) => {
   const prop = name => evaluate(`document.documentElement.style.getPropertyValue(${JSON.stringify(name)}).trim()`);
   const reload = async () => {
     await evaluate("window.beforeReload = true");
@@ -29,14 +29,8 @@ withBrowser(async ({ command, evaluate, click, setField, destination, view, scre
   assert.equal(await prop("--arrow-red"), "#123456", "the colour did not last a reload");
 
   // An arrow drawn with Shift uses it.
-  await destination("workbench");
-  await click('[data-open-view="analysis"]');
-  await view("analysis");
-  const sq = name => evaluate(`(() => { const r = document.querySelector('.recorded-board [data-square="${name}"]').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()`);
-  const from = await sq("e2"), to = await sq("e4");
-  await command("Input.dispatchMouseEvent", { type: "mousePressed", ...from, button: "right", buttons: 2, modifiers: 8, clickCount: 1 });
-  await command("Input.dispatchMouseEvent", { type: "mouseMoved", ...to, button: "right", buttons: 2, modifiers: 8 });
-  await command("Input.dispatchMouseEvent", { type: "mouseReleased", ...to, button: "right", buttons: 0, modifiers: 8, clickCount: 1 });
+  await open("workbench", "analysis");
+  await drag(".recorded-board", "e2", "e4", { button: "right", modifiers: 8 });
   await waitFor(() => evaluate('[...document.querySelectorAll(".recorded-board .shapes line")].some(l => getComputedStyle(l).stroke === "rgb(18, 52, 86)")'), "the Shift arrow is not in the chosen colour");
 
   await destination("settings");
@@ -49,14 +43,11 @@ withBrowser(async ({ command, evaluate, click, setField, destination, view, scre
   for (const [width, height] of [[900, 600], [1280, 720], [1920, 1080]]) {
     await command("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     for (const [hub, page] of pages) {
-      if (hub) {
-        await destination(hub);
-        await view(hub);
-        await click(`[data-open-view="${page}"]`);
-      } else {
+      if (hub) await open(hub, page);
+      else {
         await destination(page);
+        await view(page);
       }
-      await view(page);
       await new Promise(resolve => setTimeout(resolve, 200));
       const overflow = await evaluate("document.documentElement.scrollWidth - innerWidth");
       if (overflow > 0) throw new Error(`${page} scrolls sideways at ${width}x${height}: ${overflow}px`);

@@ -176,7 +176,6 @@ pub async fn add_annotation(
     shapes: Option<String>,
 ) -> Result<(), String> {
     let body = json!({
-        "game_id": game_id,
         "ply": ply,
         "path": path,
         "comment": comment,

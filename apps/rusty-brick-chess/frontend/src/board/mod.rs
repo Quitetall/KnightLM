@@ -1393,7 +1393,7 @@ pub fn Board(
                         title
                             .as_ref()
                             .map(|t| t.get())
-                            .unwrap_or_else(|| "Board".to_owned())
+                            .unwrap_or_else(|| crate::i18n::t(&lang(), "board.title").to_owned())
                     }}
                 </div>
                 {captured}
@@ -1419,7 +1419,7 @@ pub fn Board(
                         {crate::views::icons::icon("next")}
                     </button>
                     <button on:click=flip>{move || crate::i18n::t(&lang(), "board.flip")}</button>
-                    <button on:click=reset>{move || crate::i18n::t(&lang(), "board.reset")}</button>
+                    <button on:click=reset>{move || crate::i18n::t(&lang(), "common.reset")}</button>
                 </div>
                 <label class="load-label" for=fen_id.clone()>{move || crate::i18n::t(&lang(), "board.position")}</label>
                 <div class="load">
@@ -1452,10 +1452,12 @@ pub fn Board(
                             }
                             on:change=set_theme
                         >
-                            <option value="look">"Match the look"</option>
-                            <option value="green">"Green"</option>
-                            <option value="brown">"Brown"</option>
-                            <option value="blue">"Blue"</option>
+                            {crate::look::BOARD_THEMES
+                                .into_iter()
+                                .map(|(theme, key)| view! {
+                                    <option value=theme>{move || crate::i18n::t(&lang(), key)}</option>
+                                })
+                                .collect_view()}
                         </select>
                     </label>
                     <label>

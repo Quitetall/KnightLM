@@ -8,9 +8,11 @@
 
 use std::cell::OnceCell;
 
+use brick_chess::scene::{index_to_name, name_to_index};
 use leptos::prelude::*;
 
 use crate::i18n;
+use crate::model::{pieces_from_fen, white_to_move};
 use crate::review;
 use crate::views::app_ctx::AppCtx;
 
@@ -20,19 +22,13 @@ thread_local! {
     static ON: OnceCell<RwSignal<bool>> = const { OnceCell::new() };
 }
 
-fn storage() -> Option<web_sys::Storage> {
-    web_sys::window()?.local_storage().ok().flatten()
-}
-
 /// Whether text mode is on, as a signal, read from the stored choice. The app
 /// calls this once at start so the signal belongs to the root and outlives
 /// every page.
 pub fn on() -> RwSignal<bool> {
     ON.with(|cell| {
         *cell.get_or_init(|| {
-            let saved = storage()
-                .and_then(|s| s.get_item(KEY).ok().flatten())
-                .is_some_and(|v| v == "1");
+            let saved = crate::store::get(KEY).is_some_and(|v| v == "1");
             RwSignal::new(saved)
         })
     })
@@ -41,18 +37,17 @@ pub fn on() -> RwSignal<bool> {
 /// Turns text mode on or off, and remembers it.
 pub fn set(enabled: bool) {
     on().set(enabled);
-    if let Some(s) = storage() {
-        let _ = s.set_item(KEY, if enabled { "1" } else { "0" });
-    }
+    crate::store::set(KEY, if enabled { "1" } else { "0" });
 }
 
 /// What a line typed into text mode asks for.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Query {
+enum Query {
     Help,
     Pieces,
     Scan(char),
-    Square(String),
+    /// A board index: 0 is a1, 63 is h8.
+    Square(usize),
     Turn,
     Moves,
     Legal,
@@ -61,7 +56,7 @@ pub enum Query {
     Move(String),
 }
 
-pub fn parse(text: &str) -> Query {
+fn parse(text: &str) -> Query {
     let text = text.trim();
     let lower = text.to_ascii_lowercase();
     let mut words = lower.split_whitespace();
@@ -77,7 +72,9 @@ pub fn parse(text: &str) -> Query {
         ("moves" | "m", None) => Query::Moves,
         ("legal" | "l", None) => Query::Legal,
         ("fen", None) => Query::Fen,
-        (sq, None) if is_square(sq) => Query::Square(sq.to_owned()),
+        (square, None) => {
+            name_to_index(square).map_or_else(|| Query::Move(text.to_owned()), Query::Square)
+        }
         _ => Query::Move(text.to_owned()),
     }
 }
@@ -85,29 +82,6 @@ pub fn parse(text: &str) -> Query {
 fn is_line(s: &str) -> bool {
     s.chars()
         .all(|c| ('a'..='h').contains(&c) || ('1'..='8').contains(&c))
-}
-
-fn is_square(s: &str) -> bool {
-    let b = s.as_bytes();
-    b.len() == 2 && (b'a'..=b'h').contains(&b[0]) && (b'1'..=b'8').contains(&b[1])
-}
-
-/// The pieces on the board by square: index 0 is a1, 63 is h8.
-fn board(fen: &str) -> [Option<char>; 64] {
-    let mut out = [None; 64];
-    let placement = fen.split_whitespace().next().unwrap_or_default();
-    for (row, rank) in placement.split('/').take(8).enumerate() {
-        let mut file = 0usize;
-        for c in rank.chars() {
-            if let Some(skip) = c.to_digit(10) {
-                file += skip as usize;
-            } else if file < 8 {
-                out[(7 - row) * 8 + file] = Some(c);
-                file += 1;
-            }
-        }
-    }
-    out
 }
 
 fn piece_name(lang: &str, c: char) -> String {
@@ -122,17 +96,16 @@ fn piece_name(lang: &str, c: char) -> String {
     i18n::t(lang, key).to_owned()
 }
 
-fn side_name(lang: &str, white: bool) -> &'static str {
-    i18n::t(lang, if white { "text.white" } else { "text.black" })
-}
-
-fn square_name(index: usize) -> String {
-    format!("{}{}", (b'a' + (index % 8) as u8) as char, index / 8 + 1)
+/// "Black to move.", read out as a sentence.
+fn to_move(lang: &str, fen: &str) -> String {
+    let side = i18n::side(lang, white_to_move(fen));
+    let line = i18n::tf(lang, "play.side_turn", &[("side", side.to_owned())]);
+    format!("{line}.")
 }
 
 /// "White: King e1, Queen d1, …" then Black, pieces by value then square.
-pub fn describe_pieces(lang: &str, fen: &str) -> Vec<String> {
-    let squares = board(fen);
+fn describe_pieces(lang: &str, fen: &str) -> Vec<String> {
+    let squares = pieces_from_fen(fen);
     [true, false]
         .into_iter()
         .map(|white| {
@@ -150,10 +123,10 @@ pub fn describe_pieces(lang: &str, fen: &str) -> Vec<String> {
                 .into_iter()
                 .map(|(_, i)| {
                     let p = squares[i].unwrap_or('p');
-                    format!("{} {}", piece_name(lang, p), square_name(i))
+                    format!("{} {}", piece_name(lang, p), index_to_name(i))
                 })
                 .collect();
-            format!("{}: {}", side_name(lang, white), items.join(", "))
+            format!("{}: {}", i18n::side(lang, white), items.join(", "))
         })
         .collect()
 }
@@ -162,24 +135,26 @@ fn describe_square(lang: &str, squares: &[Option<char>; 64], index: usize) -> St
     match squares[index] {
         Some(p) => format!(
             "{} {} {}",
-            square_name(index),
-            side_name(lang, p.is_ascii_uppercase()).to_lowercase(),
+            index_to_name(index),
+            i18n::side(lang, p.is_ascii_uppercase()).to_lowercase(),
             piece_name(lang, p).to_lowercase()
         ),
-        None => format!("{} {}", square_name(index), i18n::t(lang, "text.empty")),
+        None => format!("{} {}", index_to_name(index), i18n::t(lang, "text.empty")),
     }
 }
 
 /// One square, or a file or rank of them, read out; empty squares are left out
 /// of a scan.
-pub fn scan(lang: &str, fen: &str, line: char) -> String {
-    let squares = board(fen);
+fn scan(lang: &str, fen: &str, line: char) -> String {
+    let squares = pieces_from_fen(fen);
     let indices: Vec<usize> = if line.is_ascii_digit() {
-        let rank = line.to_digit(10).unwrap_or(1) as usize - 1;
-        (0..8).map(|f| rank * 8 + f).collect()
+        ('a'..='h')
+            .filter_map(|file| name_to_index(&format!("{file}{line}")))
+            .collect()
     } else {
-        let file = (line as u8 - b'a') as usize;
-        (0..8).map(|r| r * 8 + file).collect()
+        ('1'..='8')
+            .filter_map(|rank| name_to_index(&format!("{line}{rank}")))
+            .collect()
     };
     let found: Vec<String> = indices
         .into_iter()
@@ -198,18 +173,29 @@ pub fn scan(lang: &str, fen: &str, line: char) -> String {
     }
 }
 
-pub fn square(lang: &str, fen: &str, name: &str) -> String {
-    let b = name.as_bytes();
-    let index = (b[1] - b'1') as usize * 8 + (b[0] - b'a') as usize;
-    describe_square(lang, &board(fen), index)
+fn square(lang: &str, fen: &str, index: usize) -> String {
+    describe_square(lang, &pieces_from_fen(fen), index)
 }
 
-fn white_to_move(fen: &str) -> bool {
-    fen.split_whitespace().nth(1) != Some("b")
+/// The moves so far, numbered from the start position: "1. e4 e5 2. Nf3", or
+/// "12… e5 13. Nf3" when Black moved first.
+fn numbered_moves(sans: &[String], start_fen: &str) -> String {
+    sans.iter()
+        .enumerate()
+        .map(|(ply, san)| {
+            let (_, white) = review::numbered(ply, start_fen);
+            if ply == 0 || white {
+                format!("{} {san}", review::move_number(ply, start_fen))
+            } else {
+                san.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The move that leads from `before` to `after`, if one does.
-pub fn move_between(before: &str, after: &str, variant: &str) -> Option<String> {
+fn move_between(before: &str, after: &str, variant: &str) -> Option<String> {
     let placement = |fen: &str| fen.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
     let target = placement(after);
     brick_chess::move_text::legal_sans(before, variant)
@@ -256,11 +242,7 @@ pub fn panel(ctx: AppCtx) -> impl IntoView {
             return;
         }
         let lang = language.get_untracked();
-        let turn = i18n::tf(
-            &lang,
-            "text.to_move",
-            &[("side", side_name(&lang, white_to_move(&pos.fen)).to_owned())],
-        );
+        let turn = to_move(&lang, &pos.fen);
         match move_between(&before, &pos.fen, &pos.variant) {
             Some(san) => say(format!("{san}. {turn}")),
             None => say(format!("{} {turn}", i18n::t(&lang, "text.new_position"))),
@@ -274,25 +256,20 @@ pub fn panel(ctx: AppCtx) -> impl IntoView {
             Query::Help => say(tr("text.help")),
             Query::Pieces => describe_pieces(&lang, &pos.fen).into_iter().for_each(say),
             Query::Scan(line) => say(scan(&lang, &pos.fen, line)),
-            Query::Square(name) => say(square(&lang, &pos.fen, &name)),
-            Query::Turn => say(i18n::tf(
-                &lang,
-                "text.to_move",
-                &[("side", side_name(&lang, white_to_move(&pos.fen)).to_owned())],
-            )),
+            Query::Square(index) => say(square(&lang, &pos.fen, index)),
+            Query::Turn => say(to_move(&lang, &pos.fen)),
             Query::Moves => {
                 let moves = state.selected_moves.get_untracked();
                 let upto = pos.ply.min(moves.len());
                 if upto == 0 {
                     say(tr("text.no_moves"));
                 } else {
-                    let text = moves[..upto]
-                        .chunks(2)
-                        .enumerate()
-                        .map(|(i, pair)| format!("{}. {}", i + 1, pair.join(" ")))
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    say(text);
+                    // A Library game may start from a position of its own.
+                    let start = state
+                        .game_detail
+                        .with_untracked(|d| d.as_ref().map(|d| d.fen.clone()))
+                        .unwrap_or_default();
+                    say(numbered_moves(&moves[..upto], &start));
                 }
             }
             Query::Legal => {
@@ -366,7 +343,7 @@ mod tests {
         assert_eq!(parse("pieces"), Query::Pieces);
         assert_eq!(parse(" Scan E "), Query::Scan('e'));
         assert_eq!(parse("s 4"), Query::Scan('4'));
-        assert_eq!(parse("e4"), Query::Square("e4".into()));
+        assert_eq!(parse("e4"), Query::Square(name_to_index("e4").unwrap()));
         assert_eq!(parse("Nf3"), Query::Move("Nf3".into()));
         assert_eq!(parse("e2e4"), Query::Move("e2e4".into()));
         assert_eq!(parse("scan z"), Query::Move("scan z".into()));
@@ -386,8 +363,24 @@ mod tests {
             "e-file: e1 white king, e2 white pawn, e7 black pawn, e8 black king"
         );
         assert_eq!(scan("en", START, '4'), "rank 4: empty");
-        assert_eq!(square("en", START, "d8"), "d8 black queen");
-        assert_eq!(square("en", START, "d4"), "d4 empty");
+        assert_eq!(
+            square("en", START, name_to_index("d8").unwrap()),
+            "d8 black queen"
+        );
+        assert_eq!(
+            square("en", START, name_to_index("d4").unwrap()),
+            "d4 empty"
+        );
+        assert_eq!(scan("en", START, '0'), "rank 0: empty");
+    }
+
+    #[test]
+    fn numbers_the_moves_from_the_start_position() {
+        let sans: Vec<String> = ["e4", "e5", "Nf3"].map(String::from).into();
+        assert_eq!(numbered_moves(&sans, START), "1. e4 e5 2. Nf3");
+        let black = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 12";
+        let sans: Vec<String> = ["e5", "Nf3", "Nc6"].map(String::from).into();
+        assert_eq!(numbered_moves(&sans, black), "12… e5 13. Nf3 Nc6");
     }
 
     #[test]

@@ -2,38 +2,26 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ evaluate, click, clickText, setField, destination, view }) => {
-  const open = async name => {
-    await destination("workbench");
-    await click(`[data-open-view="${name}"]`);
-    await view(name);
-  };
+withBrowser(async ({ evaluate, click, clickText, setField, view, open, watchFetch, fetched, hold, release }) => {
   await view("home");
-  await open("analysis");
-  await evaluate(`(() => {
-    const original=window.fetch.bind(window);
-    window.fetch=async (...args)=>{
-      const request=args[0] instanceof Request ? args[0] : new Request(...args);
-      const response=await original(...args);
-      if (request.method==="POST" && new URL(request.url).pathname==="/api/workspaces") {
-        while (!window.releaseWorkspaceReply) await new Promise(resolve=>setTimeout(resolve,50));
-      }
-      return response;
-    };
-  })()`);
+  await open("workbench", "analysis");
+  const create = "POST /api/workspaces";
+  await watchFetch(create);
+  await hold(create);
   await setField("select.ws-new", "analysis", "change");
   assert.ok(await evaluate('[...document.querySelectorAll(".boards button")].find(button=>button.textContent.trim()==="New board")?.disabled'), "New board must wait for workspace creation");
-  await evaluate('window.releaseWorkspaceReply=true');
+  await waitFor(async () => (await fetched(create)).some(call => call.held), "the workspace was not created");
+  await release(create);
   await waitFor(() => evaluate('[...document.querySelectorAll(".boards button")].some(button=>button.textContent.trim()==="New board" && !button.disabled)'), "workspace board controls missing");
   for (let i=0; i<3; i++) {
     const before = await evaluate('document.querySelectorAll(".board-chip").length');
     await clickText(".boards button", "New board");
     await waitFor(() => evaluate(`document.querySelectorAll(".board-chip").length === ${before+1}`), "new board did not appear");
   }
-  await open("assistant");
+  await open("workbench", "assistant");
   await clickText("button", "New chat");
   await waitFor(() => evaluate('!!document.querySelector(".dock-tab.active")'), "target session did not appear");
-  await open("analysis");
+  await open("workbench", "analysis");
   assert.ok(await evaluate('document.querySelectorAll(".board-chip").length >= 2'));
   await click(".board-set-target");
   await waitFor(() => evaluate('document.querySelectorAll(".board-chip.target").length === 1'), "target marker missing");

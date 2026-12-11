@@ -31,11 +31,9 @@ pub struct AppState {
     pub ws_seq: RwSignal<u32>,
     pub renaming_ws: RwSignal<Option<u32>>,
     pub rename_text: RwSignal<String>,
-    pub new_tab_kind: RwSignal<String>,
     pub session_restored: RwSignal<bool>,
     pub profile_name: RwSignal<String>,
     pub profile_player: RwSignal<String>,
-    pub profile: RwSignal<Option<Profile>>,
     pub keybinds: RwSignal<Keybinds>,
     pub home_recent: RwSignal<Vec<GameSummary>>,
     pub accounts: RwSignal<Vec<AccountState>>,
@@ -50,6 +48,8 @@ pub struct AppState {
     pub query: RwSignal<String>,
     pub status: RwSignal<String>,
     pub import_text: RwSignal<String>,
+    /// A paste or online import is running: another would store the games twice.
+    pub import_busy: RwSignal<bool>,
     pub recent_files: RwSignal<Vec<(String, usize)>>,
     pub selected_pgn: RwSignal<String>,
     pub game_detail: RwSignal<Option<GameDetail>>,
@@ -160,11 +160,12 @@ pub struct AppState {
     pub rep_card: RwSignal<Option<RepertoireCard>>,
     pub rep_board: RwSignal<String>,
     pub rep_feedback: RwSignal<String>,
-    pub rep_correct: RwSignal<bool>,
     pub analysis_rep: RwSignal<i64>,
     pub manage_collection: RwSignal<i64>,
     pub collection_name: RwSignal<String>,
-    pub edit_moves_open: RwSignal<bool>,
+    /// The game whose moves the Edit moves box holds; the box shows only
+    /// while that game is selected.
+    pub edit_moves_for: RwSignal<Option<i64>>,
     pub moves_text: RwSignal<String>,
     pub new_database: RwSignal<String>,
     pub position_fen: RwSignal<String>,
@@ -246,27 +247,35 @@ pub struct AppState {
     pub engine_dialog: RwSignal<Option<usize>>,
     pub engine_test: RwSignal<Option<EngineInfo>>,
     pub engine_test_busy: RwSignal<bool>,
-    pub library_request: RwSignal<u64>,
+    /// The open engine dialog's test: an answer applies only while the dialog
+    /// that asked is still open on that engine.
+    pub engine_test_load: crate::latest::Latest,
+    /// Library list loads and position searches: only the newest answer is shown.
+    pub library_load: crate::latest::Latest,
     pub home_refresh: RwSignal<u64>,
-    pub profile_request: RwSignal<u64>,
     /// The last board error, shown in the strip.
     pub boards_msg: RwSignal<String>,
     /// Whether a board request is in flight.
     pub boards_busy: RwSignal<bool>,
     /// The workspace key a board would be moved to.
     pub board_move_target: RwSignal<String>,
-    pub reset_notice: RwSignal<String>,
+    /// How many older sessions were set aside, while the notice is shown.
+    pub reset_notice: RwSignal<Option<i64>>,
     /// Loads of the open game's annotations, details and evals: only the
     /// newest game's answers are applied.
     pub game_load: crate::latest::Latest,
-    pub session_write: RwSignal<u64>,
+    /// The server copy of the session: only the newest change is sent.
+    pub session_save: crate::latest::Latest,
     pub pending_settings: RwSignal<Option<api::Settings>>,
     pub saving_settings: RwSignal<bool>,
     /// Settings came from the server. Until they do, the signals hold
     /// defaults, and saving them would overwrite the saved settings.
     pub settings_loaded: RwSignal<bool>,
-    pub chat_request: RwSignal<u64>,
-    pub engine_reply_seq: RwSignal<u64>,
+    /// The Analysis chat: only the reply to the newest message is shown.
+    pub chat_reply: crate::latest::Latest,
+    /// The engine's reply move in a game against it: a newer position or a
+    /// stopped game makes an older reply stale.
+    pub engine_reply: crate::latest::Latest,
     /// The assistant session whose target the board strip marks.
     pub ai_session_id: RwSignal<Option<String>>,
     /// The board the assistant is writing to, when it is not the visible one.
@@ -274,6 +283,13 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// Whether a chat model is set: the saved Model URL, else the MODEL_URL
+    /// the server started with (/api/settings returns the one in effect). The
+    /// Assistant and Review's Ask answer only through it, or through LAMU.
+    pub fn chat_model_configured(&self) -> bool {
+        !self.settings_model.get().trim().is_empty()
+    }
+
     pub fn new() -> Self {
         Self {
             tab: RwSignal::new(Tab::Home),
@@ -288,11 +304,9 @@ impl AppState {
             ws_seq: RwSignal::new(1u32),
             renaming_ws: RwSignal::new(None::<u32>),
             rename_text: RwSignal::new(String::new()),
-            new_tab_kind: RwSignal::new(String::new()),
             session_restored: RwSignal::new(false),
             profile_name: RwSignal::new("Player".to_string()),
             profile_player: RwSignal::new(String::new()),
-            profile: RwSignal::new(None::<api::Profile>),
             keybinds: RwSignal::new(Keybinds::default()),
             home_recent: RwSignal::new(Vec::<api::GameSummary>::new()),
             accounts: RwSignal::new(Vec::<api::AccountState>::new()),
@@ -307,6 +321,7 @@ impl AppState {
             query: RwSignal::new(String::new()),
             status: RwSignal::new(String::new()),
             import_text: RwSignal::new(String::new()),
+            import_busy: RwSignal::new(false),
             recent_files: RwSignal::new(read_recent_files()),
             selected_pgn: RwSignal::new(String::new()),
             game_detail: RwSignal::new(None::<api::GameDetail>),
@@ -416,11 +431,10 @@ impl AppState {
             rep_card: RwSignal::new(None::<api::RepertoireCard>),
             rep_board: RwSignal::new(String::new()),
             rep_feedback: RwSignal::new(String::new()),
-            rep_correct: RwSignal::new(false),
             analysis_rep: RwSignal::new(0i64),
             manage_collection: RwSignal::new(0i64),
             collection_name: RwSignal::new(String::new()),
-            edit_moves_open: RwSignal::new(false),
+            edit_moves_for: RwSignal::new(None),
             moves_text: RwSignal::new(String::new()),
             new_database: RwSignal::new(String::new()),
             position_fen: RwSignal::new(String::new()),
@@ -501,20 +515,20 @@ impl AppState {
             engine_dialog: RwSignal::new(None::<usize>),
             engine_test: RwSignal::new(None::<api::EngineInfo>),
             engine_test_busy: RwSignal::new(false),
-            library_request: RwSignal::new(0_u64),
+            engine_test_load: crate::latest::Latest::new(),
+            library_load: crate::latest::Latest::new(),
             home_refresh: RwSignal::new(0_u64),
-            profile_request: RwSignal::new(0_u64),
             boards_msg: RwSignal::new(String::new()),
             boards_busy: RwSignal::new(false),
             board_move_target: RwSignal::new(String::new()),
-            reset_notice: RwSignal::new(String::new()),
+            reset_notice: RwSignal::new(None),
             game_load: crate::latest::Latest::new(),
-            session_write: RwSignal::new(0_u64),
+            session_save: crate::latest::Latest::new(),
             pending_settings: RwSignal::new(None::<api::Settings>),
             saving_settings: RwSignal::new(false),
             settings_loaded: RwSignal::new(false),
-            chat_request: RwSignal::new(0_u64),
-            engine_reply_seq: RwSignal::new(0_u64),
+            chat_reply: crate::latest::Latest::new(),
+            engine_reply: crate::latest::Latest::new(),
             ai_session_id: RwSignal::new(read_active_ai_session()),
             ai_target_board: RwSignal::new(None::<String>),
         }

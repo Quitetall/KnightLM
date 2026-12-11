@@ -22,7 +22,6 @@ POST   /api/import/lichess         {"username": "...", "max": 30}
 POST   /api/import/chesscom        {"username": "...", "months": 1}
 GET    /api/games/{id}             includes the full movetext tree (JSON)
 PATCH  /api/games/{id}             editable PGN tags
-POST   /api/games/{id}/moves       {"moves":"1. d4 d5 2. c4"}
 POST   /api/games/{id}/moves/truncate {"ply": 2}
 PUT    /api/games/{id}/tree        {"pgn":"1. e4 e5 (1... c5) 2. Nf3"}
 POST   /api/games/{id}/tree/add    {"parent":"0","san":"e5","clock":"0:04:58"}
@@ -55,14 +54,12 @@ POST   /api/repertoires/{id}/import-game/{game_id}
 GET    /api/repertoires/{id}/next                     due card
 POST   /api/repertoires/review     {"card_id":1,"correct":true}
 GET    /api/puzzles/next?rating=1500&theme=fork
-GET    /api/puzzles/{id}
 GET    /api/puzzles/attempts?limit=10
 GET    /api/puzzles/themes
-POST   /api/puzzles/attempt        {"puzzle_id":"...","puzzle_rating":1500,"solved":true}
+POST   /api/puzzles/attempt        {"puzzle_id":"...","solved":true} (404 for an unknown puzzle)
 POST   /api/puzzles/import         {"csv": "PuzzleId,FEN,..."}
 GET    /api/settings
 PUT    /api/settings               engine/model/depth/theme/pieces/threads/hash/syzygy/engines/variant engine
-POST   /api/report                 {"moves": [MoveInput...], "config": {...}}
 POST   /api/chat                   {"message": "...", "fen": "..."} -> reply + actions
 POST   /api/analyze/engine         {"fen": "...", "engine": "/path", "depth": 12} one engine
 GET    /api/accounts               linked Lichess / Chess.com accounts
@@ -73,7 +70,6 @@ POST   /api/engines/test           {"path": "..."} -> UCI name, author, options
 POST   /api/engine/console/start   {"path": "..."} persistent UCI session
 POST   /api/engine/console/command {"command": "...", "wait_ms": 500}
 POST   /api/engine/console/stop
-GET    /api/engine/console/status
 GET    /api/vision                 model manifest, license, hash, install state
 POST   /api/vision/download        download + SHA-256 check the optional model
 POST   /api/vision/recognize       {"image":"data:image/png;base64,..."} -> FEN placement
@@ -87,14 +83,9 @@ Hash and SyzygyPath are applied when the engine is spawned. The online Lichess
 explorer is opt-in (`source=lichess`) and cached in SQLite; on network failure
 it falls back to the local database.
 
-`MoveInput` (for `/api/report`):
-
-```json
-{"san":"e5","uci":"e7e5","eval_before":{"cp":0},"eval_after":{"cp":-300},"best_move":"g8f6"}
-```
-
-The report returns, per move, both a **Lichess-style** label and a
-**clean-room Expected Points V2** label, plus win% and accuracy.
+The game report (`GET /api/games/{id}/report`) returns, per move, both a
+**Lichess-style** label and a **clean-room Expected Points V2** label, plus win%
+and accuracy.
 
 ## Frontend (Leptos, no TS/React)
 
@@ -298,7 +289,8 @@ Styles live in `frontend/styles/`: `tokens.css` defines each look as one set of
 colour and type tokens, `app.css` uses only those tokens, and `fonts.css` loads
 the bundled OFL typefaces from `frontend/fonts/` (licences beside them), so the
 app needs no network for fonts. `deploy.sh` copies both folders into `public/`;
-`tests/bundled_styles.rs` fails if the copies drift.
+`public_copies_match_their_sources` in `frontend/src/source_rules.rs` fails if
+the copies (index.html, styles, fonts and sounds) drift.
 
 ## Desktop (Tauri)
 

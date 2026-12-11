@@ -3,11 +3,11 @@
 //! Leptos/BrickChess frontend (static WASM) + an En-Croissant-shaped backend
 //! (games database, engine analysis, classification) + AI chat.
 
-pub mod accounts;
-pub mod ai_host;
+mod accounts;
+mod ai_host;
 pub mod api;
 pub mod archive;
-pub mod console;
+mod console;
 pub mod domain_api;
 pub mod engine_locate;
 pub mod importer;
@@ -16,15 +16,16 @@ pub mod launch_guard;
 mod mcp;
 pub mod model_runtime;
 pub mod net;
-pub mod pieces;
+mod pieces;
 mod provider_api;
 mod providers;
 pub mod py_runtime;
-pub mod vision;
+mod vision;
 
 use axum::{
     Router,
-    routing::{get, post},
+    extract::DefaultBodyLimit,
+    routing::{any, get, post},
 };
 use tower_http::services::{ServeDir, ServeFile};
 
@@ -89,20 +90,22 @@ pub fn router(state: api::AppState) -> Router {
         .route("/api/databases/switch", post(api::switch_database))
         .route(
             "/api/sounds/custom/{name}",
-            // A sound may be 8 MiB; sent as base64 JSON that is ~11 MiB, past
-            // axum's 2 MiB default, which refused it with a bare 413.
             get(api::custom_sound)
                 .post(api::upload_sound)
-                .layer(axum::extract::DefaultBodyLimit::max(12 * 1024 * 1024)),
+                .layer(DefaultBodyLimit::max(api::SOUND_BODY_LIMIT)),
         )
         .route("/api/accounts", get(api::accounts))
-        .route("/api/session", get(api::get_session).put(api::put_session))
+        .route(
+            "/api/session",
+            get(api::get_session)
+                .put(api::put_session)
+                .layer(DefaultBodyLimit::max(api::SESSION_BODY_LIMIT)),
+        )
         .route("/api/session/notice", get(api::session_notice))
         .route(
             "/api/workspaces",
             get(domain_api::list_workspaces).post(domain_api::create_workspace),
         )
-        .route("/api/workspaces/{id}", get(domain_api::get_workspace))
         .route("/api/workspaces/{id}/boards", get(domain_api::list_boards))
         .route("/api/boards", post(domain_api::create_board))
         .route(
@@ -154,9 +157,7 @@ pub fn router(state: api::AppState) -> Router {
         )
         .route(
             "/api/studies/{id}",
-            get(domain_api::get_study)
-                .put(domain_api::update_study)
-                .delete(domain_api::delete_study),
+            axum::routing::put(domain_api::update_study).delete(domain_api::delete_study),
         )
         .route(
             "/api/studies/{id}/chapters/{chapter_id}",
@@ -287,11 +288,12 @@ pub fn router(state: api::AppState) -> Router {
             "/api/ai/matches/{id}/resign",
             post(domain_api::resign_match),
         )
-        .route("/api/ai/matches/{id}/pgn", get(domain_api::match_pgn))
         .route("/api/ai/context/compile", post(domain_api::compile_context))
         .route(
             "/api/pieces",
-            get(api::piece_sets).post(api::upload_piece_set),
+            get(api::piece_sets)
+                .post(api::upload_piece_set)
+                .layer(DefaultBodyLimit::max(pieces::UPLOAD_BODY_LIMIT)),
         )
         .route(
             "/api/pieces/{name}",
@@ -306,7 +308,6 @@ pub fn router(state: api::AppState) -> Router {
         .route("/api/engine/console/start", post(api::console_start))
         .route("/api/engine/console/command", post(api::console_command))
         .route("/api/engine/console/stop", post(api::console_stop))
-        .route("/api/engine/console/status", get(api::console_status))
         .route("/api/knightlm/runtime", get(model_runtime::get_status))
         .route(
             "/api/knightlm/runtime/install",
@@ -322,9 +323,6 @@ pub fn router(state: api::AppState) -> Router {
             "/api/providers",
             get(provider_api::list_providers).post(provider_api::add_provider),
         )
-        .route("/api/providers/presets", get(provider_api::list_presets))
-        .route("/api/ai/test-bot", get(provider_api::test_bot_info))
-        .route("/api/providers/probe", post(provider_api::probe_endpoint))
         .route(
             "/api/model-seats",
             get(provider_api::get_seats).put(provider_api::put_seats),
@@ -347,13 +345,21 @@ pub fn router(state: api::AppState) -> Router {
             post(lamu_runtime::manage_model),
         )
         .route("/api/vision/download", post(api::download_vision))
-        .route("/api/vision/recognize", post(api::recognize_image))
+        .route(
+            "/api/vision/recognize",
+            post(api::recognize_image).layer(DefaultBodyLimit::max(api::VISION_BODY_LIMIT)),
+        )
         .route(
             "/api/settings",
             get(api::get_settings).put(api::put_settings),
         )
         .route("/api/analyze/lines", get(api::analyze_lines))
-        .route("/api/games", get(api::list_games).post(api::import_game))
+        .route(
+            "/api/games",
+            get(api::list_games)
+                .post(api::import_game)
+                .layer(DefaultBodyLimit::max(api::PGN_IMPORT_LIMIT)),
+        )
         .route("/api/profile", get(api::profile))
         .route("/api/you", get(api::you))
         .route("/api/import/lichess", post(api::import_lichess))
@@ -401,9 +407,15 @@ pub fn router(state: api::AppState) -> Router {
         .route("/api/games/{id}/report", get(api::game_report))
         .route("/api/analyze", post(api::analyze))
         .route("/api/analyze/engine", post(api::analyze_engine))
-        .route("/api/report", post(api::report))
         .route("/api/chat", post(api::chat))
+        // An API path no route matches is a JSON 404 for any method, not the
+        // app page with 200 (GET) or an empty 405 (anything else).
+        .route("/api/{*rest}", any(|| async { api::ApiError::NotFound }))
         .fallback_service(ServeDir::new(static_dir).fallback(ServeFile::new(index)))
+        .layer(axum::middleware::map_response(api::json_payload_too_large))
+        .layer(tower_http::catch_panic::CatchPanicLayer::custom(
+            api::panic_response,
+        ))
         .with_state(state)
 }
 
@@ -427,16 +439,28 @@ pub fn default_db_path() -> std::path::PathBuf {
     default_data_root().join("rusty-brick-chess.db")
 }
 
-/// Directory that holds the selectable `.db` files.
+/// The database file: `RBC_DB`, else [`default_db_path`].
+pub fn db_path_from_env() -> std::path::PathBuf {
+    std::env::var("RBC_DB")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| default_db_path())
+}
+
+/// Bind address used when `RBC_ADDR` is unset.
+pub const DEFAULT_ADDR: &str = "127.0.0.1:8090";
+
+/// The bind address: `RBC_ADDR`, else [`DEFAULT_ADDR`].
+pub fn addr_from_env() -> String {
+    std::env::var("RBC_ADDR").unwrap_or_else(|_| DEFAULT_ADDR.to_owned())
+}
+
+/// Directory that holds the selectable `.db` files: the database file's own.
 pub fn db_dir_from_env() -> std::path::PathBuf {
-    if let Ok(db_path) = std::env::var("RBC_DB") {
-        return std::path::Path::new(&db_path)
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .map(|p| p.to_path_buf())
-            .unwrap_or_else(|| std::path::PathBuf::from("."));
-    }
-    default_data_root()
+    db_path_from_env()
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
 }
 
 /// Directory for downloaded models and uploaded sounds.
@@ -448,10 +472,7 @@ pub fn data_dir_from_env() -> std::path::PathBuf {
 
 /// State and paths assembled from the environment (`RBC_DB`, `RBC_DATA`, ...).
 pub fn state_from_env() -> anyhow::Result<(api::AppState, String)> {
-    let db_path = std::env::var("RBC_DB")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| default_db_path());
-    let db_path = db_path.display().to_string();
+    let db_path = db_path_from_env().display().to_string();
     if let Some(parent) = std::path::Path::new(&db_path).parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -460,22 +481,13 @@ pub fn state_from_env() -> anyhow::Result<(api::AppState, String)> {
     let db_dir = db_dir_from_env();
     let data_dir = data_dir_from_env();
     std::fs::create_dir_all(&data_dir)?;
-    let state = api::AppState {
-        db,
-        db_dir,
-        data_dir,
-        // STOCKFISH_PATH, else the Stockfish the installer ships, else none.
-        engine_path: engine_locate::resolve_here(None).map(|e| e.path.display().to_string()),
-        model_url: std::env::var("MODEL_URL").ok(),
-        default_depth: std::env::var("RBC_DEPTH")
-            .ok()
-            .and_then(|d| d.parse().ok())
-            .unwrap_or(15),
-        console: std::sync::Arc::new(std::sync::Mutex::new(None)),
-        turn_cancels: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
-        lamu_child: Default::default(),
-        tournament_actions: Default::default(),
-    };
+    let mut state = api::AppState::new(db, db_dir, data_dir);
+    // STOCKFISH_PATH, else the Stockfish the installer ships, else none.
+    state.engine_path = engine_locate::resolve_here(None).map(|e| e.path.display().to_string());
+    state.model_url = std::env::var("MODEL_URL").ok();
+    if let Some(depth) = std::env::var("RBC_DEPTH").ok().and_then(|d| d.parse().ok()) {
+        state.default_depth = depth;
+    }
     Ok((state, db_path))
 }
 
@@ -519,9 +531,9 @@ pub async fn serve_listener(
     Ok(())
 }
 
-/// Serve using `RBC_ADDR` (default `127.0.0.1:8090`).
+/// Serve on [`addr_from_env`].
 pub async fn serve_from_env() -> anyhow::Result<()> {
-    let addr = std::env::var("RBC_ADDR").unwrap_or_else(|_| "127.0.0.1:8090".into());
+    let addr = addr_from_env();
     let served = serve_on(&addr).await;
     // A managed model server must not outlive the app.
     model_runtime::shutdown_all();

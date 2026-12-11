@@ -37,9 +37,7 @@ pub mod test_bot;
 
 pub use knightlm_serve::{KnightLmServeProvider, SERVE_MODEL, SERVE_PROVIDER};
 pub use openai::OpenAiProvider;
-pub use test_bot::{
-    TEST_BOT_LABEL, TEST_BOT_MODEL, TEST_BOT_PROVIDER, TestBotProvider, is_test_bot,
-};
+pub use test_bot::{TEST_BOT_PROVIDER, TestBotProvider, is_test_bot};
 
 /// The seat provider id of the LAMU runtime on this machine.
 pub const LAMU_PROVIDER: &str = "local:LAMU";

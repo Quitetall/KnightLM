@@ -1,26 +1,20 @@
 // Playing an AI on the Play screen, offline: the test bot, then the "model" through the managed runtime in its
-// fake mode (a stand-in server, a manifest that points at local files). No network, no GPU.
+// fake mode (a stand-in server, a manifest that points at local files), then a corrupt download. No network, no GPU.
 //
-//   node cdp_play_ai.js        # prints PLAY_AI_PASS
-//
-// Needs: a built server (apps/rusty-brick-chess/target/debug/rusty-brick-chess, or RBC_BIN), the
-// deployed frontend (frontend/deploy.sh), google-chrome, python3 with fastapi and uvicorn
-// (RBC_KNIGHTLM_PYTHON names it), tar.
-const { spawn, execFileSync } = require("child_process");
-const crypto = require("crypto");
-const fs = require("fs");
-const http = require("http");
-const os = require("os");
-const path = require("path");
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// The manifest is fixed when a server starts, so this runs two app servers of its own (RBC_BIN, serving
+// RBC_STATIC). Needs google-chrome, python3 with fastapi and uvicorn (RBC_KNIGHTLM_PYTHON names it), and tar.
+const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { withBrowser, withServer, waitFor } = require("./browser");
+const { playHelpers } = require("./play");
+
 const root = process.env.RBC_REPO || path.resolve(__dirname, "../../../../..");
-const app = path.join(root, "apps/rusty-brick-chess");
-const bin = process.env.RBC_BIN || path.join(app, "target/debug/rusty-brick-chess");
-const python = process.env.RBC_KNIGHTLM_PYTHON || "python3";
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "rbc-playai-"));
 const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
-const failures = [];
-const check = (name, ok, extra) => { if (!ok) failures.push(name + (extra ? ` (${extra})` : "")); console.log(ok ? "ok  " : "FAIL", name); };
 
 function fixtures(corrupt) {
   const src = path.join(work, corrupt ? "src-bad" : "src");
@@ -31,16 +25,16 @@ function fixtures(corrupt) {
   for (const [n, b] of Object.entries(adapter)) fs.writeFileSync(path.join(src, "knightlm-run1-short-adapter", n), b);
   const tgz = path.join(src, "adapter.tar.gz");
   execFileSync("tar", ["czf", tgz, "-C", src, "knightlm-run1-short-adapter"]);
-  const spec = (dir, n, b) => ({ name: n, size: Buffer.byteLength(b), sha256: sha(b) });
+  const spec = (n, b) => ({ name: n, size: Buffer.byteLength(b), sha256: sha(b) });
   const manifest = {
     schema: 1,
     base: {
       repo: "test/fake", revision: "0", license: "test", url_prefix: `file://${src}/`,
-      files: Object.entries(base).map(([n, b]) => (corrupt && n === "model.safetensors" ? { ...spec(0, n, b), sha256: "0".repeat(64) } : spec(0, n, b))),
+      files: Object.entries(base).map(([n, b]) => (corrupt && n === "model.safetensors" ? { ...spec(n, b), sha256: "0".repeat(64) } : spec(n, b))),
     },
     adapter: {
       url: `file://${tgz}`, sha256: sha(fs.readFileSync(tgz)), size: fs.statSync(tgz).size, dir: "knightlm-run1-short-adapter",
-      files: Object.entries(adapter).map(([n, b]) => spec(0, n, b)),
+      files: Object.entries(adapter).map(([n, b]) => spec(n, b)),
     },
   };
   const file = path.join(work, corrupt ? "manifest-bad.json" : "manifest.json");
@@ -48,106 +42,73 @@ function fixtures(corrupt) {
   return file;
 }
 
-function startServer(port, manifest, tag) {
-  const env = {
-    ...process.env, RBC_ADDR: `127.0.0.1:${port}`, RBC_DB: path.join(work, `${tag}.db`), RBC_DATA: path.join(work, `${tag}-data`),
-    RBC_STATIC: process.env.RBC_STATIC || path.join(app, "frontend/public"), RBC_KNIGHTLM_FAKE: "1", RBC_KNIGHTLM_MANIFEST: manifest,
-    RBC_KNIGHTLM_PYTHON: python, RBC_MODEL_CODE: root,
-  };
-  return spawn(bin, [], { env, stdio: "ignore" });
-}
+const server = (corrupt, test) => withServer({
+  RBC_KNIGHTLM_FAKE: "1", RBC_KNIGHTLM_MANIFEST: fixtures(corrupt),
+  RBC_KNIGHTLM_PYTHON: process.env.RBC_KNIGHTLM_PYTHON || "python3", RBC_MODEL_CODE: root,
+}, test);
 
-function getJson(port, p) {
-  return new Promise((res, rej) => http.get({ host: "127.0.0.1", port, path: p }, (r) => { let d = ""; r.on("data", (c) => (d += c)); r.on("end", () => { try { res(JSON.parse(d)); } catch (e) { rej(e); } }); }).on("error", rej));
-}
+server(false, good => server(true, bad => withBrowser(async (ctx) => {
+  const { command, evaluate, click, setField, view } = ctx;
+  const { text, openSetup, chooseAi, choose, start } = playHelpers(ctx);
+  const opponent = async () => (await text(".player-bar.top .player-name")) || "";
+  const assistantSaid = fragments => evaluate(`[...document.querySelectorAll(".chat-line.assistant")]
+    .some(line => ${JSON.stringify(fragments)}.every(fragment => line.textContent.includes(fragment)))`);
+  const noRawJson = async label => assert.ok(!/\{"[a-z_]+":/.test(await evaluate("document.body.innerText")), label);
+  const playing = name => async () => await evaluate('!!document.querySelector(".play-game")') && (await opponent()).includes(name);
 
-(async () => {
-  const servers = [startServer(8191, fixtures(false), "good"), startServer(8192, fixtures(true), "bad")];
-  let chrome;
-  const cleanup = () => { for (const s of servers) s.kill(); if (chrome) { try { process.kill(-chrome.pid); } catch {} } try { fs.rmSync(work, { recursive: true, force: true }); } catch {} };
-  process.on("exit", cleanup);
-  for (const port of [8191, 8192]) {
-    let up = false;
-    for (let i = 0; i < 100 && !up; i++) { await sleep(200); try { await getJson(port, "/api/health"); up = true; } catch {} }
-    if (!up) { console.log("server did not start on", port); process.exit(1); }
-  }
-  const DEBUG = 9553;
-  chrome = spawn("google-chrome", ["--headless=new", "--disable-gpu", "--no-sandbox", `--remote-debugging-port=${DEBUG}`, `--user-data-dir=${path.join(work, "chrome")}`, "--remote-allow-origins=*", "--window-size=1400,1000", "http://127.0.0.1:8191/"], { stdio: "ignore", detached: true });
-  let t; for (let i = 0; i < 50; i++) { await sleep(300); try { t = await getJson(DEBUG, "/json/list"); break; } catch {} }
-  const ws = new WebSocket(t.find((x) => x.type === "page").webSocketDebuggerUrl);
-  let id = 0; const pend = new Map();
-  const send = (m, p = {}) => new Promise((r) => { const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method: m, params: p })); });
-  ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id && pend.has(m.id)) { pend.get(m.id)(m.result); pend.delete(m.id); } };
-  await new Promise((r) => (ws.onopen = r));
-  await send("Runtime.enable"); await send("Page.enable"); await sleep(2800);
-  const ev = async (x) => (await send("Runtime.evaluate", { expression: x, returnByValue: true, awaitPromise: true })).result?.value;
-  const click = (sel) => ev(`(()=>{const b=document.querySelector(${JSON.stringify(sel)});if(!b||b.disabled)return false;b.click();return true;})()`);
-  const text = (sel) => ev(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});return e?e.textContent:"";})()`);
-  const waitFor = async (expr, ms = 20000) => { for (let i = 0; i < ms / 250; i++) { if (await ev(expr)) return true; await sleep(250); } return false; };
-
-  // Playing an AI is one of the three opponents on the Play screen.
-  const openPlay = async () => {
-    if (!(await click(`[data-destination="play"]`))) return false;
-    return waitFor(`!!document.querySelector(".play-setup")`);
-  };
-  const chooseAi = async (key) => {
-    await click(`[data-opponent="ai"]`);
-    await waitFor(`!!document.querySelector(".play-ai-model option[value=${JSON.stringify(key)}]")`);
-    return ev(`(()=>{const s=document.querySelector(".play-ai-model");s.value=${JSON.stringify(key)};s.dispatchEvent(new Event("change",{bubbles:true}));return s.value===${JSON.stringify(key)}})()`);
-  };
-  const plies = `document.querySelectorAll(".scoresheet .ply").length`;
-  const opponentName = `(document.querySelector(".player-bar.top .player-name")||{}).textContent||""`;
   // 1. The test bot, with no setup.
-  check("Play opens on its setup panel", await openPlay());
-  check("the AI opponent offers the test bot", await chooseAi("bot") && (await ev(`document.querySelector(".play-ai-model option[value=bot]").textContent`)).includes("Test bot"));
-  check("an AI game has no clock to choose", await ev(`document.querySelector(".play-time").closest(".field").hidden`));
-  await click(`.play-color [data-choice="black"]`);
-  await click(".play-start");
-  check("game starts and the bot moves first", await waitFor(`${plies} > 0`));
-  check("board is shown", await ev(`!!document.querySelector(".play-board .board")`));
-  check("the bot is named as a test bot", (await ev(opponentName)).includes("Test bot") && (await text(".player-bar.top .player-detail")).includes("Random"));
-  check("the bot talks, honestly", await waitFor(`[...document.querySelectorAll(".chat-line.assistant")].some(e=>e.textContent.includes("test bot")&&e.textContent.includes("random"))`));
-  await ev(`(()=>{const i=document.querySelector(".chat-input");i.value="Are you strong?";i.dispatchEvent(new Event("input",{bubbles:true}));return true})()`);
+  await view("home");
+  await openSetup();
+  await chooseAi("bot");
+  assert.match(await text('.play-ai-model option[value="bot"]'), /Test bot/, "the AI opponent does not offer the test bot");
+  assert.ok(await evaluate('document.querySelector(".play-time").closest(".field").hidden'), "an AI game offers a clock");
+  await choose("play-color", "black");
+  await start();
+  await waitFor(() => evaluate('document.querySelectorAll(".scoresheet .ply").length > 0'), "the bot did not move first");
+  assert.ok(await evaluate('!!document.querySelector(".play-board .board")'), "the board is not shown");
+  assert.ok((await opponent()).includes("Test bot") && (await text(".player-bar.top .player-detail") || "").includes("Random"), "the bot is not named as a test bot");
+  await waitFor(() => assistantSaid(["test bot", "random"]), "the bot did not say it is a test bot that plays random moves");
+  await setField(".chat-input", "Are you strong?");
   await click(".chat-send");
-  check("chat reply echoes the question", await waitFor(`[...document.querySelectorAll(".chat-line.assistant")].some(e=>e.textContent.includes("Are you strong?"))`));
+  await waitFor(() => assistantSaid(["Are you strong?"]), "the chat reply did not echo the question");
 
-  // A running game replaces the setup panel; "Set up another game" brings it back.
-  const backToSetup = async () => { await ev(`(()=>{const b=document.querySelector(".play-leave, .match-new");if(b)b.click();return true})()`); await waitFor(`!!document.querySelector(".play-setup")`); };
-  // 2. The model, through the managed runtime (fake mode).
-  await backToSetup();
+  // 2. The model, through the managed runtime in its fake mode.
+  await openSetup();
   await chooseAi("knightlm");
-  check("model panel offers a download", await waitFor(`!!document.querySelector(".playai-get")`));
-  check("download size is stated", (await text(".playai-model")).includes("1.4 GB"));
-  check("start waits for the model", await ev(`document.querySelector(".play-start").disabled`));
+  await waitFor(() => evaluate('!!document.querySelector(".playai-get")'), "the model panel offers no download");
+  assert.match(await text(".playai-model"), /1\.4 GB/, "the download size is not stated");
+  assert.ok(await evaluate('document.querySelector(".play-start").disabled'), "Start does not wait for the model");
   await click(".playai-get");
-  check("model becomes ready", await waitFor(`document.querySelector(".playai-model") && document.querySelector(".playai-model").textContent.includes("ready")`, 40000));
-  await click(`.play-color [data-choice="black"]`);
-  // "ready" shows a moment before the start button enables; wait for the button, not the text.
-  await waitFor(`!document.querySelector(".play-start").disabled`, 20000);
+  await waitFor(() => evaluate('document.querySelector(".playai-model")?.textContent.includes("ready")'), "the model did not become ready");
+  await choose("play-color", "black");
+  // "ready" shows a moment before Start enables; wait for the button, not the text.
+  await waitFor(() => evaluate('!document.querySelector(".play-start").disabled'), "Start did not enable for the ready model");
   await click(".play-start");
-  check("model game starts", await waitFor(`!!document.querySelector(".play-game") && (${opponentName}).includes("KnightLM")`, 60000));
-  check("model moved and talked", await waitFor(`[...document.querySelectorAll(".chat-line.assistant")].some(e=>e.textContent.includes("Fake coach"))`, 30000));
-  const body = await ev(`document.body.innerText`);
-  check("no raw JSON on screen", !/\{"[a-z_]+":/.test(body));
+  await waitFor(playing("KnightLM"), "the model game did not start", 60000);
+  await waitFor(() => assistantSaid(["Fake coach"]), "the model did not move and talk");
+  await noRawJson("raw JSON is on screen");
 
   // 3. A bad download is refused, said in words, and the way out is there.
-  await send("Page.navigate", { url: "http://127.0.0.1:8192/" }); await sleep(3000);
-  await openPlay(); await backToSetup();
+  await command("Page.navigate", { url: bad });
+  await view("home");
+  await openSetup();
   await chooseAi("knightlm");
-  await waitFor(`!!document.querySelector(".playai-get")`);
+  await waitFor(() => evaluate('!!document.querySelector(".playai-get")'), "the model panel offers no download");
   await click(".playai-get");
-  check("a corrupt download is reported", await waitFor(`document.querySelector(".playai-model") && document.querySelector(".playai-model").textContent.includes("checksum")`, 30000));
-  const panel = await ev(`document.querySelector(".playai-model") ? document.querySelector(".playai-model").innerHTML : "none"`);
-  check("and it can be retried", await waitFor(`!!document.querySelector(".playai-get")`, 10000), panel);
+  await waitFor(() => evaluate('document.querySelector(".playai-model")?.textContent.includes("checksum")'), "a corrupt download was not reported");
+  await waitFor(() => evaluate('!!document.querySelector(".playai-get")'), "a corrupt download cannot be retried");
   // In the error state Start stays enabled (a crashed runtime can be retried); it must not
   // start a game on the corrupt model, and must say so in words and offer the test bot.
-  await waitFor(`!document.querySelector(".play-start").disabled`);
+  await waitFor(() => evaluate('!document.querySelector(".play-start").disabled'), "Start stayed disabled after the error");
   await click(".play-start");
-  check("starting on it fails in words and offers the test bot", await waitFor(`!!document.querySelector(".playai-use-bot")`, 20000) && !(await ev(`!!document.querySelector(".play-game")`)));
-  const bad = await ev(`document.body.innerText`);
-  check("no raw JSON in the error", !/\{"[a-z_]+":/.test(bad));
-  check("the test bot still starts", await click(".playai-use-bot") && await waitFor(`!!document.querySelector(".play-game") && (${opponentName}).includes("Test bot")`));
-
-  console.log(failures.length ? `PLAY_AI_FAIL ${failures.join("; ")}` : "PLAY_AI_PASS");
-  process.exit(failures.length ? 1 : 0);
-})();
+  await waitFor(() => evaluate('!!document.querySelector(".playai-use-bot")'), "starting on the corrupt model did not offer the test bot");
+  assert.ok(!await evaluate('!!document.querySelector(".play-game")'), "a game started on the corrupt model");
+  await noRawJson("raw JSON is in the error");
+  await click(".playai-use-bot");
+  await waitFor(playing("Test bot"), "the test bot did not start instead");
+  console.log("PLAY_AI_PASS");
+}, { url: good, width: 1400, height: 1000 }))).catch(error => {
+  console.error(error);
+  console.log("PLAY_AI_FAIL");
+  process.exitCode = 1;
+}).finally(() => fs.rmSync(work, { recursive: true, force: true }));

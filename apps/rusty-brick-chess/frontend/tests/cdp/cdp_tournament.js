@@ -3,7 +3,7 @@ const { withBrowser, waitFor } = require("./browser");
 
 // RBCUI-PLAY-10. Start real matches through the tournament UI, then play and
 // export every format against the isolated runner's deterministic provider.
-withBrowser(async ({ base, evaluate, click, setField, view, destination }) => {
+withBrowser(async ({ base, evaluate, click, setField, view, open }) => {
   const fixture = process.env.RBC_CDP_TOURNAMENT_FIXTURE === "1";
   const get = async path => {
     const response = await fetch(new URL("/api/ai/" + path, base));
@@ -16,9 +16,7 @@ withBrowser(async ({ base, evaluate, click, setField, view, destination }) => {
   const competitors = ["Alpha", "Beta", "Gamma", "Delta"].map(name => "llm:fixture:" + name + ":v1");
 
   await view("home");
-  await destination("workbench");
-  await click('[data-open-view="tournaments"]');
-  await view("tournaments");
+  await open("workbench", "tournaments");
   await evaluate(`(() => {
     const makeUrl = URL.createObjectURL;
     URL.createObjectURL = function(blob) {

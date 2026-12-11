@@ -117,16 +117,10 @@ pub fn toggle_shape(content: &mut Value, pos: usize, shape: Shape) {
     }
 }
 
-/// "12." for White's 12th move, "12…" for Black's, counted from the board's start.
+/// "12. e4" for White's move, "12… e5" for Black's, counted from the board's
+/// start FEN: its side to move and its move number.
 pub fn move_label(start_fen: &str, index: usize, san: &str) -> String {
-    let black_first = start_fen.split_whitespace().nth(1) == Some("b");
-    let half = index + usize::from(black_first);
-    let number = half / 2 + 1;
-    if half.is_multiple_of(2) {
-        format!("{number}. {san}")
-    } else {
-        format!("{number}… {san}")
-    }
+    format!("{} {san}", review::move_number(index, start_fen))
 }
 
 /// Whether a played move is the study's move (check marks may differ).
@@ -144,6 +138,9 @@ pub struct Notes {
     pub message: RwSignal<String>,
     saving: StoredValue<bool>,
     again: StoredValue<bool>,
+    /// Bumped by every `load`: a save's answer applies only to the load it was
+    /// sent from.
+    loads: StoredValue<u64>,
 }
 
 impl Notes {
@@ -155,55 +152,74 @@ impl Notes {
             message,
             saving: StoredValue::new(false),
             again: StoredValue::new(false),
+            loads: StoredValue::new(0),
         }
     }
 
     /// Takes a freshly loaded board as the one being written to.
     pub fn load(self, board: &api::BoardInfo, content: Value) {
+        // A change still waiting to be sent belonged to the content this replaces.
+        self.again.set_value(false);
+        self.loads.update_value(|n| *n = n.wrapping_add(1));
         self.board_id.set(Some(board.id.clone()));
         self.revision.set(board.revision);
         self.content.set(content);
     }
 
     /// Changes the content and saves it. Saves run one at a time; a change
-    /// made while one is on its way is sent when it lands, at the new revision.
+    /// made while one is on its way is sent when it lands, to the board then
+    /// open, at that board's revision.
     pub fn change(self, edit: impl FnOnce(&mut Value)) {
         self.content.update(edit);
         if self.saving.get_value() {
             self.again.set_value(true);
             return;
         }
-        let Some(id) = self.board_id.get_untracked() else {
+        if self.board_id.with_untracked(Option::is_none) {
             return;
-        };
+        }
         self.saving.set_value(true);
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
-            // The save finishes after the editor closes; the editor's state
-            // may be gone by then, so every read is a try_ read.
-            loop {
-                let _ = self.again.try_set_value(false);
-                let (Some(body), Some(revision)) = (
-                    self.content.try_with_untracked(Value::to_string),
-                    self.revision.try_get_untracked(),
-                ) else {
-                    break;
-                };
-                match api::update_board(&id, revision, &body).await {
-                    Ok(saved) => self.revision.set(saved.revision),
-                    Err(error) => {
-                        self.message.set(error);
+        spawn_local(self.save(api::update_board));
+    }
+
+    /// Sends the open board's content with `put`, and again for every change
+    /// made while a send was on its way.
+    async fn save(self, put: impl AsyncFn(&str, i64, &str) -> Result<api::BoardInfo, String>) {
+        // The save finishes after the editor closes; the editor's state
+        // may be gone by then, so every read is a try_ read.
+        loop {
+            let _ = self.again.try_set_value(false);
+            // `load` sets the board, its revision and its content at once,
+            // so reading them together always gives one board's values.
+            let (Some(Some(id)), Some(body), Some(revision), Some(load)) = (
+                self.board_id.try_get_untracked(),
+                self.content.try_with_untracked(Value::to_string),
+                self.revision.try_get_untracked(),
+                self.loads.try_get_value(),
+            ) else {
+                break;
+            };
+            let answer = put(&id, revision, &body).await;
+            // A board loaded meanwhile (another one, or this one again) keeps
+            // its own revision, and a change made on it still has to be sent.
+            let reloaded = self.loads.try_get_value() != Some(load);
+            match answer {
+                Ok(saved) if !reloaded => self.revision.set(saved.revision),
+                Ok(_) => {}
+                Err(error) => {
+                    self.message.set(error);
+                    // Sent again at the same revision, it would fail the same way.
+                    if !reloaded {
                         break;
                     }
                 }
-                if !self.again.try_get_value().unwrap_or(false)
-                    || self.board_id.try_get_untracked().flatten().as_deref() != Some(&id)
-                {
-                    break;
-                }
             }
-            let _ = self.saving.try_set_value(false);
-        });
+            if !self.again.try_get_value().unwrap_or(false) {
+                break;
+            }
+        }
+        let _ = self.saving.try_set_value(false);
     }
 }
 
@@ -303,7 +319,7 @@ pub fn practice(
     let steps =
         Memo::new(move |_| moves.with(|m| review::replay(&start_fen.get(), m, &variant.get())));
     // Which side you play: the side that makes the first move, unless you pick.
-    let first_white = move || start_fen.with(|f| f.split_whitespace().nth(1) != Some("b"));
+    let first_white = move || start_fen.with(|f| crate::model::white_to_move(f));
     let as_white = RwSignal::new(first_white());
     // The position you are to move in, and how the attempt is going.
     let at = RwSignal::new(0usize);
@@ -404,17 +420,20 @@ pub fn practice(
         let Some(want) = wanted() else {
             return Vec::new();
         };
-        if state.get() == Guess::Done || want.uci.len() < 4 {
+        if state.get() == Guess::Done {
             return Vec::new();
         }
+        let Some((from, to)) = crate::board::uci_squares(&want.uci) else {
+            return Vec::new();
+        };
         match hint.get() {
             1 => vec![Shape::Circle {
-                square: want.uci[0..2].to_owned(),
+                square: from.to_owned(),
                 color: "yellow".into(),
             }],
             2 => vec![Shape::Arrow {
-                from: want.uci[0..2].to_owned(),
-                to: want.uci[2..4].to_owned(),
+                from: from.to_owned(),
+                to: to.to_owned(),
                 color: "green".into(),
             }],
             _ => Vec::new(),
@@ -439,7 +458,6 @@ pub fn practice(
                 interaction_disabled=Signal::derive(move || matches!(state.get(), Guess::Done | Guess::Right))
                 shapes=shapes
                 on_move=Callback::new(move |(_, san, _): (String, String, String)| on_move(san))
-                lang=language.into()
             />
             <div class="practice-side">
                 <h3 class="practice-turn">{move || {
@@ -535,6 +553,65 @@ mod tests {
         let black = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
         assert_eq!(move_label(black, 0, "e5"), "1… e5");
         assert_eq!(move_label(black, 1, "Nf3"), "2. Nf3");
+        let late = "8/8/8/8/8/8/k7/K7 b - - 0 30";
+        assert_eq!(move_label(late, 0, "Kb1"), "30… Kb1");
+        assert_eq!(move_label(late, 1, "Ka3"), "31. Ka3");
+    }
+
+    fn board(id: &str, revision: i64) -> api::BoardInfo {
+        serde_json::from_value(json!({
+            "id": id, "kind": "study", "title": "", "variant": "standard", "start_fen": "",
+            "revision": revision, "mutability": "mutable", "lifecycle": "draft", "content_json": "{}",
+        }))
+        .unwrap()
+    }
+
+    /// Runs a save to its end; its sends never wait.
+    fn run(save: impl Future<Output = ()>) {
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(std::pin::pin!(save).poll(&mut cx).is_ready());
+    }
+
+    /// Saves board A, during which `meanwhile` runs; A's save fails, and later
+    /// sends succeed. Returns the board and revision of each send.
+    fn fail_first_save(notes: Notes, meanwhile: impl Fn()) -> Vec<(String, i64)> {
+        notes.load(&board("a", 3), json!({}));
+        notes.saving.set_value(true);
+        let sent = std::cell::RefCell::new(Vec::new());
+        run(notes.save(async |id: &str, revision, _body: &str| {
+            sent.borrow_mut().push((id.to_owned(), revision));
+            if id == "a" && revision == 3 {
+                meanwhile();
+                return Err("conflict".to_owned());
+            }
+            Ok(board(id, revision + 1))
+        }));
+        assert!(!notes.saving.get_value());
+        assert_eq!(notes.message.get_untracked(), "conflict");
+        sent.into_inner()
+    }
+
+    #[test]
+    fn a_change_on_a_board_opened_during_a_failed_save_is_still_sent() {
+        Owner::new().with(|| {
+            let notes = Notes::new(RwSignal::new(String::new()));
+            let sent = fail_first_save(notes, || {
+                notes.load(&board("b", 7), json!({}));
+                notes.change(|c| set_note(c, 0, "on b", ""));
+            });
+            assert_eq!(sent, [("a".to_owned(), 3), ("b".to_owned(), 7)]);
+            assert_eq!(notes.revision.get_untracked(), 8);
+        });
+    }
+
+    #[test]
+    fn a_failed_save_is_not_sent_again_at_the_same_revision() {
+        Owner::new().with(|| {
+            let notes = Notes::new(RwSignal::new(String::new()));
+            let sent = fail_first_save(notes, || notes.change(|c| set_note(c, 0, "on a", "")));
+            assert_eq!(sent, [("a".to_owned(), 3)]);
+            assert_eq!(notes.revision.get_untracked(), 3);
+        });
     }
 
     #[test]

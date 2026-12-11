@@ -1,7 +1,7 @@
 use super::*;
 
 pub async fn stats(State(state): State<AppState>) -> Result<Json<rbc_db::Stats>, ApiError> {
-    Ok(Json(state.db.stats()?))
+    Ok(Json(state.with_db(|db| db.stats()).await?))
 }
 
 #[derive(Deserialize)]
@@ -14,8 +14,9 @@ pub async fn puzzle_attempts(
     State(state): State<AppState>,
     Query(q): Query<LimitQuery>,
 ) -> Result<Json<Vec<rbc_db::PuzzleAttempt>>, ApiError> {
+    let limit = q.limit.unwrap_or(10).min(100);
     Ok(Json(
-        state.db.puzzle_attempts(q.limit.unwrap_or(10).min(100))?,
+        state.with_db(move |db| db.puzzle_attempts(limit)).await?,
     ))
 }
 
@@ -31,8 +32,15 @@ pub async fn next_puzzle(
     State(state): State<AppState>,
     Query(q): Query<PuzzleQuery>,
 ) -> Result<Json<Option<rbc_db::Puzzle>>, ApiError> {
-    let rating = q.rating.or(Some(effective(&state).puzzle_rating));
-    Ok(Json(state.db.next_puzzle(rating, q.theme.as_deref())?))
+    let rating = match q.rating {
+        Some(rating) => rating,
+        None => effective(&state).await?.puzzle_rating,
+    };
+    Ok(Json(
+        state
+            .with_db(move |db| db.next_puzzle(Some(rating), q.theme.as_deref()))
+            .await?,
+    ))
 }
 
 #[derive(Serialize)]
@@ -45,8 +53,8 @@ pub async fn puzzle_themes(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<ThemeCount>>, ApiError> {
     let themes = state
-        .db
-        .puzzle_themes()?
+        .with_db(|db| db.puzzle_themes())
+        .await?
         .into_iter()
         .map(|(theme, count)| ThemeCount { theme, count })
         .collect();
@@ -64,8 +72,8 @@ pub async fn puzzle_attempt(
     Json(body): Json<PuzzleAttemptBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let (before, after) = state
-        .db
-        .record_puzzle_attempt(&body.puzzle_id, body.solved)?;
+        .with_db(move |db| db.record_puzzle_attempt(&body.puzzle_id, body.solved))
+        .await?;
     Ok(Json(serde_json::json!({
         "rating_before": before,
         "rating_after": after,
@@ -81,6 +89,8 @@ pub async fn import_puzzles(
     State(state): State<AppState>,
     Json(body): Json<PuzzleImport>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let n = state.db.import_puzzles_csv(&body.csv)?;
+    let n = state
+        .with_db(move |db| db.import_puzzles_csv(&body.csv))
+        .await?;
     Ok(Json(serde_json::json!({ "imported": n })))
 }

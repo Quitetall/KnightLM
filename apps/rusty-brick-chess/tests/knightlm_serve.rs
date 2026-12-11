@@ -7,29 +7,17 @@
 //! `providers.rs`. One test function: the endpoint comes from an environment
 //! variable, which is process-global.
 
+mod common;
+
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::state;
 use http_body_util::BodyExt;
 use tower::ServiceExt;
-
-fn state() -> rusty_brick_chess::api::AppState {
-    rusty_brick_chess::api::AppState {
-        db: rbc_db::Db::open_memory().expect("memory database"),
-        db_dir: std::env::temp_dir(),
-        data_dir: std::env::temp_dir(),
-        engine_path: None,
-        model_url: None,
-        default_depth: 12,
-        console: Default::default(),
-        turn_cancels: Default::default(),
-        lamu_child: Default::default(),
-        tournament_actions: Default::default(),
-    }
-}
 
 async fn call(
     state: &rusty_brick_chess::api::AppState,

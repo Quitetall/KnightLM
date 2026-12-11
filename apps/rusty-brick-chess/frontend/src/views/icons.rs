@@ -37,7 +37,6 @@ fn path(name: &str) -> &'static str {
         "flip" => r#"<path d="M8 4v14M4.5 14.5 8 18l3.5-3.5M16 20V6M12.5 9.5 16 6l3.5 3.5"/>"#,
         "puzzles" => r#"<path d="M5 9h3.5a2 2 0 1 1 4 0H16v3.5a2 2 0 1 1 0 4V20H5z"/>"#,
         "assistant" => r#"<path d="M4 6h16v10H9l-5 4z"/>"#,
-        "play-tab" => r#"<circle cx="12" cy="12" r="8"/><path d="M10 8.5l5 3.5-5 3.5z"/>"#,
         "new" => r#"<path d="M12 5v14M5 12h14"/>"#,
         "search" => r#"<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>"#,
         "close" => r#"<path d="M7 7l10 10M17 7L7 17"/>"#,

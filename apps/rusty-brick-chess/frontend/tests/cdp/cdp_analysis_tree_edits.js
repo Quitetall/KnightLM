@@ -1,7 +1,7 @@
 // RBCUI-AN-02. Edit stored branches through the board and PGN editor.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, clickText, setField, destination, view }) => {
+withBrowser(async ({ command, evaluate, click, clickText, setField, view, open, clickSquare }) => {
   await view("home");
   const seed = (white, moves) => evaluate(`(async () => {
     const pgn = ${JSON.stringify(`[White "${white}"]\n[Black "Fixture"]\n[Result "*"]\n\n${moves} *`)};
@@ -9,14 +9,12 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
     return (await response.json()).imported?.[0];
   })()`);
   const first = await seed("Branch fixture", "1. e4 e5 2. Nf3 Nc6");
-  const second = await seed("Truncation fixture", "1. d4 d5 2. c4 e6");
+  const second = await seed("Truncation fixture", "1. d4 d5 (1... Nf6) 2. c4 e6");
   if (!first || !second) throw new Error("could not seed tree fixtures");
   const game = id => evaluate(`fetch("/api/games/${id}").then(response => response.json())`);
   const pgn = id => evaluate(`fetch("/api/games/${id}/pgn").then(response => response.text())`);
-  const open = async id => {
-    await destination("workbench");
-    await click('[data-open-view="database"]');
-    await view("database");
+  const openGame = async id => {
+    await open("workbench", "database");
     await click(".lib-search button");
     await waitFor(() => evaluate(`!!document.querySelector('[data-game-id="${id}"]')`), "tree fixture not listed");
     await click(`[data-game-id="${id}"]`);
@@ -33,16 +31,9 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
   })()`), "tree node missing: " + san);
   const fen = () => evaluate('document.querySelector(".recorded-board .fen-line code")?.textContent');
   const action = text => clickText(".detailed-analysis button", text);
-  const boardClick = async square => {
-    const point = await evaluate(`(() => {
-      const rect = document.querySelector('.recorded-board [data-square="${square}"]').getBoundingClientRect();
-      return {x:rect.left + rect.width / 2, y:rect.top + rect.height / 2};
-    })()`);
-    for (const type of ["mousePressed", "mouseReleased"]) {
-      await command("Input.dispatchMouseEvent", {type,...point,button:"left",clickCount:1});
-    }
-  };
-  await open(first);
+  const boardClick = square => clickSquare(".recorded-board", square);
+  const editor = ".detailed-analysis .pgn-box textarea";
+  await openGame(first);
   const record = '.detailed-analysis label.checkline:has(input)';
   await evaluate(`(() => {
     const label = [...document.querySelectorAll(${JSON.stringify(record)})].find(label => label.textContent.trim() === "Record moves");
@@ -52,25 +43,36 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
   })()`);
   await node("e4");
   await waitFor(async () => (await fen())?.includes(" b ") && (await fen())?.includes("/4P3/"), "e4 position not selected");
+  // Saving the PGN editor's text after a recorded move would erase that move.
+  await action("Edit moves");
+  await waitFor(() => evaluate(`document.querySelector(${JSON.stringify(editor)})?.value.includes("e4 e5")`), "editor did not load the branch fixture");
   await boardClick("c7");
   await boardClick("c5");
   await waitFor(async () => (await pgn(first)).includes("(1... c5)"), "recorded move did not become a branch");
+  await waitFor(() => evaluate(`!document.querySelector(${JSON.stringify(editor)})`), "the PGN editor stayed open without the recorded move");
   if ((await game(first)).moves !== "e4 e5 Nf3 Nc6") throw new Error("recording branch changed main line");
+  // The next move continues the branch from c5, not from the e5 it replaces.
+  await waitFor(() => evaluate('document.querySelector(".tree .tnode.current.variation")?.textContent.includes("c5")'), "the recorded branch move is not current");
+  await boardClick("g1");
+  await boardClick("f3");
+  await waitFor(async () => (await pgn(first)).includes("(1... c5 2. Nf3)"), "second recorded move did not continue the branch");
 
   await node("c5", true);
+  await waitFor(() => evaluate(`[...document.querySelectorAll(".detailed-analysis button")]
+    .find(button => button.textContent.trim() === "Keep up to current move")?.disabled === true`), "Keep up to current move was offered inside a variation");
   await action("Promote variation");
-  await waitFor(async () => (await game(first)).moves === "e4 c5" && (await pgn(first)).includes("e5 2. Nf3 Nc6"), "promote did not preserve previous main line");
+  await waitFor(async () => (await game(first)).moves === "e4 c5 Nf3" && (await pgn(first)).includes("e5 2. Nf3 Nc6"), "promote did not preserve previous main line");
   await node("e5", true);
   await action("Delete from here");
-  await waitFor(async () => (await game(first)).moves === "e4 c5" && !(await pgn(first)).includes("e5"), "delete did not remove only selected branch");
+  await waitFor(async () => (await game(first)).moves === "e4 c5 Nf3" && !(await pgn(first)).includes("e5"), "delete did not remove only selected branch");
 
-  await open(second);
+  await openGame(second);
   await node("d5");
   await waitFor(async () => (await fen())?.includes(" w ") && (await fen())?.includes("/3p4/"), "d5 position not selected");
   await action("Keep up to current move");
   await waitFor(async () => (await game(second)).moves === "d4 d5", "truncation did not retain exactly the selected ply");
+  if (!(await pgn(second)).includes("Nf6")) throw new Error("truncation dropped a variation before the cut");
   await action("Edit moves");
-  const editor = ".detailed-analysis .pgn-box textarea";
   await waitFor(() => evaluate(`document.querySelector(${JSON.stringify(editor)})?.value.includes("d4 d5")`), "editor did not load recorded PGN");
   await setField(editor, "1. d4 d5 2. Nf3 (2. c4 e6) *");
   await action("Save moves");
