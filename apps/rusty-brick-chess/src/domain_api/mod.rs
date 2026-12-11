@@ -25,6 +25,17 @@ fn write_error(error: BoardWriteError) -> ApiError {
     }
 }
 
+/// Run `work` on the blocking pool. The database is one connection behind a
+/// mutex, and a keyring lookup can wait on a person: either would otherwise
+/// hold an async worker, and every request queued behind it, while it waits.
+pub(crate) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|error| ApiError::Internal(anyhow::anyhow!(error)))
+}
+
 mod ai_sessions;
 mod approvals;
 mod compare;

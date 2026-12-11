@@ -59,4 +59,11 @@ impl<'a> EventLog<'a> {
             .collect();
         Ok(Replay { events, cursor })
     }
+
+    /// Where a client that names no cursor starts: after the session's last
+    /// finished turn. It shows the finished turns already, and a turn that is
+    /// still running is replayed from its first event.
+    pub fn live_cursor(&self, session_id: &str) -> Result<u64> {
+        Ok(self.db.last_finished_ai_turn(SESSION, session_id)? as u64)
+    }
 }

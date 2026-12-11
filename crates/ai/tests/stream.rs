@@ -104,6 +104,22 @@ fn stream_reconnect_from_a_cursor_returns_only_what_is_new() {
 }
 
 #[test]
+fn a_stream_without_a_cursor_starts_after_the_last_finished_turn() {
+    let db = Db::open_memory().expect("in-memory database");
+    let log = EventLog::new(&db);
+    assert_eq!(log.live_cursor(SESSION).expect("cursor"), 0);
+
+    let first = append_each(&log, &payloads());
+    let done = first.last().expect("turn_done").event_id;
+    assert_eq!(log.live_cursor(SESSION).expect("cursor"), done);
+
+    // A turn that is still running is replayed from its start.
+    append_each(&log, &payloads()[..3]);
+    assert_eq!(log.live_cursor(SESSION).expect("cursor"), done);
+    assert_eq!(log.replay(SESSION, done).expect("replay").events.len(), 3);
+}
+
+#[test]
 fn stream_ids_do_not_repeat_after_a_restart() {
     let path = std::env::temp_dir().join(format!("rbc_stream_test_{}.db", std::process::id()));
     let path = path.to_str().expect("a utf-8 temp dir");
