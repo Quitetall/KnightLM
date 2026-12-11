@@ -397,6 +397,25 @@ impl Db {
         })
     }
 
+    /// Run `work` as one transaction under the lock, committed if it succeeds
+    /// and rolled back if it fails. Every write goes through here, so a statement
+    /// added to one lands with the rest or not at all, and nothing another
+    /// caller writes can fall between a read and the write that depends on it.
+    ///
+    /// The transaction takes the write lock first (see `open_file`). A bulk load
+    /// keeps a transaction open between calls, so the imports that run inside
+    /// one use a savepoint instead.
+    pub(crate) fn write<R, E: From<rusqlite::Error>>(
+        &self,
+        work: impl FnOnce(&Connection) -> std::result::Result<R, E>,
+    ) -> std::result::Result<R, E> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let out = work(&tx)?;
+        tx.commit()?;
+        Ok(out)
+    }
+
     /// The database file this handle currently points at, or nothing for one
     /// held in memory.
     pub fn path(&self) -> String {
@@ -424,15 +443,14 @@ impl Db {
             .into_iter()
             .map(|game| prepare_import(game).map_err(invalid))
             .collect::<Result<Vec<_>>>()?;
-        let mut conn = self.conn();
-        let tx = conn.savepoint()?;
-        let ids = prepared
-            .iter()
-            .map(|game| store_import(&tx, game, collection, true))
-            .collect::<Result<Vec<_>>>()?;
-        refresh_catalogs(&tx, prepared.iter().map(PreparedImport::names))?;
-        tx.commit()?;
-        Ok(ids)
+        self.write(|tx| {
+            let ids = prepared
+                .iter()
+                .map(|game| store_import(tx, game, collection, true))
+                .collect::<Result<Vec<_>>>()?;
+            refresh_catalogs(tx, prepared.iter().map(PreparedImport::names))?;
+            Ok(ids)
+        })
     }
 
     /// Import as many games as possible, skipping the ones that cannot be
@@ -529,33 +547,27 @@ impl Db {
     /// After the last batch: rebuild the catalogs and refresh the query
     /// planner's statistics.
     pub fn finish_bulk(&self) -> Result<()> {
-        let mut conn = self.conn();
-        let tx = conn.savepoint()?;
-        build_catalogs(&tx)?;
-        tx.execute_batch("ANALYZE")?;
-        tx.commit()?;
-        Ok(())
+        self.write(|tx| {
+            build_catalogs(tx)?;
+            tx.execute_batch("ANALYZE")?;
+            Ok(())
+        })
     }
 
     pub fn build_catalogs(&self) -> Result<()> {
-        let mut conn = self.conn();
-        let tx = conn.savepoint()?;
-        build_catalogs(&tx)?;
-        tx.commit()?;
-        Ok(())
+        self.write(build_catalogs)
     }
 
     /// Aggregate the first plies into `opening_moves` so the explorer answers
     /// from a small table instead of scanning positions on every request.
     /// Later writes keep it in step. Returns the number of continuations.
     pub fn build_opening_index(&self) -> Result<usize> {
-        let mut conn = self.conn();
-        let tx = conn.savepoint()?;
-        build_opening_index(&tx)?;
-        let count: i64 =
-            tx.query_row("SELECT COUNT(*) FROM opening_moves", [], |row| row.get(0))?;
-        tx.commit()?;
-        Ok(count as usize)
+        self.write(|tx| {
+            build_opening_index(tx)?;
+            let count: i64 =
+                tx.query_row("SELECT COUNT(*) FROM opening_moves", [], |row| row.get(0))?;
+            Ok(count as usize)
+        })
     }
 
     pub fn schema_version(&self) -> Result<i64> {
@@ -564,13 +576,14 @@ impl Db {
 
     /// Store a UI session (tabs, active workspace) for one client.
     pub fn save_session(&self, client: &str, payload: &str) -> Result<()> {
-        let conn = self.conn();
-        conn.execute(
-            "INSERT OR REPLACE INTO sessions (client, payload, updated)
-             VALUES (?1, ?2, unixepoch())",
-            params![client, payload],
-        )?;
-        Ok(())
+        self.write(|tx| {
+            tx.execute(
+                "INSERT OR REPLACE INTO sessions (client, payload, updated)
+                 VALUES (?1, ?2, unixepoch())",
+                params![client, payload],
+            )?;
+            Ok(())
+        })
     }
 
     /// How many sessions the v4 reset moved into `legacy_sessions`.
@@ -939,62 +952,63 @@ impl Db {
 
     pub fn rename_collection(&self, id: i64, name: &str) -> Result<bool> {
         let name = collection_name(name)?;
-        let conn = self.conn();
-        let renamed = conn
-            .execute(
-                "UPDATE collections SET name = ?2 WHERE id = ?1",
-                params![id, name],
-            )
-            .map_err(|e| collection_name_taken(e, name))?;
-        Ok(renamed > 0)
+        self.write(|tx| {
+            let renamed = tx
+                .execute(
+                    "UPDATE collections SET name = ?2 WHERE id = ?1",
+                    params![id, name],
+                )
+                .map_err(|e| collection_name_taken(e, name))?;
+            Ok(renamed > 0)
+        })
     }
 
     pub fn delete_collection(&self, id: i64) -> Result<bool> {
-        let mut conn = self.conn();
-        let tx = conn.transaction()?;
-        tx.execute(
-            "DELETE FROM collection_games WHERE collection_id = ?1",
-            params![id],
-        )?;
-        let removed = tx.execute("DELETE FROM collections WHERE id = ?1", params![id])?;
-        tx.commit()?;
-        Ok(removed > 0)
+        self.write(|tx| {
+            tx.execute(
+                "DELETE FROM collection_games WHERE collection_id = ?1",
+                params![id],
+            )?;
+            let removed = tx.execute("DELETE FROM collections WHERE id = ?1", params![id])?;
+            Ok(removed > 0)
+        })
     }
 
     pub fn create_collection(&self, name: &str, description: Option<&str>) -> Result<Collection> {
         let name = collection_name(name)?;
-        let conn = self.conn();
-        conn.execute(
-            "INSERT INTO collections (name, description) VALUES (?1, ?2)",
-            params![name, description],
-        )
-        .map_err(|e| collection_name_taken(e, name))?;
-        let id = conn.last_insert_rowid();
-        Ok(Collection {
-            id,
-            name: name.to_owned(),
-            description: description.map(str::to_owned),
-            games: 0,
+        self.write(|tx| {
+            tx.execute(
+                "INSERT INTO collections (name, description) VALUES (?1, ?2)",
+                params![name, description],
+            )
+            .map_err(|e| collection_name_taken(e, name))?;
+            Ok(Collection {
+                id: tx.last_insert_rowid(),
+                name: name.to_owned(),
+                description: description.map(str::to_owned),
+                games: 0,
+            })
         })
     }
 
     pub fn add_to_collection(&self, collection_id: i64, game_id: i64) -> Result<()> {
-        let conn = self.conn();
-        let both_exist: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM collections WHERE id = ?1)
-                AND EXISTS(SELECT 1 FROM games WHERE id = ?2)",
-            params![collection_id, game_id],
-            |row| row.get(0),
-        )?;
-        anyhow::ensure!(
-            both_exist,
-            Refusal::NotFound("no such collection or game".into())
-        );
-        conn.execute(
-            "INSERT OR IGNORE INTO collection_games (collection_id, game_id) VALUES (?1, ?2)",
-            params![collection_id, game_id],
-        )?;
-        Ok(())
+        self.write(|tx| {
+            let both_exist: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM collections WHERE id = ?1)
+                    AND EXISTS(SELECT 1 FROM games WHERE id = ?2)",
+                params![collection_id, game_id],
+                |row| row.get(0),
+            )?;
+            anyhow::ensure!(
+                both_exist,
+                Refusal::NotFound("no such collection or game".into())
+            );
+            tx.execute(
+                "INSERT OR IGNORE INTO collection_games (collection_id, game_id) VALUES (?1, ?2)",
+                params![collection_id, game_id],
+            )?;
+            Ok(())
+        })
     }
 
     pub fn players(&self) -> Result<Vec<PlayerRow>> {
@@ -1022,13 +1036,14 @@ impl Db {
         detail_json: &str,
     ) -> Result<String> {
         let id = uuid::Uuid::new_v4().to_string();
-        let conn = self.conn();
-        conn.execute(
-            "INSERT INTO ai_audit (id, at, actor, action, target_kind, target_id, detail_json)
-             VALUES (?1, unixepoch(), ?2, ?3, ?4, ?5, ?6)",
-            params![id, actor, action, target_kind, target_id, detail_json],
-        )?;
-        Ok(id)
+        self.write(|tx| {
+            tx.execute(
+                "INSERT INTO ai_audit (id, at, actor, action, target_kind, target_id, detail_json)
+                 VALUES (?1, unixepoch(), ?2, ?3, ?4, ?5, ?6)",
+                params![id, actor, action, target_kind, target_id, detail_json],
+            )?;
+            Ok(id)
+        })
     }
 
     /// The audit log, newest first.
@@ -1094,53 +1109,49 @@ impl Db {
     /// Write several settings together, all or none: a value stores its key,
     /// `None` removes the row.
     pub fn set_settings(&self, changes: &[(&str, Option<&str>)]) -> Result<()> {
-        let mut conn = self.conn();
-        let tx = conn.transaction()?;
-        for (key, value) in changes {
-            match value {
-                Some(value) => tx.execute(
-                    "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
-                    params![key, value],
-                )?,
-                None => tx.execute("DELETE FROM settings WHERE key = ?1", params![key])?,
-            };
-        }
-        tx.commit()?;
-        Ok(())
+        self.write(|tx| {
+            for (key, value) in changes {
+                match value {
+                    Some(value) => tx.execute(
+                        "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
+                        params![key, value],
+                    )?,
+                    None => tx.execute("DELETE FROM settings WHERE key = ?1", params![key])?,
+                };
+            }
+            Ok(())
+        })
     }
 
     /// One annotation per node: saving again replaces the previous one.
     /// A node is identified by its tree path when given, otherwise by ply.
     pub fn add_annotation(&self, input: &AnnotationInput) -> Result<i64> {
-        let guard = self.conn();
-        // One transaction: these writes land together or not at all.
-        let conn = guard.unchecked_transaction()?;
-        match input.path.as_deref().filter(|p| !p.is_empty()) {
-            Some(path) => conn.execute(
-                "DELETE FROM annotations WHERE game_id = ?1 AND path = ?2",
-                params![input.game_id, path],
-            )?,
-            None => conn.execute(
-                "DELETE FROM annotations WHERE game_id = ?1 AND ply = ?2
-                 AND (path IS NULL OR path = '')",
-                params![input.game_id, input.ply],
-            )?,
-        };
-        conn.execute(
-            "INSERT INTO annotations (game_id, ply, path, comment, nag, shapes)
-             VALUES (?1,?2,?3,?4,?5,?6)",
-            params![
-                input.game_id,
-                input.ply,
-                input.path,
-                input.comment,
-                input.nag,
-                input.shapes
-            ],
-        )?;
-        let id = conn.last_insert_rowid();
-        conn.commit()?;
-        Ok(id)
+        self.write(|tx| {
+            match input.path.as_deref().filter(|p| !p.is_empty()) {
+                Some(path) => tx.execute(
+                    "DELETE FROM annotations WHERE game_id = ?1 AND path = ?2",
+                    params![input.game_id, path],
+                )?,
+                None => tx.execute(
+                    "DELETE FROM annotations WHERE game_id = ?1 AND ply = ?2
+                     AND (path IS NULL OR path = '')",
+                    params![input.game_id, input.ply],
+                )?,
+            };
+            tx.execute(
+                "INSERT INTO annotations (game_id, ply, path, comment, nag, shapes)
+                 VALUES (?1,?2,?3,?4,?5,?6)",
+                params![
+                    input.game_id,
+                    input.ply,
+                    input.path,
+                    input.comment,
+                    input.nag,
+                    input.shapes
+                ],
+            )?;
+            Ok(tx.last_insert_rowid())
+        })
     }
 
     pub fn annotations(&self, game_id: i64) -> Result<Vec<Annotation>> {
@@ -1196,26 +1207,25 @@ impl Db {
     }
 
     pub fn delete_game(&self, id: i64) -> Result<bool> {
-        let mut conn = self.conn();
-        let tx = conn.transaction()?;
-        let names = game_names(&tx, id)?;
-        adjust_opening_index(&tx, id, -1)?;
-        for table in [
-            "positions",
-            "annotations",
-            "evals",
-            "game_reviews",
-            "collection_games",
-        ] {
-            tx.execute(
-                &format!("DELETE FROM {table} WHERE game_id = ?1"),
-                params![id],
-            )?;
-        }
-        let removed = tx.execute("DELETE FROM games WHERE id = ?1", params![id])?;
-        refresh_catalogs(&tx, names)?;
-        tx.commit()?;
-        Ok(removed > 0)
+        self.write(|tx| {
+            let names = game_names(tx, id)?;
+            adjust_opening_index(tx, id, -1)?;
+            for table in [
+                "positions",
+                "annotations",
+                "evals",
+                "game_reviews",
+                "collection_games",
+            ] {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE game_id = ?1"),
+                    params![id],
+                )?;
+            }
+            let removed = tx.execute("DELETE FROM games WHERE id = ?1", params![id])?;
+            refresh_catalogs(tx, names)?;
+            Ok(removed > 0)
+        })
     }
 }
 

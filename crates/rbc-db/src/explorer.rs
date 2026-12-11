@@ -178,13 +178,14 @@ impl Db {
 
 impl Db {
     pub fn cache_explorer(&self, source: &str, fen: &str, body: &str) -> Result<()> {
-        let conn = self.conn();
-        conn.execute(
-            "INSERT OR REPLACE INTO explorer_cache (source, fen, body, fetched_at)
-             VALUES (?1, ?2, ?3, datetime('now'))",
-            params![source, fen, body],
-        )?;
-        Ok(())
+        self.write(|tx| {
+            tx.execute(
+                "INSERT OR REPLACE INTO explorer_cache (source, fen, body, fetched_at)
+                 VALUES (?1, ?2, ?3, datetime('now'))",
+                params![source, fen, body],
+            )?;
+            Ok(())
+        })
     }
 
     pub fn cached_explorer(&self, source: &str, fen: &str) -> Result<Option<String>> {

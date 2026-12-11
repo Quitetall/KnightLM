@@ -84,47 +84,46 @@ impl Db {
         san: &str,
         clock: Option<&str>,
     ) -> Result<(Game, String)> {
-        let path = self
-            .edit_movetext(id, usize::MAX, stored_tree, |nodes, (start, _)| {
-                let position = position_after(nodes, parent_path, start)?;
-                let mv = SanPlus::from_ascii(san.as_bytes())?
-                    .san
-                    .to_move(&position)
-                    .with_context(|| format!("illegal move: {san}"))?;
-                let canonical = SanPlus::from_move(position, mv).to_string();
-                let (line, at) = if parent_path.is_empty() {
-                    (nodes, 0)
-                } else {
-                    let (line, parent) = resolve_tree_path(nodes, parent_path)?;
-                    (line, parent + 1)
-                };
-                let path = match parent_path.rsplit_once('.') {
-                    Some((variation, _)) => format!("{variation}.{at}"),
-                    None => at.to_string(),
-                };
-                match line.get_mut(at) {
-                    None => line.push(new_node(&canonical, clock)),
-                    Some(next) if next.san == canonical => {
-                        if let Some(clock) = clock {
-                            set_clock_comment(next, clock);
-                        }
-                    }
-                    // Another move is recorded here: this one is an alternative to it.
-                    Some(next) => {
-                        next.variations.push(vec![new_node(&canonical, clock)]);
-                        return Ok(format!("{path}~{}.0", next.variations.len() - 1));
+        self.edit_movetext(id, usize::MAX, stored_tree, |nodes, (start, _)| {
+            let position = position_after(nodes, parent_path, start)?;
+            let mv = SanPlus::from_ascii(san.as_bytes())?
+                .san
+                .to_move(&position)
+                .with_context(|| format!("illegal move: {san}"))?;
+            let canonical = SanPlus::from_move(position, mv).to_string();
+            let (line, at) = if parent_path.is_empty() {
+                (nodes, 0)
+            } else {
+                let (line, parent) = resolve_tree_path(nodes, parent_path)?;
+                (line, parent + 1)
+            };
+            let path = match parent_path.rsplit_once('.') {
+                Some((variation, _)) => format!("{variation}.{at}"),
+                None => at.to_string(),
+            };
+            match line.get_mut(at) {
+                None => line.push(new_node(&canonical, clock)),
+                Some(next) if next.san == canonical => {
+                    if let Some(clock) = clock {
+                        set_clock_comment(next, clock);
                     }
                 }
-                Ok(path)
-            })?
-            .ok_or_else(|| Refusal::NotFound("game not found".into()))?;
-        let game = self.get(id)?.context("game")?;
-        Ok((game, path))
+                // Another move is recorded here: this one is an alternative to it.
+                Some(next) => {
+                    next.variations.push(vec![new_node(&canonical, clock)]);
+                    return Ok(format!("{path}~{}.0", next.variations.len() - 1));
+                }
+            }
+            Ok(path)
+        })?
+        .map(|(path, game)| (game, path))
+        .ok_or_else(|| Refusal::NotFound("game not found".into()).into())
     }
 
     /// Change a game's movetext and everything derived from it in one
-    /// transaction, so an edit made meanwhile is never overwritten. `None` when
-    /// there is no such game. `tree` says what the edit starts from.
+    /// transaction, so an edit made meanwhile is never overwritten, and return
+    /// what `edit` returned with the game as it now is. `None` when there is no
+    /// such game. `tree` says what the edit starts from.
     ///
     /// Annotations name a node by its path, so the ones from main-line move
     /// `stale_from` on go with the nodes the edit removes or renumbers.
@@ -134,50 +133,48 @@ impl Db {
         stale_from: usize,
         tree: impl FnOnce(&Game) -> Result<Vec<PgnNode>>,
         edit: impl FnOnce(&mut Vec<PgnNode>, &(VariantPosition, CastlingMode)) -> Result<R>,
-    ) -> Result<Option<R>> {
-        let mut conn = self.conn();
-        let tx = conn.transaction()?;
-        let Some(game) = get_game(&tx, id)? else {
-            return Ok(None);
-        };
-        let mut nodes = tree(&game)?;
-        let start = variant_start(&game.fen, game.variant.as_deref())?;
-        // The stored game is sound, so what fails here is what the caller asked for.
-        let out = edit(&mut nodes, &start).map_err(invalid)?;
-        check_variation_depth(&nodes)?;
-        let (sans, ucis) = validate_tree(&mut nodes, &start.0, start.1, false).map_err(invalid)?;
-        adjust_opening_index(&tx, id, -1)?;
-        tx.execute(
-            "UPDATE games SET moves = ?2, movetext = ?3, ply_count = ?4 WHERE id = ?1",
-            params![
-                id,
-                sans.join(" "),
-                serde_json::to_string(&nodes)?,
-                sans.len() as i64
-            ],
-        )?;
-        for table in ["positions", "evals", "game_reviews"] {
+    ) -> Result<Option<(R, Game)>> {
+        self.write(|tx| {
+            let Some(mut game) = get_game(tx, id)? else {
+                return Ok(None);
+            };
+            let mut nodes = tree(&game)?;
+            let start = variant_start(&game.fen, game.variant.as_deref())?;
+            // The stored game is sound, so what fails here is what the caller asked for.
+            let out = edit(&mut nodes, &start).map_err(invalid)?;
+            check_variation_depth(&nodes)?;
+            let (sans, ucis) =
+                validate_tree(&mut nodes, &start.0, start.1, false).map_err(invalid)?;
+            game.moves = sans.join(" ");
+            game.movetext = Some(serde_json::to_string(&nodes)?);
+            game.ply_count = sans.len() as i64;
+            adjust_opening_index(tx, id, -1)?;
             tx.execute(
-                &format!("DELETE FROM {table} WHERE game_id = ?1"),
-                params![id],
+                "UPDATE games SET moves = ?2, movetext = ?3, ply_count = ?4 WHERE id = ?1",
+                params![id, game.moves, game.movetext, game.ply_count],
             )?;
-        }
-        // A path starts with its main-line index, and the cast reads just that.
-        tx.execute(
-            "DELETE FROM annotations WHERE game_id = ?1
-             AND CASE WHEN COALESCE(path, '') = '' THEN ply ELSE CAST(path AS INTEGER) END >= ?2",
-            params![id, i64::try_from(stale_from).unwrap_or(i64::MAX)],
-        )?;
-        index_positions(
-            &tx,
-            id,
-            &game.fen,
-            &ucis,
-            game.variant.as_deref().unwrap_or("standard"),
-        )?;
-        adjust_opening_index(&tx, id, 1)?;
-        tx.commit()?;
-        Ok(Some(out))
+            for table in ["positions", "evals", "game_reviews"] {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE game_id = ?1"),
+                    params![id],
+                )?;
+            }
+            // A path starts with its main-line index, and the cast reads just that.
+            tx.execute(
+                "DELETE FROM annotations WHERE game_id = ?1
+                 AND CASE WHEN COALESCE(path, '') = '' THEN ply ELSE CAST(path AS INTEGER) END >= ?2",
+                params![id, i64::try_from(stale_from).unwrap_or(i64::MAX)],
+            )?;
+            index_positions(
+                tx,
+                id,
+                &game.fen,
+                &ucis,
+                game.variant.as_deref().unwrap_or("standard"),
+            )?;
+            adjust_opening_index(tx, id, 1)?;
+            Ok(Some((out, game)))
+        })
     }
 
     /// Export one game as PGN, preserving variations, comments and NAGs.

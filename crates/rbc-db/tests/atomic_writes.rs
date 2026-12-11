@@ -1,6 +1,7 @@
 //! Writes that must happen together, happen together.
 
 use rbc_db::Db;
+use rusqlite::trace::{TraceEvent, TraceEventCodes};
 
 /// A directory of this test's own, removed when the test ends however it ends.
 struct Scratch(std::path::PathBuf);
@@ -272,12 +273,9 @@ fn a_failed_switch_keeps_the_open_database() {
     assert!(clone.next_puzzle(None, None).unwrap().is_some());
 }
 
-/// A function in this crate that writes more than once does it in one
-/// transaction (or savepoint), so a failure part-way leaves nothing behind.
-/// Calling another method that writes counts too: each of those commits alone.
-#[test]
-fn every_multi_write_function_uses_a_transaction() {
-    const WRITES: [&str; 2] = [".execute(", ".execute_batch("];
+/// The crate's functions as (name, place, body), each running from its `fn`
+/// line to the next one. Unit tests at the end of a file are left out.
+fn crate_functions() -> Vec<(String, String, String)> {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut functions = Vec::new();
     for entry in std::fs::read_dir(&src).unwrap().flatten() {
@@ -286,7 +284,6 @@ fn every_multi_write_function_uses_a_transaction() {
             continue;
         }
         let text = std::fs::read_to_string(&path).unwrap();
-        // Unit tests at the end of a file are not the crate's writes.
         let text = text.split("#[cfg(test)]").next().unwrap_or_default();
         let lines: Vec<&str> = text.lines().collect();
         let name = |line: &str| {
@@ -314,36 +311,255 @@ fn every_multi_write_function_uses_a_transaction() {
             functions.push((name.clone(), place, body.join("\n")));
         }
     }
-    let direct = |body: &str| -> usize { WRITES.iter().map(|w| body.matches(w).count()).sum() };
-    let writers: Vec<String> = functions
-        .iter()
-        // conn() writes only to roll back what a panic left open.
-        .filter(|(name, _, body)| name != "conn" && direct(body) > 0)
-        .map(|(name, _, _)| format!("self.{name}("))
+    functions
+}
+
+/// How often `body` calls `name`, not counting longer names that end in it.
+fn calls(body: &str, name: &str) -> usize {
+    let call = format!("{name}(");
+    body.match_indices(&call)
+        .filter(|(at, _)| {
+            !body[..*at]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_')
+        })
+        .count()
+}
+
+/// A function that writes does it in a transaction: through `Db::write`, in a
+/// savepoint, or as a helper handed its caller's connection (which must then
+/// be in one). A write outside one lets another process write between the
+/// read it depends on and itself, and leaves half a change when the second
+/// statement fails.
+#[test]
+fn every_write_runs_in_a_transaction() {
+    // conn() writes only to roll back what a panic left open; the bulk calls
+    // open and close the bulk load's own transaction; open_file creates the
+    // schema with statements that may all run again, before anyone else can
+    // see the connection; schema steps run inside migrate()'s per-step one.
+    let own = |name: &str| ["conn", "begin_bulk", "commit_bulk", "open_file"].contains(&name);
+    let functions: Vec<_> = crate_functions()
+        .into_iter()
+        .filter(|(name, _, _)| !own(name) && !name.starts_with("migrate_v"))
         .collect();
-    let mut offenders = Vec::new();
-    for (name, place, body) in &functions {
-        // Schema steps run inside migrate()'s per-step transaction.
-        if name.starts_with("migrate_v") {
-            continue;
-        }
-        let packed: String = body.split_whitespace().collect();
-        let called: usize = writers
+    let atomic = |body: &str| {
+        ["self.write(", ".savepoint()"]
             .iter()
-            .map(|w| packed.matches(w.as_str()).count())
-            .sum();
-        let atomic = ["transaction", "savepoint", "conn: &Connection", "tx: &"]
+            .any(|m| body.contains(m))
+    };
+    let helper = |body: &str| {
+        let signature = body
+            .split_once('{')
+            .map_or(body, |(signature, _)| signature);
+        signature.contains("&Connection") || signature.contains("&mut Connection")
+    };
+    // Writes outside a transaction of its own, directly or through a function
+    // that does. Names are enough: a method and a helper of one name are
+    // either both atomic or the helper is handed a transaction.
+    let writes = |body: &str, loose: &[&str]| {
+        let inner = body.split_once('{').map_or("", |(_, inner)| inner);
+        !atomic(body)
+            && ([".execute(", ".execute_batch("]
+                .iter()
+                .any(|w| inner.contains(w))
+                || loose.iter().any(|w| calls(inner, w) > 0))
+    };
+    let mut loose: Vec<&str> = Vec::new();
+    loop {
+        let more: Vec<&str> = functions
             .iter()
-            .any(|m| body.contains(m));
-        if direct(body) + called >= 2 && !atomic {
-            offenders.push(format!("{place} {name}"));
+            .filter(|(name, _, body)| !loose.contains(&name.as_str()) && writes(body, &loose))
+            .map(|(name, _, _)| name.as_str())
+            .collect();
+        if more.is_empty() {
+            break;
         }
+        loose.extend(more);
     }
+    let offenders: Vec<String> = functions
+        .iter()
+        .filter(|(_, _, body)| writes(body, &loose) && !helper(body))
+        .map(|(name, place, _)| format!("{place} {name}"))
+        .collect();
     assert!(
         offenders.is_empty(),
-        "wrap these writes in a transaction:\n{}",
+        "put these writes in self.write(|tx| ...):\n{}",
         offenders.join("\n")
     );
+}
+
+/// One operation takes the lock once. Taking it twice lets another caller in
+/// between, so what the second half reads back or writes is not what the first
+/// half saw; taking it again inside a `write` closure deadlocks. Calling
+/// another method that takes it counts.
+#[test]
+fn every_operation_takes_the_lock_once() {
+    let functions: Vec<(String, String, String)> = crate_functions()
+        .into_iter()
+        .map(|(name, place, body)| (name, place, body.split_whitespace().collect()))
+        .collect();
+    let mut lockers: Vec<&str> = Vec::new();
+    loop {
+        let more: Vec<&str> = functions
+            .iter()
+            .filter(|(name, _, body)| {
+                !lockers.contains(&name.as_str())
+                    && (body.contains("self.conn()")
+                        || lockers.iter().any(|l| body.contains(&format!("self.{l}("))))
+            })
+            .map(|(name, _, _)| name.as_str())
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        lockers.extend(more);
+    }
+    let offenders: Vec<String> = functions
+        .iter()
+        .filter_map(|(name, place, body)| {
+            let taken = body.matches("self.conn()").count()
+                + lockers
+                    .iter()
+                    .map(|l| body.matches(&format!("self.{l}(")).count())
+                    .sum::<usize>();
+            (taken > 1).then(|| format!("{place} {name} ({taken} times)"))
+        })
+        .collect();
+    assert!(
+        offenders.is_empty(),
+        "take the lock once, and do the rest through &Connection helpers:\n{}",
+        offenders.join("\n")
+    );
+}
+
+/// Runs `work` on `db` while a second handle on the same file, as the import
+/// command would hold, runs `other` just as `db` starts a statement beginning
+/// with `at`. Returns what `other` returned.
+fn meanwhile<T: Send + 'static>(
+    db: &Db,
+    path: &str,
+    at: &'static str,
+    other: impl FnOnce(&Db) -> anyhow::Result<T> + Send + 'static,
+    work: impl FnOnce(),
+) -> anyhow::Result<T> {
+    let second = Db::open(path).unwrap();
+    // A write turned away by the lock fails at once instead of after a timeout:
+    // the holder is waiting for this very call to return.
+    second
+        .connection_for_test()
+        .busy_timeout(std::time::Duration::ZERO)
+        .unwrap();
+    let (sent, answer) = std::sync::mpsc::channel();
+    let mut other = Some(other);
+    let watch = move |event: TraceEvent<'_>| {
+        if let TraceEvent::Stmt(_, sql) = event
+            && sql.trim_start().starts_with(at)
+            && let Some(other) = other.take()
+        {
+            let _ = sent.send(other(&second));
+        }
+    };
+    db.connection_for_test()
+        .trace_v2(TraceEventCodes::SQLITE_TRACE_STMT, Some(watch))
+        .unwrap();
+    work();
+    db.connection_for_test()
+        .trace_v2(TraceEventCodes::empty(), None::<fn(TraceEvent<'_>)>)
+        .unwrap();
+    answer.try_recv().expect("the statement never ran")
+}
+
+/// Two edits of one provider, each changing one field: neither undoes the other.
+#[test]
+fn an_edit_made_meanwhile_is_not_overwritten() {
+    let scratch = Scratch::new("provider");
+    let path = scratch.0.join("p.db");
+    let path = path.to_str().unwrap();
+    let db = Db::open(path).unwrap();
+    let id = db
+        .add_provider("local", "openai_compatible", "http://a", None)
+        .unwrap()
+        .id;
+    let rename = id.clone();
+    let renamed = meanwhile(
+        &db,
+        path,
+        "UPDATE providers",
+        move |other| other.update_provider(&rename, Some("renamed"), None, None),
+        || {
+            db.update_provider(&id, None, Some("http://b"), None)
+                .unwrap();
+        },
+    );
+    let row = db.provider(&id).unwrap().unwrap();
+    assert_eq!(row.base_url, "http://b");
+    if renamed.is_ok() {
+        assert_eq!(row.label, "renamed", "the rename made meanwhile was lost");
+    }
+}
+
+/// Two reviews of one card: the second starts from the first, not from the
+/// card as it was before either.
+#[test]
+fn a_review_made_meanwhile_is_counted() {
+    let scratch = Scratch::new("review");
+    let path = scratch.0.join("r.db");
+    let path = path.to_str().unwrap();
+    let db = Db::open(path).unwrap();
+    let repertoire = db.create_repertoire("e4", "white").unwrap().id;
+    db.import_repertoire_pgn(repertoire, "1. e4 *").unwrap();
+    let card = db.next_repertoire_card(repertoire).unwrap().unwrap().id;
+    let missed = meanwhile(
+        &db,
+        path,
+        "UPDATE repertoire_cards",
+        move |other| other.review_repertoire_card(card, false),
+        || {
+            db.review_repertoire_card(card, true).unwrap();
+        },
+    );
+    let after = db
+        .connection_for_test()
+        .query_row(
+            "SELECT reviews, lapses FROM repertoire_cards WHERE id = ?1",
+            [card],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+        )
+        .unwrap();
+    if missed.is_ok() {
+        assert_eq!(after, (2, 1), "the review made meanwhile was lost");
+    }
+}
+
+/// A repertoire deleted while cards are imported into it takes them with it:
+/// no card is left that belongs to nothing.
+#[test]
+fn cards_are_not_kept_for_a_repertoire_deleted_meanwhile() {
+    let scratch = Scratch::new("cards");
+    let path = scratch.0.join("c.db");
+    let path = path.to_str().unwrap();
+    let db = Db::open(path).unwrap();
+    let repertoire = db.create_repertoire("e4", "white").unwrap().id;
+    let _ = meanwhile(
+        &db,
+        path,
+        "BEGIN",
+        move |other| other.delete_repertoire(repertoire),
+        || {
+            let _ = db.import_repertoire_pgn(repertoire, "1. e4 e5 2. Nf3 *");
+        },
+    );
+    let orphans: i64 = db
+        .connection_for_test()
+        .query_row(
+            "SELECT COUNT(*) FROM repertoire_cards
+             WHERE repertoire_id NOT IN (SELECT id FROM repertoires)",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(orphans, 0);
 }
 
 /// One panic must not take the database down for every later call, and the write

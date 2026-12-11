@@ -38,13 +38,14 @@ pub struct EvalRow {
 impl Db {
     /// Keep a game's review (a report as JSON), replacing an earlier one.
     pub fn save_review(&self, game_id: i64, depth: u32, report_json: &str) -> Result<()> {
-        let conn = self.conn();
-        conn.execute(
-            "INSERT OR REPLACE INTO game_reviews (game_id, depth, report_json)
-             SELECT id, ?2, ?3 FROM games WHERE id = ?1",
-            params![game_id, depth, report_json],
-        )?;
-        Ok(())
+        self.write(|tx| {
+            tx.execute(
+                "INSERT OR REPLACE INTO game_reviews (game_id, depth, report_json)
+                 SELECT id, ?2, ?3 FROM games WHERE id = ?1",
+                params![game_id, depth, report_json],
+            )?;
+            Ok(())
+        })
     }
 
     /// A game's kept review, as JSON.
@@ -65,11 +66,7 @@ impl Db {
         depth: u32,
         evals: &[(i64, Option<i32>, Option<i32>)],
     ) -> Result<()> {
-        let mut conn = self.conn();
-        let tx = conn.transaction()?;
-        write_evals(&tx, game_id, depth, evals)?;
-        tx.commit()?;
-        Ok(())
+        self.write(|tx| write_evals(tx, game_id, depth, evals))
     }
 
     /// Keep a game's evals and review, if the game still is what they were worked
@@ -82,25 +79,24 @@ impl Db {
         evals: &[(i64, Option<i32>, Option<i32>)],
         report_json: &str,
     ) -> Result<bool> {
-        let mut conn = self.conn();
-        let tx = conn.transaction()?;
-        let unchanged: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM games
-                           WHERE id = ?1 AND fen = ?2 AND moves = ?3 AND variant IS ?4)",
-            params![read.id, read.fen, read.moves, read.variant],
-            |row| row.get(0),
-        )?;
-        if !unchanged {
-            return Ok(false);
-        }
-        write_evals(&tx, read.id, depth, evals)?;
-        tx.execute(
-            "INSERT OR REPLACE INTO game_reviews (game_id, depth, report_json)
-             VALUES (?1, ?2, ?3)",
-            params![read.id, depth, report_json],
-        )?;
-        tx.commit()?;
-        Ok(true)
+        self.write(|tx| {
+            let unchanged: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM games
+                               WHERE id = ?1 AND fen = ?2 AND moves = ?3 AND variant IS ?4)",
+                params![read.id, read.fen, read.moves, read.variant],
+                |row| row.get(0),
+            )?;
+            if !unchanged {
+                return Ok(false);
+            }
+            write_evals(tx, read.id, depth, evals)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO game_reviews (game_id, depth, report_json)
+                 VALUES (?1, ?2, ?3)",
+                params![read.id, depth, report_json],
+            )?;
+            Ok(true)
+        })
     }
 
     pub fn evals(&self, game_id: i64, depth: u32) -> Result<Vec<EvalRow>> {
@@ -158,21 +154,20 @@ impl Db {
         number!(white_elo, "white_elo");
         number!(black_elo, "black_elo");
         text!(time_control, "time_control");
-        if sets.is_empty() {
-            return Ok(self.get(id)?.is_some());
-        }
         args.push(Value::Integer(id));
         let sql = format!("UPDATE games SET {} WHERE id = ?", sets.join(", "));
-        let mut conn = self.conn();
-        let tx = conn.transaction()?;
-        let before = game_names(&tx, id)?;
-        adjust_opening_index(&tx, id, -1)?;
-        let changed = tx.execute(&sql, params_from_iter(args))?;
-        adjust_opening_index(&tx, id, 1)?;
-        let after = game_names(&tx, id)?;
-        refresh_catalogs(&tx, before.into_iter().chain(after))?;
-        tx.commit()?;
-        Ok(changed > 0)
+        self.write(|tx| {
+            let before = game_names(tx, id)?;
+            if sets.is_empty() {
+                return Ok(before.is_some());
+            }
+            adjust_opening_index(tx, id, -1)?;
+            let changed = tx.execute(&sql, params_from_iter(args))?;
+            adjust_opening_index(tx, id, 1)?;
+            let after = game_names(tx, id)?;
+            refresh_catalogs(tx, before.into_iter().chain(after))?;
+            Ok(changed > 0)
+        })
     }
 }
 

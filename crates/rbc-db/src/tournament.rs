@@ -46,41 +46,40 @@ impl Db {
     /// Create or replace a tournament's stored state and the standings
     /// projected from it, together.
     pub fn save_tournament(&self, row: &TournamentRow, standings: &[StandingRow]) -> Result<()> {
-        let mut conn = self.conn();
-        let tx = conn.transaction()?;
-        tx.execute(
-            "INSERT INTO tournaments (id, name, format, status, state_json, created, updated)
-             VALUES (?1, ?2, ?3, ?4, ?5, unixepoch(), unixepoch())
-             ON CONFLICT(id) DO UPDATE SET
-                 name = excluded.name,
-                 format = excluded.format,
-                 status = excluded.status,
-                 state_json = excluded.state_json,
-                 updated = excluded.updated",
-            params![row.id, row.name, row.format, row.status, row.state_json],
-        )?;
-        tx.execute(
-            "DELETE FROM tournament_standings WHERE tournament_id = ?1",
-            params![row.id],
-        )?;
-        for standing in standings {
+        self.write(|tx| {
             tx.execute(
-                "INSERT INTO tournament_standings
-                 (tournament_id, competitor, points, played, wins, buchholz, sonneborn_berger, calculated)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, unixepoch())",
-                params![
-                    row.id,
-                    standing.competitor,
-                    standing.points,
-                    standing.played,
-                    standing.wins,
-                    standing.buchholz,
-                    standing.sonneborn_berger
-                ],
+                "INSERT INTO tournaments (id, name, format, status, state_json, created, updated)
+                 VALUES (?1, ?2, ?3, ?4, ?5, unixepoch(), unixepoch())
+                 ON CONFLICT(id) DO UPDATE SET
+                     name = excluded.name,
+                     format = excluded.format,
+                     status = excluded.status,
+                     state_json = excluded.state_json,
+                     updated = excluded.updated",
+                params![row.id, row.name, row.format, row.status, row.state_json],
             )?;
-        }
-        tx.commit()?;
-        Ok(())
+            tx.execute(
+                "DELETE FROM tournament_standings WHERE tournament_id = ?1",
+                params![row.id],
+            )?;
+            for standing in standings {
+                tx.execute(
+                    "INSERT INTO tournament_standings
+                     (tournament_id, competitor, points, played, wins, buchholz, sonneborn_berger, calculated)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, unixepoch())",
+                    params![
+                        row.id,
+                        standing.competitor,
+                        standing.points,
+                        standing.played,
+                        standing.wins,
+                        standing.buchholz,
+                        standing.sonneborn_berger
+                    ],
+                )?;
+            }
+            Ok(())
+        })
     }
 
     /// Load one tournament, or `None` if it is not there.
