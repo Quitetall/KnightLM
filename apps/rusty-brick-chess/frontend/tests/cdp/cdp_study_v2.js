@@ -99,6 +99,15 @@ withBrowser(async ({ command, evaluate, click, setField, destination, view, scre
     if (fit.overflow > 0 || fit.right > width || fit.width < 200) throw new Error(`layout at ${width}x${height}: ${JSON.stringify(fit)}`);
     await screenshot(`study-${width}x${height}`);
   }
+  // A narrow window stacks the study, so the board gets the width rather than a 250px column.
+  await command("Emulation.setDeviceMetricsOverride", { width: 800, height: 900, deviceScaleFactor: 1, mobile: false });
+  await waitFor(() => evaluate(`(() => {
+    const board = document.querySelector(".study-board-slot .board");
+    board.scrollIntoView({block: "center"});
+    const r = board.getBoundingClientRect();
+    return r.width > 400 && r.top >= 0 && r.bottom <= innerHeight
+      && board.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+  })()`), "at 800x900 the study board is squeezed or out of reach");
   console.log("RBC_STUDY_V2_PASS");
 }).catch(error => {
   console.error(error);

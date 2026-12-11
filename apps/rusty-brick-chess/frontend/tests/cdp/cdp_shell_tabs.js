@@ -55,7 +55,18 @@ withBrowser(async ({ base, command, evaluate, click, view, screenshot }) => {
   await click(".ws-tab.active .ws-close");
   await waitFor(() => evaluate(`!!document.querySelector('[role="alertdialog"]')`), "unsaved tab closed without asking");
   await screenshot("close-prompt");
-  await evaluate(`document.querySelector('[role="alertdialog"] .btn.ghost').click()`);
+  // A real mouse press, because .click() also reaches a button the pointer cannot hit.
+  const cancel = await evaluate(`(() => {
+    const button = document.querySelector('[role="alertdialog"] .btn.ghost');
+    const r = button.getBoundingClientRect();
+    const point = {x: r.left + r.width / 2, y: r.top + r.height / 2};
+    return button.contains(document.elementFromPoint(point.x, point.y)) && point;
+  })()`);
+  assert.ok(cancel, "the mouse cannot reach Cancel");
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await command("Input.dispatchMouseEvent", { type, ...cancel, button: "left", clickCount: 1 });
+  }
+  await waitFor(() => evaluate(`!document.querySelector('[role="alertdialog"]')`), "Cancel did not close the prompt");
   assert.equal((await tabs()).length, 2, "Cancel closed the tab");
 
   // Right-click: Duplicate copies the analysis tab.

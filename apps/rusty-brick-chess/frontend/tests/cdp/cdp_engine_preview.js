@@ -78,6 +78,12 @@ withBrowser(async ({ evaluate, click, clickText, setField, destination, view, sc
   await click(".engine-group .preview-engine-line");
   const previewBoard = ".engine-line-preview .board";
   await waitFor(() => evaluate(`!!document.querySelector("${previewBoard}") && document.querySelector(".recorded-board").hidden`), "preview did not replace the visible board");
+  await waitFor(() => evaluate(`(() => {
+    const lines = [...document.querySelectorAll(".analysis .line .preview-engine-line")];
+    const pressed = lines.find(line => line.getAttribute("aria-pressed") === "true");
+    const other = lines.find(line => line.getAttribute("aria-pressed") !== "true");
+    return pressed && other && getComputedStyle(pressed).backgroundColor !== getComputedStyle(other).backgroundColor;
+  })()`), "the previewed engine line does not look pressed");
   const previewSquares = () => evaluate(`[...document.querySelectorAll("${previewBoard} [data-square]")].map(square => square.getAttribute("aria-label")).join("|")`);
   const recordedSquares = await evaluate('[...document.querySelectorAll(".recorded-board [data-square]")].map(square => square.getAttribute("aria-label")).join("|")');
   await waitFor(async () => await previewSquares() !== recordedSquares, "first preview move was not applied");
