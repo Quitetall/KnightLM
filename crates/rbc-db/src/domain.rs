@@ -920,18 +920,29 @@ impl Db {
         Ok(board)
     }
 
+    /// Put the named chapters first, in this order; the rest follow in the order
+    /// they had, so a partial list cannot leave two chapters on one ordinal.
     pub fn reorder_chapters(&self, study_id: &str, chapter_ids: &[String]) -> Result<()> {
         let mut conn = self.conn();
-        editable_study(&conn, study_id)?;
         let tx = conn.transaction()?;
-        for (index, id) in chapter_ids.iter().enumerate() {
-            let changed = tx.execute(
-                "UPDATE study_chapters SET ordinal = ?1 WHERE id = ?2 AND study_id = ?3",
-                params![(index + 1) as i64, id, study_id],
+        editable_study(&tx, study_id)?;
+        let mut rest: Vec<String> = read_chapters(&tx, study_id)?
+            .into_iter()
+            .map(|chapter| chapter.id)
+            .collect();
+        for id in chapter_ids {
+            let Some(at) = rest.iter().position(|other| other == id) else {
+                anyhow::bail!(Refusal::Invalid(format!(
+                    "chapter {id} is not in study {study_id}, or is listed twice"
+                )));
+            };
+            rest.remove(at);
+        }
+        for (index, id) in chapter_ids.iter().chain(&rest).enumerate() {
+            tx.execute(
+                "UPDATE study_chapters SET ordinal = ?1 WHERE id = ?2",
+                params![(index + 1) as i64, id],
             )?;
-            if changed != 1 {
-                anyhow::bail!("chapter {id} is not in study {study_id}");
-            }
         }
         tx.commit()?;
         Ok(())
@@ -1254,6 +1265,8 @@ impl Db {
         Ok(copy)
     }
 
+    /// Record a reader's progress. A published study takes progress too: it is
+    /// the reader's state, not the study's content.
     #[allow(clippy::too_many_arguments)]
     pub fn set_study_progress(
         &self,
@@ -1268,6 +1281,7 @@ impl Db {
         mastery: Option<f64>,
     ) -> Result<()> {
         let conn = self.conn();
+        read_chapter(&conn, study_id, chapter_id)?;
         conn.execute(
             &format!(
                 "INSERT INTO study_progress
@@ -1283,26 +1297,20 @@ impl Db {
                    last_seen = excluded.last_seen"
             ),
             params![
-                study_id,
-                chapter_id,
-                board_id,
-                user,
-                a_i64(completed),
-                attempts,
-                score,
-                hints,
-                mastery
+                study_id, chapter_id, board_id, user, completed, attempts, score, hints, mastery
             ],
         )?;
         Ok(())
     }
 
+    /// A reader's progress through the chapters the study still has.
     pub fn study_progress(&self, study_id: &str, user: &str) -> Result<Vec<StudyProgress>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT study_id, chapter_id, board_id, user, completed, attempts, score, hints,
                     mastery, last_seen
              FROM study_progress WHERE study_id = ?1 AND user = ?2
+               AND chapter_id IN (SELECT id FROM study_chapters WHERE study_id = ?1)
              ORDER BY chapter_id, board_id",
         )?;
         Ok(stmt
@@ -2064,10 +2072,6 @@ impl Db {
         )?;
         Ok(changed == 1)
     }
-}
-
-fn a_i64(value: bool) -> i64 {
-    if value { 1 } else { 0 }
 }
 
 // --- providers ---------------------------------------------------------------

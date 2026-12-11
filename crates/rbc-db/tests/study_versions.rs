@@ -121,6 +121,65 @@ fn a_lock_refuses_writes_without_publishing_anything() {
         .expect("an unlocked study takes edits again");
 }
 
+#[test]
+fn reordering_with_a_partial_list_keeps_every_chapter_in_one_order() {
+    let db = Db::open_memory().expect("db");
+    let id = study_with_a_chapter(&db);
+    db.add_chapter(&id, "Berlin", START, "").expect("two");
+    db.add_chapter(&id, "Sicilian", START, "").expect("three");
+    let order = || -> Vec<(i64, String)> {
+        let chapters = db.chapters(&id).expect("chapters").into_iter();
+        chapters.map(|c| (c.ordinal, c.title)).collect()
+    };
+    let ids: Vec<String> = db
+        .chapters(&id)
+        .expect("chapters")
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
+
+    db.reorder_chapters(&id, std::slice::from_ref(&ids[2]))
+        .expect("one chapter to the front");
+    let moved = [(1, "Sicilian"), (2, "Italian"), (3, "Berlin")].map(|(n, t)| (n, t.to_owned()));
+    assert_eq!(order(), moved);
+
+    for wrong in [
+        [ids[0].clone(), ids[0].clone()],
+        [ids[0].clone(), "nosuch".to_owned()],
+    ] {
+        let error = db.reorder_chapters(&id, &wrong).expect_err("refused");
+        assert!(matches!(error.downcast_ref(), Some(Refusal::Invalid(_))));
+        assert_eq!(order(), moved, "a refused order changed nothing");
+    }
+}
+
+/// The counter on a study compares these rows with the chapters it has.
+#[test]
+fn progress_belongs_to_a_chapter_the_study_has() {
+    let db = Db::open_memory().expect("db");
+    let id = study_with_a_chapter(&db);
+    let (berlin, _) = db.add_chapter(&id, "Berlin", START, "").expect("two");
+    let other = study_with_a_chapter(&db);
+    let elsewhere = db.chapters(&other).expect("chapters").remove(0).id;
+    let tick =
+        |chapter: &str| db.set_study_progress(&id, chapter, "", "you", true, 1, None, 0, None);
+
+    tick(&db.chapters(&id).expect("chapters")[0].id).expect("one");
+    tick(&berlin.id).expect("two");
+    for unknown in ["nosuch", elsewhere.as_str()] {
+        let error = tick(unknown).expect_err("not a chapter of this study");
+        assert!(matches!(error.downcast_ref(), Some(Refusal::NotFound(_))));
+    }
+    assert_eq!(db.study_progress(&id, "you").expect("rows").len(), 2);
+
+    assert!(db.delete_chapter(&id, &berlin.id).expect("delete"));
+    assert_eq!(
+        db.study_progress(&id, "you").expect("rows").len(),
+        1,
+        "a deleted chapter is not counted"
+    );
+}
+
 /// The server answers 404, 400 or 409 by the kind, so a caller's mistake must
 /// not come back as a database failure.
 #[test]
