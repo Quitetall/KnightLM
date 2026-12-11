@@ -1452,10 +1452,12 @@ pub fn Board(
                             }
                             on:change=set_theme
                         >
-                            <option value="look">"Match the look"</option>
-                            <option value="green">"Green"</option>
-                            <option value="brown">"Brown"</option>
-                            <option value="blue">"Blue"</option>
+                            {crate::look::BOARD_THEMES
+                                .into_iter()
+                                .map(|(theme, key)| view! {
+                                    <option value=theme>{move || crate::i18n::t(&lang(), key)}</option>
+                                })
+                                .collect_view()}
                         </select>
                     </label>
                     <label>

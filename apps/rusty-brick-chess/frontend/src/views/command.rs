@@ -107,9 +107,9 @@ fn items(ctx: AppCtx, query: &str) -> Vec<Item> {
         hint: act.clone(),
         action: Action::TextMode(!text_on),
     });
-    for look in crate::look::LOOKS {
+    for (look, key) in crate::look::LOOKS {
         all.push(Item {
-            label: format!("{}: {}", t("settings.look"), t(&format!("look.{look}"))),
+            label: format!("{}: {}", t("settings.look"), t(key)),
             hint: act.clone(),
             action: Action::Look(look),
         });

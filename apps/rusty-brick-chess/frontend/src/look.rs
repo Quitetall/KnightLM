@@ -3,8 +3,18 @@
 //! `index.html` applies the saved look before the app loads (from localStorage),
 //! so the first paint is right; the server setting `ui_look` is the record.
 
-/// The looks the stylesheet defines, in the order Settings lists them.
-pub const LOOKS: [&str; 4] = ["deep", "hall", "hall-dark", "informator"];
+/// The looks the stylesheet defines, in the order Settings lists them, with
+/// their labels.
+pub const LOOKS: [(&str, &str); 4] = [
+    ("deep", "look.deep"),
+    ("hall", "look.hall"),
+    ("hall-dark", "look.hall_dark"),
+    ("informator", "look.informator"),
+];
+
+fn is_look(value: &str) -> bool {
+    LOOKS.iter().any(|(look, _)| *look == value)
+}
 
 /// The look the page has now (set by the boot script), or the default.
 pub fn current() -> String {
@@ -12,13 +22,13 @@ pub fn current() -> String {
         .and_then(|w| w.document())
         .and_then(|d| d.document_element())
         .and_then(|e| e.get_attribute("data-look"))
-        .filter(|v| LOOKS.contains(&v.as_str()))
+        .filter(|v| is_look(v))
         .unwrap_or_else(|| "deep".into())
 }
 
 /// Puts `look` on the page and remembers it for the next start.
 pub fn apply(look: &str) {
-    let look = if LOOKS.contains(&look) { look } else { "deep" };
+    let look = if is_look(look) { look } else { "deep" };
     if let Some(el) = web_sys::window()
         .and_then(|w| w.document())
         .and_then(|d| d.document_element())
@@ -27,6 +37,15 @@ pub fn apply(look: &str) {
     }
     crate::store::set("rbc-look", look);
 }
+
+/// The built-in board themes the Settings and board pickers offer, with their
+/// labels. Settings adds "custom" after them.
+pub const BOARD_THEMES: [(&str, &str); 4] = [
+    ("look", "theme.look"),
+    ("green", "theme.green"),
+    ("brown", "theme.brown"),
+    ("blue", "theme.blue"),
+];
 
 /// The piece animation speeds Settings offers, in milliseconds, with their labels.
 pub const ANIMATION_SPEEDS: [(u32, &str); 4] = [

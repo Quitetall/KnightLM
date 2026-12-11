@@ -1832,7 +1832,7 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("settings.look", "Look", "Aspecto"),
     ("look.deep", "Deep water (dark)", "Aguas profundas (oscuro)"),
     ("look.hall", "Hall (light)", "Sala (claro)"),
-    ("look.hall-dark", "Hall (dark)", "Sala (oscuro)"),
+    ("look.hall_dark", "Hall (dark)", "Sala (oscuro)"),
     (
         "look.informator",
         "Informator (print)",
