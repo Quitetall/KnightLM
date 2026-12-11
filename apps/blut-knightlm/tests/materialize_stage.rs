@@ -8,7 +8,7 @@ use std::process::Command;
 use blut::framework::stage::{Stage, StageContext};
 use blut_cookbook_knightlm::runctx::{repo_root, sha256_file};
 use blut_cookbook_knightlm::stages::MaterializeCorpus;
-use blut_cookbook_knightlm::stages::materialize_corpus::Args;
+use blut_cookbook_knightlm::stages::materialize_corpus::{Args, Rows};
 
 fn fixture(dir: &std::path::Path, leak: Option<&str>) -> Option<PathBuf> {
     let corpus = dir.join("corpus");
@@ -34,6 +34,7 @@ fn stage_args(corpus: &std::path::Path, run_dir: &std::path::Path) -> Args {
         corpus_dir: corpus.to_path_buf(),
         corpus_manifest_sha256: sha256_file(&corpus.join("manifest.json")).unwrap(),
         run_dir: run_dir.to_path_buf(),
+        rows: Rows::default(),
     }
 }
 

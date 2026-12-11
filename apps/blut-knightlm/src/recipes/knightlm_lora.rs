@@ -17,7 +17,7 @@
 //! e.g. `"base": "qwen3_5-0.8b"`.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use blut::framework::error::RecipeError;
 use blut::framework::plan::Plan;
@@ -29,7 +29,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::profile;
+use crate::recipes::shared::{bad, safe_ident, traversal_free};
 use crate::runctx::sha256_file;
+use crate::stages::evaluate_checkpoint::Layout;
+use crate::stages::materialize_corpus::Rows;
 use crate::stages::{
     ClaimRun, EvaluateCheckpoint, MaterializeCorpus, RegisterCorpus, RegisterRun, claim_run,
     evaluate_checkpoint, materialize_corpus, register_run,
@@ -191,41 +194,6 @@ fn default_eval_rows() -> u64 {
 }
 fn default_alias() -> String {
     "candidate".into()
-}
-
-fn bad(field: &'static str, message: impl Into<String>) -> RecipeError {
-    RecipeError::InvalidArgs {
-        field: Some(field),
-        message: message.into(),
-    }
-}
-
-fn traversal_free(field: &'static str, p: &Path) -> Result<(), RecipeError> {
-    if p.as_os_str().is_empty() {
-        return Err(bad(field, "must be non-empty"));
-    }
-    if p.components()
-        .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
-        return Err(bad(field, format!("'{}' contains '..'", p.display())));
-    }
-    Ok(())
-}
-
-fn safe_ident(field: &'static str, s: &str) -> Result<(), RecipeError> {
-    if s.is_empty()
-        || !s
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
-        || s.starts_with(['.', '-'])
-        || s.contains("..")
-    {
-        return Err(bad(
-            field,
-            format!("'{s}' must be [A-Za-z0-9_.-], not starting with . or -"),
-        ));
-    }
-    Ok(())
 }
 
 impl Recipe for KnightlmLora {
@@ -404,6 +372,7 @@ impl Recipe for KnightlmLora {
                     corpus_dir: args.corpus_dir.clone(),
                     corpus_manifest_sha256: manifest_sha.clone(),
                     run_dir: run_dir.clone(),
+                    rows: Rows::Completion,
                 },
             )
             .then(
@@ -443,6 +412,7 @@ impl Recipe for KnightlmLora {
                     eval_repo: args.eval_repo.clone(),
                     out_root: args.eval_out_root.clone(),
                     extra: args.eval_args.clone(),
+                    layout: Layout::Adapter,
                 },
             )
             .then(

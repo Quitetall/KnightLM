@@ -103,6 +103,8 @@ loop computes, bit for bit. `model.blut_train.test_parity` checks that the gener
 ingredients of `knightlm_blut.joint` (apps/blut-knightlm), trains the same way as the loop, step for step.
 `model.blut_train.test_task_parity` checks the same for the loop of `model.encoder.task` and `model.train.masked`, with
 `knightlm_blut.task`.
+The recipes `knightlm_head` (the move head) and `knightlm_board` (an image-text LoRA on the corpus's own prompts) train
+through it; neither has run on the GPU yet. `knightlm_blut.task` has no recipe yet.
 
 ### 5. Evaluation (`model/eval/`)
 

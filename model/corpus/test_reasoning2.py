@@ -232,6 +232,11 @@ class Corpus(unittest.TestCase):
                     self.assertEqual(
                         materialize.convert_row(row, prompt), {"prompt": row["prompt"], "completion": row["completion"]}
                     )
+                    spans = {"segments": row["segments"]} if variant == "b" else {}  # variant a trains on all of it
+                    self.assertEqual(
+                        materialize.rows_record(row, prompt, rows="segments"),
+                        {"prompt": row["prompt"], "completion": row["completion"], **spans},
+                    )
 
     def test_rules_drift_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:

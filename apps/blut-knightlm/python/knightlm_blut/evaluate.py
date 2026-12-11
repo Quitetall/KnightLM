@@ -1,6 +1,6 @@
-"""Run the external evaluation harness on a produced adapter.
+"""Run the external evaluation harness on a produced adapter, or on a move head and the adapter it goes with.
 
-    python -m knightlm_blut.evaluate --base-dir B --adapter A --corpus C --label L --rows N
+    python -m knightlm_blut.evaluate --base-dir B [--adapter A] [--head H] --corpus C --label L --rows N
         [--compare BASELINE_SCORECARD_DIR] [--eval-repo DIR] [-- EXTRA model.eval.run ARGS]
 
 Invokes `python -m model.eval.run` (PR #18 of KnightLM) as a subprocess and
@@ -9,7 +9,9 @@ When the harness is absent the line is {"status": "skipped", "reason": ...} and
 the exit code is 0, so a checkout without the harness still trains and
 registers; a harness that is present but fails is an error. `--compare` runs
 `python -m model.eval.compare BASELINE NEW` and keeps its per-axis output (no
-composite score) in compare.txt beside the new scorecard.
+composite score) in compare.txt beside the new scorecard. With `--head` the
+predictor is the harness's own head predictor (`model.eval.playmode`); the prompt
+kind and the move-head axis are EXTRA arguments.
 """
 
 import argparse
@@ -26,7 +28,11 @@ def harness_present(eval_repo):
     return (eval_repo / "model" / "eval" / "run.py").is_file()
 
 
-def _env(eval_repo, base_dir, adapter, payload):
+def predictor_spec(head):
+    return "model.eval.playmode:head_from_env" if head else "knightlm_blut.predictor:factory"
+
+
+def _env(eval_repo, base_dir, adapter, payload, head=None):
     env = dict(os.environ)
     parts = [str(eval_repo), str(payload)]
     if env.get("PYTHONPATH"):
@@ -34,6 +40,8 @@ def _env(eval_repo, base_dir, adapter, payload):
     env["PYTHONPATH"] = os.pathsep.join(parts)
     env["KNIGHTLM_BASE_DIR"] = str(base_dir)
     env["KNIGHTLM_ADAPTER_DIR"] = str(adapter) if adapter else ""
+    if head:
+        env["KNIGHTLM_HEAD_DIR"] = str(head)
     return env
 
 
@@ -45,13 +53,13 @@ def evaluate(args, extra):
             "reason": f"model.eval.run not found under {eval_repo} (KnightLM PR #18 not merged)",
         }
     payload = Path(__file__).resolve().parents[1]
-    env = _env(eval_repo, args.base_dir, args.adapter, payload)
+    env = _env(eval_repo, args.base_dir, args.adapter, payload, args.head)
     command = [
         sys.executable,
         "-m",
         "model.eval.run",
         "--predictor",
-        "knightlm_blut.predictor:factory",
+        predictor_spec(args.head),
         "--label",
         args.label,
         "--rows",
@@ -97,6 +105,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--base-dir", type=Path, required=True)
     parser.add_argument("--adapter", type=Path)
+    parser.add_argument("--head", type=Path, help="a move head directory (head.pt, head.json, manifest.json)")
     parser.add_argument("--corpus", type=Path, required=True)
     parser.add_argument("--label", required=True)
     parser.add_argument("--rows", type=int, required=True)
