@@ -651,12 +651,10 @@ fn builtin_specs() -> Vec<ToolSpec> {
         ),
         read(
             "get_history",
-            "Read the move history of a board as SAN/UCI with clocks.",
+            "Read the moves played on a board, as SAN with the FEN after each.",
             object(
                 json!({
-                    "board_id": id_prop(),
-                    "from": {"type": "integer", "minimum": 0},
-                    "to": {"type": "integer", "minimum": 0}
+                    "board_id": id_prop()
                 }),
                 &["board_id"],
             ),
