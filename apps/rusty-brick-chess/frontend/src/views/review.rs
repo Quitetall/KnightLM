@@ -671,27 +671,6 @@ fn explain_prompt(rv: Review, ply: usize) -> Option<(String, String, String)> {
     .flatten()
 }
 
-/// The answer of an assistant turn once it is stored: its text, or its error.
-/// Gives up after two minutes.
-async fn finished_turn(session: &str, turn: &str) -> Result<String, String> {
-    for _ in 0..240 {
-        gloo_timers::future::TimeoutFuture::new(500).await;
-        let turns = crate::ai_api::list_ai_turns(session).await?;
-        if let Some(found) = turns.into_iter().find(|t| t.id == turn) {
-            if let Some(error) = found
-                .error_json
-                .filter(|e| !e.trim().is_empty() && e != "null")
-            {
-                return Err(error);
-            }
-            if !found.content.trim().is_empty() {
-                return Ok(found.content);
-            }
-        }
-    }
-    Err("no answer after two minutes".into())
-}
-
 /// Ask the model about this game: "Explain this move" and questions of your
 /// own, through the assistant's provider, in one assistant session per review.
 /// Shown only when a model is set up in Settings.
@@ -730,12 +709,12 @@ fn ai(rv: Review) -> impl IntoView {
                 Ok(id) => {
                     match crate::ai_api::send_ai_message(&id, &prompt, Some(&fen), None, None).await
                     {
+                        // The server answers once the turn is stored, so an empty
+                        // reply without an error is the model's whole answer.
                         Ok(reply) => {
-                            match (reply.reply, reply.error, reply.assistant_turn) {
-                                (Some(text), _, _) if !text.trim().is_empty() => Ok(text),
-                                (_, Some(error), _) => Err(error),
-                                // The turn runs on: wait for it to be stored.
-                                (_, _, Some(turn)) => finished_turn(&id, &turn.id).await,
+                            match (reply.reply, reply.error) {
+                                (Some(text), _) if !text.trim().is_empty() => Ok(text),
+                                (_, Some(error)) => Err(error),
                                 _ => Err(i18n::t(&language.get_untracked(), "review.ai_empty")
                                     .to_owned()),
                             }
