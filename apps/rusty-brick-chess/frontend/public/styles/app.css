@@ -345,7 +345,7 @@ a.link { text-decoration: none; }
 
 .clock { margin-left: .4rem; color: var(--muted); font-size: .62rem; }
 .editor { display: flex; flex-direction: column; gap: .4rem; }
-.editor .palette, .editor-palette { display: flex; gap: .2rem; flex-wrap: wrap; }
+.editor-palette { display: flex; gap: .2rem; flex-wrap: wrap; }
 .palette-btn { width: 1.7rem; height: 1.7rem; display: flex; align-items: center; justify-content: center; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 5px; cursor: pointer; font-size: 1.05rem; }
 .palette-btn.active { outline: 2px solid var(--act); }
 .editor-grid { display: grid; grid-template-columns: repeat(8, 1fr); width: 224px; aspect-ratio: 1; border-radius: 6px; overflow: hidden; }

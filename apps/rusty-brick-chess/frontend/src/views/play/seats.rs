@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 
-pub const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+pub use crate::model::START_FEN;
 /// The built-in test bot: random legal moves, always available.
 pub const BOT_PROVIDER: &str = "local:rbc-test-bot";
 pub const BOT_MODEL: &str = "rbc-test-bot";
@@ -138,13 +138,14 @@ pub fn seat_name(seat: &Value) -> String {
     }
 }
 
-/// `pgn` with its White and Black tags set to the names the Play page shows
-/// ("Test bot", "KnightLM"), instead of the provider ids the server writes.
-pub fn with_seat_names(pgn: &str, payload: &Value) -> String {
+/// The game's PGN with its White and Black tags set to the names the Play page
+/// shows ("Test bot", "KnightLM"), instead of the provider ids the server writes.
+pub fn named_pgn(payload: &Value) -> String {
     let tag = |side: &str, name: String| {
         let name = name.replace(['"', '\\'], "");
         format!("[{side} \"{name}\"]")
     };
+    let pgn = payload["pgn"].as_str().unwrap_or("");
     pgn.lines()
         .map(|line| {
             if line.starts_with("[White \"") {
@@ -477,9 +478,9 @@ mod tests {
 
     #[test]
     fn a_saved_game_carries_the_names_play_shows() {
-        let payload = json!({"white": person("You"), "black": model_seat(BOT_PROVIDER, BOT_MODEL)});
         let pgn = "[Event \"Assistant match\"]\n[White \"You\"]\n[Black \"local:rbc-test-bot/rbc-test-bot\"]\n[Result \"0-1\"]\n\n1. e4 e5 0-1";
-        let named = with_seat_names(pgn, &payload);
+        let payload = json!({"white": person("You"), "black": model_seat(BOT_PROVIDER, BOT_MODEL), "pgn": pgn});
+        let named = named_pgn(&payload);
         assert!(named.contains("[White \"You\"]"));
         assert!(named.contains("[Black \"Test bot\"]"));
         assert!(!named.contains("rbc-test-bot"));

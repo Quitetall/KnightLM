@@ -2383,6 +2383,11 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Play the test bot instead",
         "Jugar con el bot de prueba",
     ),
+    (
+        "playai.not_registered",
+        "KnightLM started, but it is not registered as a model provider. Please try again.",
+        "KnightLM se inició, pero no está registrado como proveedor de modelos. Inténtalo de nuevo.",
+    ),
 ];
 
 /// Like [`t`], but substitutes `{name}` placeholders. Used for messages that

@@ -58,6 +58,8 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
   if ((await game(first)).moves !== "e4 e5 Nf3 Nc6") throw new Error("recording branch changed main line");
 
   await node("c5", true);
+  await waitFor(() => evaluate(`[...document.querySelectorAll(".detailed-analysis button")]
+    .find(button => button.textContent.trim() === "Keep up to current move")?.disabled === true`), "Keep up to current move was offered inside a variation");
   await action("Promote variation");
   await waitFor(async () => (await game(first)).moves === "e4 c5" && (await pgn(first)).includes("e5 2. Nf3 Nc6"), "promote did not preserve previous main line");
   await node("e5", true);

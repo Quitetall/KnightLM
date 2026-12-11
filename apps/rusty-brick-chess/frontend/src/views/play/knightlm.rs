@@ -100,15 +100,15 @@ impl Runtime {
     }
 
     /// Start the model and return the provider reference its seat uses.
-    pub async fn start(self) -> Result<String, String> {
+    pub async fn start(self, lang: &str) -> Result<String, String> {
         match api::start_knightlm_runtime().await {
             Ok(value) => {
                 let provider = value["provider_id"]
                     .as_str()
-                    .unwrap_or_default()
-                    .to_string();
+                    .filter(|id| !id.is_empty())
+                    .map(|id| format!("provider:{id}"));
                 self.status.set(value);
-                Ok(format!("provider:{provider}"))
+                provider.ok_or_else(|| i18n::t(lang, "playai.not_registered").to_string())
             }
             Err(error) => {
                 self.poll();

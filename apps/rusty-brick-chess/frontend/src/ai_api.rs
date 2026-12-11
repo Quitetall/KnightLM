@@ -23,7 +23,6 @@ pub struct AiSessionInfo {
 /// One append-only transcript entry (`GET /api/ai/sessions/{id}/turns`).
 #[derive(Debug, Clone, Deserialize)]
 pub struct AiTurnInfo {
-    pub id: String,
     #[serde(default)]
     pub seq: i64,
     pub role: String,
