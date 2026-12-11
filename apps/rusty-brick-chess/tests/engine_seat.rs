@@ -72,10 +72,18 @@ fn engine(elo: u32) -> Value {
     json!({"kind": "engine", "engine": "", "elo": elo})
 }
 
+/// The engine to play with. With `RBC_REQUIRE_STOCKFISH=1`, as in CI, a
+/// missing one fails the test instead of skipping it.
 fn stockfish() -> Option<String> {
-    std::env::var("STOCKFISH_PATH")
+    let found = std::env::var("STOCKFISH_PATH")
         .ok()
-        .filter(|path| !path.trim().is_empty() && std::path::Path::new(path).exists())
+        .filter(|path| !path.trim().is_empty() && std::path::Path::new(path).exists());
+    let required = std::env::var("RBC_REQUIRE_STOCKFISH").is_ok_and(|v| v == "1");
+    assert!(
+        found.is_some() || !required,
+        "RBC_REQUIRE_STOCKFISH=1 but STOCKFISH_PATH names no engine"
+    );
+    found
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
