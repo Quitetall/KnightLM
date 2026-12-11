@@ -132,7 +132,6 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
         workspaces,
         active_ws,
         settings_loaded,
-        settings_model,
         ..
     } = ctx.state;
     let pin_session = ctx.pin_session;
@@ -167,12 +166,10 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
     let model_override = RwSignal::new(String::new());
     let reference_source = RwSignal::new(Vec::<(String, String)>::new());
     // A turn is answered by LAMU when KnightLM is picked, otherwise only through
-    // the Model URL (the saved one, else the MODEL_URL the server started with;
-    // Settings shows the one in effect). Without either, every send fails, so
-    // say so before it does.
+    // the Model URL. Without either, every send fails, so say so before it does.
     let no_model = move || {
         settings_loaded.get()
-            && settings_model.with(|url| url.trim().is_empty())
+            && !ctx.state.chat_model_configured()
             && model_override.get() != super::play::seats::LAMU_KNIGHTLM
     };
 

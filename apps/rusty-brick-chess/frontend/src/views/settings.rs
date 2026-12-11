@@ -30,6 +30,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
         engine_dialog,
         engine_test,
         engine_test_busy,
+        engine_test_load,
         engines,
         keybinds,
         language,
@@ -76,10 +77,18 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
             });
         }
     });
+    // The dialog closed, moved to another engine or changed its path: a test in
+    // flight answers for nothing now, and must not keep the next test waiting
+    // behind a busy button.
+    let end_engine_test = move || {
+        engine_test_load.cancel();
+        engine_test.set(None);
+        engine_test_busy.set(false);
+    };
     let close_engine_dialog = move || {
         let index = engine_dialog.get_untracked();
         engine_dialog.set(None);
-        engine_test.set(None);
+        end_engine_test();
         if let Some(index) = index {
             focus_soon(move || {
                 document()
@@ -177,14 +186,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                 class="look-picker"
                                 prop:value=move || ui_look.get()
                                 on:change=move |ev| {
-                                    let look = event_target_value(&ev);
-                                    ui_look.set(look.clone());
-                                    // Outlives the view: a write is finished even if the view closes.
-                                    spawn_local(async move {
-                                        if let Err(error) = api::save_ui_look(&look).await {
-                                            settings_status.set(error);
-                                        }
-                                    });
+                                    crate::handlers::set_look(ctx.state, event_target_value(&ev), settings_status)
                                 }
                             >
                                 {crate::look::LOOKS
@@ -581,7 +583,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                                     }
                                                 });
                                                 // A test of the old path says nothing about the new one.
-                                                engine_test.set(None);
+                                                end_engine_test();
                                             }
                                         />
                                     </label>
@@ -691,7 +693,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                             </span>
                                             <button
                                                 on:click=move |_| {
-                                                    engine_test.set(None);
+                                                    end_engine_test();
                                                     engine_dialog.set(Some(i));
                                                 }
                                             >
@@ -723,7 +725,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                                             engine_dialog.set(after);
                                                         }
                                                         if after.is_none() {
-                                                            engine_test.set(None);
+                                                            end_engine_test();
                                                         }
                                                     }
                                                     persist_settings();

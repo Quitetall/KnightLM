@@ -22,6 +22,7 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
         filter_result,
         filter_variant,
         games,
+        import_busy,
         import_text,
         language,
         manage_collection,
@@ -356,7 +357,7 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
                     on:input=move |ev| import_text.set(event_target_value(&ev))
                 ></textarea>
                 <div class="import-actions">
-                    <button on:click=import>{move || i18n::t(&language.get(), "common.import")}</button>
+                    <button on:click=import disabled=move || import_busy.get()>{move || i18n::t(&language.get(), "common.import")}</button>
                     <label class="file-button">
                         {move || i18n::t(&language.get(), "db.import_file")}
                         <input
@@ -411,7 +412,7 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
                     on:input=on_number_input(online_max)
                     on:change=on_number_commit(online_max, 1, 200)
                 />
-                <button on:click=import_online>{move || i18n::t(&language.get(), "db.import_online")}</button>
+                <button on:click=import_online disabled=move || import_busy.get()>{move || i18n::t(&language.get(), "db.import_online")}</button>
             </div>
             </details>
             <details class="lib-tools">

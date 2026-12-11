@@ -2448,9 +2448,65 @@ mod tests {
             .filter_map(|(key, _, _)| key.split_once('.').map(|(family, _)| family))
             .collect();
         let known = |key: &str| STRINGS.iter().any(|(k, _, _)| *k == key);
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut stack = vec![root];
         let mut missing: Vec<String> = Vec::new();
+        for (file, source) in sources() {
+            // Anchored on each quote, so a `'"'` char literal or an escaped
+            // quote cannot put the scan out of step for the rest of a file.
+            for (open, _) in source.match_indices('"') {
+                let body = &source[open + 1..];
+                let len = body
+                    .bytes()
+                    .take_while(|b| {
+                        b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'.' || *b == b'_'
+                    })
+                    .count();
+                if body.as_bytes().get(len) != Some(&b'"') {
+                    continue;
+                }
+                let piece = &body[..len];
+                if let Some((family, rest)) = piece.split_once('.')
+                    && families.contains(family)
+                    && !rest.is_empty()
+                    && !known(piece)
+                {
+                    missing.push(format!("{piece} in {file}"));
+                }
+            }
+            for piece in literals_in(&source) {
+                if !known(&piece) {
+                    missing.push(format!("{piece} in {file}"));
+                }
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        assert!(missing.is_empty(), "keys with no string: {missing:#?}");
+    }
+
+    /// Every key is named somewhere: a row no source names is never shown, yet
+    /// it is kept up in both languages. A look's label is the one key built at
+    /// run time, as `look.{name}` for each of `LOOKS`.
+    #[test]
+    fn every_key_is_named_by_a_source() {
+        let text: String = sources().into_iter().map(|(_, source)| source).collect();
+        let looks: Vec<String> = crate::look::LOOKS
+            .iter()
+            .map(|look| format!("look.{look}"))
+            .collect();
+        let unused: Vec<&str> = STRINGS
+            .iter()
+            .map(|(key, _, _)| *key)
+            .filter(|key| !looks.iter().any(|look| look == key))
+            .filter(|key| !text.contains(&format!("\"{key}\"")))
+            .collect();
+        assert!(unused.is_empty(), "keys no source names: {unused:?}");
+    }
+
+    /// Every .rs file under src/ but this one, as (its path, its text).
+    fn sources() -> Vec<(String, String)> {
+        let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut stack = vec![crate_dir.join("src")];
+        let mut found = Vec::new();
         while let Some(dir) = stack.pop() {
             for entry in std::fs::read_dir(&dir).expect("read src") {
                 let path = entry.expect("entry").path();
@@ -2463,42 +2519,14 @@ mod tests {
                 }
                 let source = std::fs::read_to_string(&path).expect("read source");
                 let file = path
-                    .strip_prefix(env!("CARGO_MANIFEST_DIR"))
+                    .strip_prefix(crate_dir)
                     .unwrap_or(&path)
                     .display()
                     .to_string();
-                // Anchored on each quote, so a `'"'` char literal or an escaped
-                // quote cannot put the scan out of step for the rest of a file.
-                for (open, _) in source.match_indices('"') {
-                    let body = &source[open + 1..];
-                    let len = body
-                        .bytes()
-                        .take_while(|b| {
-                            b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'.' || *b == b'_'
-                        })
-                        .count();
-                    if body.as_bytes().get(len) != Some(&b'"') {
-                        continue;
-                    }
-                    let piece = &body[..len];
-                    if let Some((family, rest)) = piece.split_once('.')
-                        && families.contains(family)
-                        && !rest.is_empty()
-                        && !known(piece)
-                    {
-                        missing.push(format!("{piece} in {file}"));
-                    }
-                }
-                for piece in literals_in(&source) {
-                    if !known(&piece) {
-                        missing.push(format!("{piece} in {file}"));
-                    }
-                }
+                found.push((file, source));
             }
         }
-        missing.sort();
-        missing.dedup();
-        assert!(missing.is_empty(), "keys with no string: {missing:#?}");
+        found
     }
 
     /// `t` finds the first row of a key, so a second row is never shown.
