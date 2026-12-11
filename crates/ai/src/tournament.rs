@@ -643,15 +643,6 @@ impl Status {
             Self::Finished => "finished",
         }
     }
-
-    /// Parse the stored spelling.
-    pub fn parse(text: &str) -> Self {
-        match text {
-            "paused" => Self::Paused,
-            "finished" => Self::Finished,
-            _ => Self::Running,
-        }
-    }
 }
 
 /// A hard spend limit. Reaching it pauses the tournament; it does not abort the
