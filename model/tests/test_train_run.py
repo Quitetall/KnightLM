@@ -183,6 +183,40 @@ class EntryPointTests(unittest.TestCase):
                 (args["base"], args["ctok_rows"], args["base_dir"]), ("smolvlm-500m-ctok1", "embed", str(ext))
             )
 
+    def test_fast_kernel_check_needs_each_package_in_the_venv(self):
+        qwen = bases.BASES["qwen3_5-0.8b"]
+        venv = self.tmp / "venv"
+        site = venv / "lib/python3.12/site-packages"
+        site.mkdir(parents=True)
+        (site / "flash_linear_attention-0.6.1.dist-info").mkdir()  # not the kernel package
+        self.assertEqual(run.check_fast_kernels(qwen, venv)["missing"], ["fla-core", "causal-conv1d"])
+        (site / "fla_core-0.6.1.dist-info").mkdir()
+        self.assertEqual(run.check_fast_kernels(qwen, venv)["missing"], ["causal-conv1d"])
+        (site / "causal_conv1d-1.7.0.dist-info").mkdir()
+        self.assertEqual(run.check_fast_kernels(qwen, venv)["status"], "ok")
+        self.assertEqual(run.check_fast_kernels(qwen, None)["missing"], ["fla-core", "causal-conv1d"])
+        self.assertIsNone(run.check_fast_kernels(bases.BASES["smolvlm-500m"], venv))
+
+    def test_qwen_without_fast_kernels_plans_and_refuses_gpu(self):
+        venv = self.tmp / "venv"
+        (venv / "lib/python3.12/site-packages/fla_core-0.6.1.dist-info").mkdir(parents=True)
+        qwen = [*self.base, "--run", "r1", "--base", "qwen3_5-0.8b"]
+        with mock.patch.object(run, "resolve_venv", return_value=(venv, "test")):
+            code, out, _ = call([*qwen, "--json"])
+            self.assertEqual(code, 0, out)
+            plan = json.loads(out)
+            self.assertEqual(plan["checks"]["fast_kernels"]["missing"], ["causal-conv1d"])
+            self.assertIn("causal-conv1d", plan["launch_blocked"])
+            code, _, err = call([*qwen, "--gpu", "--blut-bin", str(self.stub("exit 0\n"))])
+            self.assertEqual(code, 2)
+            self.assertIn("causal-conv1d not in", err)
+            self.assertFalse((self.runs / "r1").exists())
+            (venv / "lib/python3.12/site-packages/causal_conv1d-1.7.0.dist-info").mkdir()
+            code, out, _ = call([*qwen, "--json"])
+            plan = json.loads(out)
+            self.assertEqual(plan["checks"]["fast_kernels"]["status"], "ok")
+            self.assertNotIn("launch_blocked", plan)
+
     def test_extended_base_check_refuses_other_weights_a_tampered_file_and_a_stock_file(self):
         from model.tokenizer import vocab
 
