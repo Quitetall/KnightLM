@@ -181,7 +181,10 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
         }
         rep_id.set(id);
         card_loading.set(true);
-        spawn_in_view(async move {
+        // A grade that lands meanwhile redraws the pane this was started from, which
+        // would cancel the load and leave that grade under the card it graded.
+        // Outlives the view: the ticket drops a stale answer, or one for a closed view.
+        spawn_local(async move {
             let result = api::next_repertoire_card(id).await;
             if !ticket.current() {
                 return;
