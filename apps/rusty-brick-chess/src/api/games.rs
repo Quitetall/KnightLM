@@ -3,8 +3,6 @@ use super::*;
 #[derive(Deserialize)]
 pub struct ProfileQuery {
     pub player: String,
-    #[serde(default)]
-    pub limit: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -18,7 +16,6 @@ pub struct Profile {
     pub losses: i64,
     pub unfinished: i64,
     pub score_pct: f32,
-    pub recent: Vec<rbc_db::Game>,
 }
 
 pub async fn profile(
@@ -29,13 +26,8 @@ pub async fn profile(
     if name.is_empty() {
         return Err(ApiError::BadRequest("player is required".into()));
     }
-    let query = rbc_db::GameQuery {
-        player: Some(name.clone()),
-        sort: Some("newest".into()),
-        limit: Some(q.limit.unwrap_or(12).clamp(1, 100)),
-        ..Default::default()
-    };
-    let record = state.db.player_record(std::slice::from_ref(&name))?;
+    let names = vec![name.clone()];
+    let record = state.with_db(move |db| db.player_record(&names)).await?;
     let mut out = Profile {
         name,
         games: record.games as _,
@@ -46,7 +38,6 @@ pub async fn profile(
         losses: record.losses as _,
         unfinished: record.unfinished as _,
         score_pct: 0.0,
-        recent: state.db.query(&query)?.games,
     };
     let decided = out.wins + out.draws + out.losses;
     if decided > 0 {
@@ -59,14 +50,31 @@ pub async fn list_games(
     State(state): State<AppState>,
     Query(q): Query<GameQuery>,
 ) -> Result<Json<QueryResponse>, ApiError> {
-    Ok(Json(state.db.query(&q)?))
+    Ok(Json(state.with_db(move |db| db.query(&q)).await?))
 }
 
 pub async fn get_game(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<Json<Game>, ApiError> {
-    state.db.get(id)?.map(Json).ok_or(ApiError::NotFound)
+    state
+        .with_db(move |db| db.get(id))
+        .await?
+        .map(Json)
+        .ok_or(ApiError::NotFound)
+}
+
+/// The game as `edit` left it; `edit` says whether it found the game.
+async fn edited(
+    state: &AppState,
+    id: i64,
+    edit: impl FnOnce(&Db) -> anyhow::Result<bool> + Send + 'static,
+) -> Result<Json<Game>, ApiError> {
+    state
+        .with_db(move |db| if edit(db)? { db.get(id) } else { Ok(None) })
+        .await?
+        .map(Json)
+        .ok_or(ApiError::NotFound)
 }
 
 pub async fn update_game(
@@ -74,10 +82,7 @@ pub async fn update_game(
     Path(id): Path<i64>,
     Json(tags): Json<GameTags>,
 ) -> Result<Json<Game>, ApiError> {
-    if !state.db.update_tags(id, &tags)? {
-        return Err(ApiError::NotFound);
-    }
-    state.db.get(id)?.map(Json).ok_or(ApiError::NotFound)
+    edited(&state, id, move |db| db.update_tags(id, &tags)).await
 }
 
 #[derive(Deserialize)]
@@ -103,10 +108,9 @@ pub async fn add_tree_move(
     Path(id): Path<i64>,
     Json(body): Json<AddMoveBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let (game, path) =
-        state
-            .db
-            .add_tree_move(id, &body.parent, &body.san, body.clock.as_deref())?;
+    let (game, path) = state
+        .with_db(move |db| db.add_tree_move(id, &body.parent, &body.san, body.clock.as_deref()))
+        .await?;
     Ok(Json(serde_json::json!({ "game": game, "path": path })))
 }
 
@@ -115,10 +119,7 @@ pub async fn update_tree(
     Path(id): Path<i64>,
     Json(body): Json<TreeBody>,
 ) -> Result<Json<Game>, ApiError> {
-    if !state.db.update_pgn_tree(id, &body.pgn)? {
-        return Err(ApiError::NotFound);
-    }
-    state.db.get(id)?.map(Json).ok_or(ApiError::NotFound)
+    edited(&state, id, move |db| db.update_pgn_tree(id, &body.pgn)).await
 }
 
 pub async fn delete_tree_node(
@@ -126,10 +127,7 @@ pub async fn delete_tree_node(
     Path(id): Path<i64>,
     Json(body): Json<PathBody>,
 ) -> Result<Json<Game>, ApiError> {
-    if !state.db.delete_tree_node(id, &body.path)? {
-        return Err(ApiError::NotFound);
-    }
-    state.db.get(id)?.map(Json).ok_or(ApiError::NotFound)
+    edited(&state, id, move |db| db.delete_tree_node(id, &body.path)).await
 }
 
 pub async fn promote_variation(
@@ -137,10 +135,7 @@ pub async fn promote_variation(
     Path(id): Path<i64>,
     Json(body): Json<PathBody>,
 ) -> Result<Json<Game>, ApiError> {
-    if !state.db.promote_variation(id, &body.path)? {
-        return Err(ApiError::NotFound);
-    }
-    state.db.get(id)?.map(Json).ok_or(ApiError::NotFound)
+    edited(&state, id, move |db| db.promote_variation(id, &body.path)).await
 }
 
 #[derive(Deserialize)]
@@ -153,17 +148,17 @@ pub async fn truncate_moves(
     Path(id): Path<i64>,
     Json(body): Json<TruncateBody>,
 ) -> Result<Json<Game>, ApiError> {
-    if !state.db.truncate_mainline(id, body.ply)? {
-        return Err(ApiError::NotFound);
-    }
-    state.db.get(id)?.map(Json).ok_or(ApiError::NotFound)
+    edited(&state, id, move |db| db.truncate_mainline(id, body.ply)).await
 }
 
 pub async fn game_pgn(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<Response, ApiError> {
-    let pgn = state.db.export_pgn(id)?.ok_or(ApiError::NotFound)?;
+    let pgn = state
+        .with_db(move |db| db.export_pgn(id))
+        .await?
+        .ok_or(ApiError::NotFound)?;
     Ok(([(header::CONTENT_TYPE, "application/x-chess-pgn")], pgn).into_response())
 }
 
@@ -171,7 +166,7 @@ pub async fn delete_game(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
-    if state.db.delete_game(id)? {
+    if state.with_db(move |db| db.delete_game(id)).await? {
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(ApiError::NotFound)
@@ -183,9 +178,11 @@ pub async fn game_evals(
     Path(id): Path<i64>,
     Query(q): Query<ReportQuery>,
 ) -> Result<Json<Vec<rbc_db::EvalRow>>, ApiError> {
-    let rows = match q.depth {
-        Some(depth) => state.db.evals(id, depth)?,
-        None => state.db.evals_latest(id)?,
-    };
+    let rows = state
+        .with_db(move |db| match q.depth {
+            Some(depth) => db.evals(id, depth),
+            None => db.evals_latest(id),
+        })
+        .await?;
     Ok(Json(rows))
 }

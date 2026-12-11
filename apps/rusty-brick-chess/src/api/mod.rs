@@ -186,14 +186,18 @@ impl From<tokio::task::JoinError> for ApiError {
 }
 
 pub async fn health(State(state): State<AppState>) -> Json<serde_json::Value> {
+    let (games, schema) = state
+        .with_db(|db| Ok((db.count().unwrap_or(0), db.schema_version().unwrap_or(0))))
+        .await
+        .unwrap_or((0, 0));
     Json(serde_json::json!({
         "ok": true,
         "app": "rusty-brick-chess",
-        "games": state.db.count().unwrap_or(0),
+        "games": games,
         "engine": state.engine_path.is_some(),
         "engine_note": if state.engine_path.is_some() { "" } else { crate::engine_locate::NO_ENGINE },
         "model": state.model_url.is_some(),
-        "schema": state.db.schema_version().unwrap_or(0),
+        "schema": schema,
     }))
 }
 
