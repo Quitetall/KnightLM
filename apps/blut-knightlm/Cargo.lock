@@ -144,9 +144,9 @@ dependencies = [
 
 [[package]]
 name = "blut"
-version = "0.3.0-alpha.1"
+version = "0.3.0-alpha.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f20a29c39ef9330805b195ebd3327e88673e5a4723bc9babfd1535906b0c3f00"
+checksum = "c54158f162cd7c8bc915692595c412abd1f5cd3794624bbeabb228b9a0f2e4bb"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -185,7 +185,7 @@ dependencies = [
 [[package]]
 name = "blut-cookbook-core"
 version = "0.3.0"
-source = "git+https://github.com/Quitetall/blut-cookbooks.git?rev=081b68572ba3918a80cb1f286c0c9284d7f3d163#081b68572ba3918a80cb1f286c0c9284d7f3d163"
+source = "git+https://github.com/Quitetall/blut-cookbooks.git?rev=1c70065417055828775ef082605ad5b81cad4a19#1c70065417055828775ef082605ad5b81cad4a19"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -218,7 +218,7 @@ dependencies = [
 [[package]]
 name = "blut-cookbook-standard"
 version = "0.3.0"
-source = "git+https://github.com/Quitetall/blut-cookbooks.git?rev=081b68572ba3918a80cb1f286c0c9284d7f3d163#081b68572ba3918a80cb1f286c0c9284d7f3d163"
+source = "git+https://github.com/Quitetall/blut-cookbooks.git?rev=1c70065417055828775ef082605ad5b81cad4a19#1c70065417055828775ef082605ad5b81cad4a19"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -241,9 +241,9 @@ dependencies = [
 
 [[package]]
 name = "blut-types"
-version = "0.3.0-alpha.1"
+version = "0.3.0-alpha.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9c0025aa26ec3911cc8b594be8b6113b1331bbf53ecc570c503d6e3375d05d18"
+checksum = "bd6ae4f93038b90cb3a209dddd5daf8dec418c852b320f47b94bada8f5a01b3e"
 dependencies = [
  "faster-hex",
  "schemars",
