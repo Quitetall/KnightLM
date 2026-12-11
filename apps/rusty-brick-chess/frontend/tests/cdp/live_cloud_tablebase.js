@@ -1,3 +1,5 @@
+// The tablebase through real files and Lichess: KQvK from tablebase.lichess.ovh
+// and the cloud evaluation. It needs the internet, so it runs only when named.
 const assert = require("node:assert/strict");
 const { mkdirSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");

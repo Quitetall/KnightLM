@@ -1,3 +1,5 @@
+// Vision through a real download: the 104 MB board model from Hugging Face, twice.
+// It needs the internet, so it runs only when named.
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 const { createHash } = require("node:crypto");
