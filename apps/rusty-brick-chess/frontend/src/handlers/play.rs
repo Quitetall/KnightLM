@@ -200,6 +200,7 @@ thread_local! {
 pub(crate) fn record_played_move(s: AppState) -> impl Fn(&str, bool) + Copy + 'static {
     let AppState {
         clock,
+        edit_moves_for,
         game_detail,
         record_moves,
         selected_game_id,
@@ -251,6 +252,8 @@ pub(crate) fn record_played_move(s: AppState) -> impl Fn(&str, bool) + Copy + 's
                         if tree_current.get_untracked() == parent {
                             tree_current.set(path);
                         }
+                        // The box's text lacks this move: saving it would erase it.
+                        edit_moves_for.set(None);
                     }
                     Err(e) => {
                         status.set(e);
