@@ -20,6 +20,8 @@ use std::time::Duration;
 pub enum Reply {
     /// A JSON body with 200.
     Json(String),
+    /// A 200 that promises more JSON than it sends, then closes.
+    CutJson(String),
     /// A JSON body with a chosen status.
     Status(u16, String),
     /// A chunked `text/event-stream` body: these `data:` payloads, then `[DONE]`.
@@ -180,8 +182,9 @@ fn serve(mut stream: TcpStream, reply: Reply, seen: Arc<Mutex<Vec<Recorded>>>) {
             // never happens, so the client's own timeout decides.
             std::thread::sleep(Duration::from_secs(30));
         }
-        Reply::Json(body) => write_response(&mut stream, 200, "application/json", &body),
-        Reply::Status(code, body) => write_response(&mut stream, code, "application/json", &body),
+        Reply::Json(body) => write_json(&mut stream, 200, body.len(), &body),
+        Reply::CutJson(body) => write_json(&mut stream, 200, body.len() + 100, &body),
+        Reply::Status(code, body) => write_json(&mut stream, code, body.len(), &body),
         // A real model trickles; the pause makes sure nothing in the client
         // depends on the whole body arriving at once.
         Reply::Sse(frames) => {
@@ -271,11 +274,10 @@ fn read_request(stream: &mut TcpStream) -> Option<Recorded> {
     })
 }
 
-fn write_response(stream: &mut TcpStream, status: u16, content_type: &str, body: &str) {
+fn write_json(stream: &mut TcpStream, status: u16, length: usize, body: &str) {
     let head = format!(
-        "HTTP/1.1 {status} X\r\ncontent-type: {content_type}\r\n\
-         content-length: {}\r\nconnection: close\r\n\r\n",
-        body.len()
+        "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\n\
+         content-length: {length}\r\nconnection: close\r\n\r\n"
     );
     if stream.write_all(head.as_bytes()).is_ok() {
         let _ = stream.write_all(body.as_bytes());

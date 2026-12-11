@@ -12,8 +12,8 @@ use std::time::Duration;
 use common::{MockServer, Reply};
 use rbc_ai::protocol::{StopReason, Usage};
 use rbc_ai::provider::{
-    Cancellation, ChatMessage, CompletionRequest, OpenAiProvider, Provider, ProviderConfig,
-    ProviderEvent, RetryPolicy, ToolDefinition, error_code,
+    Cancellation, ChatMessage, CompletionRequest, KnightLmServeProvider, OpenAiProvider, Provider,
+    ProviderConfig, ProviderEvent, RetryPolicy, ToolDefinition, error_code,
 };
 
 /// A chunk carrying visible text.
@@ -51,6 +51,14 @@ fn impatient(mock: &MockServer) -> OpenAiProvider {
             Duration::from_millis(350),
             Duration::from_secs(3),
         );
+    OpenAiProvider::new(config).expect("provider configuration")
+}
+
+/// Accepts a response of at most 1024 bytes.
+fn capped(mock: &MockServer) -> OpenAiProvider {
+    let mut config =
+        ProviderConfig::openai_compatible(mock.url(), "mock", "m").with_retry(RetryPolicy::none());
+    config.max_response_bytes = 1024;
     OpenAiProvider::new(config).expect("provider configuration")
 }
 
@@ -295,6 +303,33 @@ fn provider_does_not_retry_after_content_was_shown() {
     assert_eq!(mock.count(), 1, "a half-shown turn is not replayed");
 }
 
+#[test]
+fn provider_caps_a_stream_that_never_ends_its_line() {
+    // Nothing after the first bytes: only the cap can end this before the
+    // silence does.
+    let mock = MockServer::start(vec![Reply::Stalled(format!("data: {}", "x".repeat(4096)))]);
+    let (result, _) = run(&capped(&mock), &ask(Vec::new()), &Cancellation::new());
+    assert_eq!(
+        result.expect_err("over the cap").code,
+        error_code::TOO_LARGE
+    );
+}
+
+#[test]
+fn provider_calls_an_oversized_json_body_too_large_not_malformed() {
+    let body = |text: &str| format!(r#"{{"reply":"{text}"}}"#);
+    let fits = body(&"x".repeat(1024 - body("").len()));
+    let mock = MockServer::start(vec![
+        Reply::Json(fits),
+        Reply::Json(body(&"x".repeat(1024))),
+    ]);
+    let provider = capped(&mock);
+    let (exact, _) = run(&provider, &ask(Vec::new()), &Cancellation::new());
+    exact.expect("a body of exactly the cap is accepted");
+    let (over, _) = run(&provider, &ask(Vec::new()), &Cancellation::new());
+    assert_eq!(over.expect_err("over the cap").code, error_code::TOO_LARGE);
+}
+
 // --- non-streaming and legacy servers --------------------------------------
 
 #[test]
@@ -389,6 +424,25 @@ fn provider_reads_the_plain_text_reply_shape() {
     let response = result.expect("plain reply");
     assert_eq!(response.content, "Plain servers still work.");
     assert_eq!(response.stop_reason, StopReason::EndTurn);
+}
+
+// --- the KnightLM move server -------------------------------------------------
+
+#[test]
+fn the_move_server_reports_a_broken_read_as_one_and_saturates_its_counts() {
+    let mock = MockServer::start(vec![
+        Reply::CutJson(r#"{"move":"#.to_string()),
+        Reply::Json(r#"{"move":"e2e4","input_tokens":5000000000}"#.to_string()),
+    ]);
+    let provider = KnightLmServeProvider::new(mock.url(), 5).expect("provider");
+    let request = CompletionRequest::new("knightlm-serve", vec![ChatMessage::user("Move.\n{}")]);
+    let ask = || provider.complete(&request, &Cancellation::new(), &mut |_| {});
+
+    let cut = ask().expect_err("the body broke off");
+    assert_eq!(cut.code, error_code::NETWORK, "{}", cut.message);
+    let whole = ask().expect("a complete answer");
+    assert_eq!(whole.content, "e2e4");
+    assert_eq!(whole.usage.tokens_in, u32::MAX);
 }
 
 // --- cancellation ----------------------------------------------------------

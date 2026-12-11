@@ -109,12 +109,7 @@ impl Cancellation {
 
 /// The error returned when a turn is cancelled.
 pub fn cancelled() -> ErrorInfo {
-    ErrorInfo {
-        code: error_code::CANCELLED.to_string(),
-        message: "the turn was cancelled".to_string(),
-        retryable: false,
-        provider_code: None,
-    }
+    error(error_code::CANCELLED, "the turn was cancelled", false)
 }
 
 /// How many times to retry a failed request, and how long to wait in between.
@@ -471,28 +466,25 @@ impl ProviderConfig {
     pub fn validate(&self) -> Result<(), ErrorInfo> {
         let endpoint = self.endpoint.trim();
         if endpoint.is_empty() {
-            return Err(ErrorInfo {
-                code: error_code::NOT_CONFIGURED.to_string(),
-                message: "no model endpoint is configured".to_string(),
-                retryable: false,
-                provider_code: None,
-            });
+            return Err(error(
+                error_code::NOT_CONFIGURED,
+                "no model endpoint is configured",
+                false,
+            ));
         }
         if !(endpoint.starts_with("http://") || endpoint.starts_with("https://")) {
-            return Err(ErrorInfo {
-                code: error_code::NOT_CONFIGURED.to_string(),
-                message: "the model endpoint must be an http:// or https:// URL".to_string(),
-                retryable: false,
-                provider_code: None,
-            });
+            return Err(error(
+                error_code::NOT_CONFIGURED,
+                "the model endpoint must be an http:// or https:// URL",
+                false,
+            ));
         }
         if self.model.model.trim().is_empty() {
-            return Err(ErrorInfo {
-                code: error_code::NOT_CONFIGURED.to_string(),
-                message: "no model id is configured".to_string(),
-                retryable: false,
-                provider_code: None,
-            });
+            return Err(error(
+                error_code::NOT_CONFIGURED,
+                "no model id is configured",
+                false,
+            ));
         }
         Ok(())
     }
@@ -505,6 +497,47 @@ pub fn error(code: &str, message: impl Into<String>, retryable: bool) -> ErrorIn
         message: message.into(),
         retryable,
         provider_code: None,
+    }
+}
+
+/// Map a failure to send a request, or to read its answer, to a normalized error.
+fn transport_error(failure: ureq::Error) -> ErrorInfo {
+    match &failure {
+        ureq::Error::Timeout(_) => error(
+            error_code::TIMEOUT,
+            "the model provider did not answer in time",
+            true,
+        ),
+        ureq::Error::Io(io) => error(
+            error_code::NETWORK,
+            format!("could not reach the model provider: {io}"),
+            true,
+        ),
+        ureq::Error::ConnectionFailed | ureq::Error::HostNotFound => error(
+            error_code::NETWORK,
+            "could not connect to the model provider",
+            true,
+        ),
+        ureq::Error::BadUri(reason) => error(
+            error_code::NOT_CONFIGURED,
+            format!("the model endpoint is not a usable URL: {reason}"),
+            false,
+        ),
+        ureq::Error::BodyExceedsLimit(limit) => error(
+            error_code::TOO_LARGE,
+            format!("the model response exceeded {limit} bytes"),
+            false,
+        ),
+        ureq::Error::Protocol(_) => error(
+            error_code::PROTOCOL,
+            "the model provider broke the HTTP protocol",
+            false,
+        ),
+        other => error(
+            error_code::NETWORK,
+            format!("the model request failed: {other}"),
+            false,
+        ),
     }
 }
 
