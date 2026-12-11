@@ -19,6 +19,27 @@ use crate::views::{AnalysisState, AppState};
 use leptos::prelude::*;
 use preview::Preview;
 
+/// The tabs of the detailed layout.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pane {
+    Engine,
+    Explorer,
+    Notes,
+    Tools,
+}
+
+impl Pane {
+    /// Its `data-pane` and `data-pane-tab`, which the browser suites read.
+    fn key(self) -> &'static str {
+        match self {
+            Pane::Engine => "engine",
+            Pane::Explorer => "explorer",
+            Pane::Notes => "notes",
+            Pane::Tools => "tools",
+        }
+    }
+}
+
 pub fn analysis(ctx: AppState) -> impl IntoView {
     let tasks = Tasks::new();
     let language = ctx.settings.language;
@@ -33,26 +54,7 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
         });
     };
     let preview = Preview::new(ctx);
-    let pane = RwSignal::new("engine");
-    let pane_tabs = move || {
-        let tab = move |name: &'static str, key: &'static str| {
-            view! {
-                <button type="button" role="tab" class="an-tab" data-pane-tab=name
-                    aria-selected=move || if pane.get() == name { "true" } else { "false" }
-                    on:click=move |_| pane.set(name)>
-                    {move || i18n::t(&language.get(), key)}
-                </button>
-            }
-        };
-        view! {
-            <div class="an-tabs" role="tablist" aria-label=move || i18n::t(&language.get(), "analysis.panes")>
-                {tab("engine", "settings.engine")}
-                {tab("explorer", "openings.explorer")}
-                {tab("notes", "analysis.notes")}
-                {tab("tools", "analysis.tools")}
-            </div>
-        }
-    };
+    let shown = RwSignal::new(Pane::Engine);
     view! {
         <section class="analysis" data-analysis-mode=move || if is_detailed(ctx) { "detailed" } else { "simple" }>
             {board::column(ctx, preview)}
@@ -65,25 +67,49 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
                 </div>
                 {simple(ctx)}
                 <div class="detailed-analysis" hidden=move || !is_detailed(ctx)>
-                {pane_tabs}
-                <div class="an-pane" data-pane="engine" hidden=move || pane.get() != "engine">
-                    {engine::engine(ctx, preview)}
-                </div>
-                <div class="an-pane" data-pane="explorer" hidden=move || pane.get() != "explorer">
-                    {explorer::explorer(ctx, tasks, pane)}
-                </div>
-                <div class="an-pane" data-pane="tools" hidden=move || pane.get() != "tools">
-                    {tools::tools(ctx)}
-                </div>
-                <div class="an-pane" data-pane="notes" hidden=move || pane.get() != "notes">
-                    {notes::notes(ctx)}
-                </div>
+                    {tabs(ctx, shown)}
+                    {pane(shown, Pane::Engine, engine::engine(ctx, preview))}
+                    {pane(shown, Pane::Explorer, explorer::explorer(ctx, tasks, shown))}
+                    {pane(shown, Pane::Tools, tools::tools(ctx))}
+                    {pane(shown, Pane::Notes, notes::notes(ctx))}
                 </div>
             </aside>
             {dock::dock(ctx)}
         </section>
     }
     .into_any()
+}
+
+fn tabs(ctx: AppState, shown: RwSignal<Pane>) -> impl IntoView {
+    let language = ctx.settings.language;
+    let tab = move |which: Pane, key: &'static str| {
+        view! {
+            <button type="button" role="tab" class="an-tab" data-pane-tab=which.key()
+                aria-selected=move || if shown.get() == which { "true" } else { "false" }
+                on:click=move |_| shown.set(which)>
+                {move || i18n::t(&language.get(), key)}
+            </button>
+        }
+    };
+    view! {
+        <div class="an-tabs" role="tablist" aria-label=move || i18n::t(&language.get(), "analysis.panes")>
+            {tab(Pane::Engine, "settings.engine")}
+            {tab(Pane::Explorer, "openings.explorer")}
+            {tab(Pane::Notes, "analysis.notes")}
+            {tab(Pane::Tools, "analysis.tools")}
+        </div>
+    }
+}
+
+/// A tab's pane. Hidden panes stay in the page: each part is built once,
+/// with the page, and the browser suites use controls without opening their
+/// tab.
+fn pane(shown: RwSignal<Pane>, which: Pane, body: impl IntoView + 'static) -> impl IntoView {
+    view! {
+        <div class="an-pane" data-pane=which.key() hidden=move || shown.get() != which>
+            {body}
+        </div>
+    }
 }
 
 /// Whether the board in front shows the detailed layout.

@@ -1,24 +1,21 @@
 //! The Explorer pane: the moves played from the board's position in your
 //! games, fetched while the pane is open.
 
+use super::Pane;
 use crate::api;
 use crate::i18n;
 use crate::latest::{Latest, Tasks};
 use crate::views::AppState;
 use leptos::prelude::*;
 
-pub(super) fn explorer(
-    ctx: AppState,
-    tasks: Tasks,
-    shown: RwSignal<&'static str>,
-) -> impl IntoView {
+pub(super) fn explorer(ctx: AppState, tasks: Tasks, shown: RwSignal<Pane>) -> impl IntoView {
     let play_uci = ctx.analysis.play_uci;
     let language = ctx.settings.language;
     let explored = RwSignal::new(None::<Result<api::Explorer, String>>);
     let explore = Latest::new();
     Effect::new(move |_| {
         let ticket = explore.ticket();
-        if shown.get() != "explorer" {
+        if shown.get() != Pane::Explorer {
             return;
         }
         let position = ctx.analysis.analysis_position.get();
