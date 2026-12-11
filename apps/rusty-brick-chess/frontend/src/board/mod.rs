@@ -50,9 +50,11 @@ pub fn Board(
     /// The line on the board (SAN) and its PGN, whenever the line changes.
     #[prop(optional)]
     on_moves: Option<Callback<(Vec<String>, String)>>,
-    #[prop(optional)] goto: Option<Signal<Option<(u32, usize)>>>,
-    #[prop(optional)] play: Option<Signal<Option<(u32, String)>>>,
-    #[prop(optional)] load_fen: Option<Signal<Option<(u32, String, String)>>>,
+    #[prop(optional)] goto: Option<Signal<Option<usize>>>,
+    #[prop(optional)] play: Option<Signal<Option<String>>>,
+    /// A position to show: its FEN and variant.
+    #[prop(optional)]
+    load_fen: Option<Signal<Option<(String, String)>>>,
     #[prop(optional)] on_move: Option<Callback<(String, String, String)>>,
     #[prop(optional)] on_play: Option<Callback<(String, String, String)>>,
     #[prop(optional)] animate_last: Option<Signal<bool>>,
@@ -193,7 +195,7 @@ pub fn Board(
 
     if let Some(load_fen) = load_fen {
         Effect::new(move |_| {
-            if let Some((_, fen, variant)) = load_fen.get() {
+            if let Some((fen, variant)) = load_fen.get() {
                 widget.update(|w| {
                     w.apply(Command::SetVariant { variant });
                     w.apply(Command::LoadFen { fen });
@@ -687,7 +689,7 @@ pub fn Board(
             report_moves(on_play, &events);
         };
         Effect::new(move |_| {
-            let Some((_, uci)) = play.get() else {
+            let Some(uci) = play.get() else {
                 return;
             };
             untrack(move || match slide_move(&uci) {
@@ -828,7 +830,7 @@ pub fn Board(
             });
         };
         Effect::new(move |_| {
-            let Some((_, index)) = goto.get() else {
+            let Some(index) = goto.get() else {
                 return;
             };
             untrack(move || {

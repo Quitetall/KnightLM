@@ -332,7 +332,7 @@ fn still_board(page: Page, fen: String, side: &'static str) -> impl IntoView {
         <div class="home-still" aria-hidden="true" prop:inert=true>
             <Board
                 pgn=Signal::derive(String::new)
-                load_fen=Signal::derive(move || Some((0, fen.clone(), "standard".to_owned())))
+                load_fen=Signal::derive(move || Some((fen.clone(), "standard".to_owned())))
                 orientation=Signal::derive(move || side.to_owned())
                 board_only=true
                 read_only=true
@@ -602,7 +602,7 @@ enum Try {
 fn solver(page: Page, mistake: YourMistake, left: Memo<Vec<YourMistake>>) -> impl IntoView {
     let state = RwSignal::new(Try::Waiting);
     // Loading the position again takes a wrong move back.
-    let load = RwSignal::new((0u32, mistake.fen.clone()));
+    let load = RwSignal::new(mistake.fen.clone());
     let best = review::san_of(&mistake.fen, &mistake.best, "standard").unwrap_or_default();
     let answer = format!("{}{best}", number(&mistake.fen));
     let shown = played(&mistake);
@@ -616,7 +616,7 @@ fn solver(page: Page, mistake: YourMistake, left: Memo<Vec<YourMistake>>) -> imp
         // The check and mate marks may differ between the two spellings.
         let plain = |s: &str| s.trim_end_matches(['+', '#']).to_owned();
         if plain(&san) == plain(&best) {
-            load.update(|l| l.1 = after);
+            load.set(after);
             state.set(Try::Found);
             page.solved.update(|solved| {
                 solved.insert(key);
@@ -628,7 +628,7 @@ fn solver(page: Page, mistake: YourMistake, left: Memo<Vec<YourMistake>>) -> imp
             set_timeout(
                 move || {
                     if state.try_get_untracked() == Some(Try::Wrong) {
-                        load.set((load.get_untracked().0 + 1, fen));
+                        load.set(fen);
                     }
                 },
                 std::time::Duration::from_millis(500),
@@ -670,10 +670,7 @@ fn solver(page: Page, mistake: YourMistake, left: Memo<Vec<YourMistake>>) -> imp
             <div class="home-solver-board">
                 <Board
                     pgn=Signal::derive(String::new)
-                    load_fen=Signal::derive(move || {
-                        let (n, fen) = load.get();
-                        Some((n, fen, "standard".to_owned()))
-                    })
+                    load_fen=Signal::derive(move || Some((load.get(), "standard".to_owned())))
                     orientation=Signal::derive(move || face.to_owned())
                     board_only=true
                     interaction_disabled=Signal::derive(done)
@@ -688,7 +685,7 @@ fn solver(page: Page, mistake: YourMistake, left: Memo<Vec<YourMistake>>) -> imp
                 <div class="home-actions">
                     <Show when=move || !done()>
                         <button class="btn" data-home="show" on:click=move |_| {
-                            load.update(|l| l.0 += 1);
+                            load.notify();
                             state.set(Try::Shown);
                         }>{move || page.tr("you.show")}</button>
                     </Show>

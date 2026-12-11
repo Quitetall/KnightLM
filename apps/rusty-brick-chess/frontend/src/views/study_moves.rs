@@ -306,13 +306,13 @@ pub fn practice(
     // The move you last found and the study's comment on it, kept in view
     // until your next move.
     let found = RwSignal::new(None::<(String, String)>);
-    let load = RwSignal::new((0u32, String::new()));
+    let load = RwSignal::new(String::new());
     let total = move || steps.with(Vec::len).saturating_sub(1);
     let yours =
         move |pos: usize| pos.is_multiple_of(2) == (as_white.get_untracked() == first_white());
     let show = move |pos: usize| {
         let fen = steps.with_untracked(|s| s.get(pos).map(|s| s.fen.clone()).unwrap_or_default());
-        load.update(|l| *l = (l.0 + 1, fen));
+        load.set(fen);
     };
     // Moves on to your next turn, playing the other side's move first.
     let start = move || {
@@ -424,8 +424,8 @@ pub fn practice(
                 board_only=true
                 resize_key="study-practice"
                 load_fen=Signal::derive(move || {
-                    let (n, fen) = load.get();
-                    (!fen.is_empty()).then(|| (n, fen, variant.get()))
+                    let fen = load.get();
+                    (!fen.is_empty()).then(|| (fen, variant.get()))
                 })
                 orientation=Signal::derive(move || if as_white.get() { "white".to_owned() } else { "black".to_owned() })
                 interaction_disabled=Signal::derive(move || matches!(state.get(), Guess::Done | Guess::Right))

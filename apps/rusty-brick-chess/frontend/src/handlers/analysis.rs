@@ -122,7 +122,6 @@ pub(crate) fn adopt_detail(s: AppState) -> impl Fn(api::GameDetail) + Copy + 'st
         edit_moves_open,
         evals,
         game_detail,
-        goto_seq,
         goto_sig,
         load_fen_sig,
         play_uci,
@@ -157,9 +156,7 @@ pub(crate) fn adopt_detail(s: AppState) -> impl Fn(api::GameDetail) + Copy + 'st
         ann_ply.set(0);
         load_fen_sig.set(None);
         play_uci.set(None);
-        let seq = goto_seq.get_untracked() + 1;
-        goto_seq.set(seq);
-        goto_sig.set(Some((seq, 0)));
+        goto_sig.set(Some(0));
         edit_moves_open.set(false);
     }
 }
@@ -438,7 +435,6 @@ pub(crate) fn select_node(s: AppState) -> impl Fn(TreeItem) + Copy + 'static {
         ann_ply,
         clock_active,
         game_detail,
-        goto_seq,
         goto_sig,
         language,
         selected_pgn,
@@ -468,9 +464,7 @@ pub(crate) fn select_node(s: AppState) -> impl Fn(TreeItem) + Copy + 'static {
             if !full.is_empty() && full != selected_pgn.get_untracked() {
                 selected_pgn.set(full);
             }
-            let seq = goto_seq.get_untracked() + 1;
-            goto_seq.set(seq);
-            goto_sig.set(Some((seq, item.ply + 1)));
+            goto_sig.set(Some(item.ply + 1));
         } else {
             let fen = game_detail.get().map(|d| d.fen).unwrap_or_else(|| {
                 "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".into()
@@ -484,9 +478,7 @@ pub(crate) fn select_node(s: AppState) -> impl Fn(TreeItem) + Copy + 'static {
                     .as_deref()
                     .unwrap_or("standard"),
             ));
-            let seq = goto_seq.get_untracked() + 1;
-            goto_seq.set(seq);
-            goto_sig.set(Some((seq, item.line.len())));
+            goto_sig.set(Some(item.line.len()));
         }
     }
 }
@@ -496,7 +488,6 @@ pub(crate) fn tree_nodes(s: AppState) -> impl Fn() -> AnyView + Copy + 'static {
         ann_ply,
         annotations,
         game_detail,
-        goto_seq,
         goto_sig,
         language,
         report,
@@ -602,9 +593,7 @@ pub(crate) fn tree_nodes(s: AppState) -> impl Fn() -> AnyView + Copy + 'static {
                         if !full.is_empty() {
                             selected_pgn.set(full);
                         }
-                        let seq = goto_seq.get_untracked() + 1;
-                        goto_seq.set(seq);
-                        goto_sig.set(Some((seq, 0)));
+                        goto_sig.set(Some(0));
                     }
                 >
                     {move || i18n::t(&language.get(), "common.start")}
@@ -653,7 +642,6 @@ pub(crate) fn apply_editor(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static 
         editor_turn,
         editor_variant,
         load_fen_sig,
-        load_seq,
         play_uci,
         thinking,
         vision_msg,
@@ -682,9 +670,7 @@ pub(crate) fn apply_editor(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static 
             vision_msg.set(detail.clone());
             return;
         }
-        let seq = load_seq.get_untracked() + 1;
-        load_seq.set(seq);
-        load_fen_sig.set(Some((seq, position, variant)));
+        load_fen_sig.set(Some((position, variant)));
         vs_engine.set(false);
         play_uci.set(None);
         thinking.set(false);

@@ -62,16 +62,13 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
     // The explorer's own board: playing a move on it (or clicking one in the
     // table) explores the new position; exploring a typed FEN sets it up there.
     let explore_pgn = RwSignal::new(String::new());
-    let explore_seq = RwSignal::new(1_u32);
     let explore_load = RwSignal::new({
         let start = opening_fen.get_untracked();
-        (!start.trim().is_empty()).then(|| (1_u32, start, "standard".to_owned()))
+        (!start.trim().is_empty()).then(|| (start, "standard".to_owned()))
     });
-    let explore_play = RwSignal::new(None::<(u32, String)>);
+    let explore_play = RwSignal::new(None::<String>);
     let show_fen = move |f: String| {
-        let n = explore_seq.get_untracked() + 1;
-        explore_seq.set(n);
-        explore_load.set(Some((n, f, "standard".to_owned())));
+        explore_load.set(Some((f, "standard".to_owned())));
     };
     // The board reports only real changes of position (a refused FEN leaves
     // it where it was and reports nothing), so a report is a new position.
@@ -82,9 +79,7 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
         }
     };
     let play_continuation = move |uci: String| {
-        let n = explore_seq.get_untracked() + 1;
-        explore_seq.set(n);
-        explore_play.set(Some((n, uci)));
+        explore_play.set(Some(uci));
     };
     // Open on what the board shows: the position you came with, or the start.
     {

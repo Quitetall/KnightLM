@@ -44,7 +44,7 @@ pub fn StudyView(
     let board_moves = RwSignal::new(Vec::<String>::new());
     let board_arrows = RwSignal::new(Vec::<brick_chess::Shape>::new());
     let board_ply = RwSignal::new(0usize);
-    let goto_ply = RwSignal::new(None::<(u32, usize)>);
+    let goto_ply = RwSignal::new(None::<usize>);
     let annotations = RwSignal::new(Vec::<String>::new());
     // The selected board's content and revision, for comments, marks and shapes.
     let move_notes = Notes::new(message);
@@ -939,8 +939,8 @@ pub fn StudyView(
 }
 
 /// A ply index for the move at `index`, as the board's `goto` expects.
-fn idx_of(moves: &[String], index: usize) -> (u32, usize) {
-    (0, index.saturating_add(1).min(moves.len()))
+fn idx_of(moves: &[String], index: usize) -> usize {
+    index.saturating_add(1).min(moves.len())
 }
 
 /// The boards a chapter lists, read out of its JSON column.

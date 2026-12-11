@@ -1321,7 +1321,7 @@ fn board(play: Play) -> impl IntoView {
             <div class="play-board">
                 <Board
                     pgn=Signal::derive(String::new)
-                    load_fen=Signal::derive(move || Some((0, START_FEN.to_string(), "standard".into())))
+                    load_fen=Signal::derive(move || Some((START_FEN.to_string(), "standard".into())))
                     orientation=Signal::derive(move || facing.to_string())
                     board_only=true
                     resize_key="play"
@@ -1355,7 +1355,7 @@ fn board(play: Play) -> impl IntoView {
             })}
             <Board
                 pgn=Signal::derive(String::new)
-                load_fen=Signal::derive(move || fen.get().map(|fen| (0, fen, "standard".into())))
+                load_fen=Signal::derive(move || fen.get().map(|fen| (fen, "standard".into())))
                 orientation=Signal::derive(move || {
                     state.with(|s| s.as_ref().map_or("white", |s| s.facing)).to_string()
                 })
@@ -1872,7 +1872,7 @@ fn chat_box(play: Play) -> impl IntoView {
                             <span>{i18n::tf(&language.get(), "play.coach_pointing", &[("ply", ply.to_string())])}</span>
                             <Board
                                 pgn=Signal::derive(String::new)
-                                load_fen=Signal::derive(move || Some((0, fen.clone(), "standard".into())))
+                                load_fen=Signal::derive(move || Some((fen.clone(), "standard".into())))
                                 board_only=true
                                 read_only=true
                                 lang=language.into()

@@ -58,7 +58,6 @@ pub fn App() -> impl IntoView {
         tree_current,
         ann_ply,
         shapes,
-        goto_seq,
         settings_theme,
         settings_pieces,
         settings_light,
@@ -419,7 +418,7 @@ pub fn App() -> impl IntoView {
                 board_variant.set(ws.variant.clone());
                 variant_only.set(ws.preview_only);
                 tree_ply.set(ws.ply);
-                goto_sig.set(Some((goto_seq.get_untracked() + 1, ws.ply)));
+                goto_sig.set(Some(ws.ply));
             }
             if let Some(t) = restored_tab {
                 tab.set(t);

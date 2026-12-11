@@ -32,7 +32,6 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
         practice_pick,
         practice_query,
         practice_sans,
-        practice_seq,
         practice_step,
         selected_game_id,
         settings_coords,
@@ -333,9 +332,7 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
                                                 practice_hits.set(0);
                                                 practice_misses.set(0);
                                                 practice_feedback.set(String::new());
-                                                let seq = practice_seq.get_untracked() + 1;
-                                                practice_seq.set(seq);
-                                                practice_goto.set(Some((seq, 0)));
+                                                practice_goto.set(Some(0));
                                                 if let Some(game) = practice_game.get_untracked() {
                                                     let variant = game
                                                         .variant

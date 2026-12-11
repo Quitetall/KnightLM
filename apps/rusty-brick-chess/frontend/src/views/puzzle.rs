@@ -455,7 +455,7 @@ struct Mine {
     state: RwSignal<Try>,
     hint: RwSignal<bool>,
     /// Loading the position again takes a wrong move back.
-    load: RwSignal<(u32, String)>,
+    load: RwSignal<String>,
 }
 
 impl Mine {
@@ -482,7 +482,7 @@ impl Mine {
             current: RwSignal::new(None),
             state: RwSignal::new(Try::Waiting),
             hint: RwSignal::new(false),
-            load: RwSignal::new((0, String::new())),
+            load: RwSignal::new(String::new()),
         };
         let asked = StoredValue::new(0u32);
         Effect::new(move |_| {
@@ -517,8 +517,7 @@ impl Mine {
     }
 
     fn start(self, mistake: api::YourMistake) {
-        self.load
-            .update(|(n, fen)| (*n, *fen) = (*n + 1, mistake.fen.clone()));
+        self.load.set(mistake.fen.clone());
         self.state.set(Try::Waiting);
         self.hint.set(false);
         self.current.set(Some(mistake));
@@ -575,7 +574,7 @@ impl Mine {
             self.solved.with_untracked(save_solved);
         };
         if plain(&san) == plain(&best) {
-            self.load.update(|l| l.1 = after);
+            self.load.set(after);
             solve(Try::Found);
         } else if plain(&san) == plain(&mistake.played) {
             // The move you made in the game is the one this puzzle is about.
@@ -595,7 +594,7 @@ impl Mine {
                     return;
                 }
                 if close {
-                    self.load.update(|l| l.1 = after);
+                    self.load.set(after);
                     solve(Try::Close);
                 } else {
                     self.missed(root);
@@ -610,7 +609,7 @@ impl Mine {
         set_timeout(
             move || {
                 if self.state.try_get_untracked() == Some(Try::Wrong) {
-                    self.load.update(|l| *l = (l.0 + 1, fen));
+                    self.load.set(fen);
                 }
             },
             std::time::Duration::from_millis(500),
@@ -644,8 +643,8 @@ impl Mine {
                 board_only=true
                 resize_key="puzzles"
                 load_fen=Signal::derive(move || {
-                    let (n, fen) = self.load.get();
-                    (!fen.is_empty()).then(|| (n, fen, "standard".to_owned()))
+                    let fen = self.load.get();
+                    (!fen.is_empty()).then(|| (fen, "standard".to_owned()))
                 })
                 orientation=Signal::derive(move || {
                     self.current.with(|m| side(m.as_ref().is_none_or(|m| m.as_white)).to_owned())
@@ -722,7 +721,7 @@ impl Mine {
                                     {move || self.tr("puzzles.hint")}
                                 </button>
                                 <button data-mine="show" on:click=move |_| {
-                                    self.load.update(|l| l.0 += 1);
+                                    self.load.notify();
                                     self.state.set(Try::Shown);
                                 }>{move || self.tr("you.show")}</button>
                             </Show>

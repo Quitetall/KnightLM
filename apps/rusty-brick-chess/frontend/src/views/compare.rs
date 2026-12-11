@@ -370,7 +370,7 @@ pub fn CompareView(
                                             })
                                             .count(),
                                     );
-                                let goto = Signal::derive(move || Some((0u32, ply.get())));
+                                let goto = Signal::derive(move || Some(ply.get()));
                                 view! {
                                     <div class="compare-boards">
                                         <div class="compare-side">

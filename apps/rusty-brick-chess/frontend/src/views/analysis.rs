@@ -292,9 +292,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                                                 <td>
                                                     <button type="button" class="explorer-move" aria-label=label
                                                         on:click=move |_| {
-                                                            let seq = ctx.state.play_seq.get_untracked() + 1;
-                                                            ctx.state.play_seq.set(seq);
-                                                            play_uci.set(Some((seq, uci.clone())));
+                                                            play_uci.set(Some(uci.clone()));
                                                         }>{c.san}</button>
                                                 </td>
                                                 <td class="num">{c.games}</td>
@@ -565,7 +563,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                             load_fen=Signal::derive(move || preview.with(|line| {
                                 let line = line.as_ref()?;
                                 let ply = preview_ply.get();
-                                Some((ply as u32, line.fens.get(ply)?.clone(), line.position.variant.clone()))
+                                Some((line.fens.get(ply)?.clone(), line.position.variant.clone()))
                             }))
                             theme=Signal::derive(move || settings_theme.get())
                             pieces=Signal::derive(move || settings_pieces.get())

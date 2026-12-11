@@ -503,7 +503,7 @@ fn stage(rv: Review) -> impl IntoView {
             pgn=Signal::derive(String::new)
             load_fen=Signal::derive(move || {
                 shown.get().map(|fen| {
-                    (0, fen, rv.with_game(|g| g.variant.clone()).unwrap_or_default())
+                    (fen, rv.with_game(|g| g.variant.clone()).unwrap_or_default())
                 })
             })
             orientation=Signal::derive(move || {

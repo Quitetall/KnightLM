@@ -204,7 +204,6 @@ pub(crate) fn select_board(s: AppState) -> impl Fn(usize) + Copy + 'static {
     let AppState {
         active_ws,
         boards_msg,
-        goto_seq,
         goto_sig,
         selected_game_id,
         selected_moves,
@@ -241,7 +240,7 @@ pub(crate) fn select_board(s: AppState) -> impl Fn(usize) + Copy + 'static {
         selected_moves.set(moves);
         variant_only.set(board.kind == "puzzle");
         tree_ply.set(0);
-        goto_sig.set(Some((goto_seq.get_untracked() + 1, 0)));
+        goto_sig.set(Some(0));
         boards_msg.set(String::new());
     }
 }
@@ -473,7 +472,6 @@ pub(crate) fn activate_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
         editor_variant,
         evals,
         game_detail,
-        goto_seq,
         goto_sig,
         lines,
         play_uci,
@@ -523,7 +521,7 @@ pub(crate) fn activate_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
         editor_variant.set(ws.variant.clone());
         variant_only.set(ws.preview_only);
         tree_ply.set(ws.ply);
-        goto_sig.set(Some((goto_seq.get_untracked() + 1, ws.ply)));
+        goto_sig.set(Some(ws.ply));
         report.set(None);
         evals.set(Vec::new());
         lines.set(Vec::new());
@@ -602,7 +600,6 @@ pub(crate) fn create_analysis_workspace(
         editor_variant,
         evals,
         game_detail,
-        goto_seq,
         goto_sig,
         lines,
         play_uci,
@@ -670,7 +667,7 @@ pub(crate) fn create_analysis_workspace(
         board_variant.set(variant);
         variant_only.set(false);
         tree_ply.set(ply);
-        goto_sig.set(Some((goto_seq.get_untracked() + 1, ply)));
+        goto_sig.set(Some(ply));
         report.set(None);
         evals.set(Vec::new());
         lines.set(Vec::new());
@@ -904,7 +901,6 @@ pub(crate) fn commit_rename(s: AppState) -> impl Fn() + Copy + 'static {
 pub(crate) fn switch_tab(s: AppState) -> impl Fn(Tab) + Copy + 'static {
     let AppState {
         active_ws,
-        goto_seq,
         goto_sig,
         tab,
         tree_ply,
@@ -963,10 +959,7 @@ pub(crate) fn switch_tab(s: AppState) -> impl Fn(Tab) + Copy + 'static {
                 return;
             }
             if tree_ply.get_untracked() > 0 {
-                goto_sig.set(Some((
-                    goto_seq.get_untracked() + 1,
-                    tree_ply.get_untracked(),
-                )));
+                goto_sig.set(Some(tree_ply.get_untracked()));
             }
         }
         tab.set(next);
@@ -983,7 +976,6 @@ pub(crate) fn open_game_at(s: AppState) -> impl Fn((api::GameSummary, usize)) + 
         editor_variant,
         evals,
         game_detail,
-        goto_seq,
         goto_sig,
         language,
         lines,
@@ -1059,7 +1051,7 @@ pub(crate) fn open_game_at(s: AppState) -> impl Fn((api::GameSummary, usize)) + 
         thinking.set(false);
         tb_result.set(None);
         tb_status.set(String::new());
-        goto_sig.set(Some((goto_seq.get_untracked() + 1, ply)));
+        goto_sig.set(Some(ply));
         add_collection.set(0);
         annotations.set(Vec::new());
         game_detail.set(None);
