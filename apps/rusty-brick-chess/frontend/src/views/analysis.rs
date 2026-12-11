@@ -1,7 +1,7 @@
 use crate::api;
 use crate::board::Board;
 use crate::i18n;
-use crate::latest::spawn_in_view;
+use crate::latest::{Latest, spawn_in_view};
 use crate::model::*;
 use crate::views::AppCtx;
 use crate::views::AppState;
@@ -9,40 +9,6 @@ use brick_chess::scene::index_to_name;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
-
-fn preview_positions(fen: &str, variant: &str, moves: &[String]) -> Option<Vec<String>> {
-    use brick_chess::{Command, Event, Widget};
-    let mut board = Widget::new();
-    let mut valid = |command| {
-        !board
-            .apply(command)
-            .iter()
-            .any(|event| matches!(event, Event::Error { .. }))
-    };
-    if moves.is_empty()
-        || !valid(Command::SetVariant {
-            variant: variant.into(),
-        })
-        || !valid(Command::LoadFen { fen: fen.into() })
-    {
-        return None;
-    }
-    let mut positions = vec![board.fen()];
-    for uci in moves {
-        if !board
-            .apply(Command::Play {
-                uci: Some(uci.clone()),
-                san: None,
-            })
-            .iter()
-            .any(|event| matches!(event, Event::Move { .. }))
-        {
-            return None;
-        }
-        positions.push(board.fen());
-    }
-    Some(positions)
-}
 
 struct LinePreview {
     position: AnalysisPosition,
@@ -173,15 +139,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
     let score = move || {
         analysis
             .get()
-            .map(|a| {
-                if let Some(m) = a.mate {
-                    format!("M{m}")
-                } else if let Some(c) = a.score_cp {
-                    format!("{:+.2}", c as f64 / 100.0)
-                } else {
-                    "—".to_owned()
-                }
-            })
+            .map(|a| score_text(a.score_cp, a.mate))
             .unwrap_or_else(|| "—".to_owned())
     };
     // Whether White makes the game's first move; a line with no game starts
@@ -245,18 +203,17 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
     };
     // The opening explorer for the board's position, fetched while its tab is open.
     let explored = RwSignal::new(None::<Result<api::Explorer, String>>);
-    let explore_seq = RwSignal::new(0_u64);
+    let explore = Latest::new();
     Effect::new(move |_| {
         if pane.get() != "explorer" {
             return;
         }
         let position = ctx.analysis_position.get();
-        let seq = explore_seq.get_untracked() + 1;
-        explore_seq.set(seq);
+        let ticket = explore.ticket();
         explored.set(None);
         spawn_in_view(async move {
             let result = api::explore(&position.fen, None).await;
-            if explore_seq.get_untracked() == seq {
+            if ticket.current() {
                 explored.set(Some(result));
             }
         });
@@ -319,6 +276,26 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
             </div>
         }
     };
+    // Opens the selected Library game in a review tab, from the simple and the Tools pane.
+    let review_button = move || {
+        view! {
+            <button
+                class="review-open"
+                hidden=move || selected_game_id.get().is_none()
+                on:click=move |_| {
+                    if let Some(id) = selected_game_id.get_untracked() {
+                        let title = i18n::tf(
+                            &language.get_untracked(), "review.tab_named",
+                            &[("title", selected_title.get_untracked())],
+                        );
+                        ctx.open_review.run((id, title));
+                    }
+                }
+            >
+                {move || i18n::t(&language.get(), "review.open")}
+            </button>
+        }
+    };
     let preview_button = move |moves: Vec<String>| {
         // Shown as numbered SAN from the position the line was computed for;
         // the raw UCI only if it does not replay (a stale or odd line).
@@ -350,7 +327,15 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                         return;
                     }
                     let position = ctx.analysis_position.get_untracked();
-                    if let Some(fens) = preview_positions(&position.fen, &position.variant, &moves) {
+                    let fens = (!moves.is_empty())
+                        .then(|| crate::review::play_line(&position.fen, &moves, &position.variant))
+                        .flatten()
+                        .map(|line| {
+                            std::iter::once(position.fen.clone())
+                                .chain(line.into_iter().map(|(_, fen)| fen))
+                                .collect::<Vec<_>>()
+                        });
+                    if let Some(fens) = fens {
                         preview_ply.set(1);
                         preview.set(Some(LinePreview { position, moves: moves.clone(), fens }));
                     } else {
@@ -668,21 +653,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                     <button on:click=run_analysis disabled=move || analyzing.get() || variant_only.get()>
                         {move || i18n::t(&language.get(), if analyzing.get() { "analysis.analyzing" } else { "analysis.analyze" })}
                     </button>
-                    <button
-                        class="review-open"
-                        hidden=move || selected_game_id.get().is_none()
-                        on:click=move |_| {
-                            if let Some(id) = selected_game_id.get_untracked() {
-                                let title = i18n::tf(
-                                    &language.get_untracked(), "review.tab_named",
-                                    &[("title", selected_title.get_untracked())],
-                                );
-                                ctx.open_review.run((id, title));
-                            }
-                        }
-                    >
-                        {move || i18n::t(&language.get(), "review.open")}
-                    </button>
+                    {review_button}
                 </div>
                 <div class="detailed-analysis" hidden=move || !is_detailed()>
                 {pane_tabs}
@@ -742,11 +713,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                                 }
                                     .into_any();
                             }
-                            let score = c
-                                .mate
-                                .map(|m| format!("M{m}"))
-                                .or_else(|| c.cp.map(|cp| format!("{:+.2}", cp as f64 / 100.0)))
-                                .unwrap_or_else(|| "—".to_owned());
+                            let score = score_text(c.cp, c.mate);
                             view! {
                                 <div class="engine-body">
                                     <div class="best">{format!("Cloud {score}")}</div>
@@ -815,13 +782,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                                                         .lines
                                                         .into_iter()
                                                         .map(|l| {
-                                                            let score = if let Some(m) = l.mate {
-                                                                format!("M{m}")
-                                                            } else if let Some(c) = l.score_cp {
-                                                                format!("{:+.2}", c as f64 / 100.0)
-                                                            } else {
-                                                                "—".to_owned()
-                                                            };
+                                                            let score = score_text(l.score_cp, l.mate);
                                                             view! {
                                                                 <div class="line">
                                                                     <span class="line-score">{score}</span>
@@ -849,13 +810,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                             {ls
                                 .into_iter()
                                 .map(|l| {
-                                    let score = if let Some(m) = l.mate {
-                                        format!("M{m}")
-                                    } else if let Some(c) = l.score_cp {
-                                        format!("{:+.2}", c as f64 / 100.0)
-                                    } else {
-                                        "—".to_owned()
-                                    };
+                                    let score = score_text(l.score_cp, l.mate);
                                     view! {
                                         <div class="line">
                                             <span class="line-score">{score}</span>
@@ -915,21 +870,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                 <div class="an-pane" data-pane="tools" hidden=move || pane.get() != "tools">
                 <div class="panel-sub">{move || i18n::t(&language.get(), "analysis.move_classification")}</div>
                 <div class="row-btns">
-                    <button
-                        class="review-open"
-                        hidden=move || selected_game_id.get().is_none()
-                        on:click=move |_| {
-                            if let Some(id) = selected_game_id.get_untracked() {
-                                let title = i18n::tf(
-                                    &language.get_untracked(), "review.tab_named",
-                                    &[("title", selected_title.get_untracked())],
-                                );
-                                ctx.open_review.run((id, title));
-                            }
-                        }
-                    >
-                        {move || i18n::t(&language.get(), "review.open")}
-                    </button>
+                    {review_button}
                     <button on:click=export_report disabled=move || report.get().is_none()>
                         {move || i18n::t(&language.get(), "analysis.export_report")}
                     </button>
@@ -1030,7 +971,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                                         )}
                                     </div>
                                     <svg class="spark" viewBox="0 0 400 100" preserveAspectRatio="none">
-                                        <polyline points=points fill="none" stroke="#7fd18a" stroke-width="2"></polyline>
+                                        <polyline points=points fill="none" stroke-width="2"></polyline>
                                     </svg>
                                     <div class="mv-list">
                                         {r
@@ -1200,15 +1141,10 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                                                 prop:value=move || editor_variant.get()
                                                 on:change=move |ev| editor_variant.set(event_target_value(&ev))
                                             >
-                                                <option value="standard">"Standard"</option>
-                                                <option value="chess960">"Chess960"</option>
-                                                <option value="atomic">"Atomic"</option>
-                                                <option value="antichess">"Antichess"</option>
-                                                <option value="kingofthehill">"King of the Hill"</option>
-                                                <option value="3check">"Three-check"</option>
-                                                <option value="crazyhouse">"Crazyhouse"</option>
-                                                <option value="racingkings">"Racing Kings"</option>
-                                                <option value="horde">"Horde"</option>
+                                                {VARIANTS
+                                                    .into_iter()
+                                                    .map(|(value, label)| view! { <option value=value>{label}</option> })
+                                                    .collect_view()}
                                             </select>
                                         </label>
                                     </div>
