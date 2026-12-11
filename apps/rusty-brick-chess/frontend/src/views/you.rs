@@ -2,11 +2,8 @@
 //! puzzles made from your own mistakes, the openings you get and the study you
 //! are in. The server works the numbers out (`/api/you`); this is the page.
 
-use std::collections::BTreeSet;
-
 use crate::latest::spawn_in_view;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 use serde_json::Value;
 use wasm_bindgen::JsCast;
 
@@ -15,38 +12,14 @@ use crate::api::{self, LabelCounts, You, YourGame, YourMistake};
 use crate::board::Board;
 use crate::i18n;
 use crate::model::Tab;
-use crate::review;
+use crate::views::mistakes::{Solved, Solver, fetch_you, played, read_solved, unsolved};
 use crate::views::play::seats::{is_local, orientation, seat_name, your_color};
 use crate::views::{AppCtx, review::review_title};
 
-/// Mistakes you have since found the answer to, remembered on this device.
-const SOLVED_KEY: &str = "rbc.home.solved";
 /// Puzzles shown at a time.
 const PUZZLES: usize = 3;
 /// Unfinished games looked at before giving up on finding one to resume.
 const LOOK_AT: usize = 3;
-
-pub(crate) type Solved = BTreeSet<(i64, usize)>;
-
-fn storage() -> Option<web_sys::Storage> {
-    web_sys::window().and_then(|w| w.local_storage().ok().flatten())
-}
-
-pub(crate) fn read_solved() -> Solved {
-    storage()
-        .and_then(|s| s.get_item(SOLVED_KEY).ok().flatten())
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default()
-}
-
-/// Remembers the solved set on this device; Home and Puzzles share it.
-pub(crate) fn save_solved(solved: &Solved) {
-    if let Some(storage) = storage()
-        && let Ok(raw) = serde_json::to_string(solved)
-    {
-        let _ = storage.set_item(SOLVED_KEY, &raw);
-    }
-}
 
 /// The study you last changed, and the chapter you were on.
 #[derive(Clone)]
@@ -66,7 +39,8 @@ struct Page {
     live: RwSignal<Option<Value>>,
     study: RwSignal<Option<InStudy>>,
     solved: RwSignal<Solved>,
-    solving: RwSignal<Option<YourMistake>>,
+    /// The mistake open in the solver, if any.
+    solver: Solver,
 }
 
 impl Page {
@@ -121,8 +95,7 @@ impl Page {
     }
 
     fn load_study(self) {
-        // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_in_view(async move {
             let Ok(studies) = api::list_studies().await else {
                 return;
             };
@@ -148,31 +121,18 @@ impl Page {
 }
 
 pub fn your_chess(ctx: AppCtx) -> impl IntoView {
+    let solved = RwSignal::new(read_solved());
     let page = Page {
         ctx,
         you: RwSignal::new(None),
         live: RwSignal::new(None),
         study: RwSignal::new(None),
-        solved: RwSignal::new(read_solved()),
-        solving: RwSignal::new(None),
+        solved,
+        solver: Solver::new(ctx, solved, RwSignal::new(None)),
     };
     page.load_live();
     page.load_study();
-    // Again when games come in or you change who you are.
-    let asked = StoredValue::new(0u32);
-    Effect::new(move |_| {
-        ctx.state.home_refresh.track();
-        ctx.state.accounts.track();
-        let player = ctx.state.profile_player.get();
-        asked.update_value(|n| *n += 1);
-        let request = asked.get_value();
-        spawn_in_view(async move {
-            let you = api::you(player.trim()).await;
-            if asked.try_get_value() == Some(request) {
-                let _ = page.you.try_set(Some(you));
-            }
-        });
-    });
+    fetch_you(ctx, page.you);
     // The lead card follows your last game, not every reload of the page's data:
     // rebuilding it (and its board) on an unchanged reload would loop.
     let last = Memo::new(move |_| {
@@ -188,8 +148,10 @@ pub fn your_chess(ctx: AppCtx) -> impl IntoView {
         {move || match page.you.get() {
             None => ().into_any(),
             Some(Err(error)) => view! { <p class="home-card" role="alert">{error}</p> }.into_any(),
-            Some(Ok(you)) if you.recent.is_empty() => nobody(page).into_any(),
-            Some(Ok(you)) => cards(page, you).into_any(),
+            Some(Ok(you)) => match you.recent.first().cloned() {
+                None => nobody(page).into_any(),
+                Some(last) => cards(page, last, you).into_any(),
+            },
         }}
         {puzzles(page)}
         {move || openings(page)}
@@ -265,18 +227,7 @@ fn hero(page: Page, last: Option<YourGame>) -> AnyView {
 /// a way to review it and a way into a new one.
 fn last_hero(page: Page, game: YourGame) -> impl IntoView {
     let ctx = page.ctx;
-    let them = if game.as_white {
-        &game.black
-    } else {
-        &game.white
-    }
-    .clone();
-    let outcome = match game.outcome.as_str() {
-        "won" => "you.won_against",
-        "lost" => "you.lost_to",
-        "drawn" => "you.drew_with",
-        _ => "you.unfinished_with",
-    };
+    let (outcome, them) = result_of(&game);
     let names = [("white", game.white.clone()), ("black", game.black.clone())];
     let title = move || page.tf("db.vs", &names);
     let opening = game.opening.clone();
@@ -309,6 +260,22 @@ fn last_hero(page: Page, game: YourGame) -> impl IntoView {
             </div>
         </div>
     }
+}
+
+/// The key that says how your game went, and the other player's name.
+fn result_of(game: &YourGame) -> (&'static str, String) {
+    let them = if game.as_white {
+        &game.black
+    } else {
+        &game.white
+    };
+    let key = match game.outcome.as_str() {
+        "won" => "you.won_against",
+        "lost" => "you.lost_to",
+        "drawn" => "you.drew_with",
+        _ => "you.unfinished_with",
+    };
+    (key, them.clone())
 }
 
 /// "3 best moves, 1 inaccuracy, 0 mistakes, 0 blunders" for your moves.
@@ -366,8 +333,7 @@ fn nobody(page: Page) -> impl IntoView {
     }
 }
 
-fn cards(page: Page, you: You) -> impl IntoView {
-    let last = you.recent[0].clone();
+fn cards(page: Page, last: YourGame, you: You) -> impl IntoView {
     let study = move || page.study.get().map(|s| study_card(page, s));
     view! {
         <div class="home-cards">
@@ -379,18 +345,7 @@ fn cards(page: Page, you: You) -> impl IntoView {
 }
 
 fn last_game(page: Page, game: YourGame) -> impl IntoView {
-    let them = if game.as_white {
-        &game.black
-    } else {
-        &game.white
-    }
-    .clone();
-    let outcome = match game.outcome.as_str() {
-        "won" => "you.won_against",
-        "lost" => "you.lost_to",
-        "drawn" => "you.drew_with",
-        _ => "you.unfinished_with",
-    };
+    let (outcome, them) = result_of(&game);
     let opponent = them.clone();
     let opening = game.opening.clone();
     let numbers = game.accuracy.zip(game.their_accuracy);
@@ -518,25 +473,17 @@ fn study_card(page: Page, study: InStudy) -> impl IntoView {
 /// Your mistakes as puzzles, unsolved ones first met.
 fn puzzles(page: Page) -> impl IntoView {
     let left = Memo::new(move |_| {
-        page.with_you(|you| {
-            page.solved.with(|solved| {
-                you.mistakes
-                    .iter()
-                    .filter(|m| !solved.contains(&(m.game_id, m.ply)))
-                    .cloned()
-                    .collect::<Vec<_>>()
-            })
-        })
-        .unwrap_or_default()
+        page.you
+            .with(|you| page.solved.with(|solved| unsolved(you, solved)))
     });
     let any = Memo::new(move |_| {
-        page.solving.with(Option::is_some) || left.with(|left| !left.is_empty())
+        page.solver.current.with(Option::is_some) || left.with(|left| !left.is_empty())
     });
     view! {
         <Show when=move || any.get()>
             <section class="home-puzzles" aria-labelledby="home-puzzles-h">
                 <h2 id="home-puzzles-h">{move || page.tr("you.puzzles")}</h2>
-                {move || match page.solving.get() {
+                {move || match page.solver.current.get() {
                     Some(mistake) => solver(page, mistake, left).into_any(),
                     None => view! {
                         <div class="home-cards">
@@ -554,22 +501,6 @@ pub(crate) fn side(as_white: bool) -> &'static str {
     if as_white { "white" } else { "black" }
 }
 
-/// "18.Rh6" for the move you played.
-pub(crate) fn played(m: &YourMistake) -> String {
-    format!("{}{}", number(&m.fen), m.played)
-}
-
-/// The number of the move about to be made in a position: "18." or "18…".
-pub(crate) fn number(fen: &str) -> String {
-    let n = fen.split_whitespace().nth(5).unwrap_or("1");
-    let dots = if crate::model::white_to_move(fen) {
-        "."
-    } else {
-        "…"
-    };
-    format!("{n}{dots}")
-}
-
 fn puzzle_card(page: Page, mistake: YourMistake) -> impl IntoView {
     let name = mistake.opponent.clone();
     let shown = played(&mistake);
@@ -581,7 +512,7 @@ fn puzzle_card(page: Page, mistake: YourMistake) -> impl IntoView {
             <h3>{move || page.tf("you.puzzle_from", &[("name", name.clone())])}</h3>
             <p class="muted">{move || page.tf("you.puzzle_ask", &[("move", shown.clone())])}</p>
             <div class="home-actions">
-                <button class="btn" data-home="solve" on:click=move |_| page.solving.set(Some(mistake.clone()))>
+                <button class="btn" data-home="solve" on:click=move |_| page.solver.start(mistake.clone())>
                     {move || page.tr("you.solve")}
                 </button>
             </div>
@@ -589,112 +520,60 @@ fn puzzle_card(page: Page, mistake: YourMistake) -> impl IntoView {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Try {
-    Waiting,
-    Wrong,
-    Found,
-    Shown,
-}
-
 fn solver(page: Page, mistake: YourMistake, left: Memo<Vec<YourMistake>>) -> impl IntoView {
-    let state = RwSignal::new(Try::Waiting);
-    // Loading the position again takes a wrong move back.
-    let load = RwSignal::new(mistake.fen.clone());
-    let best = review::san_of(&mistake.fen, &mistake.best, "standard").unwrap_or_default();
-    let answer = format!("{}{best}", number(&mistake.fen));
+    let solver = page.solver;
     let shown = played(&mistake);
-    let (fen, uci) = (mistake.fen.clone(), mistake.best.clone());
     let key = (mistake.game_id, mistake.ply);
-    let done = move || matches!(state.get(), Try::Found | Try::Shown);
-    let on_move = move |(_, san, after): (String, String, String)| {
-        if state.get_untracked() == Try::Found || state.get_untracked() == Try::Shown {
-            return;
-        }
-        // The check and mate marks may differ between the two spellings.
-        let plain = |s: &str| s.trim_end_matches(['+', '#']).to_owned();
-        if plain(&san) == plain(&best) {
-            load.set(after);
-            state.set(Try::Found);
-            page.solved.update(|solved| {
-                solved.insert(key);
-            });
-            page.solved.with_untracked(save_solved);
-        } else {
-            state.set(Try::Wrong);
-            let fen = fen.clone();
-            set_timeout(
-                move || {
-                    if state.try_get_untracked() == Some(Try::Wrong) {
-                        load.set(fen);
-                    }
-                },
-                std::time::Duration::from_millis(500),
-            );
-        }
-    };
-    let arrow = Signal::derive(move || {
-        if state.get() != Try::Shown {
-            return Vec::new();
-        }
-        vec![brick_chess::Shape::Arrow {
-            from: uci[0..2].to_owned(),
-            to: uci[2..4].to_owned(),
-            color: "green".into(),
-        }]
-    });
-    let said = move || match state.get() {
-        Try::Waiting => page.tf("you.puzzle_ask", &[("move", shown.clone())]),
-        Try::Wrong => page.tr("you.wrong").to_owned(),
-        Try::Found => page.tf("you.found", &[("move", answer.clone())]),
-        Try::Shown => page.tf("you.shown", &[("move", answer.clone())]),
-    };
     let next = move || left.get().into_iter().find(|m| (m.game_id, m.ply) != key);
     let face = side(mistake.as_white);
     let opponent = mistake.opponent.clone();
-    let (white, black) = if mistake.as_white {
-        ("You".to_owned(), mistake.opponent.clone())
-    } else {
-        (mistake.opponent.clone(), "You".to_owned())
-    };
     let id = mistake.game_id;
     view! {
-        <div class="home-card home-hero-game home-solver" data-state=move || match state.get() {
-            Try::Waiting => "waiting",
-            Try::Wrong => "wrong",
-            Try::Found => "found",
-            Try::Shown => "shown",
-        }>
+        <div class="home-card home-hero-game home-solver" data-state=move || solver.state.get().as_str()>
             <div class="home-solver-board">
                 <Board
                     pgn=Signal::derive(String::new)
-                    load_fen=Signal::derive(move || Some((load.get(), "standard".to_owned())))
+                    load_fen=Signal::derive(move || Some((solver.load.get(), "standard".to_owned())))
                     orientation=Signal::derive(move || face.to_owned())
                     board_only=true
-                    interaction_disabled=Signal::derive(done)
-                    shapes=arrow
-                    on_move=Callback::new(on_move)
+                    interaction_disabled=Signal::derive(move || solver.done())
+                    shapes=Signal::derive(move || solver.shapes(false))
+                    on_move=Callback::new(move |(_, san, after): (String, String, String)| solver.on_move(san, after))
                 />
             </div>
             <div>
                 <h3>{move || page.tf("you.puzzle_from", &[("name", opponent.clone())])}</h3>
-                <p role="status">{said}</p>
+                <p role="status">{move || solver.said(&shown)}</p>
                 <div class="home-actions">
-                    <Show when=move || !done()>
-                        <button class="btn" data-home="show" on:click=move |_| {
-                            load.notify();
-                            state.set(Try::Shown);
-                        }>{move || page.tr("you.show")}</button>
+                    <Show when=move || !solver.done()>
+                        <button class="btn" data-home="show" on:click=move |_| solver.show()>
+                            {move || page.tr("you.show")}
+                        </button>
                     </Show>
-                    <Show when=move || done() && next().is_some()>
-                        <button class="btn primary" data-home="next" on:click=move |_| page.solving.set(next())>
+                    <Show when=move || solver.done() && next().is_some()>
+                        <button class="btn primary" data-home="next" on:click=move |_| {
+                            if let Some(m) = next() {
+                                solver.start(m);
+                            }
+                        }>
                             {move || page.tr("you.next")}
                         </button>
                     </Show>
-                    <button class="btn" on:click=move |_| page.review(id, &white, &black)>
+                    <button class="btn" on:click={
+                        let opponent = mistake.opponent.clone();
+                        move |_| {
+                            let you = i18n::t(&page.ctx.state.language.get_untracked(), "you.you").to_owned();
+                            let (white, black) = if mistake.as_white {
+                                (you, opponent.clone())
+                            } else {
+                                (opponent.clone(), you)
+                            };
+                            page.review(id, &white, &black);
+                        }
+                    }>
                         {move || page.tr("review.open")}
                     </button>
-                    <button class="btn" data-home="close" on:click=move |_| page.solving.set(None)>
+                    <button class="btn" data-home="close" on:click=move |_| solver.current.set(None)>
                         {move || page.tr("you.close")}
                     </button>
                 </div>
@@ -771,12 +650,5 @@ mod tests {
                 .iter()
                 .all(|(_, y)| y.is_finite())
         );
-    }
-
-    #[test]
-    fn a_mistake_is_named_with_its_move_number() {
-        let fen = |turn: &str| format!("8/8/8/8/8/8/8/K1k5 {turn} - - 0 18");
-        assert_eq!(number(&fen("w")), "18.");
-        assert_eq!(number(&fen("b")), "18…");
     }
 }
