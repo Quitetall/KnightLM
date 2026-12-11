@@ -31,10 +31,17 @@ AREAS = {
         ],
     },
     "training": {
-        "what": "Training arms, their CPU preflights and the scorecard. GPU runs need the owner's go.",
-        "code": ["model/train", "model/eval", "model/encoder", "model/policy_head", "model/tokenizer"],
-        "read": ["docs/model/training-gate.md", "docs/model/scorecard.md", "docs/model/training-glossary.md"],
+        "what": "Training experiments (arms), the trainers and the scorecard. GPU runs need the owner's go.",
+        "code": ["model/train", "model/tokenizer", "model/eval"],
+        "read": [
+            "docs/model/one-model.md",
+            "docs/model/training-glossary.md",
+            "arms/README.md",
+            "docs/model/scorecard.md",
+        ],
         "run": [
+            "just arms",
+            "just arm show main",
             "uv sync --group ci",
             "just check-torch .venv/bin/python",
             "python3 -m model.train.run --help",
@@ -174,8 +181,8 @@ def overview():
     branch = git("branch", "--show-current").strip() or "detached"
     print(f"KnightLM and RustyBrickChess   {branch} @ {head}")
     print(
-        "  RBC is a local chess app. KnightLM is a small language model that plays and explains\n"
-        "  chess from the position in front of it. They meet at one API (docs/model/seam.md)."
+        "  RBC is a local chess app. KnightLM is one small language model that learns to play chess\n"
+        "  and to talk about it (docs/model/one-model.md). They meet at one API (docs/model/seam.md)."
     )
     show_map()
     recent_work()

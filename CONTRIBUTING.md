@@ -7,9 +7,9 @@ The repository holds two products that meet at one contract:
 
 - **RustyBrickChess (RBC)**, a local chess app: play, analyse with Stockfish, keep a game
   database, build studies. Rust server, Leptos (wasm) frontend, Tauri desktop shell.
-- **KnightLM**, a small language model that plays and explains chess from the position in front
-  of it: corpus, tokenizer, board encoder, training, evaluation and serving. Mostly Python, with
-  the chess rules in Rust.
+- **KnightLM**, one small language model that learns to play chess and to talk about it: data,
+  training, evaluation and serving. Mostly Python, with the chess rules in Rust.
+  [One model](docs/model/one-model.md) says what it is and what comes next.
 
 They share only `crates/contract` and an OpenAI-compatible API ([the seam](docs/model/seam.md)).
 You can work on either without the other. Where the project is heading:
@@ -17,10 +17,12 @@ You can work on either without the other. Where the project is heading:
 
 ## Your first fifteen minutes
 
-You need [rustup](https://rustup.rs) and Python 3.11+. For the rest, either run
-[`mise install`](https://mise.jdx.dev), which installs just, uv, ruff, typos, gitleaks and
-cargo-leptos at the versions in `mise.toml`, or install [just](https://just.systems) yourself and
-let `just doctor` list what else is missing. Then:
+You need [rustup](https://rustup.rs) and Python 3.11+. Then get the command-line tools in one of two ways:
+
+- **With [mise](https://mise.jdx.dev):** `mise install`, run inside the checkout, installs all of them at the versions in
+  `mise.toml`. Your shell does not see them until you [activate mise](https://mise.jdx.dev/getting-started.html). Without
+  that, put `mise exec --` in front of a command: `mise exec -- just check`.
+- **By hand:** install [just](https://just.systems). `just doctor` then lists what else is missing and how to get it.
 
 ```sh
 git clone https://github.com/Quitetall/KnightLM && cd KnightLM
@@ -43,7 +45,7 @@ section.
 | You want to work on | Code | Read first | Start with |
 | --- | --- | --- | --- |
 | **Data: sources, ETL, corpus quality** | `model/corpus/` | [corpus v3](docs/model/corpus-v3.md), [contracts](docs/model/contracts.md) | `just sample-corpus`, then the same build on a full Lichess month |
-| **Training and evaluation** | `model/train/`, `model/eval/`, `model/encoder/`, `model/policy_head/` | [training gate](docs/model/training-gate.md), [scorecard](docs/model/scorecard.md), [glossary](docs/model/training-glossary.md) | the CPU preflight of an arm (below) |
+| **Training and evaluation** | `arms/`, `model/train/`, `model/tokenizer/`, `model/eval/` | [one model](docs/model/one-model.md), [glossary](docs/model/training-glossary.md), [scorecard](docs/model/scorecard.md) | `just arms`, then [add an experiment](#add-an-experiment) |
 | **Serving a model** | `model/serve/` | [the seam](docs/model/seam.md) | the fake server (below) |
 | **The chess rules** | `crates/notation`, `crates/core`, `crates/cli` | [implementation contract](docs/model/plan.md) | `just check` |
 | **The chess app** | `apps/rusty-brick-chess/` | [running RBC](docs/app/running.md), [app reference](apps/rusty-brick-chess/README.md) | `./packaging/install.sh`, then `~/.local/bin/rusty-brick-chess --open` |
@@ -68,13 +70,12 @@ Every corpus must keep these properties; the audit refuses a corpus that breaks 
 - every position comes from the Rust rules binary, never copied from the source;
 - every row traces to its source file and checksum;
 - train and holdout share no game, opening family or scored position, and the holdout is later;
-- engine-derived labels are a separate, labelled arm;
+- engine scores are marked as engine labels, never mixed in unmarked;
 - the same input gives byte-identical output.
 
 The bundled sample is described in [`fixtures/lichess-sample/`](fixtures/lichess-sample/README.md).
-Rules-question data for the board-reading probes is built by `model/corpus/s0.py`; the probe
-results that show which question types the model gets wrong are in the
-[training gate](docs/model/training-gate.md).
+This builds a Run 1 corpus: one decision per game, all at ply 24. The [next model](docs/model/one-model.md#order-of-work-and-gates)
+needs Lichess's Stockfish-scored positions, balanced across the stages of a game; that builder is not written yet.
 
 ### Python environments
 
@@ -108,29 +109,57 @@ uv sync --group serve
 Point RBC's **KnightLM server** provider at `http://127.0.0.1:8123/v1`, or post to
 `/v1/chat/completions` yourself; the request shape is in [the seam](docs/model/seam.md).
 
-### Training runs need the owner's go
+### Add an experiment
 
-Everything up to a GPU launch is open: corpus builds, audits, token counts and each arm's CPU
-preflight (`python -m model.train.run` without `--gpu`). **Launching a GPU training run needs the
-owner's explicit go for that run**, because it uses shared hardware and produces evidence other
-work cites. To propose a run, write it as an arm: `just arm new my-idea` creates `arms/my-idea/`
-extending the best recipe (`arms/main`), you change only what your experiment changes, and
-`just arm show my-idea` prints the diff and the commands. Open a pull request; the owner's merge is
-the go ([arms](arms/README.md)).
+An experiment is an **arm**: a folder in `arms/` that says what it changes and nothing else. Everything it does
+not mention comes from its parent, `arms/main` unless you choose another.
+
+```sh
+just arms                  # browse the existing ones (j and k move, 1 to 4 change the view, q quits)
+just arm new lower-lr      # makes arms/lower-lr/ and a branch arm/lower-lr
+```
+
+Open `arms/lower-lr/arm.toml`, replace the `TODO` hypothesis with one sentence, and add only what you change:
+
+```toml
+hypothesis = "Half the learning rate lowers the false-claim rate"
+
+[train.hp]
+lr = 1e-4
+```
+
+```sh
+just arm check lower-lr    # refuses an unknown key, an unknown module or a missing hypothesis, and says which
+just arm show lower-lr     # the change against its parent, the full recipe, and the exact commands
+```
+
+Commit it and open a pull request. The owner's merge is the go.
+
+Two things to know first:
+
+- **Nothing runs by itself.** `just arm show` prints commands, and a person runs them on the owner's GPU. The paths in
+  them (`$C`, `$R`, `$PY`) are that machine's.
+- **Only the old recipe can be varied today.** `arms/main` is Run 1 short. The arms of the [new design](docs/model/one-model.md#arms)
+  need a board format and a trainer that do not exist yet, so `just arm check` refuses them.
+
+Everything short of a GPU launch is open to anyone: corpus builds, audits, token counts and an arm's CPU preflight (its
+command without `--gpu`). **A GPU run needs the owner's explicit go**, because it uses shared hardware and produces
+evidence other work cites. The format, every field and how an arm becomes `main` are in [arms](arms/README.md).
 
 ## Find work
 
-| Work | Ticket | Good for |
+| Work | Where | Good for |
 | --- | --- | --- |
-| Inventory the Lichess sources and propose a holdout cutoff | [t-a475](docs/work/t-a475/t-a475-data-engineer-inventory-sources-for-run-1.md) | a first data task, about an hour |
-| A repeatable ETL loop: more sources, an RBC database as input, idempotent reruns | [t-f724](docs/work/t-f724/t-f724-data-engineer-build-a-repeatable-chess-etl-loop.md) | data engineering |
-| The corpus-to-trainer contract and the joined loop | [t-5cd8](docs/work/t-5cd8/t-5cd8-representation-evaluation-engineer-agree-on-the.md), [t-ab7d](docs/work/t-ab7d/t-ab7d-mlops-cv-engineer-test-the-joined-source-to.md) | MLOps, evaluation |
-| The held-out scorecard run | [t-c199](docs/work/t-c199/t-c199-representation-evaluation-engineer-implement-the.md) | evaluation |
-| Play a first KnightLM game in RBC and report | [t-8021](docs/work/t-8021/t-8021-playtester-try-the-first-knightlm-game-in-rbc.md) | anyone, 30 minutes |
+| Play a first KnightLM game in RBC and report what was clear and what was not | [t-8021](docs/work/t-8021/t-8021-playtester-try-the-first-knightlm-game-in-rbc.md) | anyone, 30 minutes |
 | Try RBC from source on native Windows | [t-a226](docs/work/t-a226/t-a226-windows-tester-try-the-rbc-source-launcher-on.md) | a Windows machine |
 | Make **Stop** respond when a model provider stalls | [t-c168](docs/work/t-c168/t-c168-frontend-engineer-make-stop-responsive-during-a.md) | frontend |
+| Isolate the RBC browser release gate | [t-5b6e](docs/work/t-5b6e/t-5b6e-qa-engineer-isolate-the-rbc-browser-release-gate.md) | QA |
+| A step of KnightLM's new design | [One model, order of work](docs/model/one-model.md#order-of-work-and-gates); say which on a draft pull request first | data, training, evaluation |
 
-The same tickets are mirrored to [GitHub Issues](https://github.com/Quitetall/KnightLM/issues);
+Some open tickets were written for Run 1 and no longer match the plan: t-a475, t-f724, t-5cd8, t-ab7d and t-c199. Ask before
+starting one.
+
+Tickets are mirrored to [GitHub Issues](https://github.com/Quitetall/KnightLM/issues);
 the ticket file is the record. An ordinary pull request needs no ticket.
 
 Tickets are [OpenWarrant](https://github.com/Quitetall/OpenWarrant) files, and claiming one is
@@ -138,9 +167,9 @@ optional. With `war` installed:
 
 ```sh
 war view prime                              # what is open and who holds what
-war start t-a475 --as your-github-handle    # claim a ticket and print its brief
-war done t-a475 --as your-github-handle --note "Evidence in PR #NN"
-war admin release t-a475 --as your-github-handle   # give it back unfinished
+war start t-8021 --as your-github-handle    # claim a ticket and print its brief
+war done t-8021 --as your-github-handle --note "Evidence in PR #NN"
+war admin release t-8021 --as your-github-handle   # give it back unfinished
 ```
 
 A claim in your checkout does not reach other forks, so also say so on the issue or a draft pull
@@ -188,7 +217,8 @@ request that changes a lockfile. A new advisory turns it red without blocking un
   the same scan as CI.
 - **No data in the tree.** Corpora, checkpoints, weights, scorecards and databases go in a
   directory outside the checkout. The only bundled data is the small sample in `fixtures/`.
-- **Keep docs current with the change**: a wire change updates [the seam](docs/model/seam.md), a
-  new training arm updates the [training gate](docs/model/training-gate.md).
+- **Keep docs current with the change**: a wire change updates [the seam](docs/model/seam.md), a finished arm
+  records its result in its own `arm.toml`, and a change of direction updates [one model](docs/model/one-model.md),
+  the [roadmap](apps/rusty-brick-chess/ROADMAP.md) and the [README](README.md) together.
 - Give commands that can hang a timeout, preserve unrelated edits, and do not rewrite published
   history.

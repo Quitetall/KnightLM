@@ -29,5 +29,5 @@ PY
 
 echo "[3/3] verifying config against lichess-bot..."
 echo "  (run this from a lichess-bot clone that has lib/config.py on its path)"
-echo "done. Next: paste your OAuth token into $CFG, then run:"
-echo "  python lichess-bot.py $CFG"
+echo "done. Next: export your OAuth token as LICHESS_BOT_TOKEN (not in $CFG, which git tracks), then run:"
+echo "  python lichess-bot.py --config $CFG"

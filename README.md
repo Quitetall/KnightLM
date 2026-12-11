@@ -4,18 +4,31 @@ This repository holds two products that meet at one wire contract.
 
 | | RBC (RustyBrickChess) | KnightLM |
 | --- | --- | --- |
-| What it is | A local chess workstation: import and search PGNs, analyze with Stockfish, build studies, play against a built-in test bot or a model. | The ML path: corpus, tokenizer, board encoder, training, evaluation and serving of a chess model. |
-| Status | Pre-alpha. Desktop installers for Linux and Windows are published as pre-releases (unsigned; only Linux hand-tested). No macOS build. | Research code. One short training run (Run 1 short) has happened; its adapter plays at about random strength and does not chat. |
+| What it is | A local chess workstation: import and search PGNs, analyze with Stockfish, build studies, play against a built-in test bot or a model. | One small language model that learns to play chess and to talk about it, and everything that builds it: data, training, evaluation and serving. |
+| Status | Pre-alpha. Desktop installers for Linux and Windows are published as pre-releases (unsigned; only Linux hand-tested). No macOS build. | Research code. The model you can download today plays at about random strength and does not chat. A new design started on 2026-12-10 and has not trained yet. |
 | Needs | Rust to build from source; nothing to run an installer | Python 3.11+, optional GPU for training only |
 
 They share no code beyond [`crates/contract`](crates/contract) and the OpenAI-compatible
 `/v1/chat/completions` endpoint ([the seam](docs/model/seam.md)). RBC works with no
 KnightLM present and with any provider.
 
+## Where to go
+
+| You want to | Go to |
+| --- | --- |
+| Use the chess app | [Get RBC](#get-rbc), just below |
+| Understand what KnightLM is and where it is going | [One model](docs/model/one-model.md), a five-minute read |
+| Work on either, with nothing but a checkout | [Contributing](CONTRIBUTING.md#your-first-fifteen-minutes) |
+| Try your own training experiment | [Add an experiment](CONTRIBUTING.md#add-an-experiment) |
+| See what comes next | [Roadmap](apps/rusty-brick-chess/ROADMAP.md) |
+| Find any other page | [Documentation index](docs/README.md) |
+
 ## Get RBC
 
-- **Installers:** download from the [Releases page](https://github.com/Quitetall/KnightLM/releases)
-  (Linux `.AppImage`, `.deb`, `.rpm`; Windows `-setup.exe`, `.msi`; Stockfish 19 is bundled).
+- **Installers:** take the newest **RustyBrickChess** entry on the
+  [Releases page](https://github.com/Quitetall/KnightLM/releases). GitHub's "Latest" badge is on the model
+  adapter, which is not the app.
+  There is one file per system (Linux `.AppImage`, `.deb`, `.rpm`; Windows `-setup.exe`, `.msi`; Stockfish 19 is bundled).
   They are unsigned, so Windows SmartScreen will warn. Release process:
   [releasing](docs/app/releasing.md).
 - **From source:** `./packaging/install.sh` on Linux, `.\packaging\run-rbc.ps1` on Windows. The
@@ -35,16 +48,18 @@ is opt-in: **Get the model** downloads a private Python, CPU packages and pinned
 
 ## KnightLM in brief
 
-KnightLM asks whether a fresh, complete state packet from a deterministic rules compiler
-improves chess reasoning and token cost compared with carrying the game history forward.
-Trained so far: Run 1 short (625 steps, 20,000 rows) and short probes (S0 rules QA with FEN
-text and graph text, the S1 move-head warm-up and the P0 board-encoder pretrain). The full
-Run 1, every other arm and larger bases are prepared, not run, and every GPU run needs the
-owner's go. There is no
-strength claim. The Run 1 short adapter is published as the release
+KnightLM is one plain language model that learns chess itself and talks about it. A chess engine may label its
+training data, but no engine runs while it plays, and no chess network is connected to it. The rules code in this
+repository supplies the legal moves and checks what the model claims about a board.
+
+**Where it stands.** The first recipe, Run 1 short (625 steps, 20,000 positions), learned the answer format and not
+chess. Its adapter is published as
 [`model-run1-short-adapter-v1`](https://github.com/Quitetall/KnightLM/releases/tag/model-run1-short-adapter-v1)
-(Apache-2.0). Start at the [model map](docs/model/README.md): every package and
-command, and the page that documents it.
+(Apache-2.0). Probes of other ways to show the model a board followed, and the [training gate](docs/model/training-gate.md)
+has their results. The current design, its experiments and the test each step must pass are in
+[One model](docs/model/one-model.md). Every GPU run needs the owner's go.
+
+The [model map](docs/model/README.md) lists every package and command, and the page that documents it.
 
 ## Build and check
 
@@ -54,7 +69,7 @@ Tauri shell. See [CONTRIBUTING](CONTRIBUTING.md#send-a-change) for what CI runs.
 
 ## Documentation and contributing
 
-- [Contributing](CONTRIBUTING.md): the one guide for setup, paths, work and pull requests.
+- [Contributing](CONTRIBUTING.md): the one guide for setup, experiments, work and pull requests.
 - [Documentation index](docs/README.md).
 - [Roadmap](apps/rusty-brick-chess/ROADMAP.md): vision, current state and what comes next.
 

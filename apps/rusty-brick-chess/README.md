@@ -66,7 +66,7 @@ POST   /api/report                 {"moves": [MoveInput...], "config": {...}}
 POST   /api/chat                   {"message": "...", "fen": "..."} -> reply + actions
 POST   /api/analyze/engine         {"fen": "...", "engine": "/path", "depth": 12} one engine
 GET    /api/accounts               linked Lichess / Chess.com accounts
-POST   /api/accounts/link          {"provider":"lichess","username":"...","token":"..."}
+POST   /api/accounts/link          {"provider":"lichess","username":"...","token_ref":"LICHESS_TOKEN"} (a name, never the token)
 POST   /api/accounts/unlink        {"provider":"lichess"}
 POST   /api/accounts/import        {"provider":"lichess","max":50}
 POST   /api/engines/test           {"path": "..."} -> UCI name, author, options
@@ -101,7 +101,7 @@ The report returns, per move, both a **Lichess-style** label and a
 `frontend/` is a Leptos CSR app (`rbc-frontend`) with the En Croissant shell:
 
 - five destinations: Home, Play, Train (Puzzles, Openings, Study, Practice), Workbench
-  (Analysis, Database, Engines, Tournaments, Assistant, Compare, Stats) and Settings
+  (Game review, Analysis, Database, Engines, Tournaments, Assistant, Compare, Stats) and Settings
 - **Database**: PGN import, search, game table; click a game to analyze it
 - **Analysis**: BrickChess board + move list + engine panel (eval, best move,
   PV, nodes) via `POST /api/analyze`; **Lines** shows 3 MultiPV lines;
@@ -158,7 +158,7 @@ The report returns, per move, both a **Lichess-style** label and a
   frame (no per-event layout or shadow work),
   its source square is hidden, and legal targets stay highlighted for both
   drag and click-to-move; illegal drops snap back. Movement is **instant by
-  default**; **Settings → Move animation** sets a slide time (0–400 ms) used
+  default**; **Settings → Move animation** sets its speed (Off, Fast, Normal or Slow), used
   for played moves, engine moves and forward history navigation. The
   Chess.com-style last-move squares follow the **currently viewed ply**, not
   just the final move, and disappear on Start.
@@ -195,7 +195,7 @@ The report returns, per move, both a **Lichess-style** label and a
   side to move and opens the editable review board (with flip/rotate) before
   you apply the FEN. Manual editing remains the fallback.
 - **Viewport**: the app shell fits the window; the board never requires page
-  scrolling and has a **Size** slider (45–100%, capped by viewport height).
+  scrolling.
   Panels scroll internally where needed.
 - **Move editing (tree)**: play a different move with **Record moves** on and
   it becomes a variation automatically; **delete from the selected node**
@@ -252,10 +252,11 @@ The report returns, per move, both a **Lichess-style** label and a
 - **Files**: import a `.pgn` by picking a file or dropping it anywhere on the
   window, recent-file history, and **Save PGN** on the analysis board (the
   download is named after the game).
-- **Accounts**: link a **Lichess** username (plus an optional personal API
-  token for private games) or a **Chess.com** username; the Home screen shows
+- **Accounts**: link a **Lichess** username (plus, for private games, the name of an
+  environment variable or keyring entry that holds a personal API token) or a **Chess.com** username; the Home screen shows
   the profile and rating and imports your games (Lichess: newest N; Chess.com:
-  newest monthly archive). Links and tokens stay in the local database.
+  newest monthly archive). Links stay in the local database; the token
+  itself is never stored there.
 - **Game review extras**: **Cloud eval** fetches Lichess's cloud evaluation for
   the current position (depth, score, line), **Export report** downloads the
   classification as Markdown, and **Annotate game** writes NAGs (`!`, `?`,
@@ -270,8 +271,7 @@ The report returns, per move, both a **Lichess-style** label and a
   the theme as "Custom"), turn coordinates on or off, choose from the eight
   piece sets, and **upload a custom SVG set** (twelve files named `K.svg` …
   `p.svg`, or `wK.svg`/`bK.svg`). Custom sets are stored under
-  `data_dir/pieces` and served read-only; the size slider adjusts the board per
-  session.
+  `data_dir/pieces` and served read-only.
 - **Language**: English and Spanish for the navigation, Database, Analysis,
   Practice, Openings, Puzzles and Settings controls, dialogs, placeholders and
   the board's own labels, plus transient status messages (including counts and
