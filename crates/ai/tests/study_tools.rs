@@ -170,6 +170,44 @@ fn publishing_a_study_closes_it_to_further_writes() {
 }
 
 #[test]
+fn a_board_in_a_published_study_can_only_be_copied_out_of_it() {
+    let db = rbc_db::Db::open_memory().expect("db");
+    let mut host = BoardWriteHost::new(&db, "test");
+    let study = db.create_study("Published", "").expect("study");
+    let (_, board) = db
+        .add_chapter(&study.id, "One", START, "")
+        .expect("chapter");
+    db.publish_study(&study.id, study.current_version)
+        .expect("published");
+
+    let beside = call(
+        &mut host,
+        "copy_board",
+        serde_json::json!({"board_id": board.id}),
+    );
+    assert_eq!(beside.code, result_code::CONFLICT, "{}", beside.summary);
+    let locked = call(
+        &mut host,
+        "lock_board",
+        serde_json::json!({"board_id": board.id}),
+    );
+    assert_eq!(
+        locked.code,
+        result_code::COPY_REQUIRED,
+        "{}",
+        locked.summary
+    );
+
+    let workspace = db.create_workspace("Mine", "analysis").expect("workspace");
+    let copied = call(
+        &mut host,
+        "copy_board",
+        serde_json::json!({"board_id": board.id, "workspace_id": workspace.id}),
+    );
+    assert!(copied.ok, "{}", copied.summary);
+}
+
+#[test]
 fn a_study_write_needs_an_id_and_a_title() {
     let db = rbc_db::Db::open_memory().expect("db");
     let mut host = BoardWriteHost::new(&db, "test");

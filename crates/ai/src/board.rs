@@ -502,7 +502,14 @@ impl BoardWriteHost<'_> {
                 a.workspace_id.as_deref(),
                 a.title.as_deref(),
             )
-            .map_err(|error| failed(call, "copy the board", error))?;
+            // The board is there, so what is left is a copy into a published study.
+            .map_err(|error| {
+                refused(
+                    call,
+                    result_code::CONFLICT,
+                    format!("could not copy the board: {error}"),
+                )
+            })?;
         Ok(created(call, &board, json!({"copied_from": source.id})))
     }
 
@@ -512,7 +519,13 @@ impl BoardWriteHost<'_> {
         let board = self
             .db
             .set_board_mutability(&board.id, mutability)
-            .map_err(|error| failed(call, "change mutability", error))?;
+            .map_err(|error| {
+                refused(
+                    call,
+                    result_code::COPY_REQUIRED,
+                    format!("could not change mutability: {error}"),
+                )
+            })?;
         Ok(applied(
             call,
             board.revision as u64,
