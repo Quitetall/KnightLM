@@ -400,7 +400,6 @@ pub fn router(state: api::AppState) -> Router {
         .route("/api/tablebase", get(api::tablebase))
         .route("/api/puzzles/next", get(api::next_puzzle))
         .route("/api/puzzles/themes", get(api::puzzle_themes))
-        .route("/api/puzzles/{id}", get(api::get_puzzle))
         .route("/api/puzzles/attempts", get(api::puzzle_attempts))
         .route("/api/puzzles/attempt", post(api::puzzle_attempt))
         .route("/api/puzzles/import", post(api::import_puzzles))

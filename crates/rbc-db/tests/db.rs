@@ -1,4 +1,4 @@
-use rbc_db::{Db, GameQuery, SessionProfile};
+use rbc_db::{Db, GameQuery, Refusal, SessionProfile};
 
 const PGN: &str =
     "[Event \"T\"]\n[White \"A\"]\n[Black \"B\"]\n[Result \"1-0\"]\n\n1. e4 e5 2. Nf3 Nc6 1-0\n";
@@ -238,11 +238,10 @@ fn puzzle_theme_filter_and_rating() {
     assert!(p.themes.as_deref().unwrap_or("").contains("mateIn1"));
     let all = db.puzzle_themes().unwrap();
     assert!(all.iter().any(|(t, _)| t == "middlegame"));
-    assert_eq!(db.puzzle_rating().unwrap(), 1500);
-    let (before, after) = db.record_puzzle_attempt(&p.id, p.rating, true).unwrap();
+    let (before, after) = db.record_puzzle_attempt(&p.id, true).unwrap();
     assert_eq!(before, 1500);
     assert!(after > before, "a win should raise the rating");
-    let (before2, after2) = db.record_puzzle_attempt(&p.id, p.rating, false).unwrap();
+    let (before2, after2) = db.record_puzzle_attempt(&p.id, false).unwrap();
     assert_eq!(before2, after);
     assert!(after2 < before2, "a loss should lower the rating");
     assert_eq!(db.puzzle_attempts(10).unwrap().len(), 2);
@@ -877,23 +876,28 @@ fn an_ai_match_save_from_a_stale_read_is_refused() {
     assert_eq!(now.termination.as_deref(), Some("resignation"));
 }
 
-/// The client's figure for a stored puzzle is ignored, and an absurd one for
-/// an unknown puzzle neither overflows nor moves the rating by more than K.
+/// The rating moves by the puzzle's own rating, even an absurd imported one, and
+/// an attempt at a puzzle that is not here records nothing.
 #[test]
-fn a_puzzle_attempt_trusts_the_stored_rating_not_the_caller() {
+fn a_puzzle_attempt_is_scored_against_the_stored_puzzle() {
     let db = Db::open_memory().unwrap();
-    let p = db
-        .next_puzzle(Some(1500), None)
-        .unwrap()
-        .expect("a seeded puzzle");
-    let honest = {
-        let db = Db::open_memory().unwrap();
-        db.record_puzzle_attempt(&p.id, p.rating, true).unwrap().1
+    let row = |id: &str, rating: i64| {
+        format!("{id},8/8/8/8/8/8/8/K6k w - - 0 1,a1a2,{rating},75,90,100,,,\n")
     };
-    let (_, inflated) = db.record_puzzle_attempt(&p.id, i32::MAX, true).unwrap();
-    assert_eq!(inflated, honest);
-    let (before, after) = db
-        .record_puzzle_attempt("not-stored", i32::MIN, false)
+    db.import_puzzles_csv(&(row("easy", 400) + &row("hard", 2_000_000_000)))
         .unwrap();
-    assert!((before - after).abs() <= 32);
+
+    let error = db.record_puzzle_attempt("not-stored", false).unwrap_err();
+    assert!(matches!(error.downcast_ref(), Some(Refusal::NotFound(_))));
+    assert!(db.puzzle_attempts(10).unwrap().is_empty());
+
+    // A win over a far weaker puzzle gains nothing, over a far stronger one K.
+    assert_eq!(
+        db.record_puzzle_attempt("easy", true).unwrap(),
+        (1500, 1500)
+    );
+    assert_eq!(
+        db.record_puzzle_attempt("hard", true).unwrap(),
+        (1500, 1532)
+    );
 }
