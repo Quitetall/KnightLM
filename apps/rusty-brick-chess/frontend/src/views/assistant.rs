@@ -143,7 +143,7 @@ pub fn assistant(ctx: AppState) -> impl IntoView {
     } = ctx.shell;
     let AssistantState {
         assistant_draft: draft,
-        // Published back to the shell so the board strip can mark the target.
+        // Set here; the board strip reads them to mark the target.
         ai_session_id,
         ai_target_board,
         ..
