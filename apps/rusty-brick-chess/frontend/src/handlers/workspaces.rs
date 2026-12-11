@@ -1170,7 +1170,7 @@ pub(crate) fn close_others(s: AppState) -> impl Fn(u32) + Copy + 'static {
 }
 
 /// An answer to the unsaved-moves prompt.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub(crate) enum CloseChoice {
     /// Keep the moves in the Library, then close.
     Save,
