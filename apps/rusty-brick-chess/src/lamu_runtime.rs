@@ -18,12 +18,7 @@ pub(crate) const KNIGHTLM_MODEL: &str = "knightlm-smolvlm-500m";
 async fn healthy(base: &str) -> bool {
     let url = format!("{base}/health");
     tokio::task::spawn_blocking(move || {
-        let agent = ureq::Agent::new_with_config(
-            ureq::config::Config::builder()
-                .timeout_global(Some(Duration::from_millis(600)))
-                .build(),
-        );
-        agent
+        crate::net::agent(Duration::from_millis(600))
             .get(&url)
             .call()
             .ok()
@@ -106,12 +101,10 @@ pub(crate) async fn ensure_runtime(child: &Mutex<Option<Child>>) -> Result<Strin
 pub(crate) async fn knightlm_move_endpoint(child: &Mutex<Option<Child>>) -> Result<String> {
     let base = ensure_runtime(child).await?;
     tokio::task::spawn_blocking(move || {
-        let agent = ureq::Agent::new_with_config(
-            ureq::config::Config::builder()
-                .max_redirects(0)
-                .timeout_global(Some(Duration::from_secs(4)))
-                .build(),
-        );
+        let agent: ureq::Agent = crate::net::config(Duration::from_secs(4))
+            .max_redirects(0)
+            .build()
+            .into();
         let vram: Value = agent.get(format!("{base}/admin/vram")).call()
             .context("could not find KnightLM's llama.cpp backend in LAMU")?
             .body_mut().read_json()?;
@@ -178,13 +171,11 @@ pub(crate) async fn manage_model(
 }
 
 fn model_action(base: &str, action: &str, model: &str) -> Result<Value> {
-    let agent = ureq::Agent::new_with_config(
-        ureq::config::Config::builder()
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .timeout_global(Some(Duration::from_secs(10)))
-            .build(),
-    );
+    let agent: ureq::Agent = crate::net::config(Duration::from_secs(10))
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .build()
+        .into();
     // An untimed chess game needs a short context. Keep the KV cache small
     // enough for larger opponents to fit alongside the desktop.
     let request = if action == "load" {

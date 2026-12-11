@@ -240,14 +240,7 @@ fn fetch(url: &str, part: &Path, expected: u64, progress: &mut dyn FnMut(u64)) -
     }
     let have = std::fs::metadata(part).map(|m| m.len()).unwrap_or(0);
     let have = if have > expected { 0 } else { have };
-    let agent = ureq::Agent::new_with_config(
-        ureq::config::Config::builder()
-            .http_status_as_error(false)
-            .timeout_connect(Some(Duration::from_secs(20)))
-            .timeout_recv_response(Some(Duration::from_secs(60)))
-            .build(),
-    );
-    let mut request = agent.get(url);
+    let mut request = crate::net::resumable(crate::net::STALL).get(url);
     if have > 0 {
         request = request.header("Range", format!("bytes={have}-"));
     }
@@ -1453,14 +1446,10 @@ fn tail_text(bytes: &[u8], lines: usize) -> String {
 }
 
 fn http_ok(url: &str) -> bool {
-    ureq::Agent::new_with_config(
-        ureq::config::Config::builder()
-            .timeout_global(Some(Duration::from_secs(2)))
-            .build(),
-    )
-    .get(url)
-    .call()
-    .is_ok()
+    crate::net::agent(Duration::from_secs(2))
+        .get(url)
+        .call()
+        .is_ok()
 }
 
 // --- HTTP ---------------------------------------------------------------------------------------

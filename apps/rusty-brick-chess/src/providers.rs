@@ -323,12 +323,10 @@ pub fn probe_endpoint_models(
         }
         None => None,
     };
-    let agent = ureq::Agent::new_with_config(
-        ureq::config::Config::builder()
-            .http_status_as_error(false)
-            .timeout_global(Some(std::time::Duration::from_secs(4)))
-            .build(),
-    );
+    let agent: ureq::Agent = crate::net::config(std::time::Duration::from_secs(4))
+        .http_status_as_error(false)
+        .build()
+        .into();
     let mut request = agent
         .get(&models_url(base_url))
         .header("accept", "application/json");
