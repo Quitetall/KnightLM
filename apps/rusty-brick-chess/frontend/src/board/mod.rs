@@ -57,6 +57,11 @@ pub fn Board(
     load_fen: Option<Signal<Option<(String, String)>>>,
     #[prop(optional)] on_move: Option<Callback<(String, String, String)>>,
     #[prop(optional)] on_play: Option<Callback<(String, String, String)>>,
+    /// A move from `play` ended the game: its result and the reason. The board
+    /// has the whole game, so it knows a fifth repetition and the 75-move rule,
+    /// which the position alone does not show.
+    #[prop(optional)]
+    on_game_over: Option<Callback<(String, String)>>,
     #[prop(optional)] animate_last: Option<Signal<bool>>,
     #[prop(optional)] animation_ms: Option<Signal<u32>>,
     #[prop(optional)] keybinds: Option<Signal<Keybinds>>,
@@ -687,6 +692,9 @@ pub fn Board(
         let play_now = move |uci: &str| {
             let events = play_uci(widget, uci);
             report_moves(on_play, &events);
+            if let (Some(cb), Some(over)) = (on_game_over, game_over(&events)) {
+                cb.run(over);
+            }
         };
         Effect::new(move |_| {
             let Some(uci) = play.get() else {

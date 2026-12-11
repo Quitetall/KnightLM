@@ -220,6 +220,14 @@ pub(super) fn report_moves(
     }
 }
 
+/// The result and the reason, when `events` end the game.
+pub(super) fn game_over(events: &[brick_chess::Event]) -> Option<(String, String)> {
+    events.iter().find_map(|event| match event {
+        brick_chess::Event::GameOver { result, reason } => Some((result.clone(), reason.clone())),
+        _ => None,
+    })
+}
+
 /// The CSS colour of a shape brush: a variable, so Settings can change it.
 pub(super) fn shape_color(name: &str) -> &'static str {
     match name.to_ascii_lowercase().as_str() {
@@ -242,8 +250,25 @@ pub(super) fn display_xy(square: &str, orientation: Orientation) -> Option<(f64,
 
 #[cfg(test)]
 mod tests {
-    use super::{premove_uci, uci_squares};
+    use super::{game_over, premove_uci, uci_squares};
     use brick_chess::scene::{Color, Kind, PlacedPiece, name_to_index};
+
+    #[test]
+    fn the_board_ends_a_game_on_the_75_move_rule() {
+        let mut board = brick_chess::Widget::new();
+        board.apply(brick_chess::Command::LoadFen {
+            fen: "8/8/8/8/8/k7/8/K6R w - - 148 120".into(),
+        });
+        let mut play = |uci: &str| {
+            game_over(&board.apply(brick_chess::Command::Play {
+                san: None,
+                uci: Some(uci.into()),
+            }))
+        };
+        assert_eq!(play("h1h2"), None);
+        let (result, _) = play("a3b3").expect("150 moves without a capture or a pawn move");
+        assert_eq!(result, "1/2-1/2");
+    }
 
     #[test]
     fn only_a_move_between_two_squares_has_squares() {
