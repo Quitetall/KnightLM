@@ -66,7 +66,6 @@ fn spec(name: &str, body: &[u8]) -> FileSpec {
 }
 
 struct Fixture {
-    base: String,
     files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     ranges: Arc<Mutex<Vec<String>>>,
     manifest: Manifest,
@@ -138,7 +137,6 @@ async fn fixture() -> Fixture {
         python: Vec::new(),
     };
     Fixture {
-        base,
         files,
         ranges,
         manifest,
@@ -499,7 +497,6 @@ async fn a_partial_download_is_not_ready_and_resumes() {
         ["bytes=10-"],
         "resumed, not restarted"
     );
-    let _ = fx.base;
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -599,6 +596,84 @@ async fn start_registers_the_provider_and_stop_leaves_no_process() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_starts_at_once_share_one_server_and_leave_other_rows_alone() {
+    if !have_python() {
+        return;
+    }
+    let fx = fixture().await;
+    let dir = scratch("twice");
+    let rt = runtime(&dir, &fx.manifest);
+    let db = db();
+    // A KnightLM server someone added by hand, sorted before the managed one.
+    let theirs = "http://127.0.0.1:9/v1";
+    db.add_provider("Alpha", "knightlm", theirs, None).unwrap();
+    tokio::task::spawn_blocking({
+        let rt = rt.clone();
+        move || rt.run_install()
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let start = || {
+        let (rt, db) = (rt.clone(), db.clone());
+        tokio::task::spawn_blocking(move || rt.start(&db).unwrap())
+    };
+    let (one, two) = tokio::join!(start(), start());
+    let url = one.unwrap();
+    assert_eq!(url, two.unwrap(), "the second start waits for the first");
+    let rows = db.list_providers().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].base_url, theirs);
+    assert_eq!(rows[1].base_url, url);
+    assert_eq!(rt.provider_id(&db).as_ref(), Some(&rows[1].id));
+    rt.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Stands in for a Python whose model server never comes up.
+#[cfg(target_os = "linux")]
+#[test]
+fn stopping_ends_a_start_in_flight() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("cancel");
+    let python = dir.join("python");
+    std::fs::write(
+        &python,
+        "#!/bin/sh\ncase \"$2\" in\n*version_info*) echo 3.12.1;;\n\
+         'import fastapi'*) exit 0;;\n*) exec sleep 60;;\nesac\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::create_dir_all(dir.join("knightlm")).unwrap();
+    std::fs::write(dir.join("knightlm/installed.json"), "{}").unwrap();
+    let mut config = config(&tiny_manifest());
+    config.python = Some(python);
+    let rt = install_runtime(&dir, config);
+    let starting = std::thread::spawn({
+        let rt = rt.clone();
+        move || rt.start(&db())
+    });
+    while rt.phase() != Phase::Starting {
+        assert!(!starting.is_finished(), "{:?}", rt.phase());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let busy = rt.install().unwrap_err();
+    assert!(busy.to_string().contains("finish starting"), "{busy}");
+    let asked = std::time::Instant::now();
+    rt.stop();
+    let error = starting.join().unwrap().unwrap_err();
+    assert!(
+        error.to_string().contains("stopped while it was starting"),
+        "{error}"
+    );
+    assert!(asked.elapsed() < std::time::Duration::from_secs(20));
+    assert_eq!(rt.child_pid(), None);
+    assert_eq!(rt.phase(), Phase::Ready);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_server_exits_when_the_app_goes_away() {
     if !have_python() {
         return;
@@ -688,6 +763,10 @@ async fn the_routes_drive_the_whole_flow() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["phase"]["state"], "not_installed");
     assert_eq!(body["mode"], "fake");
+    let (status, body) = call("POST", "/api/knightlm/runtime/start").await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let message = body["error"].as_str().unwrap();
+    assert!(message.contains("Get the model"), "{message}");
     let (status, _) = call("POST", "/api/knightlm/runtime/install").await;
     assert_eq!(status, StatusCode::OK);
     let mut state_name = String::new();
