@@ -352,14 +352,16 @@ async fn run_ai_turn(
     }
     plan.mode = SessionMode::parse(&session.mode).unwrap_or_default();
     plan.permissions = permissions;
-    plan.history = history_messages(&state.db, &id, user_turn.seq);
 
     let db_for_turn = state.db.clone();
     let engine_path = settings.engine_path.clone();
-    let plan_for_turn = plan.clone();
+    let mut plan_for_turn = plan;
     let cancel_for_turn = cancel.clone();
     let outcome =
         tokio::task::spawn_blocking(move || -> Result<rbc_ai::agent::AgentOutcome, String> {
+            // Read with the turn, off the async workers: it loads the transcript.
+            plan_for_turn.history =
+                history_messages(&db_for_turn, &plan_for_turn.session_id, user_turn.seq);
             let config = rbc_ai::provider::ProviderConfig::openai_compatible(
                 &url,
                 "openai_compatible",
