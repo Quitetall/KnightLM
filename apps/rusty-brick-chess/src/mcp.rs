@@ -55,13 +55,7 @@ fn rate_limit() -> &'static RateLimiter {
 
 /// The token, generating one the first time it is asked for.
 fn ensure_token(db: &rbc_db::Db) -> anyhow::Result<String> {
-    let existing = db.setting(TOKEN_KEY)?.unwrap_or_default();
-    if !existing.trim().is_empty() {
-        return Ok(existing);
-    }
-    let token = new_token()?;
-    db.set_setting(TOKEN_KEY, &token)?;
-    Ok(token)
+    db.setting_or_insert_with(TOKEN_KEY, || Ok(new_token()?))
 }
 
 /// A fresh token: "mcp-" and the launch guard's 256 random bits.

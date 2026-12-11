@@ -570,6 +570,37 @@ fn an_edit_made_meanwhile_is_not_overwritten() {
     }
 }
 
+/// A generated setting (the MCP token) stored by someone else just before it
+/// is first written here is kept, and returned: the token a person was shown
+/// must be the one that works.
+#[test]
+fn a_setting_stored_meanwhile_is_the_one_kept() {
+    let scratch = Scratch::new("token");
+    let path = scratch.0.join("t.db");
+    let path = path.to_str().unwrap();
+    let db = Db::open(path).unwrap();
+    let mut returned = String::new();
+    meanwhile(
+        &db,
+        path,
+        "BEGIN",
+        |other| other.set_setting("token", "theirs"),
+        || {
+            returned = db
+                .setting_or_insert_with("token", || Ok("ours".into()))
+                .unwrap();
+        },
+    )
+    .unwrap();
+    assert_eq!(db.setting("token").unwrap().as_deref(), Some("theirs"));
+    assert_eq!(returned, "theirs");
+    db.set_setting("token", " ").unwrap();
+    let made = db.setting_or_insert_with("token", || Ok("new".into()));
+    assert_eq!(made.unwrap(), "new", "a blank value counts as none");
+    let unused = db.setting_or_insert_with("token", || panic!("already set"));
+    assert_eq!(unused.unwrap(), "new");
+}
+
 /// Two reviews of one card: the second starts from the first, not from the
 /// card as it was before either.
 #[test]
