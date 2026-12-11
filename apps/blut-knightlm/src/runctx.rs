@@ -5,6 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use blut::framework::error::StageError;
+use blut_backends::backends::hf_trainer::venv::{IMAGE_TEXT_PROFILE, profile_root, python_path};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -135,47 +136,75 @@ pub fn last_json_line(stdout: &str) -> Result<Value, StageError> {
 /// Short revision of the blut-cookbook-standard checkout this crate is pinned
 /// to (the directory name cargo uses under `~/.cargo/git/checkouts`). A test
 /// keeps it equal to the `rev` in Cargo.toml.
-pub const STANDARD_REV_SHORT: &str = "0e05c5d";
+pub const STANDARD_REV_SHORT: &str = "081b685";
 
-/// Where the standard cookbook's `hf_trainer_runner.py` (and its sibling
-/// modules) live when this binary is built from git: the cargo checkout of the
-/// pinned rev. `None` when it cannot be found.
-pub fn locate_hf_runner() -> Option<PathBuf> {
-    let cargo_home = std::env::var_os("CARGO_HOME")
+/// cargo's checkouts of blut-cookbooks at the pinned rev. The binary is built
+/// from a git dependency, so the cookbooks' Python is read from there.
+fn cookbook_checkouts() -> Vec<PathBuf> {
+    let Some(cargo_home) = std::env::var_os("CARGO_HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo")))?;
-    let checkouts = cargo_home.join("git/checkouts");
-    for repo in std::fs::read_dir(checkouts).ok()?.flatten() {
-        if !repo
-            .file_name()
-            .to_string_lossy()
-            .starts_with("blut-cookbooks-")
-        {
-            continue;
-        }
-        let candidate = repo
-            .path()
-            .join(STANDARD_REV_SHORT)
-            .join("src/backends/hf_trainer/python/hf_trainer_runner.py");
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo")))
+    else {
+        return Vec::new();
+    };
+    let Ok(repos) = std::fs::read_dir(cargo_home.join("git/checkouts")) else {
+        return Vec::new();
+    };
+    repos
+        .flatten()
+        .filter(|repo| {
+            repo.file_name()
+                .to_string_lossy()
+                .starts_with("blut-cookbooks-")
+        })
+        .map(|repo| repo.path().join(STANDARD_REV_SHORT))
+        .collect()
 }
 
-/// Point the standard trainer at its wrapper script. The engine looks for it
-/// next to the binary or in a development tree, neither of which holds for a
-/// binary built from a git dependency. An existing `BLUT_HF_TRAINER_RUNNER`
-/// wins. Call before any thread starts.
-pub fn ensure_hf_runner_env() {
-    if std::env::var_os("BLUT_HF_TRAINER_RUNNER").is_some() {
-        return;
-    }
-    if let Some(path) = locate_hf_runner() {
-        // SAFETY: called from `main` before the async runtime spawns threads.
-        unsafe { std::env::set_var("BLUT_HF_TRAINER_RUNNER", path) };
-    }
+/// Where the standard cookbook's `hf_trainer_runner.py` (and its sibling
+/// modules) live. `None` when the pinned checkout cannot be found.
+pub fn locate_hf_runner() -> Option<PathBuf> {
+    cookbook_checkouts()
+        .into_iter()
+        .map(|c| c.join("src/backends/hf_trainer/python/hf_trainer_runner.py"))
+        .find(|runner| runner.is_file())
+}
+
+/// The directory holding the `blut_core` package (the generic trainer):
+/// `$BLUT_CORE_PYTHON_DIR`, else the pinned checkout's `python`.
+pub fn cookbook_python() -> Option<PathBuf> {
+    std::env::var_os("BLUT_CORE_PYTHON_DIR")
+        .map(PathBuf::from)
+        .into_iter()
+        .chain(cookbook_checkouts().into_iter().map(|c| c.join("python")))
+        .find(|python| python.join("blut_core/trainer.py").is_file())
+}
+
+/// Set up the trainers' environment for a binary built from a git dependency.
+/// A variable that is already set wins. Call before any thread starts.
+///
+/// * `BLUT_HF_TRAINER_RUNNER`: the standard trainer's wrapper script, which the
+///   engine looks for next to the binary or in a development tree.
+/// * `BLUT_PYTHON`: the generic trainer's interpreter (`train_model`, else
+///   `python3`), set to the image-text venv's when there is one.
+pub fn ensure_trainer_env() {
+    let set = |key: &str, value: Option<PathBuf>| {
+        if std::env::var_os(key).is_none()
+            && let Some(value) = value
+        {
+            // SAFETY: called from `main` before the async runtime spawns threads.
+            unsafe { std::env::set_var(key, value) };
+        }
+    };
+    set("BLUT_HF_TRAINER_RUNNER", locate_hf_runner());
+    let python = image_text_python();
+    set("BLUT_PYTHON", python.is_file().then_some(python));
+}
+
+/// The image-text venv's interpreter (`$BLUT_HF_VENV_IMAGE_TEXT`, else the
+/// engine's default place for it), whether or not it exists.
+pub fn image_text_python() -> PathBuf {
+    python_path(&profile_root(&IMAGE_TEXT_PROFILE))
 }
 
 #[cfg(test)]

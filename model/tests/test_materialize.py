@@ -1,4 +1,4 @@
-"""materialize_corpus conversion: deterministic, prompt-identical, refuses leaks."""
+"""materialize_corpus conversion: deterministic, prompt-identical, refuses leaks. evaluate_checkpoint's harness call."""
 
 import contextlib
 import io
@@ -15,6 +15,7 @@ from model.tests import _payload  # noqa: F401  (sys.path)
 
 # isort: split
 # knightlm_blut is importable only after _payload has put the BLUT payload on sys.path.
+from knightlm_blut import evaluate
 from knightlm_blut import materialize as mat
 
 ROOT = _payload.ROOT
@@ -71,6 +72,17 @@ class MaterializeTests(unittest.TestCase):
         (out / "receipt.json").write_text(json.dumps(receipt))
         self.assertFalse(mat.materialize(self.corpus, out, ROOT)["reused"])
 
+    def test_head_rows_are_the_corpus_fields_the_head_trains_on(self):
+        train, _ = read_corpus(self.corpus)
+        out, _ = self.run_to("a")
+        self.assertTrue(mat.materialize(self.corpus, out, ROOT)["reused"])
+        receipt = mat.materialize(self.corpus, out, ROOT, rows="head")
+        self.assertEqual((receipt["reused"], receipt["rows_kind"]), (False, "head"))
+        records = [json.loads(line) for line in (out / "dataset.jsonl").read_bytes().splitlines()]
+        self.assertEqual(records, [{"packet": r["packet"], "target": r["target"]} for r in train])
+        self.assertTrue(mat.materialize(self.corpus, out, ROOT, rows="head")["reused"])
+        self.assertFalse(mat.materialize(self.corpus, out, ROOT)["reused"])
+
     def test_planted_leak_is_refused_before_any_output(self):
         for kind in ("game_id", "family", "position_key", "time"):
             with self.subTest(kind=kind):
@@ -113,6 +125,46 @@ class MaterializeTests(unittest.TestCase):
         finally:
             mat.run_audit = real_audit
         self.assertIn("changed since the audit", str(caught.exception))
+
+
+HARNESS = """
+import json, os, sys
+from pathlib import Path
+out = Path(sys.argv[sys.argv.index("--out-root") + 1]) / "eval"
+out.mkdir()
+env = {k: v for k, v in os.environ.items() if k.startswith("KNIGHTLM_")}
+(out / "scorecard.json").write_text(json.dumps({"argv": sys.argv[1:], "env": env}))
+print(out)
+"""
+
+
+class EvaluateTests(unittest.TestCase):
+    def run_harness(self, *argv):
+        """`knightlm_blut.evaluate` on a checkout whose harness records how it was called."""
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        run = tmp / "model/eval/run.py"
+        run.parent.mkdir(parents=True)
+        run.write_text(HARNESS)
+        common = ["--base-dir", "B", "--corpus", "C", "--label", "L", "--rows", "5"]
+        common += ["--eval-repo", str(tmp), "--out-root", str(tmp)]
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            self.assertEqual(evaluate.main([*common, *argv]), 0)
+        call = json.loads(Path(json.loads(said.getvalue())["scorecard"]).read_text())
+        return call["argv"][call["argv"].index("--predictor") + 1], call["argv"], call["env"]
+
+    def test_an_adapter_is_scored_by_the_serving_predictor(self):
+        predictor, argv, env = self.run_harness("--adapter", "A", "--", "--prompt-kind", "play")
+        self.assertEqual(predictor, "knightlm_blut.predictor:factory")
+        self.assertEqual(argv[argv.index("--prompt-kind") + 1], "play")
+        self.assertEqual((env["KNIGHTLM_BASE_DIR"], env["KNIGHTLM_ADAPTER_DIR"]), ("B", "A"))
+        self.assertNotIn("KNIGHTLM_HEAD_DIR", env)
+
+    def test_a_move_head_is_scored_by_the_head_predictor(self):
+        predictor, argv, env = self.run_harness("--head", "H", "--", "--prompt-kind", "play-head", "--move-head")
+        self.assertEqual(predictor, "model.eval.playmode:head_from_env")
+        self.assertIn("--move-head", argv)
+        self.assertEqual((env["KNIGHTLM_HEAD_DIR"], env["KNIGHTLM_ADAPTER_DIR"]), ("H", ""))
 
 
 if __name__ == "__main__":
