@@ -53,15 +53,16 @@ withBrowser(async ({ command, evaluate, click, press, setField, view, open, watc
   assert.ok(await evaluate('!!document.querySelector(".attach-image") && !!document.querySelector(".model-override")'), "the image attachment or the model field is missing");
 
   // Temperature, model and the attachments reach the request.
-  await watchFetch("/send");
+  const sendRoute = "/api/ai/sessions/{id}/send";
+  await watchFetch(sendRoute);
   await setField(".temperature", "0.9");
   await waitFor(() => evaluate('document.querySelector(".temperature-value")?.textContent.trim() === "0.9"'), "the temperature label did not follow the slider");
   await setField(".model-override", "extra-model");
   await setField(".composer", "hello there");
   await waitFor(() => evaluate('document.querySelector(".composer-send")?.disabled === false'), "Send is not enabled");
   await click(".composer-send");
-  await waitFor(async () => (await fetched("/send")).length > 0, "nothing was sent");
-  const [{ request }] = await fetched("/send");
+  await waitFor(async () => (await fetched(sendRoute)).length > 0, "nothing was sent");
+  const [{ request }] = await fetched(sendRoute);
   const body = JSON.stringify(request);
   assert.ok(body.includes('"temperature":0.9') && body.includes('"model":"extra-model"') && body.includes("Context:"),
     "the request lacks the temperature, the model or the attachments: " + body.slice(0, 300));

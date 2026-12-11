@@ -158,24 +158,36 @@ async function withBrowser(test, { url = base, width = 1400, height = 900 } = {}
         await command("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1 });
       }
     };
-    // Records each fetch the page makes to a path containing `part`: the request
-    // body and the answer, parsed as JSON when they are. It stays across reloads.
-    const watchFetch = async part => {
+    // Records each fetch the page makes to `route`, written as the server's router
+    // writes it ("/api/ai/sessions/{id}/send"): the request body and the answer,
+    // parsed as JSON when they are. It stays across reloads.
+    const watchFetch = async route => {
       const source = `(() => {
-        (window.rbcWatched ||= []).push(${JSON.stringify(part)});
+        (window.rbcWatched ||= []).push(${JSON.stringify(route)});
         if (window.rbcFetched) return;
         window.rbcFetched = [];
+        window.rbcHolds = {};
         const parse = text => { try { return JSON.parse(text); } catch { return text; } };
+        const matches = (pattern, path) => {
+          const want = pattern.split("/"), have = path.split("/");
+          return want.length === have.length && want.every((part, i) => part.startsWith("{") || part === have[i]);
+        };
         const original = window.fetch.bind(window);
         window.fetch = async (...args) => {
           const path = new URL(args[0] instanceof Request ? args[0].url : String(args[0]), location.href).pathname;
-          if (!window.rbcWatched.some(watched => path.includes(watched))) return original(...args);
+          const route = window.rbcWatched.find(watched => matches(watched, path));
+          if (!route) return original(...args);
           const request = new Request(...args);
-          const entry = {path, method: request.method, request: parse(await request.clone().text())};
+          const entry = {route, path, method: request.method, request: parse(await request.clone().text())};
           window.rbcFetched.push(entry);
           const response = await original(request);
           entry.status = response.status;
           response.clone().text().then(text => { entry.response = parse(text); });
+          if (window.rbcHolds[route] === true) {
+            entry.held = true;
+            await new Promise(resolve => { window.rbcHolds[route] = resolve; });
+            entry.held = false;
+          }
           return response;
         };
       })()`;
@@ -183,7 +195,19 @@ async function withBrowser(test, { url = base, width = 1400, height = 900 } = {}
       await command("Page.addScriptToEvaluateOnNewDocument", { source });
       await evaluate(source);
     };
-    const fetched = part => evaluate(`(window.rbcFetched || []).filter(entry => entry.path.includes(${JSON.stringify(part)}))`);
+    const fetched = route => evaluate(`(window.rbcFetched || []).filter(entry => entry.route === ${JSON.stringify(route)})`);
+    // The next answer to a watched route reaches the page only at release(route),
+    // so a suite can act while the server's answer is on its way.
+    const hold = route => evaluate(`(() => {
+      if (!window.rbcWatched?.includes(${JSON.stringify(route)})) throw new Error("hold of an unwatched route: " + ${JSON.stringify(route)});
+      window.rbcHolds[${JSON.stringify(route)}] = true;
+    })()`);
+    const release = route => evaluate(`(() => {
+      const resolve = window.rbcHolds?.[${JSON.stringify(route)}];
+      if (typeof resolve !== "function") throw new Error("no answer is held for " + ${JSON.stringify(route)});
+      delete window.rbcHolds[${JSON.stringify(route)}];
+      resolve();
+    })()`);
     const screenshot = async name => {
       const evidence = process.env.RBC_CDP_EVIDENCE;
       if (!evidence) return;
@@ -192,7 +216,7 @@ async function withBrowser(test, { url = base, width = 1400, height = 900 } = {}
     };
     await test({
       base: url, command, on, evaluate, click, clickText, press, setField, view, destination, open,
-      squareCenter, clickSquare, watchFetch, fetched, screenshot,
+      squareCenter, clickSquare, watchFetch, fetched, hold, release, screenshot,
     });
   } finally {
     ws?.close();

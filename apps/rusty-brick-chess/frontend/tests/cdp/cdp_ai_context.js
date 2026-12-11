@@ -76,11 +76,12 @@ withProvider(Number(process.env.RBC_CDP_PROVIDER_PORT || 8100), reply, () => wit
   await waitFor(() => evaluate('!!document.querySelector(".context-drift")'), "no drift warning between the sent and the live context");
 
   // Replay rebuilds the stored turn for the board on screen.
-  await watchFetch("/replay/");
+  const replayRoute = "/api/ai/sessions/{id}/replay/{seq}";
+  await watchFetch(replayRoute);
   await clickText("button", "Replay");
   await waitFor(() => evaluate('[...document.querySelectorAll(".context-inspector .muted")].some(row => /replay/.test(row.textContent) && /identical|differs/.test(row.textContent))'), "Replay did not report");
-  await waitFor(async () => (await fetched("/replay/"))[0]?.response, "the replay answer was not seen");
-  const [{ response: replayed }] = await fetched("/replay/");
+  await waitFor(async () => (await fetched(replayRoute))[0]?.response, "the replay answer was not seen");
+  const [{ response: replayed }] = await fetched(replayRoute);
   assert.ok(String(replayed.rebuilt_sha256 || "").startsWith(sha(live)) && String(replayed.stored_sha256 || "").startsWith(sha(sent)),
     "Replay did not compare the stored context with the board on screen: " + JSON.stringify(replayed));
 

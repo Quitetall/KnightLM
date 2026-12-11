@@ -70,7 +70,8 @@ withProvider(Number(process.env.RBC_CDP_PROVIDER_PORT || 8100), reply, () => wit
 
   // The composer's model and temperature go with the request. Shift+Enter is a
   // new line, Enter sends.
-  await watchFetch("/send");
+  const sendRoute = "/api/ai/sessions/{id}/send";
+  await watchFetch(sendRoute);
   await setField(".temperature", "0.7");
   await setField(".model-override", "fixture-custom");
   await setField(".chat-input textarea", "normal response");
@@ -83,7 +84,7 @@ withProvider(Number(process.env.RBC_CDP_PROVIDER_PORT || 8100), reply, () => wit
   assert.ok(await evaluate('document.querySelector(".composer").value.includes("\\n")'), "Shift+Enter did not start a new line");
   await enter(0);
   await waitFor(done(before + 2), "Enter did not send");
-  const [sent] = await fetched("/send");
+  const [sent] = await fetched(sendRoute);
   assert.ok(sent?.request.model === "fixture-custom" && sent.request.temperature === 0.7, "composer settings were not sent: " + JSON.stringify(sent));
 
   await evaluate('document.querySelector(".composer-knightlm").click()');

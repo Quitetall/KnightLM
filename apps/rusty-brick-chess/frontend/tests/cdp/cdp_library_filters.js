@@ -1,7 +1,7 @@
 // RBCUI-LIB-03. Check catalog, filter, sort, exact/partial positions and preview-only games.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ evaluate, click, clickText, setField, view, open, clickSquare }) => {
+withBrowser(async ({ evaluate, click, clickText, setField, view, open, clickSquare, watchFetch, fetched, hold, release }) => {
   await view("home");
   const specs = [
     ["Zephyr","Basil","2024.04.01",2100,"1-0","","Shared fixture","1. e4 e5 2. Nf3 Nc6"],
@@ -32,24 +32,14 @@ withBrowser(async ({ evaluate, click, clickText, setField, view, open, clickSqua
   const result = '.filters select:has(option[value="1-0"])';
   await expect([d,c,b,a], "newest ordering wrong");
   // Delay a completed response, then submit a newer filter before releasing it.
-  await evaluate(`(() => {
-    const original = window.fetch.bind(window);
-    window.delayLibraryResponse = true;
-    window.fetch = async (...args) => {
-      const response = await original(...args);
-      if (new URL(args[0].url || args[0], location.href).pathname === "/api/games" && window.delayLibraryResponse) {
-        window.delayLibraryResponse = false;
-        await new Promise(resolve=>{window.releaseLibraryResponse=resolve});
-      }
-      return response;
-    };
-  })()`);
+  await watchFetch("/api/games");
+  await hold("/api/games");
   await apply();
-  await waitFor(() => evaluate('!!window.releaseLibraryResponse'), "old library response did not arrive");
+  await waitFor(async () => (await fetched("/api/games")).some(call => call.held), "old library response did not arrive");
   await setField(variant, "atomic", "change");
   await apply();
   await expect([c], "new filter did not apply");
-  await evaluate("window.releaseLibraryResponse()");
+  await release("/api/games");
   await evaluate("new Promise(resolve=>setTimeout(resolve, 200))");
   if ((await rows()).join(",") !== String(c)) throw new Error("late response overwrote the newer Library filter");
   await clear();
