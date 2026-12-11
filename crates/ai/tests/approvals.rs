@@ -6,9 +6,10 @@
 
 #[path = "common/board.rs"]
 mod fixture;
+#[path = "common/scripted.rs"]
+mod scripted;
 
 use std::cell::RefCell;
-use std::sync::Mutex;
 
 use fixture::{call, move_call, setup};
 use rbc_ai::agent::{AgentLoop, ToolHost, TurnContext, TurnLimits, TurnPlan};
@@ -16,14 +17,13 @@ use rbc_ai::approval::{ApprovalStore, Changeset};
 use rbc_ai::board::{BoardContent, BoardWriteHost};
 use rbc_ai::policy::{Origin, PermissionProfile, PermissionScope};
 use rbc_ai::protocol::{
-    AiEventPayload, ApprovalRequest, ApprovalStatus, ErrorInfo, ModelRef, SessionMode, StopReason,
-    ToolCall, ToolResult, Usage, result_code,
+    AiEventPayload, ApprovalRequest, ApprovalStatus, ModelRef, SessionMode, ToolCall, ToolResult,
+    result_code,
 };
-use rbc_ai::provider::{
-    Cancellation, CompletionRequest, CompletionResponse, Provider, ProviderEvent,
-};
+use rbc_ai::provider::Cancellation;
 use rbc_ai::tools::ToolRegistry;
 use rbc_db::{Board, Db, Refusal};
+use scripted::{Scripted, Step, reply, tool_reply};
 
 /// Queue "play e4" on `board` at `now`.
 fn queue(store: &ApprovalStore<'_>, board: &Board, now: i64) -> ApprovalRequest {
@@ -303,63 +303,6 @@ impl ToolHost for QueueHost<'_> {
     }
 }
 
-/// A provider that asks for one tool call and then answers.
-struct ScriptedProvider {
-    responses: Mutex<Vec<Result<CompletionResponse, ErrorInfo>>>,
-}
-
-impl ScriptedProvider {
-    fn new(responses: Vec<Result<CompletionResponse, ErrorInfo>>) -> Self {
-        Self {
-            responses: Mutex::new(responses),
-        }
-    }
-}
-
-impl Provider for ScriptedProvider {
-    fn complete(
-        &self,
-        _request: &CompletionRequest,
-        _cancel: &Cancellation,
-        on_event: &mut dyn FnMut(ProviderEvent),
-    ) -> Result<CompletionResponse, ErrorInfo> {
-        let next = self.responses.lock().expect("responses lock").remove(0);
-        match next {
-            Ok(response) => {
-                if !response.content.is_empty() {
-                    on_event(ProviderEvent::ContentDelta(response.content.clone()));
-                }
-                Ok(response)
-            }
-            Err(error) => Err(error),
-        }
-    }
-}
-
-fn tool_response(calls: Vec<ToolCall>) -> Result<CompletionResponse, ErrorInfo> {
-    Ok(CompletionResponse {
-        content: String::new(),
-        reasoning: None,
-        tool_calls: calls,
-        usage: Usage::default(),
-        stop_reason: StopReason::ToolCalls,
-        provider_request_id: None,
-        knightlm: None,
-    })
-}
-
-fn text_response(text: &str) -> Result<CompletionResponse, ErrorInfo> {
-    Ok(CompletionResponse {
-        content: text.to_string(),
-        reasoning: None,
-        tool_calls: Vec::new(),
-        usage: Usage::default(),
-        stop_reason: StopReason::EndTurn,
-        provider_request_id: None,
-        knightlm: None,
-    })
-}
-
 fn plan(mode: SessionMode, permissions: PermissionProfile) -> TurnPlan {
     let mut plan = TurnPlan::chat(
         "session-1",
@@ -386,9 +329,9 @@ fn plan(mode: SessionMode, permissions: PermissionProfile) -> TurnPlan {
 #[test]
 fn approvals_ungranted_write_becomes_a_request_and_never_runs() {
     let (db, board) = setup("");
-    let provider = ScriptedProvider::new(vec![
-        tool_response(vec![move_call(&board, "e4")]),
-        text_response("waiting for your approval"),
+    let provider = Scripted::new(vec![
+        Step::Reply(tool_reply(vec![move_call(&board, "e4")])),
+        Step::Reply(reply("waiting for your approval")),
     ]);
     let mut host = QueueHost::new(&db, Origin::InApp);
     let registry = ToolRegistry::builtin();
@@ -432,9 +375,9 @@ fn approvals_ungranted_write_becomes_a_request_and_never_runs() {
 #[test]
 fn approvals_granted_scope_writes_without_asking() {
     let (db, board) = setup("");
-    let provider = ScriptedProvider::new(vec![
-        tool_response(vec![move_call(&board, "e4")]),
-        text_response("played e4"),
+    let provider = Scripted::new(vec![
+        Step::Reply(tool_reply(vec![move_call(&board, "e4")])),
+        Step::Reply(reply("played e4")),
     ]);
     let mut host = QueueHost::new(&db, Origin::InApp);
     let registry = ToolRegistry::builtin();
@@ -466,9 +409,9 @@ fn approvals_granted_scope_writes_without_asking() {
 #[test]
 fn approvals_an_mcp_call_cannot_borrow_the_in_app_grant() {
     let (db, board) = setup("");
-    let provider = ScriptedProvider::new(vec![
-        tool_response(vec![move_call(&board, "e4")]),
-        text_response("waiting for approval"),
+    let provider = Scripted::new(vec![
+        Step::Reply(tool_reply(vec![move_call(&board, "e4")])),
+        Step::Reply(reply("waiting for approval")),
     ]);
     let mut host = QueueHost::new(&db, Origin::Mcp);
     let registry = ToolRegistry::builtin();

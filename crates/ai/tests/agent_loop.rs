@@ -5,8 +5,10 @@
 //! hash, tool rounds, retries, refusal, approval, cancellation, usage and
 //! errors — is checked on its own.
 
+#[path = "common/scripted.rs"]
+mod scripted;
+
 use std::collections::VecDeque;
-use std::sync::Mutex;
 
 use rbc_ai::agent::{AgentLoop, ToolHost, TurnContext, TurnLimits, TurnPlan, loop_code};
 use rbc_ai::policy::{PermissionProfile, PermissionScope};
@@ -14,98 +16,29 @@ use rbc_ai::protocol::{
     AiEventPayload, ErrorInfo, ModelRef, SessionMode, StopReason, ToolCall, ToolResult, TurnRole,
     Usage, result_code,
 };
-use rbc_ai::provider::{
-    Cancellation, ChatMessage, CompletionRequest, CompletionResponse, Provider, ProviderEvent,
-};
+use rbc_ai::provider::{Cancellation, ChatMessage, CompletionResponse};
 use rbc_ai::tools::ToolRegistry;
+use scripted::{Scripted, Step, reply, tool_reply};
 
-// --- a scripted model ------------------------------------------------------
-
-/// A provider that answers from a list and records what it was asked.
-struct ScriptedProvider {
-    responses: Mutex<VecDeque<Result<CompletionResponse, ErrorInfo>>>,
-    requests: Mutex<Vec<CompletionRequest>>,
-}
-
-impl ScriptedProvider {
-    fn new(responses: Vec<Result<CompletionResponse, ErrorInfo>>) -> Self {
-        Self {
-            responses: Mutex::new(responses.into()),
-            requests: Mutex::new(Vec::new()),
-        }
-    }
-
-    fn requests(&self) -> Vec<CompletionRequest> {
-        self.requests.lock().expect("requests lock").clone()
+fn usage(tokens_in: u32, tokens_out: u32) -> Usage {
+    Usage {
+        tokens_in,
+        tokens_out,
+        latency_ms: 1,
     }
 }
 
-impl Provider for ScriptedProvider {
-    fn complete(
-        &self,
-        request: &CompletionRequest,
-        _cancel: &Cancellation,
-        on_event: &mut dyn FnMut(ProviderEvent),
-    ) -> Result<CompletionResponse, ErrorInfo> {
-        self.requests
-            .lock()
-            .expect("requests lock")
-            .push(request.clone());
-        let next = self.responses.lock().expect("responses lock").pop_front();
-        match next {
-            Some(Ok(response)) => {
-                if !response.content.is_empty() {
-                    on_event(ProviderEvent::ContentDelta(response.content.clone()));
-                }
-                if let Some(reasoning) = &response.reasoning {
-                    on_event(ProviderEvent::ReasoningDelta(reasoning.clone()));
-                }
-                Ok(response)
-            }
-            Some(Err(error)) => Err(error),
-            None => Err(ErrorInfo {
-                code: "scripted_exhausted".into(),
-                message: "the script ran out of responses".into(),
-                retryable: false,
-                provider_code: None,
-            }),
-        }
-    }
-}
-
-fn text(tokens_in: u32, tokens_out: u32, content: &str) -> Result<CompletionResponse, ErrorInfo> {
-    Ok(CompletionResponse {
-        content: content.to_string(),
-        reasoning: None,
-        tool_calls: Vec::new(),
-        usage: Usage {
-            tokens_in,
-            tokens_out,
-            latency_ms: 1,
-        },
-        stop_reason: StopReason::EndTurn,
-        provider_request_id: None,
-        knightlm: None,
+fn text(tokens_in: u32, tokens_out: u32, content: &str) -> Step {
+    Step::Reply(CompletionResponse {
+        usage: usage(tokens_in, tokens_out),
+        ..reply(content)
     })
 }
 
-fn calls(
-    tokens_in: u32,
-    tokens_out: u32,
-    tool_calls: Vec<ToolCall>,
-) -> Result<CompletionResponse, ErrorInfo> {
-    Ok(CompletionResponse {
-        content: String::new(),
-        reasoning: None,
-        tool_calls,
-        usage: Usage {
-            tokens_in,
-            tokens_out,
-            latency_ms: 1,
-        },
-        stop_reason: StopReason::ToolCalls,
-        provider_request_id: None,
-        knightlm: None,
+fn calls(tokens_in: u32, tokens_out: u32, tool_calls: Vec<ToolCall>) -> Step {
+    Step::Reply(CompletionResponse {
+        usage: usage(tokens_in, tokens_out),
+        ..tool_reply(tool_calls)
     })
 }
 
@@ -238,7 +171,7 @@ fn read_call(id: &str) -> ToolCall {
 }
 
 fn run(
-    provider: &ScriptedProvider,
+    provider: &Scripted,
     host: &mut FakeHost,
     plan: &TurnPlan,
     cancel: &Cancellation,
@@ -261,7 +194,7 @@ where
 
 #[test]
 fn agent_loop_announces_context_hash_and_finishes_cleanly() {
-    let provider = ScriptedProvider::new(vec![text(20, 8, "Play e4.")]);
+    let provider = Scripted::new(vec![text(20, 8, "Play e4.")]);
     let mut host = FakeHost::new();
     let plan = plan();
     let (outcome, events) = run(&provider, &mut host, &plan, &Cancellation::new());
@@ -293,7 +226,7 @@ fn agent_loop_announces_context_hash_and_finishes_cleanly() {
 
 #[test]
 fn agent_loop_uses_the_compiled_context_as_the_only_system_message() {
-    let provider = ScriptedProvider::new(vec![text(1, 1, "ok")]);
+    let provider = Scripted::new(vec![text(1, 1, "ok")]);
     let mut host = FakeHost::new();
     let mut plan = plan();
     plan.history = vec![
@@ -343,7 +276,7 @@ fn agent_loop_uses_the_compiled_context_as_the_only_system_message() {
 
 #[test]
 fn agent_loop_runs_a_tool_and_feeds_its_result_back() {
-    let provider = ScriptedProvider::new(vec![
+    let provider = Scripted::new(vec![
         calls(10, 2, vec![read_call("call_1")]),
         text(12, 6, "The board is at move 12."),
     ]);
@@ -399,7 +332,7 @@ fn agent_loop_runs_a_tool_and_feeds_its_result_back() {
 
 #[test]
 fn agent_loop_stops_after_the_last_allowed_round() {
-    let provider = ScriptedProvider::new(vec![
+    let provider = Scripted::new(vec![
         calls(1, 1, vec![read_call("call_1")]),
         calls(1, 1, vec![read_call("call_2")]),
         calls(1, 1, vec![read_call("call_3")]),
@@ -436,7 +369,7 @@ fn agent_loop_caps_the_tool_calls_of_one_turn() {
     let mut plan = plan();
     plan.limits.max_tool_calls = 3;
 
-    let provider = ScriptedProvider::new(vec![calls(1, 1, four.clone())]);
+    let provider = Scripted::new(vec![calls(1, 1, four.clone())]);
     let mut host = FakeHost::new();
     let (outcome, events) = run(&provider, &mut host, &plan, &Cancellation::new());
     assert_eq!(host.calls.len(), 3, "the fourth call is never made");
@@ -451,7 +384,7 @@ fn agent_loop_caps_the_tool_calls_of_one_turn() {
     )));
 
     // Exactly the allowance is fine, across rounds.
-    let provider = ScriptedProvider::new(vec![
+    let provider = Scripted::new(vec![
         calls(1, 1, four[..2].to_vec()),
         calls(1, 1, four[2..3].to_vec()),
         text(1, 1, "done"),
@@ -464,7 +397,7 @@ fn agent_loop_caps_the_tool_calls_of_one_turn() {
 
 #[test]
 fn agent_loop_offers_neither_what_the_mode_denies_nor_what_the_host_lacks() {
-    let provider = ScriptedProvider::new(vec![text(1, 1, "ok")]);
+    let provider = Scripted::new(vec![text(1, 1, "ok")]);
     let mut host = FakeHost::new();
     host.unserved = Some("tablebase");
     let mut plan = plan();
@@ -487,7 +420,7 @@ fn agent_loop_offers_neither_what_the_mode_denies_nor_what_the_host_lacks() {
 #[test]
 fn agent_loop_refuses_a_denied_tool_without_calling_the_host() {
     // Play mode denies session writes; a model may still ask for one.
-    let provider = ScriptedProvider::new(vec![
+    let provider = Scripted::new(vec![
         calls(
             1,
             1,
@@ -515,7 +448,7 @@ fn agent_loop_refuses_a_denied_tool_without_calling_the_host() {
 #[test]
 fn agent_loop_asks_for_approval_instead_of_writing() {
     // Chat mode with no grants: a board write needs a person.
-    let provider = ScriptedProvider::new(vec![
+    let provider = Scripted::new(vec![
         calls(1, 1, vec![move_call("call_1")]),
         text(1, 1, "Waiting for your approval."),
     ]);
@@ -534,7 +467,7 @@ fn agent_loop_asks_for_approval_instead_of_writing() {
 
 #[test]
 fn agent_loop_does_not_ask_anyone_to_wait_for_a_request_that_was_not_recorded() {
-    let provider = ScriptedProvider::new(vec![
+    let provider = Scripted::new(vec![
         calls(1, 1, vec![move_call("call_1")]),
         text(1, 1, "That did not work."),
     ]);
@@ -554,7 +487,7 @@ fn agent_loop_does_not_ask_anyone_to_wait_for_a_request_that_was_not_recorded() 
 
 #[test]
 fn agent_loop_runs_a_board_write_when_the_scope_is_granted() {
-    let provider = ScriptedProvider::new(vec![
+    let provider = Scripted::new(vec![
         calls(1, 1, vec![move_call("call_1")]),
         text(1, 1, "Played e4."),
     ]);
@@ -575,7 +508,7 @@ fn agent_loop_runs_a_board_write_when_the_scope_is_granted() {
 
 #[test]
 fn agent_loop_retries_an_illegal_move_then_succeeds() {
-    let provider = ScriptedProvider::new(vec![
+    let provider = Scripted::new(vec![
         calls(1, 1, vec![move_call("call_1")]),
         calls(1, 1, vec![move_call("call_2")]),
         text(1, 1, "Played e4."),
@@ -608,7 +541,7 @@ fn agent_loop_retries_an_illegal_move_then_succeeds() {
 
 #[test]
 fn agent_loop_stops_when_a_tool_keeps_failing() {
-    let provider = ScriptedProvider::new(vec![
+    let provider = Scripted::new(vec![
         calls(1, 1, vec![move_call("call_1")]),
         calls(1, 1, vec![move_call("call_2")]),
         calls(1, 1, vec![move_call("call_3")]),
@@ -642,7 +575,7 @@ fn agent_loop_stops_when_a_tool_keeps_failing() {
 
 #[test]
 fn agent_loop_answers_when_the_model_asks_for_a_tool_that_does_not_exist() {
-    let provider = ScriptedProvider::new(vec![
+    let provider = Scripted::new(vec![
         calls(
             1,
             1,
@@ -667,7 +600,7 @@ fn agent_loop_answers_when_the_model_asks_for_a_tool_that_does_not_exist() {
 #[test]
 fn agent_loop_stops_further_tool_writes_when_cancelled() {
     let cancel = Cancellation::new();
-    let provider = ScriptedProvider::new(vec![calls(
+    let provider = Scripted::new(vec![calls(
         1,
         1,
         vec![move_call("call_1"), read_call("call_2")],
@@ -690,7 +623,7 @@ fn agent_loop_stops_further_tool_writes_when_cancelled() {
 fn agent_loop_makes_no_request_when_cancelled_before_it_starts() {
     let cancel = Cancellation::new();
     cancel.cancel();
-    let provider = ScriptedProvider::new(vec![text(1, 1, "never sent")]);
+    let provider = Scripted::new(vec![text(1, 1, "never sent")]);
     let mut host = FakeHost::new();
     let (outcome, _events) = run(&provider, &mut host, &plan(), &cancel);
 
@@ -701,7 +634,7 @@ fn agent_loop_makes_no_request_when_cancelled_before_it_starts() {
 
 #[test]
 fn agent_loop_ends_the_turn_when_the_provider_fails() {
-    let provider = ScriptedProvider::new(vec![Err(ErrorInfo {
+    let provider = Scripted::new(vec![Step::Fail(ErrorInfo {
         code: rbc_ai::provider::error_code::SERVER.into(),
         message: "the model provider reported a server error".into(),
         retryable: true,
