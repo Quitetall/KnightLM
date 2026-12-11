@@ -129,11 +129,8 @@ pub(crate) fn remember_workspace(
           variant: String,
           preview_only: bool| {
         let database = db_list.with_untracked(|list| open_database(list));
-        let existing = workspaces.with_untracked(|list| {
-            list.iter()
-                .find(|w| w.game_id() == Some(game_id))
-                .map(|w| w.key)
-        });
+        let existing =
+            workspaces.with_untracked(|list| game_tab(list, WorkspaceKind::Analysis, game_id));
         let key = match existing {
             Some(key) => key,
             None => {
@@ -792,11 +789,8 @@ pub(crate) fn open_review(s: AppState) -> impl Fn((i64, String)) + Copy + 'stati
     move |(game, title): (i64, String)| {
         save_workspace();
         let active = active_ws.get_untracked();
-        let existing = workspaces.with_untracked(|list| {
-            list.iter()
-                .find(|w| w.kind == WorkspaceKind::Review && w.game_id() == Some(game))
-                .map(|w| w.key)
-        });
+        let existing =
+            workspaces.with_untracked(|list| game_tab(list, WorkspaceKind::Review, game));
         let key = match existing {
             Some(key) => {
                 workspaces.update(|list| {

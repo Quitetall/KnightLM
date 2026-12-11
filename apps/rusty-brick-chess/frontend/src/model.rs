@@ -348,6 +348,15 @@ impl Workspace {
     }
 }
 
+/// The `kind` of tab that shows game `id`, if there is one: opening the game
+/// that way again goes back to it. A tab of another kind is no match, because
+/// the tab's kind decides which view it opens in.
+pub fn game_tab(list: &[Workspace], kind: WorkspaceKind, id: i64) -> Option<u32> {
+    list.iter()
+        .find(|ws| ws.kind == kind && ws.game_id == Some(id))
+        .map(|ws| ws.key)
+}
+
 /// The database file the server has open, as it lists it, if it lists it.
 pub fn open_database(list: &[api::DatabaseInfo]) -> Option<String> {
     list.iter()
@@ -1087,6 +1096,23 @@ mod tests {
         assert!(ws.settle_game("/db/b.db"), "another file is open now");
         assert_eq!(ws.game_id(), None);
         assert!(!ws.settle_game("/db/a.db"), "no game, nothing to settle");
+    }
+
+    #[test]
+    fn a_game_under_review_opens_in_an_analysis_tab_of_its_own() {
+        let tab = |key, kind, game| {
+            let mut ws = Workspace::new(key, kind, String::new());
+            ws.show_game(game, None);
+            ws
+        };
+        let list = [
+            tab(1, WorkspaceKind::Review, 7),
+            tab(2, WorkspaceKind::Analysis, 8),
+        ];
+        assert_eq!(game_tab(&list, WorkspaceKind::Analysis, 7), None);
+        assert_eq!(game_tab(&list, WorkspaceKind::Review, 7), Some(1));
+        assert_eq!(game_tab(&list, WorkspaceKind::Analysis, 8), Some(2));
+        assert_eq!(game_tab(&list, WorkspaceKind::Review, 8), None);
     }
 
     #[test]
