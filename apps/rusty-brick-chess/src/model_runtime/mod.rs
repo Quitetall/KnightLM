@@ -34,7 +34,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
 use anyhow::{Context, Result};
-use serde::Serialize;
+use rbc_wire::{Code, Phase, PythonInfo};
 
 use crate::api::lock;
 
@@ -47,13 +47,11 @@ mod python;
 mod python_env;
 mod server;
 
-pub(crate) use download::hex;
 pub use download::{sha256_file, verify_file};
 pub use extract::extract_adapter;
 pub(crate) use http::{get_status, post_install, post_start, post_stop};
 pub use manifest::{AdapterSet, BaseSet, FileSpec, Manifest, PythonBuild};
-pub(crate) use python::output_within;
-pub use python::{PythonInfo, host_target};
+pub use python::host_target;
 
 /// How a runtime is set up. `from_env` is what the app uses; tests build their own.
 #[derive(Debug, Clone)]
@@ -96,52 +94,6 @@ impl Config {
             code_dir: std::env::var_os("RBC_MODEL_CODE").map(PathBuf::from),
         })
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
-pub enum Phase {
-    NotInstalled,
-    Downloading {
-        bytes: u64,
-        total: u64,
-        file: String,
-    },
-    Verifying,
-    SettingUp {
-        step: String,
-    },
-    Ready,
-    Starting,
-    Running {
-        url: String,
-    },
-    Error {
-        code: Code,
-        message: String,
-    },
-}
-
-/// Why a step failed, as the status reports it (`phase.code`). `http::refusal` gives each one its
-/// HTTP status.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Code {
-    Busy,
-    NotInstalled,
-    StartCancelled,
-    PythonMissing,
-    PythonSetupFailed,
-    DownloadFailed,
-    HashMismatch,
-    AdapterInvalid,
-    ModelCodeMissing,
-    ServerExited,
-    StartTimeout,
-    /// An install that failed with no code of its own.
-    InstallFailed,
-    /// A start that failed with no code of its own.
-    StartFailed,
 }
 
 /// What the runtime is doing. `Phase::Ready` and `Phase::NotInstalled` are never stored:
@@ -343,6 +295,49 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The status keeps the shape the Play screen and the browser suites read.
+    #[test]
+    fn the_status_keeps_its_json_shape() {
+        let status = rbc_wire::RuntimeStatus {
+            phase: Phase::Downloading {
+                bytes: 1,
+                total: 2,
+                file: "f".into(),
+            },
+            mode: rbc_wire::RuntimeMode::Fake,
+            installed: false,
+            download_bytes: 3,
+            python_download_bytes: 4,
+            python_downloadable: true,
+            python: PythonInfo {
+                found: false,
+                path: None,
+                ready: false,
+                cuda: false,
+            },
+            device_note: "n".into(),
+            dev_source: false,
+            base: rbc_wire::BaseModel {
+                repo: "r".into(),
+                revision: "v".into(),
+                license: "l".into(),
+            },
+            provider_id: Some("p".into()),
+        };
+        assert_eq!(
+            serde_json::to_value(&status).unwrap(),
+            serde_json::json!({
+                "phase": {"state": "downloading", "bytes": 1, "total": 2, "file": "f"},
+                "mode": "fake", "installed": false, "download_bytes": 3,
+                "python_download_bytes": 4, "python_downloadable": true,
+                "python": {"found": false, "path": null, "ready": false, "cuda": false},
+                "device_note": "n", "dev_source": false,
+                "base": {"repo": "r", "revision": "v", "license": "l"},
+                "provider_id": "p",
+            })
+        );
+    }
 
     #[test]
     fn every_code_keeps_the_name_the_status_reports() {

@@ -366,7 +366,7 @@ mod tests {
     #[test]
     fn approvals_changeset_counts_arrows_and_notes() {
         let mut after = content(&[]);
-        after.arrows.push(crate::board::Arrow {
+        after.arrows.push(rbc_wire::Arrow {
             from: "e2".into(),
             to: "e4".into(),
             color: "green".into(),

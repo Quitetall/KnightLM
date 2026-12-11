@@ -2,7 +2,7 @@
 #[path = "common/scripted.rs"]
 mod scripted;
 
-use rbc_ai::game::{Match, MatchConfig, MatchState, Player, WatchSettings};
+use rbc_ai::game::{Match, MatchConfig, MatchState, Player, Side, WatchSettings};
 use rbc_ai::play::{PlayPolicy, WatchSeats, model_seat, watch_seats, watch_step_with};
 use rbc_ai::protocol::ModelRef;
 use rbc_ai::provider::{Cancellation, error_code};
@@ -178,11 +178,11 @@ fn watch_policy_never_talks_and_keeps_reasoning_by_toggle() {
 #[test]
 fn watch_settings_default_to_silence() {
     let settings = WatchSettings::default();
-    assert!(!settings.for_side(shakmaty::Color::White));
-    assert!(!settings.for_side(shakmaty::Color::Black));
+    assert!(!settings.for_side(Side::White));
+    assert!(!settings.for_side(Side::Black));
     let both = WatchSettings::both();
-    assert!(both.for_side(shakmaty::Color::White));
-    assert!(both.for_side(shakmaty::Color::Black));
+    assert!(both.for_side(Side::White));
+    assert!(both.for_side(Side::Black));
 }
 
 #[test]

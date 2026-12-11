@@ -1,13 +1,7 @@
 use super::*;
+use rbc_wire::{WatchPaused, WatchReset, WatchRun, WatchStepped};
 
 // --- watching two models ---------------------------------------------------
-
-#[derive(Deserialize)]
-pub struct WatchRunBody {
-    /// How many plies to play; defaults to one.
-    #[serde(default)]
-    pub plies: Option<u32>,
-}
 
 fn watch_seats_or_refuse(game: &Match) -> Result<rbc_ai::play::WatchSeats, ApiError> {
     rbc_ai::play::watch_seats(game.config())
@@ -81,7 +75,7 @@ pub(super) fn provider_for(
             .map_err(|error| error.message)?;
         return Ok(Box::new(provider));
     }
-    let local_move = move_only && seat.provider == rbc_ai::provider::LAMU_PROVIDER;
+    let local_move = move_only && seat.provider == rbc_wire::LAMU_PROVIDER;
     let config = rbc_ai::provider::ProviderConfig::openai_compatible(
         url,
         "openai_compatible",
@@ -115,8 +109,8 @@ pub(super) fn provider_for(
 pub async fn watch_step(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    body: Option<Json<WatchRunBody>>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+    body: Option<Json<WatchRun>>,
+) -> Result<Json<WatchStepped>, ApiError> {
     let (row, game) = interactive_match(&state, &id).await?;
     let plies = body
         .and_then(|Json(body)| body.plies)
@@ -124,10 +118,10 @@ pub async fn watch_step(
         .clamp(1, 20);
     let (game, steps) = watch_match_steps(&state, game, plies).await?;
     save_match_after(&state, &id, &row.state_json, &game).await?;
-    Ok(Json(serde_json::json!({
-        "match": match_payload(&id, &game),
-        "steps": steps,
-    })))
+    Ok(Json(WatchStepped {
+        view: match_payload(&id, &game),
+        steps,
+    }))
 }
 
 pub(super) async fn watch_match_steps(
@@ -178,32 +172,33 @@ pub(super) async fn watch_match_steps(
 pub async fn watch_pause(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<WatchPaused>, ApiError> {
     let (row, mut game) = interactive_match(&state, &id).await?;
     let changed = game.pause();
     if changed {
         save_match_after(&state, &id, &row.state_json, &game).await?;
     }
-    Ok(Json(serde_json::json!({
-        "paused": game.is_paused(),
-        "changed": changed,
-    })))
+    Ok(Json(WatchPaused {
+        paused: game.is_paused(),
+        changed,
+        state: None,
+    }))
 }
 
 pub async fn watch_resume(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<WatchPaused>, ApiError> {
     let (row, mut game) = interactive_match(&state, &id).await?;
     let changed = game.resume();
     if changed {
         save_match_after(&state, &id, &row.state_json, &game).await?;
     }
-    Ok(Json(serde_json::json!({
-        "paused": game.is_paused(),
-        "changed": changed,
-        "state": game.state(),
-    })))
+    Ok(Json(WatchPaused {
+        paused: game.is_paused(),
+        changed,
+        state: Some(game.state().clone()),
+    }))
 }
 
 /// `POST /api/ai/matches/{id}/watch/reset`
@@ -212,7 +207,7 @@ pub async fn watch_resume(
 pub async fn watch_reset(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<WatchReset>, ApiError> {
     let (row, mut game) = interactive_match(&state, &id).await?;
     if !game.reset() {
         return Err(ApiError::BadRequest(
@@ -220,7 +215,7 @@ pub async fn watch_reset(
         ));
     }
     save_match_after(&state, &id, &row.state_json, &game).await?;
-    Ok(Json(
-        serde_json::json!({ "match": match_payload(&id, &game) }),
-    ))
+    Ok(Json(WatchReset {
+        view: match_payload(&id, &game),
+    }))
 }

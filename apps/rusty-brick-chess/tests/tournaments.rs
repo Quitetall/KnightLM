@@ -112,18 +112,71 @@ async fn reset_clears_the_ended_marker_when_a_match_reopens() {
         .await
         .unwrap()
         .0;
-    let id = created["id"].as_str().unwrap().to_owned();
+    let id = created.id;
     let resign = serde_json::from_value(serde_json::json!({"color":"white"})).unwrap();
     let resigned = domain_api::resign_match(State(state.clone()), Path(id.clone()), Json(resign))
         .await
         .unwrap();
-    assert_eq!(resigned.0["result"]["score"], "0-1");
+    assert_eq!(
+        resigned.0.result.map(|result| result.score),
+        Some(rbc_ai::tournament::Outcome::Black)
+    );
     assert!(state.db.ai_match(&id).unwrap().unwrap().ended.is_some());
     let reset = domain_api::watch_reset(State(state.clone()), Path(id.clone()))
         .await
         .unwrap();
-    assert!(reset.0["match"]["moves"].as_array().unwrap().is_empty());
+    assert!(reset.0.view.moves.is_empty());
     let row = state.db.ai_match(&id).unwrap().unwrap();
     assert!(row.ended.is_none());
     assert!(row.result_json.is_none());
+}
+
+/// The Play page reads these answers as rbc-wire's types, so a field renamed
+/// on the server fails here rather than as an empty tournament screen.
+#[tokio::test]
+async fn the_tournament_answers_read_as_the_frontend_reads_them() {
+    let state = state();
+    let id = create(&state).await;
+    let stepped: rbc_wire::TournamentStep =
+        serde_json::from_value(step(&state, &id).await).unwrap();
+    assert_eq!(stepped.started.len(), 1);
+    let Json(list) = domain_api::list_tournaments(State(state.clone()))
+        .await
+        .unwrap();
+    let rows: Vec<rbc_wire::TournamentRow> =
+        serde_json::from_value(serde_json::to_value(list).unwrap()).unwrap();
+    assert_eq!(rows[0].id, id);
+    let Json(detail) = domain_api::get_tournament(State(state.clone()), Path(id))
+        .await
+        .unwrap();
+    let detail: rbc_wire::TournamentDetail = serde_json::from_value(detail).unwrap();
+    let first = &detail.tournament.schedule.rounds[0].games[0];
+    assert_eq!(first.white, stepped.started[0].white);
+    assert_eq!(first.outcome, None);
+}
+
+#[test]
+fn the_leaderboard_and_the_metrics_read_as_the_frontend_reads_them() {
+    let row = rbc_ai::ratings::LeaderboardRow {
+        competitor: "llm:fixture:One:v1".into(),
+        rating: 1500.0,
+        deviation: 300.0,
+        volatility: 0.06,
+        conservative: 900.0,
+        games: 2,
+        period: 1,
+        last_change: None,
+    };
+    let read: Vec<rbc_wire::LeaderboardRow> =
+        serde_json::from_value(serde_json::to_value(vec![row]).unwrap()).unwrap();
+    assert_eq!(read[0].conservative, 900.0);
+    let metrics = rbc_ai::ratings::ModelMetrics {
+        model: "fixture".into(),
+        turns: 3,
+        legal_rate: Some(0.5),
+        ..Default::default()
+    };
+    let read: Vec<rbc_wire::ModelMetrics> =
+        serde_json::from_value(serde_json::to_value(vec![metrics]).unwrap()).unwrap();
+    assert_eq!((read[0].turns, read[0].legal_rate), (3, Some(0.5)));
 }

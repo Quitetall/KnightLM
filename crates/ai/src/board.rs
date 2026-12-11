@@ -31,23 +31,7 @@ use crate::agent::ToolHost;
 use crate::protocol::{ErrorInfo, ToolCall, ToolResult, result_code};
 use crate::result::{applied, failed, internal, ok, refused, refused_with};
 use rbc_db::{Board, BoardWriteError, Db};
-
-/// One arrow drawn on the board.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Arrow {
-    pub from: String,
-    pub to: String,
-    #[serde(default = "default_color")]
-    pub color: String,
-}
-
-/// One highlighted square.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Circle {
-    pub square: String,
-    #[serde(default = "default_color")]
-    pub color: String,
-}
+use rbc_wire::{Arrow, Circle, DEFAULT_COLOR};
 
 /// One annotation on a move. `ply` is the move's index in
 /// [`BoardContent::moves`]: 0 is the first move.
@@ -58,10 +42,6 @@ pub struct PlyAnnotation {
     pub nag: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,
-}
-
-fn default_color() -> String {
-    "green".to_string()
 }
 
 /// The stored shape of a board's content.
@@ -415,7 +395,7 @@ impl BoardWriteHost<'_> {
             content.arrows.push(Arrow {
                 from: a.from,
                 to: a.to,
-                color: a.color.unwrap_or_else(default_color),
+                color: a.color.unwrap_or_else(|| DEFAULT_COLOR.into()),
             });
             summary
         })
@@ -435,7 +415,7 @@ impl BoardWriteHost<'_> {
             let summary = format!("circled {}", a.square);
             content.circles.push(Circle {
                 square: a.square,
-                color: a.color.unwrap_or_else(default_color),
+                color: a.color.unwrap_or_else(|| DEFAULT_COLOR.into()),
             });
             summary
         })

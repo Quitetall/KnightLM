@@ -3,8 +3,14 @@ use crate::board::Board;
 use crate::i18n;
 use crate::latest::{Latest, Tasks, spawn_detached};
 use crate::model::*;
-use crate::views::AppCtx;
+use crate::views::AnalysisState;
 use crate::views::AppState;
+use crate::views::ClockState;
+use crate::views::DockState;
+use crate::views::EditorState;
+use crate::views::LibraryState;
+use crate::views::OpeningState;
+use crate::views::SettingsState;
 use crate::views::number_input::{on_number_commit, on_number_input};
 use brick_chess::scene::index_to_name;
 use leptos::prelude::*;
@@ -16,69 +22,34 @@ struct LinePreview {
     fens: Vec<String>,
 }
 
-pub fn analysis(ctx: AppCtx) -> impl IntoView {
-    let AppState {
-        add_collection,
-        ai_shapes,
+pub fn analysis(ctx: AppState) -> impl IntoView {
+    let AnalysisState {
         analysis,
         analysis_rep,
         analyzing,
-        animate_last_move,
         ann_nag,
         ann_text,
         annotating,
-        chat_messages,
-        chat_text,
-        chat_tools,
-        clock,
-        clock_active,
-        clock_base_input,
-        clock_epoch,
-        clock_inc,
-        clock_inc_input,
         cloud,
         board_variant,
-        collections,
-        console_busy,
-        console_cmd,
-        console_log,
-        console_name,
-        console_path,
-        console_running,
-        dock,
         edit_moves_for,
-        editor_castling,
-        editor_ep,
-        editor_open,
-        editor_palette,
-        editor_pieces,
-        editor_turn,
-        editor_variant,
         engine_results,
-        engines,
         eval_hover,
         evals,
         fen,
         game_detail,
         goto_sig,
-        keybinds,
-        language,
         lines,
         load_fen_sig,
         moves_text,
-        piece_animation_ms,
         play_as,
         play_uci,
-        record_moves,
         report,
         reporting,
-        reps,
         selected_game_id,
         selected_moves,
         selected_pgn,
         selected_title,
-        settings_pieces,
-        settings_theme,
         shapes,
         show_tags,
         tag_black,
@@ -97,42 +68,92 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
         tree_current,
         tree_ply,
         variant_only,
-        vision_msg,
         vs_engine,
         ..
-    } = ctx.state;
-    let add_game_to_collection = move |a| ctx.add_game_to_collection.run(a);
-    let add_game_to_repertoire = move |a| ctx.add_game_to_repertoire.run(a);
-    let add_line_to_repertoire = move |a| ctx.add_line_to_repertoire.run(a);
-    let annotate_game = move |a| ctx.annotate_game.run(a);
-    let apply_editor = move |a| ctx.apply_editor.run(a);
-    let apply_moves = move |a| ctx.apply_moves.run(a);
-    let choose_side = move |a| ctx.choose_side.run(a);
-    let classify = move |a| ctx.classify.run(a);
-    let console_send = move || ctx.console_send.run(());
-    let console_start = move |a| ctx.console_start.run(a);
-    let console_stop = move |a| ctx.console_stop.run(a);
-    let delete_current = move |a| ctx.delete_current.run(a);
-    let delete_tree_from_here = move |a| ctx.delete_tree_from_here.run(a);
-    let export_report = move |a| ctx.export_report.run(a);
-    let fetch_cloud = move |a| ctx.fetch_cloud.run(a);
-    let fetch_engine_lines = move |a| ctx.fetch_engine_lines.run(a);
-    let fetch_lines = move |a| ctx.fetch_lines.run(a);
-    let on_board_move = move |args| ctx.on_board_move.run(args);
-    let on_engine_play = move |args| ctx.on_engine_play.run(args);
-    let open_editor = move |a| ctx.open_editor.run(a);
-    let persist_settings = move || ctx.persist_settings.run(());
-    let probe_tablebase = move |a| ctx.probe_tablebase.run(a);
-    let promote_selected = move |a| ctx.promote_selected.run(a);
-    let run_analysis = move |a| ctx.run_analysis.run(a);
-    let save_annotation = move |a| ctx.save_annotation.run(a);
-    let save_tags = move |a| ctx.save_tags.run(a);
-    let scan_image = move |a| ctx.scan_image.run(a);
-    let select_node = move |a| ctx.select_node.run(a);
-    let send_chat = move || ctx.send_chat.run(());
-    let toggle_vs_engine = move |a| ctx.toggle_vs_engine.run(a);
-    let tree_nodes = move || ctx.tree_nodes.run(());
-    let truncate_moves = move |a| ctx.truncate_moves.run(a);
+    } = ctx.analysis;
+    let ClockState {
+        clock,
+        clock_active,
+        clock_base_input,
+        clock_epoch,
+        clock_inc,
+        clock_inc_input,
+        record_moves,
+        ..
+    } = ctx.clock;
+    let EditorState {
+        editor_castling,
+        editor_ep,
+        editor_open,
+        editor_palette,
+        editor_pieces,
+        editor_turn,
+        editor_variant,
+        ..
+    } = ctx.editor;
+    let DockState {
+        ai_shapes,
+        chat_messages,
+        chat_text,
+        chat_tools,
+        console_busy,
+        console_cmd,
+        console_log,
+        console_name,
+        console_path,
+        console_running,
+        dock,
+        ..
+    } = ctx.dock;
+    let OpeningState { reps, .. } = ctx.openings;
+    let LibraryState {
+        add_collection,
+        collections,
+        ..
+    } = ctx.library;
+    let SettingsState {
+        animate_last_move,
+        engines,
+        keybinds,
+        language,
+        piece_animation_ms,
+        settings_pieces,
+        settings_theme,
+        vision_msg,
+        ..
+    } = ctx.settings;
+    let add_game_to_collection = crate::handlers::add_game_to_collection(ctx);
+    let add_game_to_repertoire = crate::handlers::add_game_to_repertoire(ctx);
+    let add_line_to_repertoire = crate::handlers::add_line_to_repertoire(ctx);
+    let annotate_game = crate::handlers::annotate_game(ctx);
+    let apply_editor = crate::handlers::apply_editor(ctx);
+    let apply_moves = crate::handlers::apply_moves(ctx);
+    let choose_side = crate::handlers::choose_side(ctx);
+    let classify = crate::handlers::classify(ctx);
+    let console_send = crate::handlers::console_send(ctx);
+    let console_start = crate::handlers::console_start(ctx);
+    let console_stop = crate::handlers::console_stop(ctx);
+    let delete_current = crate::handlers::delete_current(ctx);
+    let delete_tree_from_here = crate::handlers::delete_tree_from_here(ctx);
+    let export_report = crate::handlers::export_report(ctx);
+    let fetch_cloud = crate::handlers::fetch_cloud(ctx);
+    let fetch_engine_lines = crate::handlers::fetch_engine_lines(ctx);
+    let fetch_lines = crate::handlers::fetch_lines(ctx);
+    let on_board_move = crate::handlers::on_board_move(ctx);
+    let on_engine_play = crate::handlers::on_engine_play(ctx);
+    let open_editor = crate::handlers::open_editor(ctx);
+    let persist_settings = crate::handlers::persist_settings(ctx);
+    let probe_tablebase = crate::handlers::probe_tablebase(ctx);
+    let promote_selected = crate::handlers::promote_selected(ctx);
+    let run_analysis = crate::handlers::run_analysis(ctx);
+    let save_annotation = crate::handlers::save_annotation(ctx);
+    let save_tags = crate::handlers::save_tags(ctx);
+    let scan_image = crate::handlers::scan_image(ctx);
+    let select_node = crate::handlers::select_node(ctx);
+    let send_chat = crate::handlers::send_chat(ctx);
+    let toggle_vs_engine = crate::handlers::toggle_vs_engine(ctx);
+    let tree_nodes = tree_nodes(ctx);
+    let truncate_moves = crate::handlers::truncate_moves(ctx);
     let moves_box_open = move || {
         let open = edit_moves_for.get();
         open.is_some() && open == selected_game_id.get()
@@ -148,12 +169,13 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
     let white_first =
         move || game_detail.with(|d| d.as_ref().is_none_or(|d| white_to_move(&d.fen)));
     let is_detailed = move || {
-        ctx.detailed_workspaces
-            .with(|set| set.contains(&ctx.active_ws.get()))
+        ctx.analysis
+            .detailed_workspaces
+            .with(|set| set.contains(&ctx.shell.active_ws.get()))
     };
     let select_mode = move |detailed| {
-        let active = ctx.active_ws.get_untracked();
-        ctx.detailed_workspaces.update(|set| {
+        let active = ctx.shell.active_ws.get_untracked();
+        ctx.analysis.detailed_workspaces.update(|set| {
             if detailed {
                 set.insert(active);
             } else {
@@ -167,11 +189,11 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
         is_detailed()
             && preview.with(|line| {
                 line.as_ref()
-                    .is_some_and(|line| line.position == ctx.analysis_position.get())
+                    .is_some_and(|line| line.position == ctx.analysis.analysis_position.get())
             })
     };
     Effect::new(move |_| {
-        ctx.analysis_position.track();
+        ctx.analysis.analysis_position.track();
         is_detailed();
         preview.set(None);
     });
@@ -179,7 +201,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
     // are drawn on the board as numbered arrows, as Nibbler does.
     let hover_line = RwSignal::new(Vec::<String>::new());
     Effect::new(move |_| {
-        ctx.analysis_position.track();
+        ctx.analysis.analysis_position.track();
         hover_line.set(Vec::new());
     });
     let pane = RwSignal::new("engine");
@@ -211,7 +233,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
         if pane.get() != "explorer" {
             return;
         }
-        let position = ctx.analysis_position.get();
+        let position = ctx.analysis.analysis_position.get();
         explored.set(None);
         tasks.spawn(async move {
             let result = api::explore(&position.fen, None).await;
@@ -290,7 +312,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                             &language.get_untracked(), "review.tab_named",
                             &[("title", selected_title.get_untracked())],
                         );
-                        ctx.open_review.run((id, title));
+                        crate::handlers::open_review(ctx)((id, title));
                     }
                 }
             >
@@ -302,7 +324,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
         // Shown as numbered SAN from the position the line was computed for;
         // the raw UCI only if it does not replay (a stale or odd line).
         let label = {
-            let position = ctx.analysis_position.get_untracked();
+            let position = ctx.analysis.analysis_position.get_untracked();
             crate::review::line_text(&position.fen, &moves, &position.variant)
                 .unwrap_or_else(|| moves.join(" "))
         };
@@ -328,7 +350,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                         preview.set(None);
                         return;
                     }
-                    let position = ctx.analysis_position.get_untracked();
+                    let position = ctx.analysis.analysis_position.get_untracked();
                     let fens = (!moves.is_empty())
                         .then(|| crate::review::play_line(&position.fen, &moves, &position.variant))
                         .flatten()
@@ -342,7 +364,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                         preview.set(Some(LinePreview { position, moves: moves.clone(), fens }));
                     } else {
                         preview.set(None);
-                        ctx.status.set(i18n::t(&language.get(), "analysis.preview_invalid").into());
+                        ctx.shell.status.set(i18n::t(&language.get(), "analysis.preview_invalid").into());
                     }
                 }>
                 <span class="pv">{label}</span>
@@ -741,9 +763,9 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                         }}
                     </button>
                     <button on:click=move |_| {
-                        ctx.spar_fen.set(fen.get_untracked());
-                        ctx.practice_mode.set(PracticeMode::Spar);
-                        ctx.switch_tab.run(Tab::Practice);
+                        ctx.practice.spar_fen.set(fen.get_untracked());
+                        ctx.practice.practice_mode.set(PracticeMode::Spar);
+                        crate::handlers::switch_tab(ctx)(Tab::Practice);
                     }>{move || i18n::t(&language.get(), "practice.spar_from_here")}</button>
                     <button on:click=fetch_lines disabled=move || variant_only.get()>
                         {move || i18n::t(&language.get(), "analysis.lines")}
@@ -755,9 +777,9 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                         {move || i18n::t(&language.get(), "analysis.cloud_eval")}
                     </button>
                     <button on:click=move |_| {
-                        ctx.opening_fen.set(fen.get_untracked());
-                        ctx.opening_mode.set(OpeningMode::Explorer);
-                        ctx.switch_tab.run(Tab::Openings);
+                        ctx.openings.opening_fen.set(fen.get_untracked());
+                        ctx.openings.opening_mode.set(OpeningMode::Explorer);
+                        crate::handlers::switch_tab(ctx)(Tab::Openings);
                     }>{move || i18n::t(&language.get(), "analysis.open_openings")}</button>
                 </div>
                 {move || {
@@ -1191,7 +1213,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                             }
                             edit_moves_for.set(Some(id));
                             moves_text.set(String::new());
-                            let status = ctx.status;
+                            let status = ctx.shell.status;
                             // Outlives the view: the box and its text are app state, and a box
                             // left open without its game's text would save nothing useful.
                             spawn_detached(async move {
@@ -1440,4 +1462,116 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
         </section>
     }
     .into_any()
+}
+
+/// The move tree: the main line and its variations, each a button that
+/// selects its node.
+fn tree_nodes(s: AppState) -> impl Fn() -> AnyView + Copy + 'static {
+    let AnalysisState {
+        ann_ply,
+        annotations,
+        game_detail,
+        goto_sig,
+        report,
+        selected_moves,
+        selected_pgn,
+        tree_current,
+        tree_ply,
+        variant_only,
+        ..
+    } = s.analysis;
+    let SettingsState { language, .. } = s.settings;
+    let select_node = crate::handlers::select_node(s);
+    move || {
+        let detail = game_detail.get();
+        let start_fen = detail.as_ref().map(|d| d.fen.clone()).unwrap_or_default();
+        let mut items = detail
+            .as_ref()
+            .and_then(|d| d.movetext.as_deref())
+            .map(|json| tree_items(&api::parse_movetext(json)))
+            .unwrap_or_default();
+        if items.is_empty() {
+            items = plain_items(&selected_moves.get());
+        }
+        let current = tree_current.get();
+        let labels: std::collections::BTreeMap<usize, api::MoveLabel> = report
+            .get()
+            .map(|r| r.moves.iter().map(|m| (m.ply, m.lichess)).collect())
+            .unwrap_or_default();
+        let anns = annotations.get();
+        let start_cls = if current.is_empty() {
+            "tnode current"
+        } else {
+            "tnode"
+        };
+        let rows = items
+            .into_iter()
+            .map(|item| {
+                let label = if item.depth == 0 {
+                    labels.get(&item.ply).copied().unwrap_or_default()
+                } else {
+                    api::MoveLabel::default()
+                };
+                let ann = find_annotation(&anns, &item.path, item.ply as i64);
+                let marked = ann
+                    .map(|a| {
+                        a.comment.is_some()
+                            || a.nag.unwrap_or(0) != 0
+                            || a.shapes.as_deref().map(|s| s.len() > 2).unwrap_or(false)
+                    })
+                    .unwrap_or(false);
+                let cls = format!(
+                    "tnode {}{}{}",
+                    if current == item.path { "current " } else { "" },
+                    label,
+                    if item.depth > 0 { " variation" } else { "" },
+                );
+                let prefix = format!("{} ", crate::review::move_number(item.ply, &start_fen));
+                let text = if marked {
+                    format!("{prefix}{} •", item.san)
+                } else {
+                    format!("{prefix}{}", item.san)
+                };
+                let clock = item.clock.clone();
+                let style = if item.depth > 0 {
+                    Some(format!("margin-left:{}px", 10 + item.depth * 14))
+                } else {
+                    None
+                };
+                let clicked = item.clone();
+                view! {
+                    <button class=cls style=style on:click=move |_| select_node(clicked.clone())>
+                        {text}
+                        {clock.map(|c| view! { <span class="clock">{c}</span> })}
+                    </button>
+                }
+            })
+            .collect_view();
+        view! {
+            <div class="tree">
+                <button
+                    class=start_cls
+                    on:click=move |_| {
+                        tree_current.set(String::new());
+                        ann_ply.set(0);
+                        tree_ply.set(0);
+                        if variant_only.get_untracked() {
+                            return;
+                        }
+                        let full = game_detail
+                            .with_untracked(|d| d.as_ref().map(crate::model::game_pgn))
+                            .unwrap_or_default();
+                        if !full.is_empty() {
+                            selected_pgn.set(full);
+                        }
+                        goto_sig.set(Some(0));
+                    }
+                >
+                    {move || i18n::t(&language.get(), "common.start")}
+                </button>
+                {rows}
+            </div>
+        }
+        .into_any()
+    }
 }

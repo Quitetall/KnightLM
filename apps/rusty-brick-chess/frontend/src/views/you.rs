@@ -4,7 +4,7 @@
 
 use crate::latest::Tasks;
 use leptos::prelude::*;
-use serde_json::Value;
+use rbc_wire::{MatchView, Player, Side};
 use wasm_bindgen::JsCast;
 
 use crate::ai_api;
@@ -14,7 +14,7 @@ use crate::i18n;
 use crate::model::Tab;
 use crate::views::mistakes::{Solved, Solver, fetch_you, played, read_solved, unsolved};
 use crate::views::play::seats::{is_local, orientation, seat_name, your_color};
-use crate::views::{AppCtx, review::review_title};
+use crate::views::{AppState, review::review_title};
 
 /// Puzzles shown at a time.
 const PUZZLES: usize = 3;
@@ -33,11 +33,11 @@ struct InStudy {
 
 #[derive(Clone, Copy)]
 struct Page {
-    ctx: AppCtx,
+    ctx: AppState,
     tasks: Tasks,
     you: RwSignal<Option<Result<You, String>>>,
     /// An unfinished game, as the match API gives it.
-    live: RwSignal<Option<Value>>,
+    live: RwSignal<Option<MatchView>>,
     study: RwSignal<Option<InStudy>>,
     solved: RwSignal<Solved>,
     /// The mistake open in the solver, if any.
@@ -46,11 +46,11 @@ struct Page {
 
 impl Page {
     fn tr(self, key: &'static str) -> &'static str {
-        i18n::t(&self.ctx.state.language.get(), key)
+        i18n::t(&self.ctx.settings.language.get(), key)
     }
 
     fn tf(self, key: &'static str, args: &[(&str, String)]) -> String {
-        i18n::tf(&self.ctx.state.language.get(), key, args)
+        i18n::tf(&self.ctx.settings.language.get(), key, args)
     }
 
     fn with_you<T>(self, f: impl FnOnce(&You) -> T) -> Option<T> {
@@ -61,10 +61,8 @@ impl Page {
     }
 
     fn review(self, id: i64, white: &str, black: &str) {
-        let lang = self.ctx.state.language.get_untracked();
-        self.ctx
-            .open_review
-            .run((id, review_title(&lang, white, black)));
+        let lang = self.ctx.settings.language.get_untracked();
+        crate::handlers::open_review(self.ctx)((id, review_title(&lang, white, black)));
     }
 
     fn load_live(self) {
@@ -72,21 +70,21 @@ impl Page {
             let Ok(rows) = ai_api::list_ai_matches().await else {
                 return;
             };
-            let human = |row: &Value, key: &str| {
-                row[key]
-                    .as_str()
-                    .and_then(|json| serde_json::from_str::<Value>(json).ok())
-                    .is_some_and(|seat| seat["kind"] == "human")
+            let human = |json: &str| {
+                matches!(
+                    serde_json::from_str::<Player>(json),
+                    Ok(Player::Human { .. })
+                )
             };
             let open = rows.iter().filter(|row| {
-                row["ended"].is_null() && (human(row, "white_json") || human(row, "black_json"))
+                row.ended.is_none() && (human(&row.white_json) || human(&row.black_json))
             });
-            for id in open.filter_map(|row| row["id"].as_str()).take(LOOK_AT) {
+            for id in open.map(|row| row.id.as_str()).take(LOOK_AT) {
                 let Ok(game) = ai_api::get_ai_match(id).await else {
                     continue;
                 };
-                let begun = game["moves"].as_array().is_some_and(|m| !m.is_empty());
-                let playable = game["tournament"] != true && game["result"].is_null();
+                let begun = !game.moves.is_empty();
+                let playable = !game.tournament && game.result.is_none();
                 if begun && playable {
                     self.live.set(Some(game));
                     return;
@@ -121,7 +119,7 @@ impl Page {
     }
 }
 
-pub fn your_chess(ctx: AppCtx) -> impl IntoView {
+pub fn your_chess(ctx: AppState) -> impl IntoView {
     let tasks = Tasks::new();
     let solved = RwSignal::new(read_solved());
     let page = Page {
@@ -173,10 +171,10 @@ fn hero(page: Page, last: Option<YourGame>) -> AnyView {
             <div class="home-card home-start">
                 <h2>{move || page.tr("you.start")}</h2>
                 <div class="home-actions">
-                    <button class="btn primary" data-home="play" on:click=move |_| ctx.switch_tab.run(Tab::Play)>
+                    <button class="btn primary" data-home="play" on:click=move |_| crate::handlers::switch_tab(ctx)(Tab::Play)>
                         {move || page.tr("you.play")}
                     </button>
-                    <button class="btn" data-home="puzzles" on:click=move |_| ctx.switch_tab.run(Tab::Puzzles)>
+                    <button class="btn" data-home="puzzles" on:click=move |_| crate::handlers::switch_tab(ctx)(Tab::Puzzles)>
                         {move || page.tr("home.solve")}
                     </button>
                 </div>
@@ -184,24 +182,20 @@ fn hero(page: Page, last: Option<YourGame>) -> AnyView {
         }
         .into_any();
     };
-    let id = game["id"].as_str().unwrap_or("").to_owned();
-    let title = format!(
-        "{} – {}",
-        seat_name(&game["white"]),
-        seat_name(&game["black"])
-    );
-    let number = (game["moves"].as_array().map_or(0, Vec::len) / 2 + 1).to_string();
-    let turn = match (your_color(&game), game["turn"].as_str()) {
-        (Some(you), Some(turn)) if you == turn => "you.move_yours",
-        (Some(_), _) => "you.move_theirs",
-        (None, Some("black")) => "you.move_black",
-        _ => "you.move_white",
+    let id = game.id.clone();
+    let title = format!("{} – {}", seat_name(&game.white), seat_name(&game.black));
+    let number = (game.moves.len() / 2 + 1).to_string();
+    let turn = match your_color(&game) {
+        Some(you) if you == game.turn.as_str() => "you.move_yours",
+        Some(_) => "you.move_theirs",
+        None if game.turn == Side::Black => "you.move_black",
+        None => "you.move_white",
     };
     debug_assert!(is_local(&game) || your_color(&game).is_some());
     view! {
         <div class="home-card home-hero-game">
             {still_board(
-                game["fen"].as_str().unwrap_or_default().to_owned(),
+                game.fen.clone(),
                 orientation(&game, false),
             )}
             <div>
@@ -213,8 +207,8 @@ fn hero(page: Page, last: Option<YourGame>) -> AnyView {
                         class="btn primary"
                         data-home="resume"
                         on:click=move |_| {
-                            ctx.state.play_match_id.set(Some(id.clone()));
-                            ctx.switch_tab.run(Tab::Play);
+                            ctx.shell.play_match_id.set(Some(id.clone()));
+                            crate::handlers::switch_tab(ctx)(Tab::Play);
                         }
                     >
                         {move || page.tr("you.resume")}
@@ -253,7 +247,7 @@ fn last_hero(page: Page, game: YourGame) -> impl IntoView {
                     {opening.map(|name| format!(" {name}."))}
                 </p>
                 <div class="home-actions">
-                    <button class="btn primary" data-home="play" on:click=move |_| ctx.switch_tab.run(Tab::Play)>
+                    <button class="btn primary" data-home="play" on:click=move |_| crate::handlers::switch_tab(ctx)(Tab::Play)>
                         {move || page.tr("you.play")}
                     </button>
                     <button class="btn" data-home="review-last" on:click=move |_| page.review(id, &white, &black)>
@@ -283,7 +277,7 @@ fn result_of(game: &YourGame) -> (&'static str, String) {
 
 /// "3 best moves, 1 inaccuracy, 0 mistakes, 0 blunders" for your moves.
 fn counts_line(page: Page, counts: &LabelCounts) -> String {
-    let lang = page.ctx.state.language.get();
+    let lang = page.ctx.settings.language.get();
     [
         (counts.best, "you.n_best_1", "you.n_best"),
         (counts.inaccuracy, "you.n_inaccuracy_1", "you.n_inaccuracy"),
@@ -462,7 +456,7 @@ fn study_card(page: Page, study: InStudy) -> impl IntoView {
                     class="btn"
                     on:click=move |_| {
                         crate::views::study::open_next(&id);
-                        page.ctx.switch_tab.run(Tab::Study);
+                        crate::handlers::switch_tab(page.ctx)(Tab::Study);
                     }
                 >
                     {move || page.tr("you.study_open")}
@@ -564,7 +558,7 @@ fn solver(page: Page, mistake: YourMistake, left: Memo<Vec<YourMistake>>) -> imp
                     <button class="btn" on:click={
                         let opponent = mistake.opponent.clone();
                         move |_| {
-                            let you = i18n::t(&page.ctx.state.language.get_untracked(), "you.you").to_owned();
+                            let you = i18n::t(&page.ctx.settings.language.get_untracked(), "you.you").to_owned();
                             let (white, black) = if mistake.as_white {
                                 (you, opponent.clone())
                             } else {
@@ -620,7 +614,7 @@ fn openings(page: Page) -> Option<impl IntoView> {
                             view! {
                                 <tr>
                                     <th scope="row">{o.name}</th>
-                                    <td>{move || i18n::side(&page.ctx.state.language.get(), o.as_white)}</td>
+                                    <td>{move || i18n::side(&page.ctx.settings.language.get(), o.as_white)}</td>
                                     <td class="r">{n}</td>
                                     <td class="r">{format!("{score:.0}%")}</td>
                                     <td>

@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 
 use crate::Db;
 use crate::positions::{normalize_key, parse_position, position_key};
+use rbc_wire::{Continuation, Explorer};
 
 // ---------------------------------------------------------------------------
 // Openings (CC0 Lichess chess-openings)
@@ -19,23 +20,6 @@ use crate::positions::{normalize_key, parse_position, position_key};
 pub struct Opening {
     pub eco: String,
     pub name: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Continuation {
-    pub uci: String,
-    pub san: String,
-    pub games: i64,
-    pub white: i64,
-    pub draw: i64,
-    pub black: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Explorer {
-    pub eco: Option<String>,
-    pub name: Option<String>,
-    pub continuations: Vec<Continuation>,
 }
 
 /// How many plies of every game `opening_moves` covers.

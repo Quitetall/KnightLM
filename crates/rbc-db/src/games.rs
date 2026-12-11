@@ -9,32 +9,7 @@ use std::collections::BTreeMap;
 use crate::Db;
 use crate::catalogs::{game_names, refresh_catalogs};
 use crate::explorer::adjust_opening_index;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Game {
-    pub id: i64,
-    pub event: Option<String>,
-    pub site: Option<String>,
-    pub date: Option<String>,
-    pub round: Option<String>,
-    pub white: String,
-    pub white_elo: Option<i32>,
-    pub black: String,
-    pub black_elo: Option<i32>,
-    pub result: String,
-    pub fen: String,
-    /// Main-line SAN, space separated.
-    pub moves: String,
-    /// Full PGN movetext tree (mainline + variations + comments + NAGs) as JSON.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub movetext: Option<String>,
-    pub ply_count: i64,
-    pub time_control: Option<String>,
-    pub other: Option<BTreeMap<String, String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub variant: Option<String>,
-    pub added_at: String,
-}
+use rbc_wire::{Game, QueryResponse};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GameQuery {
@@ -57,12 +32,6 @@ pub struct GameQuery {
     pub sort: Option<String>,
     pub limit: Option<u32>,
     pub offset: Option<u32>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct QueryResponse {
-    pub games: Vec<Game>,
-    pub total: i64,
 }
 
 /// A player's results over all their stored games.

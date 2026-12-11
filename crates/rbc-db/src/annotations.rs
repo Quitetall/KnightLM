@@ -5,18 +5,7 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 use crate::Db;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Annotation {
-    pub id: i64,
-    pub game_id: i64,
-    pub ply: i64,
-    #[serde(default)]
-    pub path: Option<String>,
-    pub comment: Option<String>,
-    pub nag: Option<i64>,
-    pub shapes: Option<String>,
-}
+use rbc_wire::Annotation;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AnnotationInput {
@@ -33,8 +22,17 @@ pub struct AnnotationInput {
 impl Db {
     /// One annotation per node: saving again replaces the previous one.
     /// A node is identified by its tree path when given, otherwise by ply.
-    pub fn add_annotation(&self, input: &AnnotationInput) -> Result<i64> {
+    /// `None` when there is no such game.
+    pub fn add_annotation(&self, input: &AnnotationInput) -> Result<Option<i64>> {
         self.write(|tx| {
+            let game: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM games WHERE id = ?1)",
+                [input.game_id],
+                |row| row.get(0),
+            )?;
+            if !game {
+                return Ok(None);
+            }
             match input.path.as_deref().filter(|p| !p.is_empty()) {
                 Some(path) => tx.execute(
                     "DELETE FROM annotations WHERE game_id = ?1 AND path = ?2",
@@ -58,7 +56,7 @@ impl Db {
                     input.shapes
                 ],
             )?;
-            Ok(tx.last_insert_rowid())
+            Ok(Some(tx.last_insert_rowid()))
         })
     }
 

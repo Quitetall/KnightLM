@@ -33,25 +33,23 @@ mod studies;
 mod tree;
 mod workspaces;
 
-pub use ai::{AiEventRow, AiSession, AiTurn, AiTurnInput, SessionProfile};
-pub use annotations::{Annotation, AnnotationInput};
+pub use ai::{AiEventRow, AiTurnInput, SessionProfile};
+pub use annotations::AnnotationInput;
 pub use approvals::{AiApproval, AiApprovalInput};
-pub use boards::{Board, BoardWriteError};
-pub use catalogs::{EventRow, PlayerRow, Stats};
-pub use collections::Collection;
-pub use evals::{EvalRow, GameTags};
-pub use explorer::{Continuation, Explorer, Opening, classify_opening};
-pub use games::{Game, GameQuery, PlayerRecord, QueryResponse};
+pub use boards::BoardWriteError;
+pub use explorer::{Opening, classify_opening};
+pub use games::{GameQuery, PlayerRecord};
 pub use import::ArchiveGame;
-pub use matches::AiMatch;
 pub use migrate::SCHEMA_VERSION;
 pub use positions::normalize_variant;
 pub use providers::ProviderRow;
-pub use puzzles::{Puzzle, PuzzleAttempt};
+pub use rbc_wire::{
+    AiMatch, AiSession, AiTurn, Annotation, Board, Chapter, Collection, Continuation, EvalRow,
+    EventRow, Explorer, Game, GameTags, PlayerRow, Puzzle, PuzzleAttempt, QueryResponse,
+    Repertoire, RepertoireCard, Stats, Study, StudyProgress, StudyVersion, Workspace,
+};
 pub use refusal::Refusal;
-pub use repertoire::{Repertoire, RepertoireCard};
-pub use studies::{Chapter, Study, StudyProgress, StudyVersion};
-pub use workspaces::Workspace;
+pub use studies::{NewBoard, NewChapter, NewStudy};
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, TransactionBehavior};

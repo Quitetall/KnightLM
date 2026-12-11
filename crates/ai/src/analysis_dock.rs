@@ -10,41 +10,17 @@
 // See `board.rs`: a refusal is the tool's whole answer.
 #![allow(clippy::result_large_err)]
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use shakmaty::{CastlingMode, Chess, san::SanPlus, uci::UciMove};
 
 use crate::agent::{AgentLoop, ToolHost, TurnContext, TurnPlan};
-use crate::board::{Arrow, Circle, args, parse_position, resolve_move, square_ok};
+use crate::board::{args, parse_position, resolve_move, square_ok};
 use crate::protocol::{ErrorInfo, ModelRef, ToolCall, ToolResult, result_code};
 use crate::provider::{Cancellation, Provider};
 use crate::reads::{Engine, engine_answer, legal_moves_answer, position_answer};
 use crate::result::{ok, refused};
 use crate::tools::ToolRegistry;
-
-/// A change for the client to make on the person's board.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
-pub enum ClientAction {
-    Arrow(Arrow),
-    Circle(Circle),
-    /// Remove every arrow and circle the assistant drew.
-    Clear,
-    /// Play this move from the position the turn was about.
-    Move {
-        uci: String,
-        san: String,
-    },
-}
-
-/// What one dock turn said and did.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Reply {
-    pub reply: String,
-    /// In the order the model asked for them.
-    pub actions: Vec<ClientAction>,
-    /// Every tool the model called, refused calls too.
-    pub tools: Vec<String>,
-}
+use rbc_wire::{Arrow, Circle, ClientAction, DockReply};
 
 /// One dock turn: `provider` answers `message` about the position `fen` with
 /// the dock's tools. `depth` is the engine's depth when the model names none.
@@ -60,7 +36,7 @@ pub fn turn(
     fen: &str,
     depth: u32,
     message: &str,
-) -> Result<Reply, ErrorInfo> {
+) -> Result<DockReply, ErrorInfo> {
     let registry = ToolRegistry::analysis_dock();
     let mut host = DockHost {
         position: parse_position(fen),
@@ -96,7 +72,7 @@ pub fn turn(
     {
         return Err(error);
     }
-    Ok(Reply {
+    Ok(DockReply {
         reply,
         actions: host.actions,
         tools: outcome

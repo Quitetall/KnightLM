@@ -7,29 +7,19 @@
 
 use axum::Json;
 use axum::extract::{Path, State};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::api::blocking;
 use crate::api::{ApiError, AppState};
 use crate::providers::{
-    LOCAL_CANDIDATES, LocalEndpoint, ModelCard, ProbeError, Probed, acceptable_base_url,
-    capabilities_of, probe_endpoint_models, resolve_secret, validate_key_ref,
+    LOCAL_CANDIDATES, ProbeError, Probed, acceptable_base_url, capabilities_of,
+    probe_endpoint_models, resolve_secret, validate_key_ref,
 };
-
-#[derive(Deserialize)]
-pub struct NewProvider {
-    /// Filled from `preset` when empty.
-    #[serde(default)]
-    pub label: String,
-    #[serde(default)]
-    pub base_url: String,
-    #[serde(default)]
-    pub key_ref: Option<String>,
-    /// A preset id (`knightlm`); its values fill any field left empty.
-    #[serde(default)]
-    pub preset: Option<String>,
-}
+use rbc_wire::{
+    LocalEndpoint, LocalScan, ModelCard, ModelSeats, NewProvider, ProbeFailure, Provider,
+    ProviderList, ProviderTest, SeatRef,
+};
 
 #[derive(Deserialize)]
 pub struct EditProvider {
@@ -52,7 +42,7 @@ where
 
 /// A row as the client sees it. Blocking: whether its key resolves can mean a
 /// keyring lookup that waits for a person.
-fn provider_json(row: &rbc_db::ProviderRow) -> Value {
+fn provider_view(row: &rbc_db::ProviderRow) -> Provider {
     let models: Vec<ModelCard> = serde_json::from_str(&row.models_json).unwrap_or_default();
     // Whether the named secret resolves, and from where. Never the value.
     let (resolved, source) = match row.key_ref.as_deref() {
@@ -63,36 +53,36 @@ fn provider_json(row: &rbc_db::ProviderRow) -> Value {
         },
         None => (false, "no reference".to_string()),
     };
-    json!({
-        "id": row.id,
-        "label": row.label,
-        "kind": row.kind,
-        "base_url": row.base_url,
-        "key_ref": row.key_ref,
-        "key_resolves": resolved,
-        "key_source": source,
-        "models": models,
-        "created": row.created,
-        "updated": row.updated,
-    })
+    Provider {
+        id: row.id.clone(),
+        label: row.label.clone(),
+        kind: row.kind.clone(),
+        base_url: row.base_url.clone(),
+        key_ref: row.key_ref.clone(),
+        key_resolves: resolved,
+        key_source: source,
+        models,
+        created: row.created,
+        updated: row.updated,
+    }
 }
 
 /// One row as the client sees it, worked out off the async workers.
-async fn one_provider_json(row: rbc_db::ProviderRow) -> Result<Json<Value>, ApiError> {
-    Ok(Json(blocking(move || provider_json(&row)).await?))
+async fn one_provider(row: rbc_db::ProviderRow) -> Result<Json<Provider>, ApiError> {
+    Ok(Json(blocking(move || provider_view(&row)).await?))
 }
 
-pub async fn list_providers(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
-    let providers: Vec<Value> = state
-        .with_db(|db| Ok(db.list_providers()?.iter().map(provider_json).collect()))
+pub async fn list_providers(State(state): State<AppState>) -> Result<Json<ProviderList>, ApiError> {
+    let providers = state
+        .with_db(|db| Ok(db.list_providers()?.iter().map(provider_view).collect()))
         .await?;
-    Ok(Json(json!({ "providers": providers })))
+    Ok(Json(ProviderList { providers }))
 }
 
 pub async fn add_provider(
     State(state): State<AppState>,
     Json(mut body): Json<NewProvider>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Json<Provider>, ApiError> {
     let mut kind = crate::providers::OPENAI_KIND;
     if let Some(id) = body.preset.as_deref() {
         let preset = crate::providers::preset(id)
@@ -145,14 +135,14 @@ pub async fn add_provider(
             Ok(row)
         })
         .await?;
-    one_provider_json(row).await
+    one_provider(row).await
 }
 
 pub async fn edit_provider(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(body): Json<EditProvider>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Json<Provider>, ApiError> {
     if let Some(base) = body.base_url.as_deref()
         && !acceptable_base_url(base)
     {
@@ -183,7 +173,7 @@ pub async fn edit_provider(
         })
         .await?;
     match updated {
-        Some(row) => one_provider_json(row).await,
+        Some(row) => one_provider(row).await,
         None => Err(ApiError::NotFound),
     }
 }
@@ -197,19 +187,6 @@ pub async fn delete_provider(
         .with_db(move |db| {
             if !db.delete_provider(&id)? {
                 return Ok(false);
-            }
-            // A stored seat naming the deleted provider would fail every later coach
-            // turn and every seat save; it falls back to its default instead.
-            let reference = format!("{REGISTERED_PREFIX}{id}");
-            let mut seats = load_seats(db);
-            let before = seats.clone();
-            for seat in [&mut seats.white, &mut seats.black, &mut seats.coach] {
-                if seat.as_ref().is_some_and(|seat| seat.provider == reference) {
-                    *seat = None;
-                }
-            }
-            if seats != before {
-                store_seats(db, &seats)?;
             }
             let _ = db.append_audit("person", "provider.delete", "provider", &id, "{}");
             Ok(true)
@@ -275,19 +252,34 @@ async fn probe(
 /// The typed answer of a connection test: `ok`, a stable `error.code` when it
 /// failed, the model count, and the round trip. `detail` repeats the message for
 /// older clients.
-async fn run_probe(base_url: String, key_ref: Option<String>, model: Option<String>) -> Value {
-    let (outcome, latency) = probe(base_url, key_ref, model).await;
+async fn run_probe(
+    base_url: String,
+    key_ref: Option<String>,
+    model: Option<String>,
+) -> ProviderTest {
+    let (outcome, latency_ms) = probe(base_url, key_ref, model).await;
     match outcome {
-        Ok(probed) => json!({
-            "ok": true, "error": null, "detail": "",
-            "models": probed.ids.len(), "model_ids": probed.ids, "latency_ms": latency,
-            "knightlm": probed.knightlm,
-        }),
-        Err(error) => json!({
-            "ok": false, "error": { "code": error.code, "message": error.message },
-            "detail": error.message, "models": 0, "model_ids": [], "latency_ms": latency,
-            "knightlm": false,
-        }),
+        Ok(probed) => ProviderTest {
+            ok: true,
+            error: None,
+            detail: String::new(),
+            models: probed.ids.len(),
+            model_ids: probed.ids,
+            latency_ms,
+            knightlm: probed.knightlm,
+        },
+        Err(error) => ProviderTest {
+            ok: false,
+            detail: error.message.clone(),
+            error: Some(ProbeFailure {
+                code: error.code.to_owned(),
+                message: error.message,
+            }),
+            models: 0,
+            model_ids: Vec::new(),
+            latency_ms,
+            knightlm: false,
+        },
     }
 }
 
@@ -296,16 +288,16 @@ pub async fn test_provider(
     State(state): State<AppState>,
     Path(id): Path<String>,
     body: Option<Json<ProbeBody>>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Json<ProviderTest>, ApiError> {
     let row = registered(&state, &id).await?;
     let model = body.and_then(|Json(body)| body.model);
     let answer = run_probe(row.base_url.clone(), row.key_ref.clone(), model).await;
-    remember_knightlm(&state, &row, answer["knightlm"] == json!(true)).await;
+    remember_knightlm(&state, &row, answer.knightlm).await;
     Ok(Json(answer))
 }
 
 /// What is running on this machine right now.
-pub async fn scan_local() -> Json<Value> {
+pub async fn scan_local() -> Json<LocalScan> {
     let mut found = Vec::new();
     for (label, default) in LOCAL_CANDIDATES {
         let (base_url, models) = match crate::providers::candidate_base(label, default) {
@@ -346,7 +338,7 @@ pub async fn scan_local() -> Json<Value> {
             Vec::new()
         },
     });
-    Json(json!({ "endpoints": found }))
+    Json(LocalScan { endpoints: found })
 }
 
 /// A connection test that finds a KnightLM server (`owned_by: "knightlm"`) stores the kind,
@@ -376,47 +368,33 @@ async fn registered(state: &AppState, id: &str) -> Result<rbc_db::ProviderRow, A
 /// checkpoint) keep their existing meaning.
 pub const REGISTERED_PREFIX: &str = "provider:";
 
-/// One model seat: which provider, which model name.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SeatRef {
-    pub provider: String,
-    pub model: String,
-}
-
-/// Which model holds each seat, and whether chat is on. Stored in the settings
-/// table, so it survives a restart; a match carries its own seats and these are
-/// what a new match and a coach turn start from.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ModelSeats {
-    #[serde(default)]
-    pub white: Option<SeatRef>,
-    #[serde(default)]
-    pub black: Option<SeatRef>,
-    #[serde(default)]
-    pub coach: Option<SeatRef>,
-    /// Chat on: a coach turn. Off: the competition (play) harness. Unset follows
-    /// the match (a casual game chats, a rated one never does).
-    #[serde(default)]
-    pub chat: Option<bool>,
-}
-
 const SEATS_KEY: &str = "model_seats";
-
-fn store_seats(db: &rbc_db::Db, seats: &ModelSeats) -> anyhow::Result<()> {
-    db.set_setting(SEATS_KEY, &serde_json::to_string(seats)?)
-}
 
 /// The stored seats, read off the async workers.
 pub async fn stored_seats(state: &AppState) -> Result<ModelSeats, ApiError> {
-    state.with_db(|db| Ok(load_seats(db))).await
+    state.with_db(load_seats).await
 }
 
-fn load_seats(db: &rbc_db::Db) -> ModelSeats {
-    db.settings()
-        .ok()
-        .and_then(|settings| settings.get(SEATS_KEY).cloned())
+/// The stored seats, with a seat empty whose registered provider is gone. It
+/// would fail every later coach turn and every seat save, so it falls back to
+/// its default. Checking here rather than when a provider is deleted means no
+/// seat saved meanwhile is lost, and none outlives its provider.
+fn load_seats(db: &rbc_db::Db) -> anyhow::Result<ModelSeats> {
+    let mut seats: ModelSeats = db
+        .setting(SEATS_KEY)?
         .and_then(|json| serde_json::from_str(&json).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let registered: Vec<String> = db.list_providers()?.into_iter().map(|row| row.id).collect();
+    for seat in [&mut seats.white, &mut seats.black, &mut seats.coach] {
+        let gone = seat
+            .as_ref()
+            .and_then(|seat| seat.provider.strip_prefix(REGISTERED_PREFIX))
+            .is_some_and(|id| !registered.iter().any(|known| known == id));
+        if gone {
+            *seat = None;
+        }
+    }
+    Ok(seats)
 }
 
 fn check_seat(db: &rbc_db::Db, name: &str, seat: &SeatRef) -> Result<(), ApiError> {
@@ -450,14 +428,14 @@ fn check_seat(db: &rbc_db::Db, name: &str, seat: &SeatRef) -> Result<(), ApiErro
     Ok(())
 }
 
-pub async fn get_seats(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
-    Ok(Json(json!(stored_seats(&state).await?)))
+pub async fn get_seats(State(state): State<AppState>) -> Result<Json<ModelSeats>, ApiError> {
+    Ok(Json(stored_seats(&state).await?))
 }
 
 pub async fn put_seats(
     State(state): State<AppState>,
     Json(seats): Json<ModelSeats>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Json<ModelSeats>, ApiError> {
     let db = state.db.clone();
     blocking(move || {
         for (name, seat) in [
@@ -469,8 +447,8 @@ pub async fn put_seats(
                 check_seat(&db, name, seat)?;
             }
         }
-        store_seats(&db, &seats)?;
-        Ok(Json(json!(seats)))
+        db.set_setting(SEATS_KEY, &serde_json::to_string(&seats)?)?;
+        Ok(Json(seats))
     })
     .await?
 }

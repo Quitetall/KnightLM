@@ -8,8 +8,8 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, ensure};
 
 use super::extract::extract_python;
-use super::python::{self, Candidate, Kind, PythonInfo};
-use super::{Code, Phase, Runtime, coded};
+use super::python::{self, Candidate, Kind};
+use super::{Code, Phase, PythonInfo, Runtime, coded};
 
 impl Runtime {
     fn requirements_file(&self) -> Result<PathBuf> {

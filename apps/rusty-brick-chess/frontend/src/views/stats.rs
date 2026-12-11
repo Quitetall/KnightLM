@@ -3,9 +3,9 @@
 use leptos::prelude::*;
 
 use crate::i18n;
-use crate::views::AppCtx;
+use crate::views::AppState;
 
-pub fn stats_view(ctx: AppCtx) -> impl IntoView {
+pub fn stats_view(ctx: AppState) -> impl IntoView {
     let card = |label: &'static str, value: i64| {
         view! {
             <div class="stat-card">
@@ -14,29 +14,29 @@ pub fn stats_view(ctx: AppCtx) -> impl IntoView {
             </div>
         }
     };
-    let s = ctx.stats.get();
+    let s = ctx.library.stats.get();
     view! {
         <section class="panel">
             <div class="panel-head">
-                <h2>{move || i18n::t(&ctx.language.get(), "db.statistics")}</h2>
-                <span class="muted">{move || ctx.db_list.get().into_iter().find(|d| d.current).map(|d| d.name).unwrap_or_default()}</span>
+                <h2>{move || i18n::t(&ctx.settings.language.get(), "db.statistics")}</h2>
+                <span class="muted">{move || ctx.library.db_list.get().into_iter().find(|d| d.current).map(|d| d.name).unwrap_or_default()}</span>
             </div>
             <div class="stat-grid">
-                {card(i18n::t(&ctx.language.get(), "db.games"), s.games)}
-                {card(i18n::t(&ctx.language.get(), "db.white_wins"), s.white_wins)}
-                {card(i18n::t(&ctx.language.get(), "db.draws"), s.draws)}
-                {card(i18n::t(&ctx.language.get(), "db.black_wins"), s.black_wins)}
-                {card(i18n::t(&ctx.language.get(), "db.unfinished"), s.unfinished)}
-                {card(i18n::t(&ctx.language.get(), "db.players"), s.players)}
-                {card(i18n::t(&ctx.language.get(), "db.events"), s.events)}
-                {card(i18n::t(&ctx.language.get(), "db.collections"), s.collections)}
-                {card(i18n::t(&ctx.language.get(), "nav.puzzles"), s.puzzles)}
+                {card(i18n::t(&ctx.settings.language.get(), "db.games"), s.games)}
+                {card(i18n::t(&ctx.settings.language.get(), "db.white_wins"), s.white_wins)}
+                {card(i18n::t(&ctx.settings.language.get(), "db.draws"), s.draws)}
+                {card(i18n::t(&ctx.settings.language.get(), "db.black_wins"), s.black_wins)}
+                {card(i18n::t(&ctx.settings.language.get(), "db.unfinished"), s.unfinished)}
+                {card(i18n::t(&ctx.settings.language.get(), "db.players"), s.players)}
+                {card(i18n::t(&ctx.settings.language.get(), "db.events"), s.events)}
+                {card(i18n::t(&ctx.settings.language.get(), "db.collections"), s.collections)}
+                {card(i18n::t(&ctx.settings.language.get(), "nav.puzzles"), s.puzzles)}
             </div>
             <div class="catalog-row">
                 <div class="catalog">
-                    <div class="panel-sub">{move || i18n::t(&ctx.language.get(), "db.most_active")}</div>
+                    <div class="panel-sub">{move || i18n::t(&ctx.settings.language.get(), "db.most_active")}</div>
                     {move || {
-                        ctx.stats
+                        ctx.library.stats
                             .get()
                             .top_players
                             .into_iter()
@@ -56,9 +56,9 @@ pub fn stats_view(ctx: AppCtx) -> impl IntoView {
                     }}
                 </div>
                 <div class="catalog">
-                    <div class="panel-sub">{move || i18n::t(&ctx.language.get(), "db.events")}</div>
+                    <div class="panel-sub">{move || i18n::t(&ctx.settings.language.get(), "db.events")}</div>
                     {move || {
-                        ctx.stats
+                        ctx.library.stats
                             .get()
                             .top_events
                             .into_iter()

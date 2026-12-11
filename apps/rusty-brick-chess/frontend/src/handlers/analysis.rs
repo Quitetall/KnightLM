@@ -4,22 +4,26 @@ use crate::latest::spawn_detached;
 use leptos::prelude::*;
 
 use crate::model::*;
+use crate::views::AnalysisState;
 use crate::views::AppState;
+use crate::views::ClockState;
+use crate::views::EditorState;
+use crate::views::OpeningState;
+use crate::views::SettingsState;
+use crate::views::ShellState;
 use crate::{api, i18n};
 use leptos::ev::MouseEvent;
 
-pub(crate) fn run_analysis(
-    s: AppState,
-    analysis_position: Memo<AnalysisPosition>,
-) -> impl Fn(MouseEvent) + Copy + 'static {
-    let AppState {
+pub(crate) fn run_analysis(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
+    let AnalysisState {
+        analysis_position,
         analysis,
         analyzing,
         evals,
-        settings_depth,
-        status,
         ..
-    } = s;
+    } = s.analysis;
+    let ShellState { status, .. } = s.shell;
+    let SettingsState { settings_depth, .. } = s.settings;
     move |_| {
         let position = analysis_position.get_untracked();
         if position.fen.is_empty() || analyzing.get_untracked() {
@@ -33,6 +37,7 @@ pub(crate) fn run_analysis(
                     let ply = position.ply as i64;
                     let row = api::EvalRow {
                         ply,
+                        depth: a.depth,
                         cp: a.score_cp,
                         mate: a.mate,
                     };
@@ -56,15 +61,15 @@ pub(crate) fn run_analysis(
 pub(crate) fn add_line_to_repertoire(
     s: AppState,
 ) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         analysis_rep,
         game_detail,
-        language,
-        reps,
-        status,
         tree_current,
         ..
-    } = s;
+    } = s.analysis;
+    let ShellState { status, .. } = s.shell;
+    let OpeningState { reps, .. } = s.openings;
+    let SettingsState { language, .. } = s.settings;
     move |_: leptos::ev::MouseEvent| {
         let Some(repertoire) = Some(analysis_rep.get()).filter(|id| *id > 0) else {
             status.set(i18n::t(&language.get(), "status.m03").into());
@@ -112,7 +117,7 @@ pub(crate) fn add_line_to_repertoire(
 }
 
 pub(crate) fn adopt_detail(s: AppState) -> impl Fn(api::GameDetail) + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         ann_ply,
         annotations,
         edit_moves_for,
@@ -127,7 +132,7 @@ pub(crate) fn adopt_detail(s: AppState) -> impl Fn(api::GameDetail) + Copy + 'st
         tree_current,
         tree_ply,
         ..
-    } = s;
+    } = s.analysis;
     move |d: api::GameDetail| {
         // A tree edit's answer for a game you have since left is not this
         // game's tree: adopting it would show A's moves on B and send B's id
@@ -136,7 +141,7 @@ pub(crate) fn adopt_detail(s: AppState) -> impl Fn(api::GameDetail) + Copy + 'st
         if selected_game_id.get_untracked() != Some(id) {
             return;
         }
-        selected_pgn.set(d.pgn());
+        selected_pgn.set(crate::model::game_pgn(&d));
         selected_moves.set(d.sans());
         game_detail.set(Some(d));
         evals.set(Vec::new());
@@ -166,9 +171,8 @@ fn tree_edit(
     edit: impl std::future::Future<Output = Result<api::GameDetail, String>> + 'static,
     done: impl FnOnce(&str) -> String + 'static,
 ) {
-    let AppState {
-        language, status, ..
-    } = s;
+    let ShellState { status, .. } = s.shell;
+    let SettingsState { language, .. } = s.settings;
     let adopt_detail = adopt_detail(s);
     let reload = crate::handlers::reload(s);
     spawn_detached(async move {
@@ -184,12 +188,12 @@ fn tree_edit(
 }
 
 pub(crate) fn apply_moves(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         edit_moves_for,
         moves_text,
         selected_game_id,
         ..
-    } = s;
+    } = s.analysis;
     move |_| {
         // The box holds the moves of the game it was opened for, and only
         // that game's.
@@ -207,13 +211,13 @@ pub(crate) fn apply_moves(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
 }
 
 pub(crate) fn delete_tree_from_here(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
-    let AppState {
-        language,
+    let AnalysisState {
         selected_game_id,
-        status,
         tree_current,
         ..
-    } = s;
+    } = s.analysis;
+    let ShellState { status, .. } = s.shell;
+    let SettingsState { language, .. } = s.settings;
     move |_| {
         let Some(id) = selected_game_id.get_untracked() else {
             return;
@@ -232,13 +236,13 @@ pub(crate) fn delete_tree_from_here(s: AppState) -> impl Fn(MouseEvent) + Copy +
 }
 
 pub(crate) fn promote_selected(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
-    let AppState {
-        language,
+    let AnalysisState {
         selected_game_id,
-        status,
         tree_current,
         ..
-    } = s;
+    } = s.analysis;
+    let ShellState { status, .. } = s.shell;
+    let SettingsState { language, .. } = s.settings;
     move |_| {
         let Some(id) = selected_game_id.get_untracked() else {
             return;
@@ -257,12 +261,12 @@ pub(crate) fn promote_selected(s: AppState) -> impl Fn(MouseEvent) + Copy + 'sta
 }
 
 pub(crate) fn truncate_moves(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         selected_game_id,
         tree_current,
         tree_ply,
         ..
-    } = s;
+    } = s.analysis;
     move |_| {
         let Some(id) = selected_game_id.get_untracked() else {
             return;
@@ -282,14 +286,14 @@ pub(crate) fn truncate_moves(s: AppState) -> impl Fn(MouseEvent) + Copy + 'stati
 pub(crate) fn add_game_to_repertoire(
     s: AppState,
 ) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         analysis_rep,
-        language,
-        reps,
         selected_game_id,
-        status,
         ..
-    } = s;
+    } = s.analysis;
+    let ShellState { status, .. } = s.shell;
+    let OpeningState { reps, .. } = s.openings;
+    let SettingsState { language, .. } = s.settings;
     move |_: leptos::ev::MouseEvent| {
         let Some(repertoire) = Some(analysis_rep.get()).filter(|id| *id > 0) else {
             status.set(i18n::t(&language.get(), "status.m03").into());
@@ -316,16 +320,14 @@ pub(crate) fn add_game_to_repertoire(
     }
 }
 
-pub(crate) fn fetch_lines(
-    s: AppState,
-    analysis_position: Memo<AnalysisPosition>,
-) -> impl Fn(MouseEvent) + Copy + 'static {
-    let AppState {
+pub(crate) fn fetch_lines(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
+    let AnalysisState {
+        analysis_position,
         lines,
-        settings_depth,
-        status,
         ..
-    } = s;
+    } = s.analysis;
+    let ShellState { status, .. } = s.shell;
+    let SettingsState { settings_depth, .. } = s.settings;
     move |_| {
         let position = analysis_position.get_untracked();
         if position.fen.is_empty() {
@@ -333,10 +335,10 @@ pub(crate) fn fetch_lines(
         }
         spawn_detached(async move {
             let body = api::AnalyzeBody {
-                fen: &position.fen,
-                variant: &position.variant,
-                depth: settings_depth.get_untracked(),
-                lines: 3,
+                fen: position.fen.clone(),
+                variant: Some(position.variant.clone()),
+                depth: Some(settings_depth.get_untracked()),
+                lines: Some(3),
                 engines: api::Engines::Default,
             };
             let reply = api::ask_engines(&body).await;
@@ -349,16 +351,14 @@ pub(crate) fn fetch_lines(
     }
 }
 
-pub(crate) fn fetch_engine_lines(
-    s: AppState,
-    analysis_position: Memo<AnalysisPosition>,
-) -> impl Fn(MouseEvent) + Copy + 'static {
-    let AppState {
+pub(crate) fn fetch_engine_lines(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
+    let AnalysisState {
+        analysis_position,
         engine_results,
-        settings_depth,
-        status,
         ..
-    } = s;
+    } = s.analysis;
+    let ShellState { status, .. } = s.shell;
+    let SettingsState { settings_depth, .. } = s.settings;
     move |_| {
         let position = analysis_position.get_untracked();
         if position.fen.is_empty() {
@@ -367,10 +367,10 @@ pub(crate) fn fetch_engine_lines(
         engine_results.set(Vec::new());
         spawn_detached(async move {
             let body = api::AnalyzeBody {
-                fen: &position.fen,
-                variant: &position.variant,
-                depth: settings_depth.get_untracked(),
-                lines: 3,
+                fen: position.fen.clone(),
+                variant: Some(position.variant.clone()),
+                depth: Some(settings_depth.get_untracked()),
+                lines: Some(3),
                 engines: api::Engines::All,
             };
             let reply = api::ask_engines(&body).await;
@@ -386,18 +386,18 @@ pub(crate) fn fetch_engine_lines(
 }
 
 pub(crate) fn save_annotation(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         ann_nag,
         ann_ply,
         ann_text,
         annotations,
-        language,
         selected_game_id,
         shapes,
-        status,
         tree_current,
         ..
-    } = s;
+    } = s.analysis;
+    let ShellState { status, .. } = s.shell;
+    let SettingsState { language, .. } = s.settings;
     move |_| {
         let Some(id) = selected_game_id.get() else {
             return;
@@ -437,19 +437,19 @@ pub(crate) fn save_annotation(s: AppState) -> impl Fn(MouseEvent) + Copy + 'stat
 }
 
 pub(crate) fn select_node(s: AppState) -> impl Fn(TreeItem) + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         ann_ply,
-        clock_active,
         game_detail,
         goto_sig,
-        language,
         selected_pgn,
-        status,
         tree_current,
         tree_ply,
         variant_only,
         ..
-    } = s;
+    } = s.analysis;
+    let ShellState { status, .. } = s.shell;
+    let ClockState { clock_active, .. } = s.clock;
+    let SettingsState { language, .. } = s.settings;
     move |item: TreeItem| {
         tree_current.set(item.path.clone());
         ann_ply.set(item.ply as i64);
@@ -461,7 +461,7 @@ pub(crate) fn select_node(s: AppState) -> impl Fn(TreeItem) + Copy + 'static {
         clock_active.set(false);
         if item.depth == 0 {
             let full = game_detail
-                .with_untracked(|d| d.as_ref().map(api::GameDetail::pgn))
+                .with_untracked(|d| d.as_ref().map(crate::model::game_pgn))
                 .unwrap_or_default();
             if !full.is_empty() && full != selected_pgn.get_untracked() {
                 selected_pgn.set(full);
@@ -480,128 +480,19 @@ pub(crate) fn select_node(s: AppState) -> impl Fn(TreeItem) + Copy + 'static {
     }
 }
 
-pub(crate) fn tree_nodes(s: AppState) -> impl Fn() -> AnyView + Copy + 'static {
-    let AppState {
-        ann_ply,
-        annotations,
-        game_detail,
-        goto_sig,
-        language,
-        report,
-        selected_moves,
-        selected_pgn,
-        tree_current,
-        tree_ply,
-        variant_only,
-        ..
-    } = s;
-    let select_node = crate::handlers::select_node(s);
-    move || {
-        let detail = game_detail.get();
-        let start_fen = detail.as_ref().map(|d| d.fen.clone()).unwrap_or_default();
-        let mut items = detail
-            .as_ref()
-            .and_then(|d| d.movetext.as_deref())
-            .map(|json| tree_items(&api::parse_movetext(json)))
-            .unwrap_or_default();
-        if items.is_empty() {
-            items = plain_items(&selected_moves.get());
-        }
-        let current = tree_current.get();
-        let labels: std::collections::BTreeMap<usize, api::MoveLabel> = report
-            .get()
-            .map(|r| r.moves.iter().map(|m| (m.ply, m.lichess)).collect())
-            .unwrap_or_default();
-        let anns = annotations.get();
-        let start_cls = if current.is_empty() {
-            "tnode current"
-        } else {
-            "tnode"
-        };
-        let rows = items
-            .into_iter()
-            .map(|item| {
-                let label = if item.depth == 0 {
-                    labels.get(&item.ply).copied().unwrap_or_default()
-                } else {
-                    api::MoveLabel::default()
-                };
-                let ann = find_annotation(&anns, &item.path, item.ply as i64);
-                let marked = ann
-                    .map(|a| {
-                        a.comment.is_some()
-                            || a.nag.unwrap_or(0) != 0
-                            || a.shapes.as_deref().map(|s| s.len() > 2).unwrap_or(false)
-                    })
-                    .unwrap_or(false);
-                let cls = format!(
-                    "tnode {}{}{}",
-                    if current == item.path { "current " } else { "" },
-                    label,
-                    if item.depth > 0 { " variation" } else { "" },
-                );
-                let prefix = format!("{} ", crate::review::move_number(item.ply, &start_fen));
-                let text = if marked {
-                    format!("{prefix}{} •", item.san)
-                } else {
-                    format!("{prefix}{}", item.san)
-                };
-                let clock = item.clock.clone();
-                let style = if item.depth > 0 {
-                    Some(format!("margin-left:{}px", 10 + item.depth * 14))
-                } else {
-                    None
-                };
-                let clicked = item.clone();
-                view! {
-                    <button class=cls style=style on:click=move |_| select_node(clicked.clone())>
-                        {text}
-                        {clock.map(|c| view! { <span class="clock">{c}</span> })}
-                    </button>
-                }
-            })
-            .collect_view();
-        view! {
-            <div class="tree">
-                <button
-                    class=start_cls
-                    on:click=move |_| {
-                        tree_current.set(String::new());
-                        ann_ply.set(0);
-                        tree_ply.set(0);
-                        if variant_only.get_untracked() {
-                            return;
-                        }
-                        let full = game_detail
-                            .with_untracked(|d| d.as_ref().map(api::GameDetail::pgn))
-                            .unwrap_or_default();
-                        if !full.is_empty() {
-                            selected_pgn.set(full);
-                        }
-                        goto_sig.set(Some(0));
-                    }
-                >
-                    {move || i18n::t(&language.get(), "common.start")}
-                </button>
-                {rows}
-            </div>
-        }
-        .into_any()
-    }
-}
-
 pub(crate) fn open_editor(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
-    let AppState {
-        board_variant,
+    let AnalysisState {
+        board_variant, fen, ..
+    } = s.analysis;
+    let EditorState {
         editor_castling,
         editor_ep,
         editor_open,
         editor_pieces,
         editor_turn,
         editor_variant,
-        fen,
         ..
-    } = s;
+    } = s.editor;
     move |_| {
         if editor_open.get_untracked() {
             editor_open.set(false);
@@ -619,20 +510,23 @@ pub(crate) fn open_editor(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
 }
 
 pub(crate) fn apply_editor(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
-    let AppState {
+    let AnalysisState {
+        load_fen_sig,
+        play_uci,
+        thinking,
+        vs_engine,
+        ..
+    } = s.analysis;
+    let EditorState {
         editor_castling,
         editor_ep,
         editor_open,
         editor_pieces,
         editor_turn,
         editor_variant,
-        load_fen_sig,
-        play_uci,
-        thinking,
-        vision_msg,
-        vs_engine,
         ..
-    } = s;
+    } = s.editor;
+    let SettingsState { vision_msg, .. } = s.settings;
     move |_| {
         let position = fen_from_editor(
             &editor_pieces.get_untracked(),
@@ -663,16 +557,14 @@ pub(crate) fn apply_editor(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static 
     }
 }
 
-pub(crate) fn probe_tablebase(
-    s: AppState,
-    analysis_position: Memo<AnalysisPosition>,
-) -> impl Fn(MouseEvent) + Copy + 'static {
-    let AppState {
-        language,
+pub(crate) fn probe_tablebase(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
+    let AnalysisState {
+        analysis_position,
         tb_result,
         tb_status,
         ..
-    } = s;
+    } = s.analysis;
+    let SettingsState { language, .. } = s.settings;
     move |_| {
         let position = analysis_position.get_untracked();
         if position.fen.is_empty() {
@@ -693,16 +585,14 @@ pub(crate) fn probe_tablebase(
     }
 }
 
-pub(crate) fn fetch_cloud(
-    s: AppState,
-    analysis_position: Memo<AnalysisPosition>,
-) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
-    let AppState {
+pub(crate) fn fetch_cloud(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
+    let AnalysisState {
+        analysis_position,
         cloud,
-        language,
-        status,
         ..
-    } = s;
+    } = s.analysis;
+    let ShellState { status, .. } = s.shell;
+    let SettingsState { language, .. } = s.settings;
     move |_: leptos::ev::MouseEvent| {
         let position = analysis_position.get_untracked();
         if position.fen.trim().is_empty() {

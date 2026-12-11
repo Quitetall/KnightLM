@@ -4,6 +4,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use image::{DynamicImage, imageops::FilterType};
+use rbc_wire::Recognition;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use tract_onnx::prelude::*;
@@ -62,7 +63,7 @@ pub fn download(data_dir: &Path) -> Result<ModelStatus> {
         .read_to_vec()
         .context("read vision model")?;
     ensure!(bytes.len() as u64 == SIZE, "unexpected model size");
-    let digest = crate::model_runtime::hex(&Sha256::digest(&bytes));
+    let digest = hex::encode(Sha256::digest(&bytes));
     ensure!(digest == SHA256, "model SHA-256 mismatch");
     let path = model_path(data_dir);
     if let Some(parent) = path.parent() {
@@ -72,15 +73,6 @@ pub fn download(data_dir: &Path) -> Result<ModelStatus> {
     std::fs::write(&tmp, &bytes)?;
     std::fs::rename(&tmp, &path)?;
     Ok(status(data_dir))
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct Recognition {
-    pub placement: String,
-    pub confidence: f32,
-    pub board: [f32; 4],
-    pub detections: usize,
-    pub turn: String,
 }
 
 struct Detection {

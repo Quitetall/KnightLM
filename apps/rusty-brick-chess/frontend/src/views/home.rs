@@ -1,8 +1,10 @@
 use crate::i18n;
 use crate::latest::{Latest, Tasks};
 use crate::model::*;
-use crate::views::AppCtx;
+use crate::views::AccountsState;
 use crate::views::AppState;
+use crate::views::LibraryState;
+use crate::views::SettingsState;
 use crate::views::number_input::{on_number_commit, on_number_input};
 use leptos::prelude::*;
 
@@ -25,14 +27,14 @@ fn about(tab: Tab) -> (&'static str, &'static str) {
     }
 }
 
-fn destinations(ctx: AppCtx, tabs: &'static [Tab]) -> impl IntoView {
-    let language = ctx.language;
+fn destinations(ctx: AppState, tabs: &'static [Tab]) -> impl IntoView {
+    let language = ctx.settings.language;
     view! {
         <div class="destination-grid hub-cards">
             {tabs.iter().map(|&tab| {
                 let (ico, sub) = about(tab);
                 view! {
-                    <button class="newtab-card" data-open-view=tab_name(tab) on:click=move |_| ctx.switch_tab.run(tab)>
+                    <button class="newtab-card" data-open-view=tab_name(tab) on:click=move |_| crate::handlers::switch_tab(ctx)(tab)>
                         {crate::views::icons::icon(ico)}
                         <span class="newtab-title">{move || i18n::t(&language.get(), tab.label())}</span>
                         <span class="newtab-sub">{move || i18n::t(&language.get(), sub)}</span>
@@ -43,8 +45,8 @@ fn destinations(ctx: AppCtx, tabs: &'static [Tab]) -> impl IntoView {
     }
 }
 
-pub fn hub(ctx: AppCtx, tab: Tab, tabs: &'static [Tab]) -> impl IntoView {
-    let language = ctx.language;
+pub fn hub(ctx: AppState, tab: Tab, tabs: &'static [Tab]) -> impl IntoView {
+    let language = ctx.settings.language;
     view! {
         <section class="panel destination-hub">
             <h1>{move || i18n::t(&language.get(), tab.label())}</h1>
@@ -53,18 +55,24 @@ pub fn hub(ctx: AppCtx, tab: Tab, tabs: &'static [Tab]) -> impl IntoView {
     }
 }
 
-pub fn home(ctx: AppCtx) -> impl IntoView {
-    let AppState {
+pub fn home(ctx: AppState) -> impl IntoView {
+    let AccountsState {
         account_import_max,
         account_msg,
+        ..
+    } = ctx.accounts;
+    let LibraryState {
         home_recent,
-        language,
         players,
+        ..
+    } = ctx.library;
+    let SettingsState {
+        language,
         profile_name,
         profile_player,
         settings_status,
         ..
-    } = ctx.state;
+    } = ctx.settings;
     let tasks = Tasks::new();
     // The chosen player's record, fetched while Home is open. Only the newest
     // choice's answer applies, and a failed fetch is shown, not hidden.
@@ -84,10 +92,10 @@ pub fn home(ctx: AppCtx) -> impl IntoView {
             }
         });
     });
-    let new_workspace = move || ctx.new_workspace.run(());
-    let open_game = move |a| ctx.open_game.run(a);
-    let persist_settings = move || ctx.persist_settings.run(());
-    let switch_tab = move |a| ctx.switch_tab.run(a);
+    let new_workspace = crate::handlers::new_workspace(ctx);
+    let open_game = crate::handlers::open_game(ctx);
+    let persist_settings = crate::handlers::persist_settings(ctx);
+    let switch_tab = crate::handlers::switch_tab(ctx);
     view! {
         <section class="home">
             {crate::views::you::your_chess(ctx)}
@@ -139,7 +147,7 @@ pub fn home(ctx: AppCtx) -> impl IntoView {
                     <button on:click=move |_| new_workspace()>{move || i18n::t(&language.get(), "home.new_analysis")}</button>
                     <button on:click=move |_| switch_tab(Tab::Puzzles)>{move || i18n::t(&language.get(), "home.solve")}</button>
                     <button on:click=move |_| {
-                        ctx.opening_mode.set(crate::model::OpeningMode::Repertoire);
+                        ctx.openings.opening_mode.set(crate::model::OpeningMode::Repertoire);
                         switch_tab(Tab::Openings);
                     }>{move || i18n::t(&language.get(), "home.train")}</button>
                     <button on:click=move |_| switch_tab(Tab::Settings)>{move || i18n::t(&language.get(), "nav.settings")}</button>
@@ -173,8 +181,8 @@ pub fn home(ctx: AppCtx) -> impl IntoView {
             <div class="panel accounts">
                 <div class="panel-head"><h2>{move || i18n::t(&language.get(), "home.accounts")}</h2></div>
                 <div class="account-grid">
-                    {account_card(ctx, LICHESS, ctx.lichess_user_input, Some(ctx.lichess_token_input))}
-                    {account_card(ctx, CHESSCOM, ctx.chesscom_user_input, None)}
+                    {account_card(ctx, LICHESS, ctx.accounts.lichess_user_input, Some(ctx.accounts.lichess_token_input))}
+                    {account_card(ctx, CHESSCOM, ctx.accounts.chesscom_user_input, None)}
                 </div>
                 <div class="account-actions">
                     <label>
@@ -295,17 +303,17 @@ const CHESSCOM: AccountKind = AccountKind {
 /// A linked account with its import, or the form that links one. Only
 /// Lichess takes a token.
 fn account_card(
-    ctx: AppCtx,
+    ctx: AppState,
     kind: AccountKind,
     user: RwSignal<String>,
     token: Option<RwSignal<String>>,
 ) -> impl IntoView {
-    let AppState {
+    let AccountsState {
         account_busy,
         accounts,
-        language,
         ..
-    } = ctx.state;
+    } = ctx.accounts;
+    let SettingsState { language, .. } = ctx.settings;
     let tr = move |key: &'static str| i18n::t(&language.get(), key);
     move || {
         let account =
@@ -341,11 +349,11 @@ fn account_card(
                         <div class="row-btns">
                             <button
                                 disabled=move || account_busy.get()
-                                on:click=move |_| ctx.import_account.run(kind.provider)
+                                on:click=move |_| crate::handlers::import_account(ctx)(kind.provider)
                             >
                                 {move || tr(kind.import_key)}
                             </button>
-                            <button on:click=move |_| ctx.unlink_account.run(kind.provider)>{move || tr("home.unlink")}</button>
+                            <button on:click=move |_| crate::handlers::unlink_account(ctx)(kind.provider)>{move || tr("home.unlink")}</button>
                         </div>
                     </div>
                 }
@@ -374,7 +382,7 @@ fn account_card(
                         })}
                         <button
                             disabled=move || account_busy.get()
-                            on:click=move |_| ctx.link_account.run(kind.provider)
+                            on:click=move |_| crate::handlers::link_account(ctx)(kind.provider)
                         >
                             {move || tr("home.link")}
                         </button>

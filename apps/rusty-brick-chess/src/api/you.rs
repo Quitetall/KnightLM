@@ -9,6 +9,7 @@
 
 use super::*;
 use brick_chess_analysis::{GameReport, LabelCounts, MoveLabel};
+use rbc_wire::{You, YourGame, YourMistake, YourOpening};
 
 /// Your latest games shown one by one.
 const RECENT: usize = 20;
@@ -19,58 +20,24 @@ const MISTAKES_PER_GAME: usize = 3;
 /// Openings are named within the first moves.
 const BOOK_PLIES: usize = 30;
 
-#[derive(Serialize, Default)]
-pub struct You {
-    pub wins: usize,
-    pub draws: usize,
-    pub losses: usize,
-    /// Newest first.
-    pub recent: Vec<YourGame>,
-    pub openings: Vec<YourOpening>,
-    /// Newest game first.
-    pub mistakes: Vec<YourMistake>,
-}
-
-#[derive(Serialize)]
-pub struct YourGame {
-    pub id: i64,
-    pub white: String,
-    pub black: String,
-    /// Whether you had White.
-    pub as_white: bool,
-    pub date: Option<String>,
-    /// `won`, `drawn`, `lost` or `unfinished`.
-    pub outcome: &'static str,
-    pub opening: Option<String>,
-    /// `None` until the game is reviewed.
-    pub accuracy: Option<f64>,
-    pub their_accuracy: Option<f64>,
-    /// The position the game ended in, for a picture of it (standard chess only).
-    pub fen: Option<String>,
-    /// The review's labels for your moves, `None` until the game is reviewed.
-    pub counts: Option<LabelCounts>,
-}
-
-#[derive(Serialize)]
-pub struct YourOpening {
-    pub name: String,
-    pub as_white: bool,
-    pub wins: usize,
-    pub draws: usize,
-    pub losses: usize,
-}
-
-#[derive(Serialize)]
-pub struct YourMistake {
-    pub game_id: i64,
-    pub ply: usize,
-    /// The position you had to move in.
-    pub fen: String,
-    pub as_white: bool,
-    pub opponent: String,
-    pub played: String,
-    /// The engine's move, in UCI.
-    pub best: String,
+/// The review's counts as the page reads them.
+fn wire_counts(counts: &LabelCounts) -> rbc_wire::LabelCounts {
+    let &LabelCounts {
+        best,
+        excellent,
+        good,
+        inaccuracy,
+        mistake,
+        blunder,
+    } = counts;
+    rbc_wire::LabelCounts {
+        best,
+        excellent,
+        good,
+        inaccuracy,
+        mistake,
+        blunder,
+    }
 }
 
 fn outcome(result: &str, as_white: bool) -> &'static str {
@@ -175,7 +142,7 @@ fn your_names(db: &Db, player: Option<String>) -> anyhow::Result<Vec<String>> {
         names.extend(
             stored
                 .get(key)
-                .and_then(|raw| serde_json::from_str::<crate::accounts::Profile>(raw).ok())
+                .and_then(|raw| serde_json::from_str::<rbc_wire::AccountProfile>(raw).ok())
                 .map(|profile| profile.username),
         );
     }
@@ -261,11 +228,11 @@ fn your_chess(db: &Db, player: Option<String>) -> anyhow::Result<You> {
         }
         if listed {
             let counts = report.as_ref().map(|r| {
-                if as_white {
-                    r.white_counts.clone()
+                wire_counts(if as_white {
+                    &r.white_counts
                 } else {
-                    r.black_counts.clone()
-                }
+                    &r.black_counts
+                })
             });
             let (white, black) =
                 report.map_or((None, None), |r| (r.white_accuracy, r.black_accuracy));
@@ -280,7 +247,7 @@ fn your_chess(db: &Db, player: Option<String>) -> anyhow::Result<You> {
                 black: game.black.clone(),
                 as_white,
                 date: game.date.clone(),
-                outcome,
+                outcome: outcome.into(),
                 opening: name,
                 accuracy,
                 their_accuracy,

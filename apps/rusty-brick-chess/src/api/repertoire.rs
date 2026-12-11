@@ -1,10 +1,5 @@
 use super::*;
-
-#[derive(Deserialize)]
-pub struct RepertoireBody {
-    pub name: String,
-    pub color: String,
-}
+use rbc_wire::{CardReview, Imported, NewRepertoire, PgnText};
 
 pub async fn repertoires(
     State(state): State<AppState>,
@@ -14,7 +9,7 @@ pub async fn repertoires(
 
 pub async fn create_repertoire(
     State(state): State<AppState>,
-    Json(body): Json<RepertoireBody>,
+    Json(body): Json<NewRepertoire>,
 ) -> Result<(StatusCode, Json<rbc_db::Repertoire>), ApiError> {
     let rep = state
         .with_db(move |db| db.create_repertoire(&body.name, &body.color))
@@ -33,34 +28,29 @@ pub async fn delete_repertoire(
     }
 }
 
-#[derive(Deserialize)]
-pub struct RepertoireImport {
-    pub pgn: String,
-}
-
 pub async fn import_repertoire(
     State(state): State<AppState>,
     Path(id): Path<i64>,
-    Json(body): Json<RepertoireImport>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    let added = state
+    Json(body): Json<PgnText>,
+) -> Result<Json<Imported>, ApiError> {
+    let imported = state
         .with_db(move |db| db.import_repertoire_pgn(id, &body.pgn))
         .await?;
-    Ok(Json(serde_json::json!({ "imported": added })))
+    Ok(Json(Imported { imported }))
 }
 
 pub async fn import_repertoire_game(
     State(state): State<AppState>,
     Path((repertoire_id, game_id)): Path<(i64, i64)>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    let added = state
+) -> Result<Json<Imported>, ApiError> {
+    let imported = state
         .with_db(move |db| match db.export_pgn(game_id)? {
             Some(pgn) => db.import_repertoire_pgn(repertoire_id, &pgn).map(Some),
             None => Ok(None),
         })
         .await?
         .ok_or(ApiError::NotFound)?;
-    Ok(Json(serde_json::json!({ "imported": added })))
+    Ok(Json(Imported { imported }))
 }
 
 pub async fn next_repertoire_card(
@@ -72,15 +62,9 @@ pub async fn next_repertoire_card(
     ))
 }
 
-#[derive(Deserialize)]
-pub struct ReviewBody {
-    pub card_id: i64,
-    pub correct: bool,
-}
-
 pub async fn review_repertoire_card(
     State(state): State<AppState>,
-    Json(body): Json<ReviewBody>,
+    Json(body): Json<CardReview>,
 ) -> Result<Json<rbc_db::RepertoireCard>, ApiError> {
     Ok(Json(
         state

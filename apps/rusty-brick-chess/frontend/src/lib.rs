@@ -27,8 +27,6 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
-use board::Keybinds;
-
 mod colors;
 mod focus;
 mod latest;
@@ -38,6 +36,14 @@ mod review;
 #[cfg(test)]
 mod source_rules;
 mod store;
+use crate::views::AccountsState;
+use crate::views::AnalysisState;
+use crate::views::ClockState;
+use crate::views::LibraryState;
+use crate::views::PracticeState;
+use crate::views::PuzzlesState;
+use crate::views::SettingsState;
+use crate::views::ShellState;
 use model::*;
 use views::AppState;
 
@@ -45,49 +51,21 @@ use views::AppState;
 pub fn App() -> impl IntoView {
     let state = AppState::new();
     provide_context(board::BoardLook {
-        theme: state.settings_theme.into(),
-        pieces: state.settings_pieces.into(),
-        light: state.settings_light.into(),
-        dark: state.settings_dark.into(),
-        coords: state.settings_coords.into(),
-        lang: state.language.into(),
+        theme: state.settings.settings_theme.into(),
+        pieces: state.settings.settings_pieces.into(),
+        light: state.settings.settings_light.into(),
+        dark: state.settings.settings_dark.into(),
+        coords: state.settings.settings_coords.into(),
+        lang: state.settings.language.into(),
     });
-    let AppState {
-        tab,
-        workspaces,
-        active_ws,
-        ws_seq,
-        session_restored,
-        profile_name,
-        profile_player,
-        keybinds,
-        home_recent,
-        accounts,
-        status,
+    let AnalysisState {
+        analysis_position,
         selected_pgn,
         game_detail,
         tree_current,
         ann_ply,
         shapes,
-        settings_theme,
-        settings_pieces,
-        settings_light,
-        settings_dark,
-        settings_coords,
-        language,
-        custom_sets,
         cloud,
-        settings_threads,
-        settings_hash,
-        settings_syzygy,
-        settings_variant_engine,
-        animate_last_move,
-        sound_enabled,
-        sound_theme,
-        sound_volume,
-        piece_animation_ms,
-        puzzle_themes,
-        engines,
         tag_event,
         tag_site,
         tag_date,
@@ -100,26 +78,12 @@ pub fn App() -> impl IntoView {
         tag_time_control,
         tb_result,
         tb_status,
-        clock,
-        clock_inc,
-        clock_epoch,
-        clock_game,
-        clock_active,
-        clock_base_input,
-        clock_inc_input,
         variant_only,
         board_variant,
-        vision,
-        record_moves,
         engine_results,
-        practice_mode,
         fen,
         analysis,
         selected_game_id,
-        puzzle_rating,
-        settings_engine,
-        settings_model,
-        settings_depth,
         selected_moves,
         selected_title,
         tree_ply,
@@ -128,30 +92,52 @@ pub fn App() -> impl IntoView {
         ann_text,
         ann_nag,
         lines,
-        home_refresh,
+        ..
+    } = state.analysis;
+    let ShellState {
+        tab,
+        workspaces,
+        active_ws,
+        ws_seq,
+        session_restored,
+        status,
         reset_notice,
         session_save,
         ..
-    } = state;
-    let opening_fen = RwSignal::new(START_FEN.to_string());
+    } = state.shell;
+    let ClockState {
+        clock,
+        clock_inc,
+        clock_epoch,
+        clock_game,
+        clock_active,
+        clock_base_input,
+        clock_inc_input,
+        record_moves,
+        ..
+    } = state.clock;
+    let PuzzlesState { puzzle_themes, .. } = state.puzzles;
+    let PracticeState { practice_mode, .. } = state.practice;
+    let AccountsState { accounts, .. } = state.accounts;
+    let LibraryState {
+        home_recent,
+        home_refresh,
+        ..
+    } = state.library;
+    let SettingsState {
+        language,
+        custom_sets,
+        sound_enabled,
+        sound_theme,
+        sound_volume,
+        vision,
+        settings_engine,
+        ..
+    } = state.settings;
 
     let reload = handlers::reload(state);
     // The startup load; every filter control reloads by itself.
     reload();
-
-    let add_collection_clicked = handlers::add_collection_clicked(state);
-
-    let switch_db = handlers::switch_db(state);
-
-    let create_db = handlers::create_db(state);
-
-    let rename_collection = handlers::rename_collection(state);
-
-    let delete_collection = handlers::delete_collection(state);
-
-    let search_position = handlers::search_position(state);
-
-    let add_game_to_collection = handlers::add_game_to_collection(state);
 
     Effect::new(move |_| {
         spawn_detached(async move {
@@ -163,34 +149,8 @@ pub fn App() -> impl IntoView {
                     i18n::t(&lang, "status.settings_unloaded")
                 ));
             }
-            if let Ok(s) = loaded {
-                settings_engine.set(s.engine_path.unwrap_or_default());
-                settings_model.set(s.model_url.unwrap_or_default());
-                settings_depth.set(s.depth);
-                settings_theme.set(s.theme);
-                state.ui_look.set(s.ui_look);
-                settings_pieces.set(s.pieces);
-                settings_light.set(s.board_light);
-                settings_dark.set(s.board_dark);
-                settings_coords.set(s.show_coords);
-                language.set(s.language);
-                settings_threads.set(s.threads);
-                settings_hash.set(s.hash_mb);
-                settings_syzygy.set(s.syzygy_path.unwrap_or_default());
-                settings_variant_engine.set(s.variant_engine_path.unwrap_or_default());
-                animate_last_move.set(s.animate_last_move);
-                sound_enabled.set(s.sound_enabled);
-                sound_theme.set(s.sound_theme);
-                sound_volume.set(s.sound_volume);
-                piece_animation_ms.set(s.piece_animation_ms);
-                puzzle_rating.set(s.puzzle_rating);
-                profile_name.set(s.profile_name);
-                profile_player.set(s.profile_player.unwrap_or_default());
-                if let Ok(binds) = serde_json::from_str::<Keybinds>(&s.keybinds) {
-                    keybinds.set(binds);
-                }
-                engines.set(s.engines);
-                state.settings_loaded.set(true);
+            if let Ok(saved) = loaded {
+                state.settings.load(saved);
             }
         });
     });
@@ -203,7 +163,7 @@ pub fn App() -> impl IntoView {
         });
     });
 
-    Effect::new(move |_| look::apply(&state.ui_look.get()));
+    Effect::new(move |_| look::apply(&state.settings.ui_look.get()));
     // Screen readers pronounce the page in its language, and a crash notice,
     // which can no longer read signals, words itself from it.
     Effect::new(move |_| {
@@ -251,28 +211,8 @@ pub fn App() -> impl IntoView {
     });
 
     let select_board = handlers::select_board(state);
-
-    let new_board = handlers::new_board(state);
-
-    let copy_active_board = handlers::copy_active_board(state);
-
-    let move_active_board = handlers::move_active_board(state);
-
-    let toggle_active_board_lock = handlers::toggle_active_board_lock(state);
-
     let activate_workspace = handlers::activate_workspace(state);
-
-    let new_workspace = handlers::new_workspace(state);
     let open_study_board = handlers::open_study_board(state);
-
-    let pin_session = handlers::pin_session(state);
-
-    let open_page_tab = handlers::open_page_tab(state);
-
-    let move_workspace = handlers::move_workspace(state);
-
-    let commit_rename = handlers::commit_rename(state);
-
     let switch_tab = handlers::switch_tab(state);
 
     // Tell a person, once, that the v4 reset moved their old tabs aside.
@@ -478,14 +418,7 @@ pub fn App() -> impl IntoView {
         on_engine.forget();
     }
 
-    let open_game_at = handlers::open_game_at(state);
-    let open_game = handlers::open_game(state);
-
-    let import = handlers::import(state);
-
     let read_file = handlers::read_file(state);
-
-    let on_file_pick = handlers::on_file_pick(state);
 
     // Drop a PGN anywhere on the window to import it.
     {
@@ -518,25 +451,6 @@ pub fn App() -> impl IntoView {
         on_drop.forget();
     }
 
-    let import_online = handlers::import_online(state);
-
-    let analysis_position = Memo::new(move |_| {
-        let workspace = active_ws.get();
-        AnalysisPosition {
-            workspace,
-            board: workspaces.with(|items| {
-                items
-                    .iter()
-                    .find(|item| item.key == workspace)
-                    .and_then(Workspace::active_board_ref)
-                    .map(|board| board.id.clone())
-            }),
-            fen: fen.get(),
-            variant: board_variant.get(),
-            ply: tree_ply.get(),
-            node: tree_current.get(),
-        }
-    });
     // The displayed score and lines belong to the position used in the request.
     Effect::new(move |_| {
         analysis_position.track();
@@ -548,36 +462,15 @@ pub fn App() -> impl IntoView {
         tb_status.set(String::new());
     });
 
-    let run_analysis = handlers::run_analysis(state, analysis_position);
-
-    let classify = handlers::classify(state);
-
-    let save_tags = handlers::save_tags(state);
-
-    let add_line_to_repertoire = handlers::add_line_to_repertoire(state);
-
-    let apply_moves = handlers::apply_moves(state);
-
-    let delete_tree_from_here = handlers::delete_tree_from_here(state);
-
-    let promote_selected = handlers::promote_selected(state);
-
-    let truncate_moves = handlers::truncate_moves(state);
-
-    let add_game_to_repertoire = handlers::add_game_to_repertoire(state);
-
-    let delete_current = handlers::delete_current(state);
-
-    let fetch_lines = handlers::fetch_lines(state, analysis_position);
-
-    let fetch_engine_lines = handlers::fetch_engine_lines(state, analysis_position);
-
-    let save_annotation = handlers::save_annotation(state);
-
     Effect::new(move |_| {
         let detail = game_detail.get();
         if let Some(d) = detail {
-            selected_title.set(d.title());
+            selected_title.set(crate::model::game_title(
+                &d.white,
+                &d.black,
+                &d.result,
+                d.variant.as_deref(),
+            ));
             tag_event.set(d.event.unwrap_or_default());
             tag_site.set(d.site.unwrap_or_default());
             tag_date.set(d.date.unwrap_or_default());
@@ -623,38 +516,6 @@ pub fn App() -> impl IntoView {
         shapes.set(annotation_shapes(found.as_ref()));
     });
 
-    let select_node = handlers::select_node(state);
-
-    let tree_nodes = handlers::tree_nodes(state);
-
-    let persist_settings = handlers::persist_settings(state);
-
-    let send_chat = handlers::send_chat(state, analysis_position);
-
-    let console_start = handlers::console_start(state);
-
-    let console_stop = handlers::console_stop(state);
-
-    let console_send = handlers::console_send(state);
-
-    let upload_piece_set = handlers::upload_piece_set(state);
-
-    let set_engine_option = handlers::set_engine_option(state);
-
-    let run_engine_test = handlers::run_engine_test(state);
-
-    let add_engine = handlers::add_engine(state);
-
-    let download_vision = handlers::download_vision(state);
-
-    let scan_image = handlers::scan_image(state);
-
-    let upload_sound = handlers::upload_sound(state);
-
-    let on_board_move = handlers::on_board_move(state);
-
-    let on_engine_play = handlers::on_engine_play(state);
-
     Effect::new(move |_| {
         let on = clock_active.get();
         let epoch = clock_epoch.get();
@@ -693,166 +554,30 @@ pub fn App() -> impl IntoView {
         });
     });
 
-    let toggle_vs_engine = handlers::toggle_vs_engine(state);
-
-    let choose_side = handlers::choose_side(state);
-
-    let open_editor = handlers::open_editor(state);
-
-    let apply_editor = handlers::apply_editor(state);
-
-    let probe_tablebase = handlers::probe_tablebase(state, analysis_position);
-
-    let link_account = handlers::link_account(state);
-
-    let unlink_account = handlers::unlink_account(state);
-
-    let import_account = handlers::import_account(state);
-
-    let fetch_cloud = handlers::fetch_cloud(state, analysis_position);
-
-    let export_report = handlers::export_report(state);
-
-    let annotate_game = handlers::annotate_game(state);
-
-    let start_guess = handlers::start_guess(state);
-
-    let on_practice_move = handlers::on_practice_move(state);
-
-    let start_spar = handlers::start_spar(state);
-
-    let on_spar_move = handlers::on_spar_move(state);
-
-    let on_match_play = handlers::on_match_play(state);
-
-    let start_match = handlers::start_match(state);
-
-    let pause_match = handlers::pause_match(state);
-
-    let reset_match = handlers::reset_match(state);
-
-    // Which board the assistant is working on, shared with the board strip so a
-    // target that is not on screen is still visible.
     global_keys(state);
 
-    let app_ctx = views::AppCtx {
-        state,
-        analysis_position,
-        opening_fen,
-        activate_workspace: views::app_ctx::view_callback(activate_workspace),
-        pin_session: views::app_ctx::view_callback(pin_session),
-        select_board: views::app_ctx::view_callback(select_board),
-        new_board: views::app_ctx::view_callback(move |_: ()| new_board()),
-        copy_active_board: views::app_ctx::view_callback(move |_: ()| copy_active_board()),
-        toggle_active_board_lock: views::app_ctx::view_callback(move |_: ()| {
-            toggle_active_board_lock()
-        }),
-        move_active_board: views::app_ctx::view_callback(move |_: ()| move_active_board()),
-        commit_rename: views::app_ctx::view_callback(move |_: ()| commit_rename()),
-        move_workspace: views::app_ctx::view_callback(move |(a, b): (u32, i32)| {
-            move_workspace(a, b)
-        }),
-        open_page_tab: views::app_ctx::view_callback(open_page_tab),
-        add_collection_clicked: views::app_ctx::view_callback(add_collection_clicked),
-        add_engine: views::app_ctx::view_callback(add_engine),
-        add_game_to_collection: views::app_ctx::view_callback(add_game_to_collection),
-        add_game_to_repertoire: views::app_ctx::view_callback(add_game_to_repertoire),
-        add_line_to_repertoire: views::app_ctx::view_callback(add_line_to_repertoire),
-        annotate_game: views::app_ctx::view_callback(annotate_game),
-        apply_editor: views::app_ctx::view_callback(apply_editor),
-        apply_moves: views::app_ctx::view_callback(apply_moves),
-        choose_side: views::app_ctx::view_callback(choose_side),
-        classify: views::app_ctx::view_callback(classify),
-        console_send: views::app_ctx::view_callback(move |_: ()| console_send()),
-        console_start: views::app_ctx::view_callback(console_start),
-        console_stop: views::app_ctx::view_callback(console_stop),
-        create_db: views::app_ctx::view_callback(create_db),
-        delete_collection: views::app_ctx::view_callback(delete_collection),
-        delete_current: views::app_ctx::view_callback(delete_current),
-        delete_tree_from_here: views::app_ctx::view_callback(delete_tree_from_here),
-        download_vision: views::app_ctx::view_callback(download_vision),
-        export_report: views::app_ctx::view_callback(export_report),
-        fetch_cloud: views::app_ctx::view_callback(fetch_cloud),
-        fetch_engine_lines: views::app_ctx::view_callback(fetch_engine_lines),
-        fetch_lines: views::app_ctx::view_callback(fetch_lines),
-        import: views::app_ctx::view_callback(import),
-        import_account: views::app_ctx::view_callback(import_account),
-        import_online: views::app_ctx::view_callback(import_online),
-        link_account: views::app_ctx::view_callback(link_account),
-        new_workspace: views::app_ctx::view_callback(move |_: ()| new_workspace()),
-        on_board_move: views::app_ctx::view_callback(move |args: (String, String, String)| {
-            on_board_move(args)
-        }),
-        on_engine_play: views::app_ctx::view_callback(move |args: (String, String, String)| {
-            on_engine_play(args)
-        }),
-        on_file_pick: views::app_ctx::view_callback(on_file_pick),
-        on_match_play: views::app_ctx::view_callback(move |args: (String, String, String)| {
-            on_match_play(args)
-        }),
-        on_practice_move: views::app_ctx::view_callback(move |args: (String, String, String)| {
-            on_practice_move(args)
-        }),
-        on_spar_move: views::app_ctx::view_callback(move |args: (String, String, String)| {
-            on_spar_move(args)
-        }),
-        open_editor: views::app_ctx::view_callback(open_editor),
-        open_game: views::app_ctx::view_callback(open_game),
-        open_game_at: views::app_ctx::view_callback(open_game_at),
-        open_review: views::app_ctx::view_callback(handlers::open_review(state)),
-        detailed_workspaces: RwSignal::new(std::collections::BTreeSet::new()),
-        pause_match: views::app_ctx::view_callback(pause_match),
-        persist_settings: views::app_ctx::view_callback(move |_: ()| persist_settings()),
-        probe_tablebase: views::app_ctx::view_callback(probe_tablebase),
-        promote_selected: views::app_ctx::view_callback(promote_selected),
-        reload: views::app_ctx::view_callback(move |_: ()| reload()),
-        rename_collection: views::app_ctx::view_callback(rename_collection),
-        reset_match: views::app_ctx::view_callback(reset_match),
-        run_analysis: views::app_ctx::view_callback(run_analysis),
-        run_engine_test: views::app_ctx::view_callback(run_engine_test),
-        save_annotation: views::app_ctx::view_callback(save_annotation),
-        save_tags: views::app_ctx::view_callback(save_tags),
-        scan_image: views::app_ctx::view_callback(scan_image),
-        search_position: views::app_ctx::view_callback(search_position),
-        select_node: views::app_ctx::view_callback(select_node),
-        send_chat: views::app_ctx::view_callback(move |_: ()| send_chat()),
-        set_engine_option: views::app_ctx::view_callback(
-            move |(a, b, c): (usize, &'static str, String)| set_engine_option(a, b, c),
-        ),
-        start_guess: views::app_ctx::view_callback(start_guess),
-        start_match: views::app_ctx::view_callback(start_match),
-        start_spar: views::app_ctx::view_callback(start_spar),
-        switch_db: views::app_ctx::view_callback(switch_db),
-        switch_tab: views::app_ctx::view_callback(switch_tab),
-        toggle_vs_engine: views::app_ctx::view_callback(toggle_vs_engine),
-        tree_nodes: views::app_ctx::view_callback(move |_: ()| tree_nodes()),
-        truncate_moves: views::app_ctx::view_callback(truncate_moves),
-        unlink_account: views::app_ctx::view_callback(unlink_account),
-        upload_piece_set: views::app_ctx::view_callback(upload_piece_set),
-        upload_sound: views::app_ctx::view_callback(upload_sound),
-    };
-    let home_view = move || views::home::home(app_ctx);
+    let home_view = move || views::home::home(state);
 
-    let database_view = move || views::database::database(app_ctx);
+    let database_view = move || views::database::database(state);
 
-    let analysis_view = move || views::analysis::analysis(app_ctx);
+    let analysis_view = move || views::analysis::analysis(state);
 
-    let assistant_view = move || views::assistant::assistant(app_ctx);
-    let play_view = move || views::play::play(app_ctx);
+    let assistant_view = move || views::assistant::assistant(state);
+    let play_view = move || views::play::play(state);
 
-    let practice_view = move || views::practice::practice(app_ctx);
+    let practice_view = move || views::practice::practice(state);
     let study_view = move || {
-        view! { <views::study::StudyView language=language message=status open_in_analysis=views::app_ctx::view_callback(open_study_board) /> }
+        view! { <views::study::StudyView language=language message=status open_in_analysis=UnsyncCallback::new(open_study_board) /> }
     };
     let compare_view = move || {
-        view! { <views::compare::CompareView ctx=app_ctx /> }
+        view! { <views::compare::CompareView ctx=state /> }
     };
 
-    let opening_view = move || views::opening::opening(app_ctx);
+    let opening_view = move || views::opening::opening(state);
 
-    let puzzle_view = move || views::puzzle::puzzle(app_ctx);
+    let puzzle_view = move || views::puzzle::puzzle(state);
 
-    let settings_view = move || views::settings::settings(app_ctx);
+    let settings_view = move || views::settings::settings(state);
 
     view! {
         <a class="skip-link" href="#app-main">{move || i18n::t(&language.get(), "a11y.skip")}</a>
@@ -964,7 +689,7 @@ pub fn App() -> impl IntoView {
                 <button
                     class="cmd-hint"
                     aria-label=move || i18n::t(&language.get(), "cmd.label")
-                    on:click=move |_| state.palette_open.set(true)
+                    on:click=move |_| state.shell.palette_open.set(true)
                 >
                     {views::icons::icon("search")}
                     <span>{move || i18n::t(&language.get(), "cmd.hint")}</span>
@@ -1002,12 +727,12 @@ pub fn App() -> impl IntoView {
                         }
                     })
                 }}
-                {views::workspaces::workspaces_bar(app_ctx)}
+                {views::workspaces::workspaces_bar(state)}
                 // Stored boards belong to the analysis workspace, so the strip
                 // only appears where a board is on screen.
                 {move || {
                     if tab.get() == Tab::Analysis {
-                        views::boards::boards_bar(app_ctx).into_any()
+                        views::boards::boards_bar(state).into_any()
                     } else {
                         ().into_any()
                     }
@@ -1015,10 +740,10 @@ pub fn App() -> impl IntoView {
                 {move || match tab.get() {
                     Tab::Home => home_view().into_any(),
                     Tab::Train => views::home::hub(
-                        app_ctx, Tab::Train, &[Tab::Puzzles, Tab::Openings, Tab::Study, Tab::Practice],
+                        state, Tab::Train, &[Tab::Puzzles, Tab::Openings, Tab::Study, Tab::Practice],
                     ).into_any(),
                     Tab::Workbench => views::home::hub(
-                        app_ctx, Tab::Workbench, &[Tab::Review, Tab::Analysis, Tab::Database, Tab::Engines, Tab::Tournaments, Tab::Assistant, Tab::Compare, Tab::Stats],
+                        state, Tab::Workbench, &[Tab::Review, Tab::Analysis, Tab::Database, Tab::Engines, Tab::Tournaments, Tab::Assistant, Tab::Compare, Tab::Stats],
                     ).into_any(),
                     Tab::Engines => view! {
                         <section class="panel destination-hub">
@@ -1037,13 +762,13 @@ pub fn App() -> impl IntoView {
                             </div>
                         </section>
                     }.into_any(),
-                    Tab::Tournaments => views::tournaments::tournaments(app_ctx).into_any(),
+                    Tab::Tournaments => views::tournaments::tournaments(state).into_any(),
                     Tab::Database => database_view().into_any(),
                     Tab::Analysis => view! {
-                        {move || views::text_mode::on().get().then(|| views::text_mode::panel(app_ctx))}
+                        {move || views::text_mode::on().get().then(|| views::text_mode::panel(state))}
                         {analysis_view()}
                     }.into_any(),
-                    Tab::Review => views::review::review(app_ctx).into_any(),
+                    Tab::Review => views::review::review(state).into_any(),
                     Tab::Assistant => assistant_view().into_any(),
                     Tab::Play => play_view().into_any(),
                     Tab::Study => study_view().into_any(),
@@ -1051,14 +776,14 @@ pub fn App() -> impl IntoView {
                     Tab::Practice => practice_view().into_any(),
                     Tab::Openings => opening_view().into_any(),
                     Tab::Puzzles => puzzle_view().into_any(),
-                    Tab::Stats => views::stats::stats_view(app_ctx).into_any(),
+                    Tab::Stats => views::stats::stats_view(state).into_any(),
                     Tab::Settings => settings_view().into_any(),
-                    Tab::Blank => views::newtab::new_tab(app_ctx).into_any(),
+                    Tab::Blank => views::newtab::new_tab(state).into_any(),
                 }}
             </main>
         </div>
-        {views::command::command_bar(app_ctx)}
-        {views::command::shortcut_sheet(app_ctx)}
+        {views::command::command_bar(state)}
+        {views::command::shortcut_sheet(state)}
     }
 }
 
@@ -1081,27 +806,27 @@ fn global_keys(state: AppState) {
         let ctrl = ev.ctrl_key() || ev.meta_key();
         let alt = ev.alt_key();
         let typing = focus::typing(&ev);
-        if state.palette_open.get_untracked() || state.keys_open.get_untracked() {
+        if state.shell.palette_open.get_untracked() || state.shell.keys_open.get_untracked() {
             if key == "Escape" {
                 ev.prevent_default();
-                state.palette_open.set(false);
-                state.keys_open.set(false);
+                state.shell.palette_open.set(false);
+                state.shell.keys_open.set(false);
             }
             return;
         }
-        if key == "Escape" && state.tab_menu.get_untracked().is_some() {
-            state.tab_menu.set(None);
+        if key == "Escape" && state.shell.tab_menu.get_untracked().is_some() {
+            state.shell.tab_menu.set(None);
             return;
         }
         let plain = !ctrl && !alt;
         if (ctrl && !alt && key.eq_ignore_ascii_case("k")) || (plain && !typing && key == "/") {
             ev.prevent_default();
-            state.palette_open.set(true);
+            state.shell.palette_open.set(true);
             return;
         }
         if plain && !typing && key == "?" {
             ev.prevent_default();
-            state.keys_open.set(true);
+            state.shell.keys_open.set(true);
             return;
         }
         if ctrl && key == "Tab" {
@@ -1116,7 +841,7 @@ fn global_keys(state: AppState) {
                     new_blank_tab();
                 }
                 "w" => {
-                    let active = state.active_ws.get_untracked();
+                    let active = state.shell.active_ws.get_untracked();
                     if active != 0 {
                         ev.prevent_default();
                         request_close(active);

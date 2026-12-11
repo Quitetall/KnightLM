@@ -5,13 +5,13 @@
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::fmt;
 use uuid::Uuid;
 
 use crate::refusal::not_found;
 use crate::{Db, NOW, Refusal};
+use rbc_wire::Board;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoardWriteError {
@@ -46,24 +46,6 @@ impl From<anyhow::Error> for BoardWriteError {
     fn from(value: anyhow::Error) -> Self {
         Self::Db(value.to_string())
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Board {
-    pub id: String,
-    pub parent_kind: String,
-    pub parent_id: String,
-    pub kind: String,
-    pub title: String,
-    pub variant: String,
-    pub start_fen: String,
-    pub revision: i64,
-    pub mutability: String,
-    pub lifecycle: String,
-    pub content_json: String,
-    pub metadata_json: String,
-    pub created: i64,
-    pub updated: i64,
 }
 
 fn board_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Board> {
@@ -185,6 +167,29 @@ fn writable_board(
     Ok(board)
 }
 
+/// Store new content on a board read at `expected_revision`, as its next
+/// revision, and keep that revision with who made it.
+pub(crate) fn store_content(
+    tx: &Connection,
+    id: &str,
+    expected_revision: i64,
+    content_json: &str,
+    actor: Option<&str>,
+) -> std::result::Result<Board, BoardWriteError> {
+    let next = writable_board(tx, id, expected_revision, None)?.revision + 1;
+    tx.execute(
+        "UPDATE boards SET content_json = ?1, revision = ?2,
+         updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?3",
+        params![content_json, next, id],
+    )?;
+    tx.execute(
+        "INSERT INTO board_revisions (board_id, revision, content_json, actor, created)
+         VALUES (?1, ?2, ?3, ?4, CAST(strftime('%s','now') AS INTEGER))",
+        params![id, next, content_json, actor],
+    )?;
+    read_board(tx, id)?.ok_or_else(|| BoardWriteError::NotFound(id.to_owned()))
+}
+
 impl Db {
     pub fn create_board(
         &self,
@@ -228,20 +233,7 @@ impl Db {
         content_json: &str,
         actor: Option<&str>,
     ) -> std::result::Result<Board, BoardWriteError> {
-        self.write(|tx| {
-            let next = writable_board(tx, id, expected_revision, None)?.revision + 1;
-            tx.execute(
-                "UPDATE boards SET content_json = ?1, revision = ?2,
-                 updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?3",
-                params![content_json, next, id],
-            )?;
-            tx.execute(
-                "INSERT INTO board_revisions (board_id, revision, content_json, actor, created)
-                 VALUES (?1, ?2, ?3, ?4, CAST(strftime('%s','now') AS INTEGER))",
-                params![id, next, content_json, actor],
-            )?;
-            read_board(tx, id)?.ok_or_else(|| BoardWriteError::NotFound(id.to_owned()))
-        })
+        self.write(|tx| store_content(tx, id, expected_revision, content_json, actor))
     }
 
     pub fn copy_board(

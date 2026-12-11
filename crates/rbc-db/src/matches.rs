@@ -2,26 +2,11 @@
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::refusal::not_found;
 use crate::{Db, NOW};
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AiMatch {
-    pub id: String,
-    pub session_id: Option<String>,
-    pub white_json: String,
-    pub black_json: String,
-    pub config_json: String,
-    pub state_json: String,
-    pub pgn: String,
-    pub result_json: Option<String>,
-    pub termination: Option<String>,
-    pub created: i64,
-    pub ended: Option<i64>,
-}
+use rbc_wire::AiMatch;
 
 fn ai_match_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AiMatch> {
     Ok(AiMatch {

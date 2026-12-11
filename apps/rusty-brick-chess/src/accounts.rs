@@ -9,16 +9,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use rbc_db::Refusal;
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
-pub struct Profile {
-    pub username: String,
-    pub name: Option<String>,
-    pub url: Option<String>,
-    pub rating: Option<i32>,
-    pub games: Option<i64>,
-    pub status: Option<String>,
-}
+use rbc_wire::AccountProfile;
 
 /// The most game text one import holds in memory.
 const PGN_LIMIT: usize = 128 << 20;
@@ -66,7 +57,7 @@ fn checked_username(name: &str) -> Result<&str> {
     Ok(name)
 }
 
-pub fn lichess_profile(username: &str, token: Option<&str>) -> Result<Profile> {
+pub fn lichess_profile(username: &str, token: Option<&str>) -> Result<AccountProfile> {
     let username = checked_username(username)?;
     let value = if token.filter(|t| !t.trim().is_empty()).is_some() {
         get_json("https://lichess.org/api/account", token)?
@@ -85,7 +76,7 @@ pub fn lichess_profile(username: &str, token: Option<&str>) -> Result<Profile> {
         .and_then(|perf| perf.get("rating"))
         .and_then(|v| v.as_i64())
         .map(|v| v as i32);
-    Ok(Profile {
+    Ok(AccountProfile {
         username: id.clone(),
         name: value
             .get("profile")
@@ -117,7 +108,7 @@ pub fn lichess_games(username: &str, token: Option<&str>, max: u32) -> Result<St
     )
 }
 
-pub fn chesscom_profile(username: &str) -> Result<Profile> {
+pub fn chesscom_profile(username: &str) -> Result<AccountProfile> {
     let username = checked_username(username)?;
     let player = get_json(
         &format!("https://api.chess.com/pub/player/{username}"),
@@ -144,7 +135,7 @@ pub fn chesscom_profile(username: &str) -> Result<Profile> {
         .get("username")
         .and_then(|v| v.as_str())
         .unwrap_or(username);
-    Ok(Profile {
+    Ok(AccountProfile {
         username: id.to_owned(),
         name: player
             .get("name")
@@ -335,8 +326,10 @@ pub fn migrate_plaintext_token(
     }
     match store(&legacy) {
         Ok(reference) => {
-            db.set_setting(TOKEN_REF_SETTING, &reference)?;
-            db.delete_setting(LEGACY_TOKEN_SETTING)?;
+            db.set_settings(&[
+                (TOKEN_REF_SETTING, Some(&reference)),
+                (LEGACY_TOKEN_SETTING, None),
+            ])?;
             Ok(Migration::Moved(reference))
         }
         Err(reason) => Ok(Migration::Kept(reason)),
@@ -449,6 +442,30 @@ mod token_tests {
         assert!(!settings.contains_key(TOKEN_REF_SETTING));
         // The kept copy still works for calls until the person re-links.
         assert_eq!(resolve_lichess_token(&settings).as_deref(), Some(SECRET));
+    }
+
+    /// The reference is stored with the plaintext row's removal or not at all.
+    #[test]
+    fn a_migration_that_cannot_remove_the_plaintext_row_stores_no_reference() {
+        let db = rbc_db::Db::open_memory().expect("db");
+        db.set_setting(LEGACY_TOKEN_SETTING, SECRET).expect("seed");
+        db.connection_for_test()
+            .execute_batch(&format!(
+                "CREATE TRIGGER keep BEFORE DELETE ON settings
+                 WHEN OLD.key = '{LEGACY_TOKEN_SETTING}'
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END;"
+            ))
+            .expect("trigger");
+        let outcome = migrate_plaintext_token(&db, &|_| {
+            Ok("keyring:rusty-brick-chess/lichess-token".into())
+        });
+        assert!(outcome.is_err());
+        let settings = db.settings().expect("settings");
+        assert_eq!(
+            settings.get(LEGACY_TOKEN_SETTING).map(String::as_str),
+            Some(SECRET)
+        );
+        assert!(!settings.contains_key(TOKEN_REF_SETTING));
     }
 
     #[test]

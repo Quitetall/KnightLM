@@ -55,13 +55,12 @@ fn rate_limit() -> &'static RateLimiter {
 
 /// The token, generating one the first time it is asked for.
 fn ensure_token(db: &rbc_db::Db) -> anyhow::Result<String> {
-    let existing = db.setting(TOKEN_KEY)?.unwrap_or_default();
-    if !existing.trim().is_empty() {
-        return Ok(existing);
+    // Every MCP request asks, and a command line import into the same file
+    // holds the write lock for minutes: only storing a new token takes it.
+    match db.setting(TOKEN_KEY)? {
+        Some(token) if !token.trim().is_empty() => Ok(token),
+        _ => db.setting_or_insert_with(TOKEN_KEY, || Ok(new_token()?)),
     }
-    let token = new_token()?;
-    db.set_setting(TOKEN_KEY, &token)?;
-    Ok(token)
 }
 
 /// A fresh token: "mcp-" and the launch guard's 256 random bits.
@@ -536,6 +535,26 @@ mod tests {
         let hex = first.strip_prefix("mcp-").expect("prefix");
         assert_eq!(hex.len(), 64);
         assert!(hex.bytes().all(|b| b.is_ascii_hexdigit()));
+    }
+
+    /// A command line import holds the write lock for a whole batch at a
+    /// time. Checking a request's token only reads, so it does not wait.
+    #[test]
+    fn the_token_is_read_while_another_process_writes() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("shared.db");
+        let path = path.to_str().expect("path");
+        let app = rbc_db::Db::open(path).expect("app");
+        let token = ensure_token(&app).expect("token");
+        app.connection_for_test()
+            .busy_timeout(std::time::Duration::ZERO)
+            .expect("no waiting");
+        let importer = rbc_db::Db::open(path).expect("importer");
+        let conn = importer.connection_for_test();
+        conn.execute_batch("BEGIN IMMEDIATE").expect("write lock");
+        let read = ensure_token(&app);
+        conn.execute_batch("ROLLBACK").expect("release");
+        assert_eq!(read.expect("token while the importer writes"), token);
     }
 
     #[tokio::test]

@@ -9,8 +9,7 @@ mod scripted;
 
 use std::cell::RefCell;
 
-use rbc_ai::analysis_dock::{ClientAction, Reply, turn};
-use rbc_ai::board::{Arrow, Circle};
+use rbc_ai::analysis_dock::turn;
 use rbc_ai::policy::{Origin, PermissionProfile, PolicyDecision};
 use rbc_ai::protocol::{
     ErrorInfo, ModelRef, SessionMode, ToolCall, ToolResult, TurnRole, result_code,
@@ -18,6 +17,7 @@ use rbc_ai::protocol::{
 use rbc_ai::provider::error_code;
 use rbc_ai::reads::{Engine, EngineLine};
 use rbc_ai::tools::{ToolEffect, ToolRegistry};
+use rbc_wire::{Arrow, Circle, ClientAction, DockReply};
 use scripted::{Scripted, Step, failure, reply, tool_reply};
 use serde_json::json;
 
@@ -53,7 +53,7 @@ fn call(name: &str, arguments: serde_json::Value) -> ToolCall {
 fn dock(
     fen: &str,
     calls: Vec<ToolCall>,
-) -> (Result<Reply, ErrorInfo>, Vec<ToolResult>, FakeEngine) {
+) -> (Result<DockReply, ErrorInfo>, Vec<ToolResult>, FakeEngine) {
     let model = Scripted::new(vec![
         Step::Reply(tool_reply(calls)),
         Step::Reply(reply("done")),
@@ -150,6 +150,42 @@ fn the_models_drawings_and_move_reach_the_reply_in_order() {
     assert_eq!(read[0].data.as_ref().unwrap()["fen"], START);
     assert_eq!(read[1].summary, "20 legal move(s)");
     assert_eq!(*engine.seen.borrow(), [(START.to_string(), 15)]);
+}
+
+/// The client reads the reply's actions as the server writes them, and a
+/// shape with no colour is green.
+#[test]
+fn the_reply_reads_back_as_the_client_reads_it() {
+    let reply = DockReply {
+        reply: "done".into(),
+        actions: vec![
+            ClientAction::Arrow(Arrow {
+                from: "e2".into(),
+                to: "e4".into(),
+                color: "green".into(),
+            }),
+            ClientAction::Clear,
+            ClientAction::Move {
+                uci: "e2e4".into(),
+                san: "e4".into(),
+            },
+        ],
+        tools: vec!["draw_arrow".into()],
+    };
+    let written = serde_json::to_value(&reply).unwrap();
+    assert_eq!(
+        written["actions"][0],
+        json!({"kind": "arrow", "from": "e2", "to": "e4", "color": "green"})
+    );
+    assert_eq!(written["actions"][1], json!({"kind": "clear"}));
+    assert_eq!(serde_json::from_value::<DockReply>(written).unwrap(), reply);
+    assert_eq!(
+        serde_json::from_value::<ClientAction>(json!({"kind": "circle", "square": "e4"})).unwrap(),
+        ClientAction::Circle(Circle {
+            square: "e4".into(),
+            color: "green".into(),
+        })
+    );
 }
 
 #[test]

@@ -5,8 +5,8 @@ use crate::board::Keybinds;
 use crate::focus::focus_soon;
 use crate::i18n;
 use crate::latest::{Latest, Tasks, spawn_detached};
-use crate::views::AppCtx;
 use crate::views::AppState;
+use crate::views::SettingsState;
 use crate::views::number_input::{on_number_commit, on_number_input};
 use leptos::prelude::*;
 
@@ -22,8 +22,8 @@ const KEYBINDS: [(&str, KeyField); 5] = [
     ("settings.flip", |k| &mut k.flip),
 ];
 
-pub fn settings(ctx: AppCtx) -> impl IntoView {
-    let AppState {
+pub fn settings(ctx: AppState) -> impl IntoView {
+    let SettingsState {
         animate_last_move,
         custom_sets,
         engine_dialog,
@@ -62,7 +62,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
         vision_busy,
         vision_msg,
         ..
-    } = ctx.state;
+    } = ctx.settings;
     let tasks = Tasks::new();
     let engine_dialog_ref = NodeRef::<leptos::html::Div>::new();
     Effect::new(move |_| {
@@ -98,13 +98,13 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
             });
         }
     };
-    let add_engine = move |a| ctx.add_engine.run(a);
-    let download_vision = move |a| ctx.download_vision.run(a);
-    let persist_settings = move || ctx.persist_settings.run(());
-    let run_engine_test = move |a| ctx.run_engine_test.run(a);
-    let set_engine_option = move |a, b, c| ctx.set_engine_option.run((a, b, c));
-    let upload_piece_set = move |a| ctx.upload_piece_set.run(a);
-    let upload_sound = move |a| ctx.upload_sound.run(a);
+    let add_engine = crate::handlers::add_engine(ctx);
+    let download_vision = crate::handlers::download_vision(ctx);
+    let persist_settings = crate::handlers::persist_settings(ctx);
+    let run_engine_test = crate::handlers::run_engine_test(ctx);
+    let set_engine_option = crate::handlers::set_engine_option(ctx);
+    let upload_piece_set = crate::handlers::upload_piece_set(ctx);
+    let upload_sound = crate::handlers::upload_sound(ctx);
     // --- providers ------------------------------------------------------
     // A provider row names where an endpoint is and which secret it needs. The
     // secret is never typed here: `key_ref` is the *name* of an environment
@@ -186,7 +186,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                 class="look-picker"
                                 prop:value=move || ui_look.get()
                                 on:change=move |ev| {
-                                    crate::handlers::set_look(ctx.state, event_target_value(&ev), settings_status)
+                                    crate::handlers::set_look(ctx, event_target_value(&ev), settings_status)
                                 }
                             >
                                 {crate::look::LOOKS

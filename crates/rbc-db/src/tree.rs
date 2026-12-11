@@ -11,10 +11,11 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::annotations::game_annotations;
 use crate::explorer::adjust_opening_index;
-use crate::games::{Game, get_game};
+use crate::games::get_game;
 use crate::positions::index_positions;
 use crate::refusal::invalid;
 use crate::{Db, Refusal};
+use rbc_wire::Game;
 
 /// The deepest variation nesting a stored tree can have and still be read back:
 /// serde_json refuses JSON nested past 127 levels, and a node at variation level
@@ -103,9 +104,9 @@ impl Db {
         Ok(edited.is_some())
     }
 
-    /// Play a move after `parent_path` (empty = start). Reuses an existing
-    /// continuation when it matches, otherwise creates a variation. The clock
-    /// is written into the node's PGN comment. Returns the node's tree path.
+    /// Play a move after `parent_path` (empty = start). Reuses the continuation
+    /// or the variation that starts with it, otherwise creates a variation. The
+    /// clock is written into the node's PGN comment. Returns the node's tree path.
     pub fn add_tree_move(
         &self,
         id: i64,
@@ -139,8 +140,23 @@ impl Db {
                 }
                 // Another move is recorded here: this one is an alternative to it.
                 Some(next) => {
-                    next.variations.push(vec![new_node(&canonical, clock)]);
-                    return Ok(format!("{path}~{}.0", next.variations.len() - 1));
+                    let known = next
+                        .variations
+                        .iter()
+                        .position(|line| line.first().is_some_and(|first| first.san == canonical));
+                    let j = match known {
+                        Some(j) => {
+                            if let Some(clock) = clock {
+                                set_clock_comment(&mut next.variations[j][0], clock);
+                            }
+                            j
+                        }
+                        None => {
+                            next.variations.push(vec![new_node(&canonical, clock)]);
+                            next.variations.len() - 1
+                        }
+                    };
+                    return Ok(format!("{path}~{j}.0"));
                 }
             }
             Ok(path)

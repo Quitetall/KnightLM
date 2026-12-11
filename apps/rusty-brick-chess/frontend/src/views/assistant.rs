@@ -17,7 +17,11 @@ use crate::ai_api;
 use crate::board::Board;
 use crate::i18n;
 use crate::model::{START_FEN, line_pgn};
-use crate::views::{AppCtx, AppState};
+use crate::views::AnalysisState;
+use crate::views::AppState;
+use crate::views::AssistantState;
+use crate::views::SettingsState;
+use crate::views::ShellState;
 
 /// One tool call as a card: what ran, and what it answered.
 #[derive(Clone, Debug)]
@@ -128,22 +132,29 @@ fn newest_with_context(turns: &[ai_api::AiTurnInfo]) -> Option<&ai_api::AiTurnIn
         .find(|turn| turn.role == "assistant" && !turn.context_sha256.is_empty())
 }
 
-pub fn assistant(ctx: AppCtx) -> impl IntoView {
-    let AppState {
-        assistant_draft: draft,
-        language,
-        fen,
-        selected_pgn,
-        // Published back to the shell so the board strip can mark the target.
-        ai_session_id,
-        ai_target_board,
+pub fn assistant(ctx: AppState) -> impl IntoView {
+    let AnalysisState {
+        fen, selected_pgn, ..
+    } = ctx.analysis;
+    let ShellState {
         workspaces,
         active_ws,
+        ..
+    } = ctx.shell;
+    let AssistantState {
+        assistant_draft: draft,
+        // Set here; the board strip reads them to mark the target.
+        ai_session_id,
+        ai_target_board,
+        ..
+    } = ctx.assistant;
+    let SettingsState {
+        language,
         settings_loaded,
         ..
-    } = ctx.state;
+    } = ctx.settings;
     let tasks = Tasks::new();
-    let pin_session = ctx.pin_session;
+    let pin_session = crate::handlers::pin_session(ctx);
     // The conversation this tab is pinned to, when it is a pinned tab.
     let active = active_ws.get_untracked();
     let pinned = workspaces.with_untracked(|list| {
@@ -178,7 +189,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
     // the Model URL. Without either, every send fails, so say so before it does.
     let no_model = move || {
         settings_loaded.get()
-            && !ctx.state.chat_model_configured()
+            && !ctx.settings.chat_model_configured()
             && model_override.get() != super::play::seats::LAMU_KNIGHTLM
     };
 
@@ -447,7 +458,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
         error.set(String::new());
         // Outlives the view: a write is finished even if the view closes.
         spawn_detached(async move {
-            match ai_api::create_ai_session(&title, "chat").await {
+            match ai_api::create_ai_session(&title, rbc_wire::SessionMode::Chat).await {
                 Ok(session) => {
                     let id = session.id.clone();
                     sessions.update(|list| list.insert(0, session));
@@ -694,7 +705,13 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
         let fen = fen.get();
         let fen = (!fen.trim().is_empty()).then_some(fen);
         tasks.spawn(async move {
-            let answer = ai_api::compile_context(fen.as_deref(), "chat", None, "chat-v1").await;
+            let answer = ai_api::compile_context(
+                fen.as_deref(),
+                rbc_wire::SessionMode::Chat,
+                None,
+                "chat-v1",
+            )
+            .await;
             if !ticket.current() {
                 return;
             }
@@ -857,7 +874,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                         <button
                                             title=move || i18n::t(&language.get(), "assistant.pin")
                                             aria-label=move || i18n::t(&language.get(), "assistant.pin")
-                                            on:click=move |_| pin_session.run(id_pin.clone())
+                                            on:click=move |_| pin_session(id_pin.clone())
                                         >
                                             "⧉"
                                         </button>
@@ -1267,7 +1284,8 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                                     let msg = approvals_msg;
                                                     // Outlives the view: a write is finished even if the view closes.
                                                     spawn_detached(async move {
-                                                        if let Err(error) = ai_api::set_ai_permissions(&id, &scopes).await {
+                                                        let in_app: Vec<_> = scopes.iter().filter_map(|scope| rbc_wire::PermissionScope::parse(scope)).collect();
+                                                        if let Err(error) = ai_api::set_ai_permissions(&id, &in_app).await {
                                                             msg.set(error);
                                                         }
                                                     });
@@ -1649,7 +1667,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                         "KnightLM (LAMU)"
                     </button>
                     <button type="button" class="composer-play"
-                        on:click=move |_| ctx.switch_tab.run(crate::model::Tab::Play)>
+                        on:click=move |_| crate::handlers::switch_tab(ctx)(crate::model::Tab::Play)>
                         {move || i18n::t(&language.get(), "play.from_assistant")}
                     </button>
                     <label class="composer-temperature">
@@ -1698,12 +1716,12 @@ mod tests {
     use super::*;
 
     fn turn(seq: i64, role: &str, context_sha256: &str) -> ai_api::AiTurnInfo {
-        serde_json::from_value(serde_json::json!({
-            "seq": seq,
-            "role": role,
-            "context_sha256": context_sha256,
-        }))
-        .expect("a turn")
+        ai_api::AiTurnInfo {
+            seq,
+            role: role.to_owned(),
+            context_sha256: context_sha256.to_owned(),
+            ..Default::default()
+        }
     }
 
     /// A replay answer is shown only while the turn it re-ran is still the

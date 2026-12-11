@@ -1754,6 +1754,7 @@ dependencies = [
  "knightlm-contract",
  "knightlm-core",
  "rbc-db",
+ "rbc-wire",
  "serde",
  "serde_json",
  "shakmaty",
@@ -1781,11 +1782,20 @@ dependencies = [
  "anyhow",
  "knightlm-core",
  "knightlm-notation",
+ "rbc-wire",
  "rusqlite",
  "serde",
  "serde_json",
  "shakmaty",
  "uuid",
+]
+
+[[package]]
+name = "rbc-wire"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1930,6 +1940,7 @@ dependencies = [
  "brick-chess-analysis",
  "flate2",
  "getrandom 0.4.3",
+ "hex",
  "http-body-util",
  "image",
  "knightlm-core",
@@ -1939,6 +1950,7 @@ dependencies = [
  "rbc-ai",
  "rbc-context",
  "rbc-db",
+ "rbc-wire",
  "serde",
  "serde_json",
  "sha2",

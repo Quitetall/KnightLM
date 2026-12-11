@@ -8,67 +8,36 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::boards::{Board, insert_board, read_board, read_boards};
+use crate::boards::{insert_board, read_board, read_boards, store_content};
 use crate::refusal::not_found;
 use crate::{Db, NOW, Refusal};
+use rbc_wire::Board;
+use rbc_wire::{Chapter, Study, StudyProgress, StudyVersion};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Study {
-    pub id: String,
+/// A study as an import brings it, written whole by [`Db::import_study`].
+#[derive(Debug, Clone)]
+pub struct NewStudy {
     pub title: String,
     pub description_md: String,
-    pub lifecycle: String,
-    pub current_version: i64,
-    pub tags_json: String,
-    pub metadata_json: String,
-    pub created: i64,
-    pub updated: i64,
-    /// A manual lock, independent of whether the study has been published.
-    #[serde(default)]
-    pub locked: bool,
+    pub chapters: Vec<NewChapter>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Chapter {
-    pub id: String,
-    pub study_id: String,
-    pub ordinal: i64,
+#[derive(Debug, Clone)]
+pub struct NewChapter {
     pub title: String,
-    pub primary_board_id: String,
-    pub board_ids_json: String,
+    pub start_fen: String,
     pub notes_md: String,
-    pub metadata_json: String,
+    /// What the chapter's own board shows; without it the board starts empty.
+    pub content_json: Option<String>,
+    /// Further boards in the chapter.
+    pub boards: Vec<NewBoard>,
 }
 
-impl Chapter {
-    /// The boards this chapter shows, in order. A duplicated chapter shows
-    /// boards that belong to the original one.
-    fn board_ids(&self) -> Vec<String> {
-        serde_json::from_str(&self.board_ids_json).unwrap_or_default()
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct StudyVersion {
-    pub id: String,
-    pub study_id: String,
-    pub version: i64,
-    pub bundle_json: String,
-    pub created: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct StudyProgress {
-    pub study_id: String,
-    pub chapter_id: String,
-    pub board_id: String,
-    pub user: String,
-    pub completed: bool,
-    pub attempts: i64,
-    pub score: Option<f64>,
-    pub hints: i64,
-    pub mastery: Option<f64>,
-    pub last_seen: i64,
+#[derive(Debug, Clone)]
+pub struct NewBoard {
+    pub title: String,
+    pub start_fen: String,
+    pub content_json: String,
 }
 
 fn study_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Study> {
@@ -381,6 +350,46 @@ impl Db {
                 params![study_id],
             )?;
             Ok(added)
+        })
+    }
+
+    /// Create a study with all its chapters and boards, or nothing if any of
+    /// it fails. A board's content is its first edit, recorded as made by the
+    /// import.
+    pub fn import_study(&self, study: &NewStudy) -> Result<Study> {
+        self.write(|tx| {
+            let created = insert_study(tx, &study.title, &study.description_md, "{}")?;
+            for chapter in &study.chapters {
+                let (added, board) = insert_chapter(
+                    tx,
+                    &created.id,
+                    &chapter.title,
+                    &chapter.start_fen,
+                    &chapter.notes_md,
+                    "{}",
+                )?;
+                if let Some(content) = &chapter.content_json {
+                    store_content(tx, &board.id, board.revision, content, Some("import"))?;
+                }
+                for extra in &chapter.boards {
+                    let board = insert_chapter_board(
+                        tx,
+                        &created.id,
+                        &added.id,
+                        &extra.title,
+                        &extra.start_fen,
+                        "{}",
+                    )?;
+                    store_content(
+                        tx,
+                        &board.id,
+                        board.revision,
+                        &extra.content_json,
+                        Some("import"),
+                    )?;
+                }
+            }
+            Ok(created)
         })
     }
 

@@ -149,13 +149,14 @@ fn settings_round_trip() {
 #[test]
 fn annotation_replaces_same_ply() {
     let db = Db::open_memory().unwrap();
-    let input = r#"{"game_id":1,"ply":2,"comment":"first","nag":1}"#;
-    let a: rbc_db::AnnotationInput = serde_json::from_str(input).unwrap();
+    let id = db.import_pgn(PGN, None).unwrap()[0];
+    let input = format!(r#"{{"game_id":{id},"ply":2,"comment":"first","nag":1}}"#);
+    let a: rbc_db::AnnotationInput = serde_json::from_str(&input).unwrap();
     db.add_annotation(&a).unwrap();
-    let b: rbc_db::AnnotationInput =
-        serde_json::from_str(r#"{"game_id":1,"ply":2,"comment":"second","nag":2}"#).unwrap();
+    let input = format!(r#"{{"game_id":{id},"ply":2,"comment":"second","nag":2}}"#);
+    let b: rbc_db::AnnotationInput = serde_json::from_str(&input).unwrap();
     db.add_annotation(&b).unwrap();
-    let anns = db.annotations(1).unwrap();
+    let anns = db.annotations(id).unwrap();
     assert_eq!(anns.len(), 1);
     assert_eq!(anns[0].comment.as_deref(), Some("second"));
     assert_eq!(anns[0].nag, Some(2));
@@ -251,8 +252,9 @@ fn puzzle_theme_filter_and_rating() {
 fn annotations_are_scoped_by_path() {
     use rbc_db::AnnotationInput;
     let db = Db::open_memory().unwrap();
+    let id = db.import_pgn(PGN, None).unwrap()[0];
     db.add_annotation(&AnnotationInput {
-        game_id: 1,
+        game_id: id,
         ply: 1,
         path: Some("1".into()),
         comment: Some("main".into()),
@@ -261,7 +263,7 @@ fn annotations_are_scoped_by_path() {
     })
     .unwrap();
     db.add_annotation(&AnnotationInput {
-        game_id: 1,
+        game_id: id,
         ply: 1,
         path: Some("1.0".into()),
         comment: Some("variation".into()),
@@ -269,9 +271,9 @@ fn annotations_are_scoped_by_path() {
         shapes: None,
     })
     .unwrap();
-    assert_eq!(db.annotations(1).unwrap().len(), 2);
+    assert_eq!(db.annotations(id).unwrap().len(), 2);
     db.add_annotation(&AnnotationInput {
-        game_id: 1,
+        game_id: id,
         ply: 1,
         path: Some("1".into()),
         comment: Some("updated".into()),
@@ -279,9 +281,32 @@ fn annotations_are_scoped_by_path() {
         shapes: None,
     })
     .unwrap();
-    let all = db.annotations(1).unwrap();
+    let all = db.annotations(id).unwrap();
     assert_eq!(all.len(), 2);
     assert!(all.iter().any(|a| a.comment.as_deref() == Some("updated")));
+}
+
+#[test]
+fn an_annotation_needs_its_game() {
+    let db = Db::open_memory().unwrap();
+    let id = db.import_pgn(PGN, None).unwrap()[0];
+    let note = |game_id| rbc_db::AnnotationInput {
+        game_id,
+        ply: 1,
+        path: Some("0".into()),
+        comment: Some("kept".into()),
+        nag: None,
+        shapes: None,
+    };
+    assert!(db.add_annotation(&note(id)).unwrap().is_some());
+    assert!(db.delete_game(id).unwrap());
+    assert_eq!(db.add_annotation(&note(id)).unwrap(), None);
+    assert_eq!(db.add_annotation(&note(id + 1)).unwrap(), None);
+    let stored: i64 = db
+        .connection_for_test()
+        .query_row("SELECT COUNT(*) FROM annotations", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(stored, 0);
 }
 
 #[test]

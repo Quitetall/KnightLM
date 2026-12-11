@@ -14,7 +14,7 @@ use leptos::prelude::*;
 use crate::i18n;
 use crate::model::{pieces_from_fen, white_to_move};
 use crate::review;
-use crate::views::app_ctx::AppCtx;
+use crate::views::AppState;
 
 const KEY: &str = "rbc.text_mode";
 
@@ -208,9 +208,9 @@ fn move_between(before: &str, after: &str, variant: &str) -> Option<String> {
 }
 
 /// The text panel shown on Analysis while text mode is on.
-pub fn panel(ctx: AppCtx) -> impl IntoView {
-    let state = ctx.state;
-    let language = state.language;
+pub fn panel(ctx: AppState) -> impl IntoView {
+    let state = ctx;
+    let language = state.settings.language;
     let tr = move |key: &'static str| i18n::t(&language.get_untracked(), key).to_owned();
     let log = RwSignal::new(Vec::<(u32, String)>::new());
     let log_ref = NodeRef::<leptos::html::Ol>::new();
@@ -235,7 +235,7 @@ pub fn panel(ctx: AppCtx) -> impl IntoView {
     // Every change of position is read out, as the move that made it when one did.
     let last_fen = StoredValue::new(String::new());
     Effect::new(move |_| {
-        let pos = ctx.analysis_position.get();
+        let pos = ctx.analysis.analysis_position.get();
         let before = last_fen.get_value();
         last_fen.set_value(pos.fen.clone());
         if before.is_empty() || before == pos.fen {
@@ -250,7 +250,7 @@ pub fn panel(ctx: AppCtx) -> impl IntoView {
     });
     let answer = move |text: String| {
         let lang = language.get_untracked();
-        let pos = ctx.analysis_position.get_untracked();
+        let pos = ctx.analysis.analysis_position.get_untracked();
         say(format!("> {text}"));
         match parse(&text) {
             Query::Help => say(tr("text.help")),
@@ -259,13 +259,14 @@ pub fn panel(ctx: AppCtx) -> impl IntoView {
             Query::Square(index) => say(square(&lang, &pos.fen, index)),
             Query::Turn => say(to_move(&lang, &pos.fen)),
             Query::Moves => {
-                let moves = state.selected_moves.get_untracked();
+                let moves = state.analysis.selected_moves.get_untracked();
                 let upto = pos.ply.min(moves.len());
                 if upto == 0 {
                     say(tr("text.no_moves"));
                 } else {
                     // A Library game may start from a position of its own.
                     let start = state
+                        .analysis
                         .game_detail
                         .with_untracked(|d| d.as_ref().map(|d| d.fen.clone()))
                         .unwrap_or_default();
@@ -285,12 +286,12 @@ pub fn panel(ctx: AppCtx) -> impl IntoView {
             }
             Query::Fen => say(pos.fen.clone()),
             Query::Move(text) => {
-                if state.vs_engine.get_untracked() {
+                if state.analysis.vs_engine.get_untracked() {
                     say(tr("text.engine_game"));
                 } else if let Some(uci) =
                     brick_chess::move_text::parse_move_text(&pos.fen, &pos.variant, &text)
                 {
-                    state.play_uci.set(Some(uci));
+                    state.analysis.play_uci.set(Some(uci));
                 } else {
                     say(i18n::tf(&lang, "text.not_understood", &[("text", text)]));
                 }

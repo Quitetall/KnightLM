@@ -1,6 +1,7 @@
 //! The app's event handlers, grouped by area. Each takes the shared `AppState` and
-//! returns the closure a view or `App()` wires up; a handler that calls another
-//! rebuilds it the same way, so nothing here needs `App()`'s locals.
+//! returns the closure a view calls; a view, or a handler that calls another,
+//! builds it where it needs it. So a handler keeps no state of its own: what it
+//! remembers lives in `AppState` (a source rule checks).
 
 mod analysis;
 mod library;

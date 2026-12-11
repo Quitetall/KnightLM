@@ -16,8 +16,9 @@ use axum::extract::{Path as UrlPath, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use rbc_wire::Phase;
 use rusty_brick_chess::model_runtime::{
-    AdapterSet, BaseSet, Config, FileSpec, Manifest, Phase, PythonBuild, Runtime, extract_adapter,
+    AdapterSet, BaseSet, Config, FileSpec, Manifest, PythonBuild, Runtime, extract_adapter,
     install_runtime, sha256_file, verify_file,
 };
 use sha2::{Digest, Sha256};

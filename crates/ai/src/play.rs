@@ -16,6 +16,8 @@
 use knightlm_contract::openai::KnightlmExt;
 use knightlm_core::state::{GameRecord, GameState, PacketOptions, RuleSession, START_FEN};
 
+pub use rbc_wire::{KnightLmVote, WatchStep};
+
 use crate::coach::{
     CoachSession, Mark, UiEffect, extract_tool_calls, format_coach_result, strip_tool_calls,
 };
@@ -356,15 +358,6 @@ pub fn request_move(
         .unwrap_or_else(|| error(error_code::PROTOCOL, "the model gave no legal move", true)))
 }
 
-/// Evidence for comparing a sampled turn against the pilot's direct reply.
-#[derive(Debug, serde::Serialize)]
-pub struct KnightLmVote {
-    pub samples: u8,
-    pub legal_samples: u8,
-    pub winning_votes: u8,
-    pub direct_move: String,
-}
-
 /// Keep the trained prompt and choose among legal replies by frequency.
 /// The direct reply wins ties when included among the tied moves. Every
 /// sample uses the same legal-move grammar for the current position.
@@ -486,16 +479,6 @@ pub fn watch_seats(config: &MatchConfig) -> Option<WatchSeats> {
     }
 }
 
-/// One ply of a watched game.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct WatchStep {
-    pub mv: MatchMove,
-    pub reasoning: Option<String>,
-    pub attempts: u32,
-    /// Whether the reasoning was written into the PGN as a comment.
-    pub annotated: bool,
-}
-
 /// Play one ply for whichever side is to move.
 ///
 /// A watched game refuses moves while paused, and each side keeps its reasoning
@@ -519,7 +502,7 @@ pub fn watch_step_with(
     } else {
         &seats.black
     };
-    let keep = game.config().watch.for_side(color);
+    let keep = game.config().watch.for_side(crate::game::side(color));
     // A watched game is moves-only as far as the policy is concerned; the
     // reasoning flag controls whether the note is kept, not whether talking is
     // allowed.

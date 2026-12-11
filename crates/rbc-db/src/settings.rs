@@ -1,7 +1,7 @@
 //! Settings, and the UI session each client saves.
 
 use anyhow::Result;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeMap;
 
 use crate::Db;
@@ -41,14 +41,30 @@ impl Db {
 
     /// One setting, if it has been written.
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
-        let conn = self.conn();
-        Ok(conn
-            .query_row(
-                "SELECT value FROM settings WHERE key = ?1",
-                params![key],
-                |row| row.get(0),
-            )
-            .optional()?)
+        read_setting(&self.conn(), key)
+    }
+
+    /// One setting, storing what `make` returns first when it is missing or
+    /// blank. Callers that race to set it all get the value that was stored.
+    ///
+    /// It takes the write lock even when the setting is there, so a caller
+    /// that asks often reads it with [`Self::setting`] first.
+    pub fn setting_or_insert_with(
+        &self,
+        key: &str,
+        make: impl FnOnce() -> Result<String>,
+    ) -> Result<String> {
+        self.write(|tx| {
+            if let Some(value) = read_setting(tx, key)?.filter(|value| !value.trim().is_empty()) {
+                return Ok(value);
+            }
+            let value = make()?;
+            tx.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
+                params![key, value],
+            )?;
+            Ok(value)
+        })
     }
 
     pub fn settings(&self) -> Result<BTreeMap<String, String>> {
@@ -83,4 +99,14 @@ impl Db {
             Ok(())
         })
     }
+}
+
+fn read_setting(conn: &Connection, key: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            params![key],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
