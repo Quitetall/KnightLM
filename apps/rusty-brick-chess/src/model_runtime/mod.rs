@@ -6,7 +6,7 @@
 //!    `knightlm_manifest.json`), verifies every sha256, and moves the verified files into
 //!    `<RBC_DATA>/knightlm/` atomically. A partial or corrupt download is never visible as
 //!    installed. It also builds the venv: from the app's private Python (downloaded on demand,
-//!    pinned like everything else), or a suitable system Python; see [`crate::py_runtime`].
+//!    pinned like everything else), or a suitable system Python; see [`python`].
 //! 2. **start** runs `python -m model.serve.server` on a free loopback port, waits for
 //!    `/v1/models`, and registers (or updates) its own provider row, "KnightLM server", to
 //!    that URL.
@@ -38,9 +38,14 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::api::{ApiError, AppState, blocking, lock};
-use crate::py_runtime::{self, Candidate, Kind};
 
-const EMBEDDED_MANIFEST: &str = include_str!("knightlm_manifest.json");
+mod python;
+
+pub use python::host_target;
+pub(crate) use python::output_within;
+use python::{Candidate, Kind};
+
+const EMBEDDED_MANIFEST: &str = include_str!("../knightlm_manifest.json");
 /// The only places the real runtime downloads from.
 const PINNED_BASE_PREFIX: &str = "https://huggingface.co/HuggingFaceTB/SmolVLM-500M-Instruct/resolve/a7da5b986cb59b408707209984f360a5f4ad7e47/";
 /// A checkpoint is a `model-*` release of this repository: `<prefix><tag>/<file>.tar.gz`. Which
@@ -658,7 +663,7 @@ impl Runtime {
 
     /// The private Python's interpreter, whether or not it is there yet.
     fn private_python_exe(&self) -> PathBuf {
-        py_runtime::python_exe_in(&self.private_python_dir(), Self::windows())
+        python::python_exe_in(&self.private_python_dir(), Self::windows())
     }
 
     /// Every Python worth asking, best first: the override, our venv, the private Python, then
@@ -671,7 +676,7 @@ impl Runtime {
                 kind: Kind::Override,
             });
         }
-        let venv = py_runtime::venv_python(&self.venv_dir(), Self::windows());
+        let venv = python::venv_python(&self.venv_dir(), Self::windows());
         if venv.is_file() {
             list.push(Candidate {
                 path: venv,
@@ -685,9 +690,9 @@ impl Runtime {
                 kind: Kind::Private,
             });
         }
-        let system = py_runtime::windows_launcher_paths()
+        let system = python::windows_launcher_paths()
             .into_iter()
-            .chain(py_runtime::system_names());
+            .chain(python::system_names());
         list.extend(system.map(|path| Candidate {
             path,
             kind: Kind::System,
@@ -727,21 +732,18 @@ impl Runtime {
             } = candidate;
             // It must say its own version, and be one we can run the model on. A Windows Store
             // stub, a Python 3.9 and a Python 3.14 are all skipped here.
-            let Some(version) = py_runtime::probe_version(&candidate) else {
+            let Some(version) = python::probe_version(&candidate) else {
                 continue;
             };
-            if !py_runtime::suitable(kind, version) {
+            if !python::suitable(kind, version) {
                 continue;
             }
             if kind != Kind::Venv {
                 found.get_or_insert_with(|| candidate.clone());
             }
             let runs = |script: &str| {
-                py_runtime::output_within(
-                    Command::new(&candidate).args(["-c", script]),
-                    IMPORT_LIMIT,
-                )
-                .is_ok_and(|output| output.status.success())
+                python::output_within(Command::new(&candidate).args(["-c", script]), IMPORT_LIMIT)
+                    .is_ok_and(|output| output.status.success())
             };
             if runs(self.imports()) {
                 let cuda = !self.config.fake
@@ -798,7 +800,7 @@ impl Runtime {
             .into_iter()
             .filter(|c| c.kind != Kind::Venv)
             .collect();
-        py_runtime::select(&list, &py_runtime::probe_version).map(|(candidate, _)| candidate)
+        python::select(&list, &python::probe_version).map(|(candidate, _)| candidate)
     }
 
     /// Bytes the private Python would add to this install (0 when one is not needed).
@@ -808,7 +810,7 @@ impl Runtime {
         }
         self.config
             .manifest
-            .python_for(py_runtime::host_target())
+            .python_for(python::host_target())
             .map_or(0, |build| build.size)
     }
 
@@ -816,15 +818,15 @@ impl Runtime {
     /// works). `done_before` and `total` position the byte progress within the whole install.
     pub fn ensure_private_python(&self, done_before: u64, total: u64) -> Result<PathBuf> {
         let exe = self.private_python_exe();
-        if let Some(version) = py_runtime::probe_version(&exe)
-            && py_runtime::suitable(Kind::Private, version)
+        if let Some(version) = python::probe_version(&exe)
+            && python::suitable(Kind::Private, version)
         {
             return Ok(exe);
         }
         let build = self
             .config
             .manifest
-            .python_for(py_runtime::host_target())
+            .python_for(python::host_target())
             .ok_or_else(|| {
                 coded(
                     "python_missing",
@@ -849,7 +851,7 @@ impl Runtime {
         });
         let staging = self.root().join("python.staging");
         let _ = std::fs::remove_dir_all(&staging);
-        py_runtime::extract_python(&tgz, &staging).map_err(|e| {
+        python::extract_python(&tgz, &staging).map_err(|e| {
             coded(
                 "python_setup_failed",
                 format!("The downloaded Python could not be unpacked: {e:#}"),
@@ -860,8 +862,8 @@ impl Runtime {
         std::fs::rename(staging.join("python"), &live)?;
         let _ = std::fs::remove_dir_all(&staging);
         let _ = std::fs::remove_file(&tgz);
-        match py_runtime::probe_version(&exe) {
-            Some(version) if py_runtime::suitable(Kind::Private, version) => Ok(exe),
+        match python::probe_version(&exe) {
+            Some(version) if python::suitable(Kind::Private, version) => Ok(exe),
             _ => Err(coded(
                 "python_setup_failed",
                 "The downloaded Python does not run on this computer. Install Python 3.10 to 3.13 from python.org, then press Get the model again.",
@@ -981,7 +983,7 @@ impl Runtime {
             && self
                 .config
                 .manifest
-                .python_for(py_runtime::host_target())
+                .python_for(python::host_target())
                 .is_some()
         {
             // A system Python that cannot make a venv (Debian without python3-venv): use ours.
@@ -1003,7 +1005,7 @@ impl Runtime {
                 ),
             ));
         }
-        let venv_python = py_runtime::venv_python(&self.venv_dir(), Self::windows());
+        let venv_python = python::venv_python(&self.venv_dir(), Self::windows());
         ensure!(
             venv_python.is_file(),
             "the new Python environment has no python"
@@ -1444,7 +1446,7 @@ runpy.run_module(m,run_name='__main__',alter_sys=True)\n";
             // What a private Python would add (0 when one is already usable), and whether this
             // computer has a pinned one to download at all.
             "python_download_bytes": self.python_download_bytes(false),
-            "python_downloadable": self.config.manifest.python_for(py_runtime::host_target()).is_some(),
+            "python_downloadable": self.config.manifest.python_for(python::host_target()).is_some(),
             "python": python,
             "device_note": note,
             "dev_source": self.config.dev_base_dir.is_some(),

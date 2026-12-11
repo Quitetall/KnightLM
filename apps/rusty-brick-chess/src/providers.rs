@@ -96,7 +96,7 @@ pub fn resolve_secret(key_ref: &str) -> Result<Option<(String, SecretSource)>, S
         let (service, account) = rest
             .split_once('/')
             .ok_or_else(|| "a keyring reference is keyring:<service>/<account>".to_string())?;
-        let output = crate::py_runtime::output_within(
+        let output = crate::model_runtime::output_within(
             std::process::Command::new("secret-tool")
                 .args(["lookup", "service", service, "account", account]),
             KEYRING_WAIT,
