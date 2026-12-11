@@ -65,8 +65,8 @@ pub use play::{
     WatchSettings, WatchStep, WatchStepped,
 };
 pub use providers::{
-    LocalEndpoint, LocalScan, ModelCard, NewProvider, ProbeFailure, Provider, ProviderList,
-    ProviderTest,
+    LamuModel, LocalEndpoint, LocalScan, ModelCard, NewProvider, ProbeFailure, Provider,
+    ProviderList, ProviderTest,
 };
 pub use review::{AnalyzedMove, GameReport, LabelCounts, MoveLabel, ReportQuery, ReportReply};
 pub use runtime::{BaseModel, Code, Phase, PythonInfo, RuntimeMode, RuntimeStatus};
