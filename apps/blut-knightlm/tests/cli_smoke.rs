@@ -1,4 +1,4 @@
-//! The binary lists its recipe and refuses a bad base before doing any work.
+//! The binary lists its recipes and refuses a bad base before doing any work.
 
 use std::process::Command;
 
@@ -7,11 +7,13 @@ fn bin() -> Command {
 }
 
 #[test]
-fn recipe_list_shows_knightlm_lora() {
+fn recipe_list_shows_the_knightlm_recipes() {
     let out = bin().args(["recipe", "list"]).output().unwrap();
     assert!(out.status.success());
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("knightlm_lora"), "{text}");
+    for recipe in ["knightlm_lora", "knightlm_head", "knightlm_board"] {
+        assert!(text.contains(recipe), "{text}");
+    }
     assert!(text.contains("hf_trainer"), "{text}");
 }
 

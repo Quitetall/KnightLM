@@ -185,7 +185,7 @@ dependencies = [
 [[package]]
 name = "blut-cookbook-core"
 version = "0.3.0"
-source = "git+https://github.com/Quitetall/blut-cookbooks.git?rev=0e05c5d41ba1d9a6bd36ceac27e4f3288ad047d1#0e05c5d41ba1d9a6bd36ceac27e4f3288ad047d1"
+source = "git+https://github.com/Quitetall/blut-cookbooks.git?rev=081b68572ba3918a80cb1f286c0c9284d7f3d163#081b68572ba3918a80cb1f286c0c9284d7f3d163"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -218,7 +218,7 @@ dependencies = [
 [[package]]
 name = "blut-cookbook-standard"
 version = "0.3.0"
-source = "git+https://github.com/Quitetall/blut-cookbooks.git?rev=0e05c5d41ba1d9a6bd36ceac27e4f3288ad047d1#0e05c5d41ba1d9a6bd36ceac27e4f3288ad047d1"
+source = "git+https://github.com/Quitetall/blut-cookbooks.git?rev=081b68572ba3918a80cb1f286c0c9284d7f3d163#081b68572ba3918a80cb1f286c0c9284d7f3d163"
 dependencies = [
  "anyhow",
  "async-trait",

@@ -14,6 +14,9 @@ trainable tensor). The cases also check:
 - the dropped micro-batches: a micro-batch holding a row over `seq_len` is dropped whole in the middle of a window, and
   the loop's dropped rows equal the trainer's skipped batches times the batch size.
 
+Two more tests cover what the blut-knightlm recipes add to these arguments: trainable-only weights with the export the
+server loads (`knightlm_head`), and the image-text collate read from `board.json` (`knightlm_board`).
+
 The language example is encoded differently on each side: the loop through the CI data module
 (model/tests/fake_backend.py), the trainer through blut_core's image-text chat encoding (`blut_core.image_text`), so the
 equal losses also say that the two encode these rows to the same ids.
@@ -46,6 +49,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from model.blut_train.test_golden import golden_rows, weights_sha256
 from model.policy_head import test_joint as J
@@ -218,11 +222,12 @@ def run_native(name, base_dir, rows):
     }
 
 
-def run_trainer(name, base_dir, rows, out_dir):
-    """`blut_core.trainer`'s `main` on the stage's arguments, in this interpreter, with its metric lines captured."""
+def run_trainer(name, base_dir, rows, out_dir, **more):
+    """`blut_core.trainer`'s `main` on the stage's arguments, in this interpreter, with its metric lines captured.
+    `more` sets further arguments."""
     from blut_core import trainer
 
-    config = dict(stage_args(name, base_dir), dataset_path=str(rows), output_dir=str(out_dir))
+    config = dict(stage_args(name, base_dir), dataset_path=str(rows), output_dir=str(out_dir), **more)
     trainer.seed_everything(config["seed"])
     ingredients = trainer.build_all_ingredients(config)
     records = []
@@ -236,6 +241,7 @@ def run_trainer(name, base_dir, rows, out_dir):
         "steps": [r for r in records if r["kind"] == "step"],
         "epochs": [r for r in records if r["kind"] == "epoch"],
         "weights_sha256": trained_sha(ingredients["model"]),
+        "model": ingredients["model"],
     }
 
 
@@ -308,6 +314,75 @@ class TrainerParity(unittest.TestCase):
     def test_head_only_mode_trains_the_same_under_the_trainer(self):
         native, _ = self.check("head-only")
         self.assertTrue(all(s["lm_loss"] is None for s in native["steps"]))
+
+    def test_the_export_is_what_the_server_loads(self):
+        """The knightlm_head recipe's outputs: `model.pt` without the frozen host, and the adapter and head
+        directories, reloaded through the serving predictor, against the model that was trained."""
+        from knightlm_blut import joint as ingredients
+
+        from model.policy_head import joint, manifest
+
+        base_sha = joint.sha256_file(self.base / "model.safetensors")
+        packets = [row["packet"] for row in golden_rows()[:2]]
+        for name in CASES:
+            with self.subTest(case=name):
+                kwargs = {"base_sha256": base_sha, "corpus_manifest_sha256": "c" * 64, "train": {"config": "x"}}
+                export = {"target": ingredients.TARGETS["export"], "kwargs": kwargs}
+                run = run_trainer(
+                    name,
+                    self.base,
+                    self.rows,
+                    self.dir / f"export-{name}",
+                    max_steps=2,
+                    trainable_only=True,
+                    export={"kind": "checkpoint", "name": "python", "config": export},
+                )
+                out, model = self.dir / f"export-{name}", run["model"]
+                saved = set(torch.load(out / "model.pt", map_location="cpu", weights_only=True)["model"])
+                frozen = {n for n, p in model.named_parameters() if not p.requires_grad}
+                self.assertTrue(frozen)
+                self.assertFalse(saved & frozen)
+
+                head_dir, adapter_dir = out / "export/head", out / "export/adapter"
+                self.assertEqual(adapter_dir.is_dir(), name == "joint")
+                record = manifest.read(head_dir)
+                self.assertEqual((record["base_sha256"], record["corpus_manifest_sha256"]), (base_sha, "c" * 64))
+                self.assertEqual(record["train"], {"config": "x", "mode": name, "steps": 2})
+                worst = joint.reload_equivalence(
+                    T.HostCase().host(0),
+                    adapter_dir if name == "joint" else None,
+                    head_dir,
+                    model.host,
+                    model.head,
+                    packets,
+                    J.Processor(),
+                    base_sha256=base_sha,
+                )
+                self.assertLess(worst, 1e-4)
+
+    def test_the_board_collate_reads_its_settings_beside_it(self):
+        from knightlm_blut import board
+
+        self.addCleanup(board.image_text_chat.cache_clear)
+        with mock.patch.object(board, "CONFIG", self.dir / "absent.json"):
+            with self.assertRaisesRegex(FileNotFoundError, "knightlm_board recipe writes it"):
+                board.collate([])
+        config = self.dir / "board.json"
+        config.write_text(json.dumps({"processor": "fake", "seq_len": 40, "long_rows": "drop_row"}))
+        call, result, move = "read e2\n", "a pawn\n", "submit e4"
+        spans = [{"text": call, "loss": True}, {"text": result, "loss": False}, {"text": move, "loss": True}]
+        rows = [
+            {"prompt": "play", "completion": call + result + move, "segments": spans},
+            {"prompt": "x" * 40, "completion": "too long"},
+        ]
+        with (
+            mock.patch.object(board, "CONFIG", config),
+            mock.patch("transformers.AutoProcessor.from_pretrained", return_value=J.Processor()),
+        ):
+            batch = board.collate(rows)
+            self.assertIsNone(board.collate(rows[1:]))
+        (labels,) = batch["labels"].tolist()  # the long row is left out
+        self.assertEqual("".join(chr(t) for t in labels if 0 <= t < 256), call + move)
 
 
 @unittest.skipIf(torch is None, "torch, numpy or peft not installed")

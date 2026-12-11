@@ -19,6 +19,8 @@ checks it step for step.
   loop uses) and the head's `lr_mult` as a `param_groups` rule, and the `per_step` scheduler, which advances once per
   optimizer step on `transformers.get_scheduler`'s curves.
 
+- export, `build_export`: `joint.write_outputs`, the `adapter/` and `head/` directories the server loads.
+
 `train_model_args` turns the loop's config (`model.policy_head.train.config_of`) into the stage's arguments.
 
 What differs from the standalone loop, and why the parity test still holds:
@@ -28,8 +30,8 @@ What differs from the standalone loop, and why the parity test still holds:
 - Run length. Without `max_steps` the loop plans epochs * (rows // (batch_size * grad_accum)) steps and the trainer
   epochs * ceil(batches / grad_accum), flushing each epoch's short last window; set `max_steps` for equal schedules.
 - The LR a step line shows: the loop logs the LR after the step, the trainer the LR the step trained at.
-- Outputs: the trainer writes `model.pt` (every weight, host included); the adapter/ and head/ layout the server
-  loads is still `joint.write_outputs`.
+- Outputs: the trainer writes `model.pt` (every weight, host included, unless `trainable_only`); the adapter/ and
+  head/ layout the server loads comes from the export.
 
 Imports torch at import time: the trainer's interpreter has it.
 """
@@ -47,6 +49,7 @@ TARGETS = {
     "loss": "knightlm_blut.joint:build_loss",
     "step": "knightlm_blut.joint:build_step",
     "collate": "knightlm_blut.joint:collate",
+    "export": "knightlm_blut.joint:build_export",
 }
 # torch.optim.AdamW's default, which `joint.train_loop` builds its optimizer with; blut_core's adamw defaults to 0.
 WEIGHT_DECAY = 0.01
@@ -276,6 +279,25 @@ class JointWindowStep:
 
 def build_step(max_grad_norm=1.0):
     return JointWindowStep(max_grad_norm)
+
+
+def build_export(base_sha256, corpus_manifest_sha256=None, train=None, compiler_sha256=None):
+    """The export: `adapter/` (joint mode) and `head/`, as the standalone run writes them, with `train` and the steps
+    trained in the head's manifest. `base_sha256` is the base's weights, which the server checks against its own."""
+
+    def export(model, export_dir, summary):
+        return joint.write_outputs(
+            export_dir,
+            model.host,
+            model.head,
+            mode=model.loop_mode,
+            base_sha256=base_sha256,
+            corpus_manifest_sha256=corpus_manifest_sha256,
+            compiler_sha256=compiler_sha256,
+            train=dict(train or {}, steps=summary["optimizer_steps"]),
+        )
+
+    return export
 
 
 def train_model_args(
