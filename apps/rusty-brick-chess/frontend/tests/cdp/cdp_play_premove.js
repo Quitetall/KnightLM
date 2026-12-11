@@ -8,7 +8,8 @@ const { playHelpers } = require("./play");
 
 withBrowser(async (ctx) => {
   const { command, evaluate, view, drag, screenshot } = ctx;
-  const { status, game, openSetup, chooseAi, choose, start, move, square } = playHelpers(ctx);
+  const { status, game, openSetup, chooseAi, choose, start, move } = playHelpers(ctx);
+  const square = name => ctx.clickSquare(".play-board", name);
   await view("home");
   await openSetup();
   await chooseAi("bot");
