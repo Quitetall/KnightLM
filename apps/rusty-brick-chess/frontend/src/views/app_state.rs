@@ -60,16 +60,8 @@ pub struct AppState {
     pub load_fen_sig: RwSignal<Option<(String, String)>>,
     pub tb_result: RwSignal<Option<Tablebase>>,
     pub tb_status: RwSignal<String>,
-    pub clock: RwSignal<Option<(i64, i64)>>,
-    pub clock_inc: RwSignal<i64>,
-    pub clock_epoch: RwSignal<u32>,
-    pub clock_game: RwSignal<Option<i64>>,
-    pub clock_active: RwSignal<bool>,
-    pub clock_base_input: RwSignal<u32>,
-    pub clock_inc_input: RwSignal<u32>,
     pub variant_only: RwSignal<bool>,
     pub board_variant: RwSignal<String>,
-    pub record_moves: RwSignal<bool>,
     pub engine_results: RwSignal<Vec<EngineAnalysis>>,
     pub analysis_rep: RwSignal<i64>,
     /// The game whose moves the Edit moves box holds; the box shows only
@@ -120,6 +112,7 @@ pub struct AppState {
     pub assistant: AssistantState,
     pub dock: DockState,
     pub editor: EditorState,
+    pub clock: ClockState,
 }
 
 impl AppState {
@@ -189,16 +182,8 @@ impl AppState {
             load_fen_sig: RwSignal::new(None::<(String, String)>),
             tb_result: RwSignal::new(None::<api::Tablebase>),
             tb_status: RwSignal::new(String::new()),
-            clock: RwSignal::new(None::<(i64, i64)>),
-            clock_inc: RwSignal::new(0i64),
-            clock_epoch: RwSignal::new(0u32),
-            clock_game: RwSignal::new(None::<i64>),
-            clock_active: RwSignal::new(false),
-            clock_base_input: RwSignal::new(180u32),
-            clock_inc_input: RwSignal::new(0u32),
             variant_only: RwSignal::new(false),
             board_variant,
-            record_moves: RwSignal::new(false),
             engine_results: RwSignal::new(Vec::<api::EngineAnalysis>::new()),
             analysis_rep: RwSignal::new(0i64),
             edit_moves_for: RwSignal::new(None),
@@ -235,6 +220,7 @@ impl AppState {
             assistant: AssistantState::new(),
             dock: DockState::new(),
             editor: EditorState::new(),
+            clock: ClockState::new(),
         }
     }
 }
@@ -838,6 +824,35 @@ impl EditorState {
             editor_castling: RwSignal::new("KQkq".to_string()),
             editor_ep: RwSignal::new("-".to_string()),
             editor_variant: RwSignal::new("standard".to_string()),
+        }
+    }
+}
+
+/// The game clock on the Analysis board, and whether the moves played against
+/// it are stored in the open game.
+#[derive(Clone, Copy)]
+pub struct ClockState {
+    pub clock: RwSignal<Option<(i64, i64)>>,
+    pub clock_inc: RwSignal<i64>,
+    pub clock_epoch: RwSignal<u32>,
+    pub clock_game: RwSignal<Option<i64>>,
+    pub clock_active: RwSignal<bool>,
+    pub clock_base_input: RwSignal<u32>,
+    pub clock_inc_input: RwSignal<u32>,
+    pub record_moves: RwSignal<bool>,
+}
+
+impl ClockState {
+    fn new() -> Self {
+        Self {
+            clock: RwSignal::new(None::<(i64, i64)>),
+            clock_inc: RwSignal::new(0i64),
+            clock_epoch: RwSignal::new(0u32),
+            clock_game: RwSignal::new(None::<i64>),
+            clock_active: RwSignal::new(false),
+            clock_base_input: RwSignal::new(180u32),
+            clock_inc_input: RwSignal::new(0u32),
+            record_moves: RwSignal::new(false),
         }
     }
 }

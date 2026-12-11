@@ -37,6 +37,7 @@ mod review;
 mod source_rules;
 mod store;
 use crate::views::AccountsState;
+use crate::views::ClockState;
 use crate::views::LibraryState;
 use crate::views::PracticeState;
 use crate::views::PuzzlesState;
@@ -81,16 +82,8 @@ pub fn App() -> impl IntoView {
         tag_time_control,
         tb_result,
         tb_status,
-        clock,
-        clock_inc,
-        clock_epoch,
-        clock_game,
-        clock_active,
-        clock_base_input,
-        clock_inc_input,
         variant_only,
         board_variant,
-        record_moves,
         engine_results,
         fen,
         analysis,
@@ -107,6 +100,17 @@ pub fn App() -> impl IntoView {
         session_save,
         ..
     } = state;
+    let ClockState {
+        clock,
+        clock_inc,
+        clock_epoch,
+        clock_game,
+        clock_active,
+        clock_base_input,
+        clock_inc_input,
+        record_moves,
+        ..
+    } = state.clock;
     let PuzzlesState { puzzle_themes, .. } = state.puzzles;
     let PracticeState { practice_mode, .. } = state.practice;
     let AccountsState { accounts, .. } = state.accounts;

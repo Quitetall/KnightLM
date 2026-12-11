@@ -137,7 +137,7 @@ fn forget_old_database(s: AppState) {
     s.library.event_filter.set(None);
     s.selected_game_id.set(None);
     s.game_detail.set(None);
-    s.clock_game.set(None);
+    s.clock.clock_game.set(None);
     s.edit_moves_for.set(None);
     s.moves_text.set(String::new());
 }

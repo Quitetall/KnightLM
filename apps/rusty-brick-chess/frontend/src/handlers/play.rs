@@ -6,6 +6,7 @@ use leptos::prelude::*;
 
 use crate::model::*;
 use crate::views::AppState;
+use crate::views::ClockState;
 use crate::views::DockState;
 use crate::views::PracticeState;
 use crate::views::SettingsState;
@@ -200,16 +201,19 @@ thread_local! {
 
 pub(crate) fn record_played_move(s: AppState) -> impl Fn(&str, bool) + Copy + 'static {
     let AppState {
-        clock,
         edit_moves_for,
         game_detail,
-        record_moves,
         selected_game_id,
         selected_moves,
         status,
         tree_current,
         ..
     } = s;
+    let ClockState {
+        clock,
+        record_moves,
+        ..
+    } = s.clock;
     move |san: &str, now_black: bool| {
         let Some(game) = selected_game_id.get_untracked() else {
             return;
@@ -286,14 +290,15 @@ fn engine_to_move(fen: &str, play_as: &str) -> bool {
 
 pub(crate) fn on_board_move(s: AppState) -> impl Fn((String, String, String)) + Copy + 'static {
     let AppState {
+        play_as, vs_engine, ..
+    } = s;
+    let ClockState {
         clock,
         clock_active,
         clock_epoch,
         clock_inc,
-        play_as,
-        vs_engine,
         ..
-    } = s;
+    } = s.clock;
     let ask_engine = crate::handlers::ask_engine(s);
     let record_played_move = crate::handlers::record_played_move(s);
     move |(_uci, san, fen_after): (String, String, String)| {
@@ -314,12 +319,10 @@ pub(crate) fn on_board_move(s: AppState) -> impl Fn((String, String, String)) + 
 }
 
 pub(crate) fn on_engine_play(s: AppState) -> impl Fn((String, String, String)) + Copy + 'static {
-    let AppState {
-        clock,
-        clock_inc,
-        play_uci,
-        ..
-    } = s;
+    let AppState { play_uci, .. } = s;
+    let ClockState {
+        clock, clock_inc, ..
+    } = s.clock;
     let record_played_move = crate::handlers::record_played_move(s);
     move |(uci, san, fen_after): (String, String, String)| {
         if !play_uci.with_untracked(|pending| pending.as_deref() == Some(uci.as_str())) {

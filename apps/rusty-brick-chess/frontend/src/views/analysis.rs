@@ -4,6 +4,7 @@ use crate::i18n;
 use crate::latest::{Latest, Tasks, spawn_detached};
 use crate::model::*;
 use crate::views::AppState;
+use crate::views::ClockState;
 use crate::views::DockState;
 use crate::views::EditorState;
 use crate::views::LibraryState;
@@ -28,12 +29,6 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
         ann_nag,
         ann_text,
         annotating,
-        clock,
-        clock_active,
-        clock_base_input,
-        clock_epoch,
-        clock_inc,
-        clock_inc_input,
         cloud,
         board_variant,
         edit_moves_for,
@@ -48,7 +43,6 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
         moves_text,
         play_as,
         play_uci,
-        record_moves,
         report,
         reporting,
         selected_game_id,
@@ -76,6 +70,16 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
         vs_engine,
         ..
     } = ctx;
+    let ClockState {
+        clock,
+        clock_active,
+        clock_base_input,
+        clock_epoch,
+        clock_inc,
+        clock_inc_input,
+        record_moves,
+        ..
+    } = ctx.clock;
     let EditorState {
         editor_castling,
         editor_ep,

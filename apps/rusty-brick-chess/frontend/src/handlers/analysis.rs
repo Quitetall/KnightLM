@@ -5,6 +5,7 @@ use leptos::prelude::*;
 
 use crate::model::*;
 use crate::views::AppState;
+use crate::views::ClockState;
 use crate::views::EditorState;
 use crate::views::OpeningState;
 use crate::views::SettingsState;
@@ -435,7 +436,6 @@ pub(crate) fn save_annotation(s: AppState) -> impl Fn(MouseEvent) + Copy + 'stat
 pub(crate) fn select_node(s: AppState) -> impl Fn(TreeItem) + Copy + 'static {
     let AppState {
         ann_ply,
-        clock_active,
         game_detail,
         goto_sig,
         selected_pgn,
@@ -445,6 +445,7 @@ pub(crate) fn select_node(s: AppState) -> impl Fn(TreeItem) + Copy + 'static {
         variant_only,
         ..
     } = s;
+    let ClockState { clock_active, .. } = s.clock;
     let SettingsState { language, .. } = s.settings;
     move |item: TreeItem| {
         tree_current.set(item.path.clone());
