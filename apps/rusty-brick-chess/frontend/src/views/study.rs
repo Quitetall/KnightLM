@@ -6,7 +6,7 @@
 //! the model, not from here: a published study refuses writes in the repository,
 //! and duplicating a chapter shares its boards rather than cloning them.
 
-use crate::latest::{Latest, spawn_detached, spawn_in_view};
+use crate::latest::{Latest, Tasks, spawn_detached};
 use leptos::prelude::*;
 
 use crate::api::{self, ChapterInfo, StudyInfo};
@@ -32,6 +32,7 @@ pub fn StudyView(
     message: RwSignal<String>,
     open_in_analysis: UnsyncCallback<(api::BoardInfo, Vec<String>, usize)>,
 ) -> impl IntoView {
+    let tasks = Tasks::new();
     let studies = RwSignal::new(Vec::<StudyInfo>::new());
     let open_study = RwSignal::new(None::<StudyInfo>);
     let chapters = RwSignal::new(Vec::<ChapterInfo>::new());
@@ -57,7 +58,7 @@ pub fn StudyView(
     let progress = RwSignal::new(Vec::<(String, bool)>::new());
 
     let reload_studies = move || {
-        spawn_in_view(async move {
+        tasks.spawn(async move {
             match api::list_studies().await {
                 Ok(list) => studies.set(list),
                 Err(error) => message.set(error),
@@ -80,7 +81,7 @@ pub fn StudyView(
         }
         let ticket = chapters_load.ticket();
         let study_for_progress = study_id.clone();
-        spawn_in_view(async move {
+        tasks.spawn(async move {
             if let Ok(rows) = api::study_progress(&study_for_progress).await
                 && ticket.current()
             {
@@ -91,7 +92,7 @@ pub fn StudyView(
                 );
             }
         });
-        spawn_in_view(async move {
+        tasks.spawn(async move {
             let answer = api::list_chapters(&study_id).await;
             if !ticket.current() {
                 return;
@@ -152,14 +153,9 @@ pub fn StudyView(
             reload_after(study_id, result);
         });
     };
-    // A study row's click runs under the rail, which is rebuilt whenever a
-    // study in it changes; its chapter load belongs to the view instead, so a
-    // rename landing meanwhile does not cancel it.
-    let view_owner = Owner::current().unwrap_or_default();
-
     reload_studies();
     if let Some(id) = OPEN_NEXT.with(|next| next.borrow_mut().take()) {
-        spawn_in_view(async move {
+        tasks.spawn(async move {
             // Unless the person opened a study meanwhile.
             if let Ok(list) = api::list_studies().await
                 && open_study.with_untracked(Option::is_none)
@@ -173,17 +169,24 @@ pub fn StudyView(
 
     // The middle column follows the selected board. One effect keeps the board,
     // its moves, its shapes and its annotations together, so the tree and the
-    // position can never describe different revisions.
+    // position can never describe different revisions. Only the newest
+    // load applies: a new revision of the same board reloads it.
+    let board_load = Latest::new();
     Effect::new(move |_| {
         board_tick.track();
+        let ticket = board_load.ticket();
         let Some(id) = active_board.get() else {
             board.set(None);
             board_moves.set(Vec::new());
             board_arrows.set(Vec::new());
             return;
         };
-        spawn_in_view(async move {
-            match api::get_board(&id).await {
+        tasks.spawn(async move {
+            let answer = api::get_board(&id).await;
+            if !ticket.current() {
+                return;
+            }
+            match answer {
                 Ok(loaded) if active_board.get_untracked().as_deref() == Some(&id) => {
                     let content: serde_json::Value = serde_json::from_str(&loaded.content_json)
                         .unwrap_or(serde_json::Value::Null);
@@ -269,7 +272,6 @@ pub fn StudyView(
                     {move || studies.get().into_iter().map(|study| {
                         let id = study.id.clone();
                         let title = study.title.clone();
-                        let view_owner = view_owner.clone();
                         let selected = move || open_study.get().map(|s| s.id == id).unwrap_or(false);
                         view! {
                             <li
@@ -278,7 +280,7 @@ pub fn StudyView(
                                 on:click=move |_| {
                                     let id = study.id.clone();
                                     open_study.set(Some(study.clone()));
-                                    view_owner.with(|| load_chapters(id));
+                                    load_chapters(id);
                                 }
                             >
                                 <span class="study-row-title">{title.clone()}</span>

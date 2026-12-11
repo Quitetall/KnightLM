@@ -9,7 +9,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use crate::latest::{spawn_detached, spawn_in_view};
+use crate::latest::{Tasks, spawn_detached};
 use leptos::prelude::*;
 
 use crate::api::{self, EvalRow, GameReport, MoveLabel};
@@ -165,6 +165,7 @@ pub fn review_title(lang: &str, white: &str, black: &str) -> String {
 #[derive(Clone, Copy)]
 struct Review {
     ctx: AppCtx,
+    tasks: Tasks,
     id: i64,
     game: RwSignal<Option<Result<Game, String>>>,
     /// `Ok(None)` while the engine works.
@@ -213,7 +214,7 @@ impl Review {
     fn load(self) {
         let depth = self.ctx.state.settings_depth.get_untracked().clamp(1, 20);
         self.verdict.set(Ok(None));
-        spawn_in_view(async move {
+        self.tasks.spawn(async move {
             let (game, sans) = match api::get_game(self.id).await {
                 Ok(d) => {
                     let sans = d.sans();
@@ -285,7 +286,7 @@ impl Review {
             return;
         };
         let moves = self.line.with_untracked(Vec::len);
-        spawn_in_view(async move {
+        self.tasks.spawn(async move {
             if let Ok(a) = api::analyze(&fen, 14, &variant).await
                 && self.line.try_with_untracked(Vec::len) == Some(moves)
             {
@@ -297,8 +298,10 @@ impl Review {
 }
 
 fn review_game(ctx: AppCtx, id: i64) -> impl IntoView {
+    let tasks = Tasks::new();
     let rv = Review {
         ctx,
+        tasks,
         id,
         game: RwSignal::new(None),
         verdict: RwSignal::new(Ok(None)),

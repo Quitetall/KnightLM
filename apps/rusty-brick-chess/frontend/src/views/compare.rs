@@ -4,7 +4,7 @@
 //! sees as a compact directory, so the question you ask about a comparison is
 //! about the comparison you are looking at.
 
-use crate::latest::{Latest, spawn_detached, spawn_in_view};
+use crate::latest::{Latest, Tasks, spawn_detached};
 use leptos::prelude::*;
 
 use crate::api::{self, StudyInfo};
@@ -14,6 +14,7 @@ use crate::views::AppCtx;
 
 #[component]
 pub fn CompareView(ctx: AppCtx) -> impl IntoView {
+    let tasks = Tasks::new();
     let language = ctx.language;
     let message = ctx.status;
     let studies = RwSignal::new(Vec::<StudyInfo>::new());
@@ -34,14 +35,14 @@ pub fn CompareView(ctx: AppCtx) -> impl IntoView {
     // cannot land under a later pair's chip.
     let shown = Latest::new();
 
-    spawn_in_view(async move {
+    tasks.spawn(async move {
         match api::list_studies().await {
             Ok(list) => studies.set(list),
             Err(error) => message.set(error),
         }
     });
     let restore = shown.ticket();
-    spawn_in_view(async move {
+    tasks.spawn(async move {
         let scope = api::compare_scope().await;
         // Studies the person picked meanwhile win over the restored scope.
         if !restore.current()

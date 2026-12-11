@@ -1,7 +1,7 @@
 use crate::api;
 use crate::board::Board;
 use crate::i18n;
-use crate::latest::spawn_in_view;
+use crate::latest::{Latest, Tasks};
 use crate::model::*;
 use crate::views::AppCtx;
 use crate::views::AppState;
@@ -48,6 +48,7 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
         spar_thinking,
         ..
     } = ctx.state;
+    let tasks = Tasks::new();
     let on_match_play = move |args| ctx.on_match_play.run(args);
     let on_practice_move = move |args| ctx.on_practice_move.run(args);
     let on_spar_move = move |args| ctx.on_spar_move.run(args);
@@ -56,15 +57,21 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
     let start_guess = move |a| ctx.start_guess.run(a);
     let start_match = move |a| ctx.start_match.run(a);
     let start_spar = move |a| ctx.start_spar.run(a);
-    // The games to practise on, for what the filter says. A newer filter
-    // cancels the older search (the Effect's next run aborts its task).
+    // The games to practise on, for what the filter says. Only the newest
+    // filter's search applies.
+    let search = Latest::new();
     Effect::new(move |_| {
         let filters = api::Filters {
             player: practice_query.get(),
             ..api::Filters::default()
         };
-        spawn_in_view(async move {
-            match api::list_games(&filters).await {
+        let ticket = search.ticket();
+        tasks.spawn(async move {
+            let result = api::list_games(&filters).await;
+            if !ticket.current() {
+                return;
+            }
+            match result {
                 Ok((list, _)) => practice_games.set(list),
                 Err(error) => practice_feedback.set(error),
             }

@@ -1,7 +1,7 @@
 //! The Tournaments page: model tournaments, their pairings and standings, and the
 //! leaderboard across every rated game.
 
-use crate::latest::{Latest, spawn_detached, spawn_in_view};
+use crate::latest::{Latest, Tasks, spawn_detached};
 use leptos::prelude::*;
 
 use crate::ai_api;
@@ -9,6 +9,7 @@ use crate::i18n;
 use crate::views::AppCtx;
 
 pub fn tournaments(ctx: AppCtx) -> impl IntoView {
+    let tasks = Tasks::new();
     let language = ctx.language;
     let message = ctx.status;
     let board_rows = RwSignal::new(Vec::<ai_api::LeaderboardRow>::new());
@@ -25,7 +26,7 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
     let tour_busy = RwSignal::new(false);
 
     let reload_board = move || {
-        spawn_in_view(async move {
+        tasks.spawn(async move {
             match ai_api::leaderboard().await {
                 Ok(rows) => board_rows.set(rows),
                 Err(error) => message.set(error),
@@ -39,7 +40,7 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
     let tournaments_load = Latest::new();
     let reload_tournaments = move || {
         let ticket = tournaments_load.ticket();
-        spawn_in_view(async move {
+        tasks.spawn(async move {
             let list = ai_api::list_tournaments().await;
             if !ticket.current() {
                 return;
@@ -51,12 +52,10 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
         });
     };
 
-    // Also called after an action's await, where no view owner is current, so
-    // this task is not cancelled with the view: read only with try_.
     let load_tournament = move |id: String| {
-        spawn_in_view(async move {
+        tasks.spawn(async move {
             let detail = ai_api::tournament_detail(&id).await;
-            if tournament_id.try_get_untracked().flatten().as_deref() == Some(&id) {
+            if tournament_id.get_untracked().as_deref() == Some(&id) {
                 match detail {
                     Ok(detail) => tournament_detail.set(Some(detail)),
                     Err(error) => message.set(error),

@@ -1,7 +1,7 @@
 use crate::api;
 use crate::board::Board;
 use crate::i18n;
-use crate::latest::{Latest, spawn_detached, spawn_in_view};
+use crate::latest::{Latest, Tasks, spawn_detached};
 use crate::model::*;
 use crate::views::AppCtx;
 use crate::views::AppState;
@@ -204,15 +204,16 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
     };
     // The opening explorer for the board's position, fetched while its tab is open.
     let explored = RwSignal::new(None::<Result<api::Explorer, String>>);
+    let tasks = Tasks::new();
     let explore = Latest::new();
     Effect::new(move |_| {
+        let ticket = explore.ticket();
         if pane.get() != "explorer" {
             return;
         }
         let position = ctx.analysis_position.get();
-        let ticket = explore.ticket();
         explored.set(None);
-        spawn_in_view(async move {
+        tasks.spawn(async move {
             let result = api::explore(&position.fen, None).await;
             if ticket.current() {
                 explored.set(Some(result));

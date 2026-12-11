@@ -2,7 +2,7 @@
 //! is on this computer, getting it (about 1.4 GB), and starting it for a game.
 //! Talks to `/api/knightlm/runtime/...`; every failure becomes a sentence.
 
-use crate::latest::{spawn_detached, spawn_in_view};
+use crate::latest::Tasks;
 use leptos::prelude::*;
 use serde_json::Value;
 
@@ -25,14 +25,16 @@ fn mb(bytes: u64) -> String {
 /// The runtime's state and the calls that change it.
 #[derive(Clone, Copy)]
 pub struct Runtime {
+    tasks: Tasks,
     pub status: RwSignal<Value>,
     polling: RwSignal<bool>,
     pub error: RwSignal<String>,
 }
 
 impl Runtime {
-    pub fn new() -> Self {
+    pub fn new(tasks: Tasks) -> Self {
         let runtime = Self {
+            tasks,
             status: RwSignal::new(Value::Null),
             polling: RwSignal::new(false),
             error: RwSignal::new(String::new()),
@@ -65,31 +67,25 @@ impl Runtime {
             return;
         }
         self.polling.set(true);
-        // The panel that starts this re-renders as soon as the status changes. Cancelled with
-        // it, the loop never asked again and `polling` stayed set, so the panel showed
-        // "Downloading" for good.
-        // Outlives the view: a write that finds Play's signals gone ends the loop.
-        spawn_detached(async move {
+        self.tasks.spawn(async move {
             while let Ok(value) = api::knightlm_runtime().await {
                 let active = matches!(
                     value["phase"]["state"].as_str().unwrap_or(""),
                     "downloading" | "verifying" | "setting_up" | "starting"
                 );
-                if self.status.try_set(value).is_some() {
-                    return;
-                }
+                self.status.set(value);
                 if !active {
                     break;
                 }
                 gloo_timers::future::TimeoutFuture::new(800).await;
             }
-            let _ = self.polling.try_set(false);
+            self.polling.set(false);
         });
     }
 
     pub fn install(self) {
         self.error.set(String::new());
-        spawn_in_view(async move {
+        self.tasks.spawn(async move {
             match api::install_knightlm_runtime().await {
                 Ok(value) => self.status.set(value),
                 Err(error) => self.error.set(plain(&error)),

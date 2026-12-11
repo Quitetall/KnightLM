@@ -2,7 +2,7 @@
 //! puzzles made from your own mistakes, the openings you get and the study you
 //! are in. The server works the numbers out (`/api/you`); this is the page.
 
-use crate::latest::spawn_in_view;
+use crate::latest::Tasks;
 use leptos::prelude::*;
 use serde_json::Value;
 use wasm_bindgen::JsCast;
@@ -34,6 +34,7 @@ struct InStudy {
 #[derive(Clone, Copy)]
 struct Page {
     ctx: AppCtx,
+    tasks: Tasks,
     you: RwSignal<Option<Result<You, String>>>,
     /// An unfinished game, as the match API gives it.
     live: RwSignal<Option<Value>>,
@@ -67,7 +68,7 @@ impl Page {
     }
 
     fn load_live(self) {
-        spawn_in_view(async move {
+        self.tasks.spawn(async move {
             let Ok(rows) = ai_api::list_ai_matches().await else {
                 return;
             };
@@ -95,7 +96,7 @@ impl Page {
     }
 
     fn load_study(self) {
-        spawn_in_view(async move {
+        self.tasks.spawn(async move {
             let Ok(studies) = api::list_studies().await else {
                 return;
             };
@@ -121,18 +122,20 @@ impl Page {
 }
 
 pub fn your_chess(ctx: AppCtx) -> impl IntoView {
+    let tasks = Tasks::new();
     let solved = RwSignal::new(read_solved());
     let page = Page {
         ctx,
+        tasks,
         you: RwSignal::new(None),
         live: RwSignal::new(None),
         study: RwSignal::new(None),
         solved,
-        solver: Solver::new(ctx, solved, RwSignal::new(None)),
+        solver: Solver::new(ctx, tasks, solved, RwSignal::new(None)),
     };
     page.load_live();
     page.load_study();
-    fetch_you(ctx, page.you);
+    fetch_you(ctx, tasks, page.you);
     // The lead card follows your last game, not every reload of the page's data:
     // rebuilding it (and its board) on an unchanged reload would loop.
     let last = Memo::new(move |_| {

@@ -9,7 +9,7 @@
 mod knightlm;
 pub mod seats;
 
-use crate::latest::{spawn_detached, spawn_in_view};
+use crate::latest::{Tasks, spawn_detached};
 use leptos::prelude::*;
 use serde_json::{Value, json};
 
@@ -102,6 +102,7 @@ impl Setup {
 /// The models on offer, and how an AI game talks.
 #[derive(Clone, Copy)]
 struct Models {
+    tasks: Tasks,
     /// Models of responding local endpoints: (endpoint label, model).
     local: RwSignal<Vec<(String, String)>>,
     /// Models of registered providers: (provider reference, provider label, model).
@@ -120,13 +121,14 @@ struct Models {
 }
 
 impl Models {
-    fn new() -> Self {
+    fn new(tasks: Tasks) -> Self {
         Self {
+            tasks,
             local: RwSignal::new(Vec::new()),
             registered: RwSignal::new(Vec::new()),
             lamu_up: RwSignal::new(false),
             scanning: RwSignal::new(false),
-            runtime: Runtime::new(),
+            runtime: Runtime::new(tasks),
             chat_on: RwSignal::new(true),
             coach: RwSignal::new(None),
             thinking: RwSignal::new(false),
@@ -138,10 +140,7 @@ impl Models {
 
     fn scan(self) {
         self.scanning.set(true);
-        // Outlives the view: `scanning` is Play's, but the Scan button sits in a panel that
-        // is rebuilt when the opponent or the game changes; cancelled with that panel, the
-        // scan would leave `scanning` set and the button disabled.
-        spawn_detached(async move {
+        self.tasks.spawn(async move {
             if let Ok(endpoints) = db_api::scan_local_providers().await {
                 let responding: Vec<_> = endpoints.into_iter().filter(|e| e.responding).collect();
                 self.lamu_up
@@ -166,7 +165,7 @@ impl Models {
 
     fn load(self) {
         self.scan();
-        spawn_in_view(async move {
+        self.tasks.spawn(async move {
             if let Ok(list) = db_api::list_providers().await {
                 self.registered.set(
                     list.into_iter()
@@ -323,6 +322,7 @@ impl Models {
 #[derive(Clone, Copy)]
 struct Play {
     ctx: AppCtx,
+    tasks: Tasks,
     /// Current while the Play view exists; async work checks it before
     /// touching the view again (its signals are gone once you leave).
     alive: crate::latest::Ticket,
@@ -374,7 +374,7 @@ impl Play {
     }
 
     fn reload_list(self) {
-        spawn_in_view(async move {
+        self.tasks.spawn(async move {
             if let Ok(list) = ai_api::list_ai_matches().await {
                 self.matches.set(list);
             }
@@ -394,7 +394,7 @@ impl Play {
     }
 
     fn load_detail(self, id: String) {
-        spawn_in_view(async move {
+        self.tasks.spawn(async move {
             match ai_api::get_ai_match(&id).await {
                 Ok(value) => self.show(&id, value),
                 Err(error) => {
@@ -556,13 +556,8 @@ impl Play {
                 let lang = self.language.get_untracked();
                 self.busy.set(true);
                 self.message.set(String::new());
-                // Outlives the view: "Use the test bot" starts a game and is removed by its own
-                // click, which would cancel the start and leave Play busy for good.
-                spawn_detached(async move {
+                self.tasks.spawn(async move {
                     let seat = self.models.seat_for(&key, &default_model, &lang).await;
-                    if !self.alive.current() {
-                        return;
-                    }
                     self.busy.set(false);
                     match seat {
                         Ok(seat) => self.create(match_config(opponent, seat, you, time)),
@@ -586,14 +581,8 @@ impl Play {
         let lang = self.language.get_untracked();
         self.busy.set(true);
         self.message.set(String::new());
-        // Outlives the view: as in `start`, the setup panel that holds the
-        // button may be rebuilt while the model starts, which would cancel this
-        // and leave Play busy for good.
-        spawn_detached(async move {
+        self.tasks.spawn(async move {
             let seat = self.models.seat_for(&key, &default_model, &lang).await;
-            if !self.alive.current() {
-                return;
-            }
             // Back to idle first: `create` does nothing while Play is busy.
             self.busy.set(false);
             match seat {
@@ -906,12 +895,15 @@ impl Play {
 
 pub fn play(ctx: AppCtx) -> impl IntoView {
     let language = ctx.state.language;
+    let tasks = Tasks::new();
+    let alive = crate::latest::alive();
     let play = Play {
         ctx,
-        alive: crate::latest::alive(),
+        tasks,
+        alive,
         language,
         setup: Setup::load(),
-        models: Models::new(),
+        models: Models::new(tasks),
         selected: ctx.state.play_match_id,
         detail: RwSignal::new(None),
         matches: RwSignal::new(Vec::new()),
@@ -1888,7 +1880,7 @@ fn game_panel(play: Play, payload: Value) -> impl IntoView {
                         on:click=move |_| {
                             let Some(id) = play.id() else { return };
                             play.message.set(String::new());
-                            spawn_in_view(play.drive(id));
+                            play.tasks.spawn(play.drive(id));
                         }>{t("play.ask_move")}</button>
                 })}
                 {(!watching && !tournament).then(|| view! {

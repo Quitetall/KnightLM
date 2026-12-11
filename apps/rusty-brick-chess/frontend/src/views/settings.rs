@@ -4,7 +4,7 @@ use crate::api;
 use crate::board::Keybinds;
 use crate::focus::focus_soon;
 use crate::i18n;
-use crate::latest::{Latest, spawn_detached, spawn_in_view};
+use crate::latest::{Latest, Tasks, spawn_detached};
 use crate::views::AppCtx;
 use crate::views::AppState;
 use crate::views::number_input::{on_number_commit, on_number_input};
@@ -63,6 +63,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
         vision_msg,
         ..
     } = ctx.state;
+    let tasks = Tasks::new();
     let engine_dialog_ref = NodeRef::<leptos::html::Div>::new();
     Effect::new(move |_| {
         if engine_dialog.get().is_some() {
@@ -122,7 +123,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
     let providers_load = Latest::new();
     let load_providers = move || {
         let ticket = providers_load.ticket();
-        spawn_in_view(async move {
+        tasks.spawn(async move {
             let result = api::list_providers().await;
             if !ticket.current() {
                 return;
@@ -137,7 +138,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
 
     let scan_local = move || {
         provider_status.set("scanning…".to_string());
-        spawn_in_view(async move {
+        tasks.spawn(async move {
             match api::scan_local_providers().await {
                 Ok(found) => {
                     let responding = found.iter().filter(|endpoint| endpoint.responding).count();
