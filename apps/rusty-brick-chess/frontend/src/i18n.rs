@@ -1294,12 +1294,12 @@ const STRINGS: &[(&str, &str, &str)] = &[
     (
         "you.move_white",
         "Move {n}. White to move.",
-        "Jugada {n}. Mueven blancas.",
+        "Jugada {n}. Juegan Blancas.",
     ),
     (
         "you.move_black",
         "Move {n}. Black to move.",
-        "Jugada {n}. Mueven negras.",
+        "Jugada {n}. Juegan Negras.",
     ),
     (
         "you.nobody",
