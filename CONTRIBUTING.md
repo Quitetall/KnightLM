@@ -17,10 +17,12 @@ You can work on either without the other. Where the project is heading:
 
 ## Your first fifteen minutes
 
-You need [rustup](https://rustup.rs) and Python 3.11+. For the rest, either run
-[`mise install`](https://mise.jdx.dev), which installs just, uv, ruff, typos, gitleaks and
-cargo-leptos at the versions in `mise.toml`, or install [just](https://just.systems) yourself and
-let `just doctor` list what else is missing. Then:
+You need [rustup](https://rustup.rs) and Python 3.11+. Then get the command-line tools in one of two ways:
+
+- **With [mise](https://mise.jdx.dev):** `mise install`, run inside the checkout, installs all of them at the versions in
+  `mise.toml`. Your shell does not see them until you [activate mise](https://mise.jdx.dev/getting-started.html). Without
+  that, put `mise exec --` in front of a command: `mise exec -- just check`.
+- **By hand:** install [just](https://just.systems). `just doctor` then lists what else is missing and how to get it.
 
 ```sh
 git clone https://github.com/Quitetall/KnightLM && cd KnightLM
