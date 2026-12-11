@@ -147,7 +147,9 @@ impl Models {
 
     fn scan(self) {
         self.scanning.set(true);
-        // Outlives the view: a write is finished even if the view closes.
+        // Outlives the view: `scanning` is Play's, but the Scan button sits in a panel that
+        // is rebuilt when the opponent or the game changes; cancelled with that panel, the
+        // scan would leave `scanning` set and the button disabled.
         spawn_local(async move {
             if let Ok(endpoints) = db_api::scan_local_providers().await {
                 let responding: Vec<_> = endpoints.into_iter().filter(|e| e.responding).collect();
