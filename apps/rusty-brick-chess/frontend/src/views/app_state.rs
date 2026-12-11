@@ -528,7 +528,8 @@ impl ClockState {
 #[derive(Clone, Copy)]
 pub struct DockState {
     pub chat_text: RwSignal<String>,
-    pub dock: RwSignal<String>,
+    /// What the dock shows; `None` while it is closed.
+    pub dock: RwSignal<Option<Dock>>,
     pub chat_messages: RwSignal<Vec<(String, String)>>,
     pub chat_tools: RwSignal<Vec<String>>,
     pub ai_shapes: RwSignal<Vec<Shape>>,
@@ -546,7 +547,7 @@ impl DockState {
     fn new() -> Self {
         Self {
             chat_text: RwSignal::new(String::new()),
-            dock: RwSignal::new(String::new()),
+            dock: RwSignal::new(None::<Dock>),
             chat_messages: RwSignal::new(Vec::<(String, String)>::new()),
             chat_tools: RwSignal::new(Vec::<String>::new()),
             ai_shapes: RwSignal::new(Vec::<brick_chess::Shape>::new()),

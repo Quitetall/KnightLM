@@ -128,6 +128,15 @@ impl OpeningMode {
     }
 }
 
+/// What the Analysis dock shows while it is open.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Dock {
+    /// The AI coach's chat about the position.
+    Chat,
+    /// A UCI console on one of your engines.
+    Console,
+}
+
 /// How the puzzle on the board is going.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PuzzleState {
