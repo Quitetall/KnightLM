@@ -146,7 +146,11 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
     let sessions = RwSignal::new(Vec::<ai_api::AiSessionInfo>::new());
     let selected = RwSignal::new(None::<String>);
     let turns = RwSignal::new(Vec::<ai_api::AiTurnInfo>::new());
-    let sending = RwSignal::new(false);
+    // The session whose turn is running in this view, if any: one turn at a time.
+    let in_flight = RwSignal::new(None::<String>);
+    // Whether the conversation on screen is the one whose turn is running.
+    let sending_here =
+        move || in_flight.with(|running| running.is_some() && *running == selected.get());
     let error = RwSignal::new(String::new());
     // --- composer state -------------------------------------------------
     // Attachments are references the model should see in the turn: a board, a
@@ -328,8 +332,9 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
     let approvals_msg = RwSignal::new(String::new());
     let approvals_load_error = RwSignal::new(None::<String>);
     let refresh_approvals = RwSignal::new(0u64);
-    // Scopes this session may take without asking, per origin.
-    let in_app_grants = RwSignal::new(Vec::<String>::new());
+    // Scopes this session may take without asking, with the session they were
+    // read for; None until read.
+    let in_app_grants = RwSignal::new(None::<(String, Vec<String>)>);
     let source = StoredValue::new(None::<web_sys::EventSource>);
     // Current while this panel exists: a reply that arrives after you left
     // is stored by the server and shown next time, not applied to a gone view.
@@ -397,6 +402,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
         last_ctx.set(None);
         inspector.set(None);
         legacy_context.set(None);
+        replay.set(None);
         spawn_in_view(async move {
             match ai_api::list_ai_turns(&id).await {
                 // Ignore a late response for a session the user already left.
@@ -426,7 +432,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
     });
 
     let new_chat = move || {
-        if sending.get_untracked() {
+        if in_flight.with_untracked(Option::is_some) {
             return;
         }
         let title = i18n::t(&language.get_untracked(), "assistant.new_chat").to_string();
@@ -450,7 +456,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
             return;
         };
         let mut message = draft.get_untracked().trim().to_owned();
-        if message.is_empty() || sending.get_untracked() {
+        if message.is_empty() || in_flight.with_untracked(Option::is_some) {
             return;
         }
         // Attachments travel in the message text, in a block the model can read
@@ -468,15 +474,16 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
         let fen = (!fen.trim().is_empty()).then_some(fen);
         draft.set(String::new());
         error.set(String::new());
-        sending.set(true);
+        in_flight.set(Some(id.clone()));
         live_text.set(String::new());
         live_reasoning.set(String::new());
         live_tools.set(Vec::new());
 
-        // Watch the session's event stream while the turn runs. Events for
-        // turns that are already stored are replayed too; the highest stored
-        // sequence tells us which ones to ignore, so history is not rendered
-        // twice.
+        // Watch the session's event stream while the turn runs. The server
+        // picks where the stream starts, and it may replay turns the
+        // transcript already shows (one still running, one that never
+        // finished); only a turn above the highest stored sequence is live, so
+        // history is never rendered twice.
         let known_seq = turns
             .get_untracked()
             .iter()
@@ -484,6 +491,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
             .max()
             .unwrap_or(0);
         let mut live = false;
+        let stream_session = id.clone();
         if let Ok(stream) = web_sys::EventSource::new(&ai_api::stream_url(&id)) {
             let on_message = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(
                 move |event: web_sys::MessageEvent| {
@@ -525,7 +533,14 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                     stream.close();
                                 }
                             });
-                            refresh.update(|count| *count += 1);
+                            // Reload only the transcript of this turn's session,
+                            // not one opened meanwhile.
+                            if selected.try_with_untracked(|open| {
+                                open.as_deref() == Some(stream_session.as_str())
+                            }) == Some(true)
+                            {
+                                refresh.update(|count| *count += 1);
+                            }
                         }
                         _ => {}
                     }
@@ -536,7 +551,8 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
             let _ =
                 stream.add_event_listener_with_callback("ai", on_message.as_ref().unchecked_ref());
             // The listener lives as long as the page; the stream is closed when
-            // the turn finishes or the session changes.
+            // the turn finishes or the view closes. While another session is
+            // shown, its events are kept but not rendered.
             on_message.forget();
             source.set_value(Some(stream));
         }
@@ -558,7 +574,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
             if !alive.current() {
                 return;
             }
-            sending.set(false);
+            in_flight.set(None);
             // The turn may have queued a write while the panel stayed open.
             refresh_approvals.update(|revision| *revision += 1);
             source.with_value(|held| {
@@ -595,31 +611,21 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
     };
 
     // Publish the session and its target so the board strip can mark the board
-    // the assistant is writing to, even when it is not the one on screen.
-    {
-        Effect::new(move |_| {
-            let id = selected.get();
-            ai_session_id.set(id.clone());
-            let Some(id) = id else {
-                ai_target_board.set(None);
-                return;
-            };
-            spawn_in_view(async move {
-                if let Ok(session) = ai_api::get_ai_session(&id).await {
-                    ai_target_board.set(session.target_board_id);
-                }
-            });
-        });
-    }
-
-    // Read the session's auto-approve scopes when it changes.
+    // the assistant is writing to, even when it is not the one on screen, and
+    // read its auto-approve scopes: one read serves both. A switch clears both
+    // first, so one session's target or grants are never shown (or written
+    // back) for another; the read is cancelled when the selection changes again.
     Effect::new(move |_| {
-        let Some(id) = selected.get() else {
-            in_app_grants.set(Vec::new());
+        let id = selected.get();
+        ai_session_id.set(id.clone());
+        ai_target_board.set(None);
+        in_app_grants.set(None);
+        let Some(id) = id else {
             return;
         };
         spawn_in_view(async move {
             if let Ok(session) = ai_api::get_ai_session(&id).await {
+                ai_target_board.set(session.target_board_id);
                 let profile: serde_json::Value =
                     serde_json::from_str(&session.permissions_json).unwrap_or_default();
                 let scopes = profile
@@ -631,7 +637,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                             .collect::<Vec<_>>()
                     })
                     .unwrap_or_default();
-                in_app_grants.set(scopes);
+                in_app_grants.set(Some((id, scopes)));
             }
         });
     });
@@ -961,7 +967,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                         let text = live_text.get();
                         let reasoning = live_reasoning.get();
                         let tools = live_tools.get();
-                        (!text.is_empty() || !tools.is_empty()).then(|| view! {
+                        (sending_here() && (!text.is_empty() || !tools.is_empty())).then(|| view! {
                             <div class="chat-msg assistant streaming">
                                 {(!reasoning.is_empty()).then(|| view! {
                                     <details class="chat-reasoning" open=show_reasoning.get()>
@@ -986,7 +992,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                         })
                     }}
                     {move || {
-                        (turns.get().is_empty() && error.get().is_empty() && !sending.get())
+                        (turns.get().is_empty() && error.get().is_empty() && !sending_here())
                             .then(|| view! {
                                 <div class="muted">
                                     {i18n::t(&language.get(), "assistant.no_turns")}
@@ -994,7 +1000,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                             })
                     }}
                     {move || {
-                        sending.get().then(|| view! {
+                        sending_here().then(|| view! {
                             <div class="muted" role="status" aria-live="polite">
                                 {i18n::t(&language.get(), "assistant.sending")}
                             </div>
@@ -1198,17 +1204,23 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                         <label class="muted" style="display:flex;gap:.25rem;align-items:center;">
                                             <input
                                                 type="checkbox"
-                                                prop:checked=move || in_app_grants.get().iter().any(|s| s == &name_for_check)
+                                                prop:checked=move || in_app_grants.with(|grants| {
+                                                    grants.as_ref().is_some_and(|(_, scopes)| scopes.iter().any(|s| s == &name_for_check))
+                                                })
+                                                prop:disabled=move || in_app_grants.with(Option::is_none)
                                                 on:change=move |event| {
                                                     let granted = event_target_checked(&event);
                                                     let name = name_for_change.clone();
-                                                    let Some(id) = selected.get_untracked() else { return };
-                                                    let mut scopes = in_app_grants.get_untracked();
+                                                    // The grants of the session on screen, or none to write.
+                                                    let Some((id, mut scopes)) = in_app_grants.get_untracked() else { return };
+                                                    if selected.get_untracked().as_deref() != Some(id.as_str()) {
+                                                        return;
+                                                    }
                                                     scopes.retain(|scope| scope != &name);
                                                     if granted {
                                                         scopes.push(name.clone());
                                                     }
-                                                    in_app_grants.set(scopes.clone());
+                                                    in_app_grants.set(Some((id.clone(), scopes.clone())));
                                                     let msg = approvals_msg;
                                                     // Outlives the view: a write is finished even if the view closes.
                                                     spawn_local(async move {
@@ -1545,23 +1557,23 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                         class="composer-send"
                         disabled=move || selected.get().is_none()
                         on:click=move |_| {
-                            if sending.get_untracked() {
-                                if let Some(id) = selected.get_untracked() {
-                                    // Ask the server to stop the turn; the
-                                    // stream closes when the turn reports done.
-                                    // Outlives the view: a write is finished even if the view closes.
-                                    spawn_local(async move {
-                                        if let Err(error_text) = ai_api::cancel_ai_turn(&id).await {
-                                            let _ = error.try_set(error_text);
-                                        }
-                                    });
-                                }
+                            // Stop always stops the running turn, whichever
+                            // session is on screen.
+                            if let Some(id) = in_flight.get_untracked() {
+                                // Ask the server to stop the turn; the
+                                // stream closes when the turn reports done.
+                                // Outlives the view: a write is finished even if the view closes.
+                                spawn_local(async move {
+                                    if let Err(error_text) = ai_api::cancel_ai_turn(&id).await {
+                                        let _ = error.try_set(error_text);
+                                    }
+                                });
                             } else {
                                 send();
                             }
                         }
                     >
-                        {move || if sending.get() {
+                        {move || if in_flight.with(Option::is_some) {
                             i18n::t(&language.get(), "assistant.stop")
                         } else {
                             i18n::t(&language.get(), "assistant.send")
@@ -1580,7 +1592,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                     </label>
                     <button type="button" class="composer-knightlm"
                         aria-pressed=move || if model_override.get() == super::play::seats::LAMU_KNIGHTLM { "true" } else { "false" }
-                        disabled=move || sending.get()
+                        disabled=move || in_flight.with(Option::is_some)
                         on:click=move |_| model_override.set(super::play::seats::LAMU_KNIGHTLM.into())>
                         "KnightLM (LAMU)"
                     </button>
@@ -1605,7 +1617,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                     </label>
                     <button
                         class="composer-regenerate"
-                        disabled=move || sending.get() || selected.get().is_none()
+                        disabled=move || in_flight.with(Option::is_some) || selected.get().is_none()
                         on:click=move |_| {
                             // Regenerate asks again with the last thing a person
                             // said; the previous answer stays in the transcript.
