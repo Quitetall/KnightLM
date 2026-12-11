@@ -629,10 +629,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                         i18n::t(&language.get(), "settings.test_engine")
                                     }}
                                     </button>
-                                    <button on:click=move |_| {
-                                        persist_settings();
-                                        settings_status.set(i18n::t(&language.get(), "status.m08").into());
-                                    }>{move || i18n::t(&language.get(), "common.save")}</button>
+                                    <button on:click=move |_| persist_settings()>{move || i18n::t(&language.get(), "common.save")}</button>
                                     <span class="status">{move || settings_status.get()}</span>
                                 </div>
                                 {test.map(|info| view! {

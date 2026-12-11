@@ -1,4 +1,5 @@
 use crate::i18n;
+use crate::latest::spawn_in_view;
 use crate::model::*;
 use crate::views::AppCtx;
 use crate::views::AppState;
@@ -58,20 +59,29 @@ pub fn home(ctx: AppCtx) -> impl IntoView {
         account_msg,
         accounts,
         chesscom_user_input,
-        events: _,
-        games: _,
         home_recent,
         language,
         lichess_token_input,
         lichess_user_input,
         players,
-        profile,
         profile_name,
         profile_player,
-        status,
-        tab,
+        settings_status,
         ..
     } = ctx.state;
+    // The chosen player's record, fetched while Home is open. A newer choice
+    // cancels the older request, and a failed fetch is shown, not hidden.
+    let profile = RwSignal::new(None::<Result<crate::api::Profile, String>>);
+    Effect::new(move |_| {
+        let player = profile_player.get().trim().to_owned();
+        profile.set(None);
+        if player.is_empty() {
+            return;
+        }
+        spawn_in_view(async move {
+            let _ = profile.try_set(Some(crate::api::profile(&player).await));
+        });
+    });
     let import_account = move |a| ctx.import_account.run(a);
     let link_account = move |a| ctx.link_account.run(a);
     let new_workspace = move || ctx.new_workspace.run(());
@@ -99,10 +109,7 @@ pub fn home(ctx: AppCtx) -> impl IntoView {
                                         <button
                                             class="row game"
                                             data-game-id=g.id.to_string()
-                                            on:click=move |_| {
-                                                open_game(summary.clone());
-                                                tab.set(Tab::Analysis);
-                                            }
+                                            on:click=move |_| open_game(summary.clone())
                                         >
                                             <span>{g.id.to_string()}</span>
                                             <span>{g.white}</span>
@@ -146,7 +153,7 @@ pub fn home(ctx: AppCtx) -> impl IntoView {
                 <div>
                     <div class="panel-sub">{move || i18n::t(&language.get(), "home.local_account")}</div>
                     <h2 class="home-greeting">
-                        {move || format!("Welcome back, {}", profile_name.get())}
+                        {move || i18n::tf(&language.get(), "home.welcome", &[("name", profile_name.get())])}
                     </h2>
                     <div class="muted">
                         {move || i18n::t(&language.get(), "home.local_hint")}
@@ -159,10 +166,8 @@ pub fn home(ctx: AppCtx) -> impl IntoView {
                         prop:value=move || profile_name.get()
                         on:input=move |ev| profile_name.set(event_target_value(&ev))
                     />
-                    <button on:click=move |_| {
-                        persist_settings();
-                        status.set(i18n::t(&language.get(), "status.m21").into());
-                    }>{move || i18n::t(&language.get(), "home.save_profile")}</button>
+                    <button on:click=move |_| persist_settings()>{move || i18n::t(&language.get(), "home.save_profile")}</button>
+                    <span class="status">{move || settings_status.get()}</span>
                 </div>
             </div>
 
@@ -342,33 +347,35 @@ pub fn home(ctx: AppCtx) -> impl IntoView {
                                 .collect_view()
                         }}
                     </select>
-                    {move || {
-                        profile
-                            .get()
-                            .map(|p| {
-                                let decided = p.wins + p.draws + p.losses;
-                                view! {
-                                    <div class="profile-card">
-                                        <div class="profile-name">{p.name.clone()}</div>
-                                        <div class="profile-record">
-                                            {format!("{}W · {}D · {}L", p.wins, p.draws, p.losses)}
-                                        </div>
-                                        <div class="profile-score">
-                                            {format!("{:.1}% score · {} games", p.score_pct, decided)}
-                                        </div>
-                                        <div class="muted">
-                                            {format!("{} as White · {} as Black · {} unfinished", p.as_white, p.as_black, p.unfinished)}
-                                        </div>
+                    {move || match profile.get() {
+                        None => ().into_any(),
+                        Some(Err(error)) => view! { <div class="muted" role="alert">{error}</div> }.into_any(),
+                        Some(Ok(p)) => {
+                            let decided = p.wins + p.draws + p.losses;
+                            view! {
+                                <div class="profile-card">
+                                    <div class="profile-name">{p.name.clone()}</div>
+                                    <div class="profile-record">
+                                        {format!("{}W · {}D · {}L", p.wins, p.draws, p.losses)}
                                     </div>
-                                }
-                            })
+                                    <div class="profile-score">
+                                        {format!("{:.1}% score · {} games", p.score_pct, decided)}
+                                    </div>
+                                    <div class="muted">
+                                        {format!("{} as White · {} as Black · {} unfinished", p.as_white, p.as_black, p.unfinished)}
+                                    </div>
+                                </div>
+                            }
+                            .into_any()
+                        }
                     }}
                     <div class="row-btns">
                         <button on:click=move |_| {
                             persist_settings();
+                            // Fetches Your chess and the record above again for this player.
                             profile_player.set(profile_player.get_untracked());
-                            status.set(i18n::t(&language.get(), "status.m18").into());
                         }>{move || i18n::t(&language.get(), "home.use_account")}</button>
+                        <span class="status">{move || settings_status.get()}</span>
                     </div>
                     <div class="muted">
                         {move || {
