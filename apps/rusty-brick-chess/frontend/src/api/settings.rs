@@ -4,9 +4,10 @@ use super::*;
 use std::cell::Cell;
 
 pub use rbc_wire::{EngineEntry, Profile, Settings};
+pub use rbc_wire::{PieceSet as PieceSetInfo, VisionStatus};
 use rbc_wire::{
-    PieceSetUpload, SaveSession, SessionNotice, SettingsInput, SoundUpload, StoredSession,
-    VisionImage,
+    PieceSetUpload, Recognition, SaveSession, SessionNotice, SettingsInput, SoundUpload,
+    StoredSession, VisionImage,
 };
 
 /// The settings a person can unset.
@@ -77,15 +78,6 @@ pub fn note_engine_held() {
     HELD.set(held);
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct VisionStatus {
-    pub installed: bool,
-    pub name: String,
-    pub license: String,
-    pub sha256: String,
-    pub size: u64,
-}
-
 pub async fn vision_status() -> Result<VisionStatus, String> {
     get("/api/vision").json().await
 }
@@ -94,15 +86,7 @@ pub async fn download_vision() -> Result<VisionStatus, String> {
     post_empty("/api/vision/download").json().await
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct VisionResult {
-    pub placement: String,
-    pub confidence: f32,
-    pub detections: usize,
-    pub turn: String,
-}
-
-pub async fn recognize_image(image: &str) -> Result<VisionResult, String> {
+pub async fn recognize_image(image: &str) -> Result<Recognition, String> {
     let body = VisionImage {
         image: image.into(),
     };
@@ -124,12 +108,6 @@ pub async fn profile(player: &str) -> Result<Profile, String> {
     get(&format!("/api/profile?player={}", encode(player)))
         .json()
         .await
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct PieceSetInfo {
-    pub name: String,
-    pub pieces: usize,
 }
 
 pub async fn piece_sets() -> Result<Vec<PieceSetInfo>, String> {

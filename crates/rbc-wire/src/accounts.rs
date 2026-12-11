@@ -34,3 +34,26 @@ pub struct AccountImported {
     pub skipped: usize,
     pub provider: String,
 }
+
+/// What a website says about a linked account. Kept in the settings table as
+/// JSON when the account is linked, so this is stored data as well.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AccountProfile {
+    pub username: String,
+    pub name: Option<String>,
+    pub url: Option<String>,
+    pub rating: Option<i32>,
+    pub games: Option<i64>,
+    pub status: Option<String>,
+}
+
+/// One website's account as `GET /api/accounts` lists it: whether a token
+/// reference is on file, never the token.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AccountView {
+    pub provider: String,
+    pub linked: bool,
+    pub username: Option<String>,
+    pub has_token: bool,
+    pub profile: Option<AccountProfile>,
+}

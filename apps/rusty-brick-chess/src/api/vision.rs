@@ -1,4 +1,5 @@
 use super::*;
+use rbc_wire::VisionStatus;
 
 /// The largest picture accepted for recognition.
 const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
@@ -13,24 +14,20 @@ static RECOGNIZE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 /// same partial file.
 static DOWNLOAD: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
-#[derive(Serialize)]
-pub struct VisionStatus {
-    #[serde(flatten)]
-    model: crate::vision::ModelStatus,
-    name: &'static str,
-    license: &'static str,
-    url: &'static str,
-    sha256: &'static str,
-    size: u64,
-}
-
 fn vision_status(state: &AppState) -> VisionStatus {
+    let crate::vision::ModelStatus {
+        installed,
+        path,
+        bytes,
+    } = crate::vision::status(&state.data_dir);
     VisionStatus {
-        model: crate::vision::status(&state.data_dir),
-        name: crate::vision::NAME,
-        license: crate::vision::LICENSE,
-        url: crate::vision::URL,
-        sha256: crate::vision::SHA256,
+        installed,
+        path,
+        bytes,
+        name: crate::vision::NAME.into(),
+        license: crate::vision::LICENSE.into(),
+        url: crate::vision::URL.into(),
+        sha256: crate::vision::SHA256.into(),
         size: crate::vision::SIZE,
     }
 }
@@ -58,7 +55,7 @@ pub async fn download_vision(
 pub async fn recognize_image(
     State(state): State<AppState>,
     Json(body): Json<rbc_wire::VisionImage>,
-) -> Result<Json<crate::vision::Recognition>, ApiError> {
+) -> Result<Json<rbc_wire::Recognition>, ApiError> {
     let bytes = data_url_bytes(&body.image, "The image could not be read.")?;
     if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
         return Err(ApiError::BadRequest(

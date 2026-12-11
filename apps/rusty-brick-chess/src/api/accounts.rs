@@ -1,17 +1,8 @@
 use super::*;
 use rbc_wire::{
-    AccountImport, AccountImported, LinkAccount, SaveSession, SessionNotice, StoredSession,
-    UnlinkAccount,
+    AccountImport, AccountImported, AccountView, LinkAccount, SaveSession, SessionNotice,
+    StoredSession, UnlinkAccount,
 };
-
-#[derive(Serialize)]
-pub struct AccountView {
-    pub provider: String,
-    pub linked: bool,
-    pub username: Option<String>,
-    pub has_token: bool,
-    pub profile: Option<crate::accounts::Profile>,
-}
 
 fn accounts_view(db: &Db) -> anyhow::Result<Vec<AccountView>> {
     let stored = db.settings()?;

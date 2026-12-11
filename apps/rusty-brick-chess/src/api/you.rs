@@ -175,7 +175,7 @@ fn your_names(db: &Db, player: Option<String>) -> anyhow::Result<Vec<String>> {
         names.extend(
             stored
                 .get(key)
-                .and_then(|raw| serde_json::from_str::<crate::accounts::Profile>(raw).ok())
+                .and_then(|raw| serde_json::from_str::<rbc_wire::AccountProfile>(raw).ok())
                 .map(|profile| profile.username),
         );
     }

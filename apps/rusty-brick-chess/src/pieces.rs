@@ -6,6 +6,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use rbc_db::Refusal;
+use rbc_wire::PieceSet;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -14,12 +15,6 @@ const MAX_SVG: usize = 512 * 1024;
 /// The request body limit of a piece-set upload: every piece at its largest,
 /// doubled for the escaping of SVG text in JSON.
 pub const UPLOAD_BODY_LIMIT: usize = 2 * CODES.len() * MAX_SVG + 64 * 1024;
-
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct PieceSet {
-    pub name: String,
-    pub pieces: usize,
-}
 
 pub fn root(data_dir: &Path) -> PathBuf {
     data_dir.join("pieces")

@@ -63,14 +63,14 @@ pub async fn custom_sound(
 
 pub async fn piece_sets(
     State(state): State<AppState>,
-) -> Result<Json<Vec<crate::pieces::PieceSet>>, ApiError> {
+) -> Result<Json<Vec<rbc_wire::PieceSet>>, ApiError> {
     Ok(Json(crate::pieces::list(&state.data_dir)?))
 }
 
 pub async fn upload_piece_set(
     State(state): State<AppState>,
     Json(body): Json<rbc_wire::PieceSetUpload>,
-) -> Result<Json<Vec<crate::pieces::PieceSet>>, ApiError> {
+) -> Result<Json<Vec<rbc_wire::PieceSet>>, ApiError> {
     crate::pieces::save(&state.data_dir, body.name.trim(), &body.files)?;
     Ok(Json(crate::pieces::list(&state.data_dir)?))
 }
@@ -78,7 +78,7 @@ pub async fn upload_piece_set(
 pub async fn delete_piece_set(
     State(state): State<AppState>,
     Path(name): Path<String>,
-) -> Result<Json<Vec<crate::pieces::PieceSet>>, ApiError> {
+) -> Result<Json<Vec<rbc_wire::PieceSet>>, ApiError> {
     crate::pieces::delete(&state.data_dir, &name)?;
     Ok(Json(crate::pieces::list(&state.data_dir)?))
 }

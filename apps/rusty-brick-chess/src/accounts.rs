@@ -9,16 +9,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use rbc_db::Refusal;
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
-pub struct Profile {
-    pub username: String,
-    pub name: Option<String>,
-    pub url: Option<String>,
-    pub rating: Option<i32>,
-    pub games: Option<i64>,
-    pub status: Option<String>,
-}
+use rbc_wire::AccountProfile;
 
 /// The most game text one import holds in memory.
 const PGN_LIMIT: usize = 128 << 20;
@@ -66,7 +57,7 @@ fn checked_username(name: &str) -> Result<&str> {
     Ok(name)
 }
 
-pub fn lichess_profile(username: &str, token: Option<&str>) -> Result<Profile> {
+pub fn lichess_profile(username: &str, token: Option<&str>) -> Result<AccountProfile> {
     let username = checked_username(username)?;
     let value = if token.filter(|t| !t.trim().is_empty()).is_some() {
         get_json("https://lichess.org/api/account", token)?
@@ -85,7 +76,7 @@ pub fn lichess_profile(username: &str, token: Option<&str>) -> Result<Profile> {
         .and_then(|perf| perf.get("rating"))
         .and_then(|v| v.as_i64())
         .map(|v| v as i32);
-    Ok(Profile {
+    Ok(AccountProfile {
         username: id.clone(),
         name: value
             .get("profile")
@@ -117,7 +108,7 @@ pub fn lichess_games(username: &str, token: Option<&str>, max: u32) -> Result<St
     )
 }
 
-pub fn chesscom_profile(username: &str) -> Result<Profile> {
+pub fn chesscom_profile(username: &str) -> Result<AccountProfile> {
     let username = checked_username(username)?;
     let player = get_json(
         &format!("https://api.chess.com/pub/player/{username}"),
@@ -144,7 +135,7 @@ pub fn chesscom_profile(username: &str) -> Result<Profile> {
         .get("username")
         .and_then(|v| v.as_str())
         .unwrap_or(username);
-    Ok(Profile {
+    Ok(AccountProfile {
         username: id.to_owned(),
         name: player
             .get("name")

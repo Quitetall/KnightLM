@@ -20,7 +20,9 @@ mod studies;
 mod tournaments;
 mod training;
 
-pub use accounts::{AccountImport, AccountImported, LinkAccount, UnlinkAccount};
+pub use accounts::{
+    AccountImport, AccountImported, AccountProfile, AccountView, LinkAccount, UnlinkAccount,
+};
 pub use ai::{
     AiMatch, AiSession, AiTurn, ApprovalQueue, ApprovalRequest, ApprovalStatus, Cancelled,
     CompileContext, CreateAiSession, Origin, PermissionScope, RenameAiSession, SendAiTurn,
@@ -30,7 +32,7 @@ pub use analysis::{
     AnalyzeBody, AnalyzeReply, ConsoleCommand, ConsoleOutput, ConsoleStart, ConsoleStarted,
     EngineAnalysis, EngineLine, EngineTest, Engines, GameOver, TablebaseReply,
 };
-pub use assets::{PieceSetUpload, SoundUpload, VisionImage};
+pub use assets::{PieceSet, PieceSetUpload, Recognition, SoundUpload, VisionImage, VisionStatus};
 pub use boards::{
     Board, CopyBoard, CreateBoard, CreateWorkspace, ReparentBoard, UpdateBoard, Workspace,
 };

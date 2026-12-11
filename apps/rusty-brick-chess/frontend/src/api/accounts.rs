@@ -2,22 +2,7 @@
 
 use super::*;
 use rbc_wire::{AccountImport, AccountImported, LinkAccount, UnlinkAccount};
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct AccountProfile {
-    pub username: String,
-    pub name: Option<String>,
-    pub rating: Option<i32>,
-    pub games: Option<i64>,
-    pub status: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct AccountState {
-    pub provider: String,
-    pub linked: bool,
-    pub profile: Option<AccountProfile>,
-}
+pub use rbc_wire::{AccountProfile, AccountView as AccountState};
 
 pub async fn accounts() -> Result<Vec<AccountState>, String> {
     get("/api/accounts").json().await
