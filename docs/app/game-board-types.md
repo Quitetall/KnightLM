@@ -33,7 +33,7 @@ would touch stored rows.
 
 | Type | Where | Class | Why it stays |
 |---|---|---|---|
-| `rbc_db::domain::Board` | rbc-db `domain.rs` | DB row + API DTO | `boards` table row: parent, revision, mutability, lifecycle, `content_json` |
+| `rbc_db::Board` | rbc-db `boards.rs` | DB row + API DTO | `boards` table row: parent, revision, mutability, lifecycle, `content_json` |
 | `ai::board::BoardContent` | ai `board.rs` | stored JSON body | the parsed form of `Board.content_json`; preserves unknown fields via `#[serde(flatten)]` |
 | frontend `BoardInfo`/`BoardRef` | apps/.../frontend | wire mirror | mirrors `Board`'s JSON for the wasm client |
 | `context::BoardSummary` | context `evidence.rs` | wire DTO | compact sibling reference inside evidence canonical bytes |

@@ -8,8 +8,6 @@ use std::time::Duration;
 pub const LOOKUP: Duration = Duration::from_secs(20);
 /// Downloading a game archive (Lichess, Chess.com).
 pub const ARCHIVE: Duration = Duration::from_secs(120);
-/// A local model's answer, which can take a while on a slow machine.
-pub const MODEL: Duration = Duration::from_secs(300);
 /// A large one-time file download.
 pub const DOWNLOAD: Duration = Duration::from_secs(900);
 /// How long a resumable download may go without receiving anything.
