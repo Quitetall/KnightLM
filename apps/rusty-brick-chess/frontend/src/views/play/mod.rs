@@ -1954,8 +1954,8 @@ enum Then {
 }
 
 #[cfg(test)]
-mod premove_tests {
-    use super::{premove_board, premove_fen, premove_legal};
+mod tests {
+    use super::{premove_board, premove_fen, premove_legal, premove_shown};
 
     const AFTER_E4: &str = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1";
 
@@ -2003,11 +2003,6 @@ mod premove_tests {
         assert!(!more, "a third premove was allowed after a check");
         assert!(board.contains(" b "), "{board}");
     }
-}
-
-#[cfg(test)]
-mod premove_shown_tests {
-    use super::{premove_board, premove_shown};
 
     #[test]
     fn a_premove_capture_is_shown_on_an_empty_square() {
@@ -2039,13 +2034,5 @@ mod premove_shown_tests {
             "{board}"
         );
         assert!(more);
-    }
-
-    #[test]
-    fn a_premove_giving_check_ends_the_queue() {
-        // Qh5xf7+ would leave Black in check with White to move: no more premoves.
-        let fen = "rnbqkbnr/pppp1ppp/8/4p2Q/4P3/8/PPPP1PPP/RNB1KBNR b KQkq - 1 2";
-        let (_, more) = premove_board(fen, "white", &["h5f7".into()]).unwrap();
-        assert!(!more);
     }
 }
