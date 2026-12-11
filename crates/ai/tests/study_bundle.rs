@@ -47,6 +47,21 @@ fn a_study_exports_as_the_schema_the_design_fixes() {
     assert!(pgn.contains("[Round \"Morphy\"]"), "{pgn}");
 }
 
+/// A duplicated chapter shows the boards of the original one and owns none.
+#[test]
+fn a_duplicated_chapter_exports_with_its_boards() {
+    let db = Db::open_memory().expect("db");
+    let id = study_with_content(&db);
+    let original = db.chapters(&id).expect("chapters").remove(0);
+    db.duplicate_chapter(&id, &original.id).expect("duplicate");
+
+    let bundle = study_bundle::export(&db, &id).expect("export");
+    let chapters = bundle["chapters"].as_array().expect("chapters");
+    assert_eq!(chapters.len(), 2);
+    assert_eq!(chapters[1]["boards"].as_array().expect("boards").len(), 1);
+    assert_eq!(chapters[1]["boards"], chapters[0]["boards"]);
+}
+
 #[test]
 fn export_then_parse_then_write_is_lossless_for_what_we_know() {
     let db = Db::open_memory().expect("db");

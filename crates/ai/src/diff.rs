@@ -178,11 +178,11 @@ pub fn diff_studies(
     let mut chapters = Vec::new();
     for pair in pairs {
         let left_boards = match &pair.left {
-            Some(chapter) => db.boards("study_chapter", &chapter.id)?,
+            Some(chapter) => db.chapter_boards(chapter)?,
             None => Vec::new(),
         };
         let right_boards = match &pair.right {
-            Some(chapter) => db.boards("study_chapter", &chapter.id)?,
+            Some(chapter) => db.chapter_boards(chapter)?,
             None => Vec::new(),
         };
         chapters.push(diff_chapter(

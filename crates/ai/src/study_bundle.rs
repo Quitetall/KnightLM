@@ -118,7 +118,7 @@ pub fn export(db: &Db, study_id: &str) -> Result<Value> {
     let mut chapters = Vec::new();
     for chapter in db.chapters(study_id)? {
         let mut boards = Vec::new();
-        for board in db.boards("study_chapter", &chapter.id)? {
+        for board in db.chapter_boards(&chapter)? {
             let content = content_of(&board.content_json);
             let array = |key: &str| {
                 content

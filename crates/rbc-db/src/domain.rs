@@ -382,16 +382,22 @@ struct ChapterContent {
     boards: Vec<Board>,
 }
 
+/// The boards a chapter owns, then the ones it only shows.
+fn read_chapter_boards(conn: &Connection, chapter: &Chapter) -> Result<Vec<Board>> {
+    let mut boards = read_boards(conn, "study_chapter", &chapter.id)?;
+    for id in chapter.board_ids() {
+        if boards.iter().all(|board| board.id != id) {
+            boards.extend(read_board(conn, &id)?);
+        }
+    }
+    Ok(boards)
+}
+
 fn study_content(conn: &Connection, study_id: &str) -> Result<Vec<ChapterContent>> {
     read_chapters(conn, study_id)?
         .into_iter()
         .map(|chapter| {
-            let mut boards = read_boards(conn, "study_chapter", &chapter.id)?;
-            for id in chapter.board_ids() {
-                if boards.iter().all(|board| board.id != id) {
-                    boards.extend(read_board(conn, &id)?);
-                }
-            }
+            let boards = read_chapter_boards(conn, &chapter)?;
             Ok(ChapterContent { chapter, boards })
         })
         .collect()
@@ -646,6 +652,12 @@ impl Db {
     pub fn boards(&self, parent_kind: &str, parent_id: &str) -> Result<Vec<Board>> {
         let conn = self.conn();
         read_boards(&conn, parent_kind, parent_id)
+    }
+
+    /// Every board a chapter shows. [`Self::boards`] misses those of a duplicated
+    /// chapter, which belong to the original one.
+    pub fn chapter_boards(&self, chapter: &Chapter) -> Result<Vec<Board>> {
+        read_chapter_boards(&self.conn(), chapter)
     }
 
     pub fn update_board_content(
@@ -1805,17 +1817,6 @@ impl Db {
             )
             .optional()?
             .unwrap_or(0))
-    }
-
-    /// The highest event id on a stream, or 0 when nothing was written.
-    pub fn latest_ai_event_id(&self, stream_kind: &str, stream_id: &str) -> Result<i64> {
-        let conn = self.conn();
-        Ok(conn.query_row(
-            "SELECT COALESCE(MAX(event_id), 0) FROM ai_events
-             WHERE stream_kind = ?1 AND stream_id = ?2",
-            params![stream_kind, stream_id],
-            |row| row.get(0),
-        )?)
     }
 }
 

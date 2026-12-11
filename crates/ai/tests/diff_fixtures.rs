@@ -104,6 +104,25 @@ fn another_primary_board_is_a_change_to_the_chapter() {
     assert!(to_markdown(&report).contains("- primary board: `One` → `Alt`"));
 }
 
+/// A duplicated chapter shows the boards of the original one and owns none.
+#[test]
+fn a_duplicated_chapter_is_compared_by_the_boards_it_shows() {
+    let db = Db::open_memory().expect("db");
+    let chapter = ("One", "", ["e4"].as_slice());
+    let left = study(&db, "Left", &[chapter]);
+    let right = study(&db, "Right", &[chapter, chapter]);
+    let original = db.chapters(&left).expect("chapters").remove(0);
+    db.duplicate_chapter(&left, &original.id)
+        .expect("duplicate");
+    let report = compare(&db, &left, &right);
+    assert_eq!(report.chapters.len(), 2);
+    assert!(
+        report.chapters[1].boards_added.is_empty(),
+        "both sides show the same board: {:?}",
+        report.chapters[1]
+    );
+}
+
 #[test]
 fn a_second_chapter_only_on_one_side_is_reported_as_removed() {
     let db = Db::open_memory().expect("db");
