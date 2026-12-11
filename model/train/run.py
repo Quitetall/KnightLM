@@ -376,6 +376,29 @@ def resolve_venv():
     return None, None
 
 
+def check_fast_kernels(profile, venv):
+    """The packages a base needs for its fast GPU kernels, looked up in the venv's site-packages.
+
+    Qwen3.5's Gated DeltaNet layers fall back to plain torch without them and train many times slower.
+    BLUT cannot install them (causal-conv1d is compiled), so a missing package, or no venv at all, blocks
+    the launch. None for a base that needs none."""
+    need = profile.get("fast_kernels") or []
+    if not need:
+        return None
+    have = set()
+    if venv is not None:
+        have = {p.name.split("-")[0].lower() for p in Path(venv).glob("lib/python*/site-packages/*.dist-info")}
+    missing = [name for name in need if name.replace("-", "_").lower() not in have]
+    if missing:
+        where = f"the venv {venv}" if venv is not None else "no image-text venv"
+        return check(
+            "missing",
+            missing=missing,
+            reason=f"{', '.join(missing)} not in {where}; install them as docs/model/training-gate.md says",
+        )
+    return check("ok", packages=need)
+
+
 def preflight(args):
     corpus = corpus_path(args.corpus)
     profile = BASES[args.base]
@@ -585,6 +608,11 @@ def preflight(args):
             f"no extended base at {ext_dir} (python -m model.train.ctok build-base --base-dir {profile['dir']} --out {ext_dir}); "
             "the recipe trains the new rows only on that snapshot"
         )
+    fast = check_fast_kernels(profile, venv)
+    if fast is not None:
+        plan["checks"]["fast_kernels"] = fast
+        if fast["status"] == "missing":
+            plan.setdefault("launch_blocked", fast["reason"])
     plan["binary_found"] = binary is not None
     skipped = [name for name, c in plan["checks"].items() if c["status"] == "skipped"]
     plan["ready"] = True
