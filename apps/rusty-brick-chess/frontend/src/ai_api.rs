@@ -10,13 +10,14 @@ use serde_json::{Value, json};
 
 pub use rbc_wire::{
     AiMatch, AiSession as AiSessionInfo, AiTurn as AiTurnInfo, ApprovalRequest as ApprovalInfo,
-    MatchView, Outcome as TournamentOutcome,
+    LeaderboardRow, MatchView, ModelMetrics, Outcome as TournamentOutcome, TournamentDetail,
+    TournamentRow, TournamentStep,
 };
 use rbc_wire::{
-    ApprovalQueue, Cancelled, CompileContext, CreateAiSession, CreateMatch, MatchChat,
-    MatchChatReply, MatchConfig, ModelMoveOptions, ModelMoveReply, PermissionScope, PlayMove,
-    RenameAiSession, Resign, SendAiTurn, SessionMode, SetAiTarget, SetPermissions, Side, TakenBack,
-    WatchPaused, WatchReset, WatchRun, WatchStepped,
+    ApprovalQueue, Cancelled, CompileContext, CreateAiSession, CreateMatch, CreateTournament,
+    MatchChat, MatchChatReply, MatchConfig, ModelMoveOptions, ModelMoveReply, PermissionScope,
+    PlayMove, RenameAiSession, Resign, SendAiTurn, SessionMode, SetAiTarget, SetPermissions, Side,
+    TakenBack, WatchPaused, WatchReset, WatchRun, WatchStepped,
 };
 
 /// A section of the compiled context (`rbc_context::Section`).
@@ -304,89 +305,12 @@ pub async fn match_action(id: &str, action: MatchAction) -> Result<Option<MatchV
 
 // --- leaderboard and tournaments -------------------------------------------
 
-/// One leaderboard row.
-#[derive(Debug, Clone, Deserialize)]
-pub struct LeaderboardRow {
-    pub competitor: String,
-    pub rating: f64,
-    pub deviation: f64,
-    pub conservative: f64,
-    pub games: i64,
-}
-
-/// Usage per model.
-#[derive(Debug, Clone, Deserialize)]
-pub struct ModelMetrics {
-    pub model: String,
-    pub turns: i64,
-    pub tokens_in: i64,
-    pub tokens_out: i64,
-    #[serde(default)]
-    pub legal_rate: Option<f64>,
-}
-
 pub async fn leaderboard() -> Result<Vec<LeaderboardRow>, String> {
     get("/api/ai/ratings").json().await
 }
 
 pub async fn metrics() -> Result<Vec<ModelMetrics>, String> {
     get("/api/ai/metrics").json().await
-}
-
-/// A tournament in the list.
-#[derive(Debug, Clone, Deserialize)]
-pub struct TournamentRow {
-    pub id: String,
-    pub name: String,
-    pub status: String,
-}
-
-/// A tournament with its schedule and standings.
-#[derive(Debug, Clone, Deserialize)]
-pub struct TournamentDetail {
-    pub tournament: ScheduledTournament,
-    pub standings: Vec<TournamentStanding>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct ScheduledTournament {
-    pub schedule: TournamentSchedule,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct TournamentSchedule {
-    pub rounds: Vec<TournamentRound>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct TournamentRound {
-    pub games: Vec<TournamentGame>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct TournamentGame {
-    pub white: String,
-    pub black: String,
-    /// `None` until the game is over.
-    pub outcome: Option<TournamentOutcome>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct TournamentStanding {
-    pub competitor: String,
-    pub points: f64,
-    pub wins: i64,
-    pub buchholz: f64,
-}
-
-/// What a `step`, `pause` or `resume` did.
-#[derive(Debug, Clone, Deserialize)]
-pub struct TournamentStep {
-    pub status: String,
-    pub started: Vec<serde::de::IgnoredAny>,
-    pub advanced: u64,
-    pub completed: u64,
-    pub errors: Vec<String>,
 }
 
 pub async fn list_tournaments() -> Result<Vec<TournamentRow>, String> {
@@ -398,12 +322,14 @@ pub async fn create_tournament(
     format: &str,
     competitors: &[String],
 ) -> Result<TournamentRow, String> {
-    post(
-        "/api/ai/tournaments",
-        &json!({ "name": name, "format": format, "competitors": competitors }),
-    )
-    .json()
-    .await
+    let body = CreateTournament {
+        name: name.into(),
+        format: format.into(),
+        rounds: None,
+        competitors: competitors.to_vec(),
+        concurrency: None,
+    };
+    post("/api/ai/tournaments", &body).json().await
 }
 
 /// Post to a tournament sub-route: `step`, `pause` or `resume`.
@@ -411,7 +337,7 @@ pub async fn create_tournament(
 /// Its own path, not the match one: the two nouns have separate routes and
 /// reusing the match helper sent these to the wrong endpoint.
 pub async fn tournament_action(id: &str, action: &str) -> Result<TournamentStep, String> {
-    post(&format!("/api/ai/tournaments/{id}/{action}"), &json!({}))
+    post_empty(&format!("/api/ai/tournaments/{id}/{action}"))
         .json()
         .await
 }

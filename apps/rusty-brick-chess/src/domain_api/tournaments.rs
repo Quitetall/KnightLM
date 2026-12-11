@@ -1,4 +1,5 @@
 use super::*;
+use rbc_wire::{CreateTournament, StartedGame};
 
 // --- leaderboard and metrics ----------------------------------------------
 
@@ -30,19 +31,6 @@ const MAX_COMPETITORS: usize = 64;
 /// Each game of a step's batch makes a provider call while the tournament
 /// lock is held.
 const MAX_CONCURRENCY: u32 = 8;
-
-#[derive(Deserialize)]
-pub struct CreateTournament {
-    pub name: String,
-    /// `swiss`, `knockout` or `double-round-robin`.
-    pub format: String,
-    #[serde(default)]
-    pub rounds: Option<u32>,
-    #[serde(default)]
-    pub competitors: Vec<String>,
-    #[serde(default)]
-    pub concurrency: Option<u32>,
-}
 
 fn parse_format(
     name: &str,
@@ -271,11 +259,11 @@ pub async fn tournament_action(
                             })
                             .await?;
                         if inserted {
-                            started.push(serde_json::json!({
-                                "white": pairing.white,
-                                "black": pairing.black,
-                                "match_id": match_id,
-                            }));
+                            started.push(StartedGame {
+                                white: pairing.white.clone(),
+                                black: pairing.black.clone(),
+                                match_id,
+                            });
                         }
                     }
                 }

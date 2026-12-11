@@ -16,6 +16,7 @@ mod play;
 mod runtime;
 mod settings;
 mod studies;
+mod tournaments;
 mod training;
 
 pub use accounts::{AccountImport, AccountImported, LinkAccount, UnlinkAccount};
@@ -54,6 +55,11 @@ pub use studies::{
     Chapter, CompareScope, CreateChapter, CreateStudy, DEFAULT_READER, NewChapterBoard,
     PrimaryBoard, PublishStudy, ReorderChapters, ScopeState, SetProgress, Study, StudyProgress,
     StudyVersion, UpdateChapter, UpdateStudy,
+};
+pub use tournaments::{
+    CreateTournament, LeaderboardRow, ModelMetrics, ScheduledTournament, StandingRow, StartedGame,
+    TournamentDetail, TournamentGame, TournamentRound, TournamentRow, TournamentSchedule,
+    TournamentStep,
 };
 pub use training::{
     CardReview, Imported, NewRepertoire, Puzzle, PuzzleAttempt, PuzzleCsv, PuzzleRated, PuzzleTry,
