@@ -150,7 +150,7 @@ impl Notes {
     }
 
     /// Takes a freshly loaded board as the one being written to.
-    pub fn load(self, board: &api::BoardInfo, content: Value) {
+    pub fn load(self, board: &api::Board, content: Value) {
         // A change still waiting to be sent belonged to the content this replaces.
         self.again.set_value(false);
         self.loads.update_value(|n| *n = n.wrapping_add(1));
@@ -178,7 +178,7 @@ impl Notes {
 
     /// Sends the open board's content with `put`, and again for every change
     /// made while a send was on its way.
-    async fn save(self, put: impl AsyncFn(&str, i64, &str) -> Result<api::BoardInfo, String>) {
+    async fn save(self, put: impl AsyncFn(&str, i64, &str) -> Result<api::Board, String>) {
         // The save finishes after the editor closes; the editor's state
         // may be gone by then, so every read is a try_ read.
         loop {
@@ -342,8 +342,8 @@ mod tests {
         assert_eq!(move_label(late, 1, "Ka3"), "31. Ka3");
     }
 
-    fn board(id: &str, revision: i64) -> api::BoardInfo {
-        api::BoardInfo {
+    fn board(id: &str, revision: i64) -> api::Board {
+        api::Board {
             id: id.to_owned(),
             kind: "study".to_owned(),
             variant: "standard".to_owned(),

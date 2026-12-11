@@ -5,7 +5,7 @@ use crate::latest::{Latest, spawn_detached};
 use leptos::prelude::*;
 
 use super::{Page, moves as study_moves, practice, record_progress};
-use crate::api::{self, ChapterInfo};
+use crate::api::{self, Chapter};
 use crate::review;
 
 pub(super) fn column(page: Page) -> impl IntoView {
@@ -115,7 +115,7 @@ pub(super) fn column(page: Page) -> impl IntoView {
                             {move || {
                                 let chapter = chapters
                                     .with(|list| list.iter().find(|c| c.id == chapter_for_strip).cloned());
-                                let boards = chapter.as_ref().map(ChapterInfo::board_ids).unwrap_or_default();
+                                let boards = chapter.as_ref().map(Chapter::board_ids).unwrap_or_default();
                                 let primary = chapter
                                     .as_ref()
                                     .map(|c| c.primary_board_id.clone())

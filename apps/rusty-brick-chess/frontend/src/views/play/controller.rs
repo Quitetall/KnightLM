@@ -245,7 +245,7 @@ impl Play {
                 }
                 Err(error) => {
                     let bot = matches!(payload.seat(payload.turn),
-                        Player::Model { provider, .. } if provider == BOT_PROVIDER);
+                        Player::Model { provider, .. } if provider == TEST_BOT_PROVIDER);
                     self.message.set(plain(&error));
                     self.offer_bot.set(route == "model-move" && !bot);
                     return;

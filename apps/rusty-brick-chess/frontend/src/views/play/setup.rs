@@ -52,7 +52,7 @@ impl Setup {
                 stored["elo"]
                     .as_u64()
                     .map_or(ELO_DEFAULT, |elo| elo as u32)
-                    .clamp(ELO_MIN, ELO_MAX),
+                    .clamp(ENGINE_ELO_MIN, ENGINE_ELO_MAX),
             ),
             time: RwSignal::new(time),
             color: RwSignal::new(color),
@@ -196,7 +196,7 @@ pub(super) fn setup_panel(play: Play) -> impl IntoView {
                             {move || i18n::tf(&language.get(), "play.strength", &[("elo", setup.elo.get().to_string())])}
                         </label>
                         <input id="play-elo" type="range" class="play-elo"
-                            min=ELO_MIN max=ELO_MAX step="10"
+                            min=ENGINE_ELO_MIN max=ENGINE_ELO_MAX step="10"
                             prop:value=move || setup.elo.get().to_string()
                             on:input=move |event| setup.elo.set(event_target_value(&event).parse().unwrap_or(ELO_DEFAULT))
                             on:change=move |_| save() />

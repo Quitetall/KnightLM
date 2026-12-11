@@ -150,7 +150,7 @@ pub struct SettingsState {
     /// Settings came from the server. Until they do, the signals hold
     /// defaults, and saving them would overwrite the saved settings.
     pub settings_loaded: RwSignal<bool>,
-    pub custom_sets: RwSignal<Vec<PieceSetInfo>>,
+    pub custom_sets: RwSignal<Vec<api::PieceSet>>,
     pub piece_set_name: RwSignal<String>,
     pub piece_set_msg: RwSignal<String>,
     pub piece_upload_busy: RwSignal<bool>,
@@ -200,7 +200,7 @@ impl SettingsState {
             pending_settings: RwSignal::new(None::<api::Settings>),
             saving_settings: RwSignal::new(false),
             settings_loaded: RwSignal::new(false),
-            custom_sets: RwSignal::new(Vec::<api::PieceSetInfo>::new()),
+            custom_sets: RwSignal::new(Vec::<api::PieceSet>::new()),
             piece_set_name: RwSignal::new(String::new()),
             piece_set_msg: RwSignal::new(String::new()),
             piece_upload_busy: RwSignal::new(false),
@@ -323,7 +323,7 @@ impl SettingsState {
 #[derive(Clone, Copy)]
 pub struct AnalysisState {
     pub selected_pgn: RwSignal<String>,
-    pub game_detail: RwSignal<Option<GameDetail>>,
+    pub game_detail: RwSignal<Option<Game>>,
     pub tree_current: RwSignal<String>,
     pub ann_ply: RwSignal<i64>,
     pub evals: RwSignal<Vec<EvalRow>>,
@@ -347,7 +347,7 @@ pub struct AnalysisState {
     pub play_uci: RwSignal<Option<String>>,
     pub thinking: RwSignal<bool>,
     pub load_fen_sig: RwSignal<Option<(String, String)>>,
-    pub tb_result: RwSignal<Option<Tablebase>>,
+    pub tb_result: RwSignal<Option<TablebaseReply>>,
     pub tb_status: RwSignal<String>,
     pub variant_only: RwSignal<bool>,
     pub board_variant: RwSignal<String>,
@@ -358,7 +358,7 @@ pub struct AnalysisState {
     pub edit_moves_for: RwSignal<Option<i64>>,
     pub moves_text: RwSignal<String>,
     pub fen: RwSignal<String>,
-    pub analysis: RwSignal<Option<Analysis>>,
+    pub analysis: RwSignal<Option<EngineLine>>,
     pub analyzing: RwSignal<bool>,
     pub selected_game_id: RwSignal<Option<i64>>,
     pub report: RwSignal<Option<GameReport>>,
@@ -370,7 +370,7 @@ pub struct AnalysisState {
     pub annotations: RwSignal<Vec<api::Annotation>>,
     pub ann_text: RwSignal<String>,
     pub ann_nag: RwSignal<i64>,
-    pub lines: RwSignal<Vec<Analysis>>,
+    pub lines: RwSignal<Vec<EngineLine>>,
     /// Loads of the open game's annotations, details and evals: only the
     /// newest game's answers are applied.
     pub game_load: crate::latest::Latest,
@@ -415,7 +415,7 @@ impl AnalysisState {
         });
         Self {
             selected_pgn: RwSignal::new(String::new()),
-            game_detail: RwSignal::new(None::<api::GameDetail>),
+            game_detail: RwSignal::new(None::<api::Game>),
             tree_current,
             ann_ply: RwSignal::new(0i64),
             evals: RwSignal::new(Vec::<api::EvalRow>::new()),
@@ -439,7 +439,7 @@ impl AnalysisState {
             play_uci: RwSignal::new(None::<String>),
             thinking: RwSignal::new(false),
             load_fen_sig: RwSignal::new(None::<(String, String)>),
-            tb_result: RwSignal::new(None::<api::Tablebase>),
+            tb_result: RwSignal::new(None::<api::TablebaseReply>),
             tb_status: RwSignal::new(String::new()),
             variant_only: RwSignal::new(false),
             board_variant,
@@ -448,7 +448,7 @@ impl AnalysisState {
             edit_moves_for: RwSignal::new(None),
             moves_text: RwSignal::new(String::new()),
             fen,
-            analysis: RwSignal::new(None::<api::Analysis>),
+            analysis: RwSignal::new(None::<api::EngineLine>),
             analyzing: RwSignal::new(false),
             selected_game_id: RwSignal::new(None::<i64>),
             report: RwSignal::new(None::<api::GameReport>),
@@ -460,7 +460,7 @@ impl AnalysisState {
             annotations: RwSignal::new(Vec::<api::Annotation>::new()),
             ann_text: RwSignal::new(String::new()),
             ann_nag: RwSignal::new(0i64),
-            lines: RwSignal::new(Vec::<api::Analysis>::new()),
+            lines: RwSignal::new(Vec::<api::EngineLine>::new()),
             game_load: crate::latest::Latest::new(),
             engine_reply: crate::latest::Latest::new(),
             analysis_position,
@@ -528,7 +528,8 @@ impl ClockState {
 #[derive(Clone, Copy)]
 pub struct DockState {
     pub chat_text: RwSignal<String>,
-    pub dock: RwSignal<String>,
+    /// What the dock shows; `None` while it is closed.
+    pub dock: RwSignal<Option<Dock>>,
     pub chat_messages: RwSignal<Vec<(String, String)>>,
     pub chat_tools: RwSignal<Vec<String>>,
     pub ai_shapes: RwSignal<Vec<Shape>>,
@@ -546,7 +547,7 @@ impl DockState {
     fn new() -> Self {
         Self {
             chat_text: RwSignal::new(String::new()),
-            dock: RwSignal::new(String::new()),
+            dock: RwSignal::new(None::<Dock>),
             chat_messages: RwSignal::new(Vec::<(String, String)>::new()),
             chat_tools: RwSignal::new(Vec::<String>::new()),
             ai_shapes: RwSignal::new(Vec::<brick_chess::Shape>::new()),
@@ -565,8 +566,8 @@ impl DockState {
 /// and Home's recent games.
 #[derive(Clone, Copy)]
 pub struct LibraryState {
-    pub home_recent: RwSignal<Vec<GameSummary>>,
-    pub games: RwSignal<Vec<GameSummary>>,
+    pub home_recent: RwSignal<Vec<Game>>,
+    pub games: RwSignal<Vec<Game>>,
     pub total: RwSignal<i64>,
     pub query: RwSignal<String>,
     pub import_text: RwSignal<String>,
@@ -606,8 +607,8 @@ pub struct LibraryState {
 impl LibraryState {
     fn new() -> Self {
         Self {
-            home_recent: RwSignal::new(Vec::<api::GameSummary>::new()),
-            games: RwSignal::new(Vec::<api::GameSummary>::new()),
+            home_recent: RwSignal::new(Vec::<api::Game>::new()),
+            games: RwSignal::new(Vec::<api::Game>::new()),
             total: RwSignal::new(0i64),
             query: RwSignal::new(String::new()),
             import_text: RwSignal::new(String::new()),
@@ -647,7 +648,7 @@ impl LibraryState {
 /// Linked lichess and chess.com accounts and their imports.
 #[derive(Clone, Copy)]
 pub struct AccountsState {
-    pub accounts: RwSignal<Vec<AccountState>>,
+    pub accounts: RwSignal<Vec<AccountView>>,
     pub lichess_user_input: RwSignal<String>,
     pub lichess_token_input: RwSignal<String>,
     pub chesscom_user_input: RwSignal<String>,
@@ -659,7 +660,7 @@ pub struct AccountsState {
 impl AccountsState {
     fn new() -> Self {
         Self {
-            accounts: RwSignal::new(Vec::<api::AccountState>::new()),
+            accounts: RwSignal::new(Vec::<api::AccountView>::new()),
             lichess_user_input: RwSignal::new(String::new()),
             lichess_token_input: RwSignal::new(String::new()),
             chesscom_user_input: RwSignal::new(String::new()),
@@ -674,7 +675,7 @@ impl AccountsState {
 #[derive(Clone, Copy)]
 pub struct PracticeState {
     pub practice_mode: RwSignal<PracticeMode>,
-    pub practice_game: RwSignal<Option<GameDetail>>,
+    pub practice_game: RwSignal<Option<Game>>,
     pub practice_sans: RwSignal<Vec<String>>,
     pub practice_step: RwSignal<usize>,
     pub practice_hits: RwSignal<u32>,
@@ -695,7 +696,7 @@ pub struct PracticeState {
     pub match_status: RwSignal<String>,
     pub match_moves: RwSignal<Vec<String>>,
     pub match_result: RwSignal<String>,
-    pub practice_games: RwSignal<Vec<GameSummary>>,
+    pub practice_games: RwSignal<Vec<Game>>,
     pub spar_pgn: RwSignal<String>,
     pub spar_fen: RwSignal<String>,
     pub spar_color: RwSignal<String>,
@@ -713,7 +714,7 @@ impl PracticeState {
     fn new() -> Self {
         Self {
             practice_mode: RwSignal::new(PracticeMode::Guess),
-            practice_game: RwSignal::new(None::<api::GameDetail>),
+            practice_game: RwSignal::new(None::<api::Game>),
             practice_sans: RwSignal::new(Vec::<String>::new()),
             practice_step: RwSignal::new(0usize),
             practice_hits: RwSignal::new(0u32),
@@ -734,7 +735,7 @@ impl PracticeState {
             match_status: RwSignal::new(String::new()),
             match_moves: RwSignal::new(Vec::<String>::new()),
             match_result: RwSignal::new(String::new()),
-            practice_games: RwSignal::new(Vec::<api::GameSummary>::new()),
+            practice_games: RwSignal::new(Vec::<api::Game>::new()),
             spar_pgn: RwSignal::new(String::new()),
             spar_fen: RwSignal::new(String::new()),
             spar_color: RwSignal::new("white".to_string()),

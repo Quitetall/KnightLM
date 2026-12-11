@@ -5,6 +5,7 @@ use super::{editor, review_button, tree, white_first};
 use crate::api;
 use crate::i18n;
 use crate::latest::spawn_detached;
+use crate::model::Dock;
 use crate::views::{AnalysisState, AppState, LibraryState, OpeningState};
 use leptos::prelude::*;
 
@@ -99,8 +100,8 @@ pub(super) fn tools(ctx: AppState) -> impl IntoView {
         {tree::tree(ctx)}
         <div class="panel-sub">{move || i18n::t(&language.get(), "analysis.assistant")}</div>
         <div class="row-btns">
-            <button on:click=move |_| dock.set("ai".into())>{move || i18n::t(&language.get(), "analysis.ai_chat")}</button>
-            <button on:click=move |_| dock.set("console".into())>{move || i18n::t(&language.get(), "analysis.engine_console")}</button>
+            <button on:click=move |_| dock.set(Some(Dock::Chat))>{move || i18n::t(&language.get(), "analysis.ai_chat")}</button>
+            <button on:click=move |_| dock.set(Some(Dock::Console))>{move || i18n::t(&language.get(), "analysis.engine_console")}</button>
         </div>
         <div class="muted">
             {move || i18n::t(&language.get(), "analysis.assistant_hint")}

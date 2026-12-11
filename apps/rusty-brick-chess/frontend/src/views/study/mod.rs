@@ -15,7 +15,7 @@ mod practice;
 use crate::latest::{Latest, Tasks, spawn_detached};
 use leptos::prelude::*;
 
-use crate::api::{self, ChapterInfo, StudyInfo};
+use crate::api::{self, Chapter, Study};
 use crate::i18n;
 use crate::views::AppState;
 use moves::Notes;
@@ -27,13 +27,13 @@ struct Page {
     tasks: Tasks,
     /// Every study as the server last listed it: the one copy of each study's
     /// fields the page holds, the open one's too.
-    studies: RwSignal<Vec<StudyInfo>>,
+    studies: RwSignal<Vec<Study>>,
     /// The open study (`ShellState::study_id`).
     study_id: RwSignal<Option<String>>,
     /// The open study's id and whether it is published, while the list holds
     /// it: what the columns are built from.
     shown: Memo<Option<(String, bool)>>,
-    chapters: RwSignal<Vec<ChapterInfo>>,
+    chapters: RwSignal<Vec<Chapter>>,
     active_chapter: RwSignal<Option<String>>,
     active_board: RwSignal<Option<String>>,
     /// The notes the person typed, and the chapter they typed them into: the
@@ -43,7 +43,7 @@ struct Page {
     typed_notes: RwSignal<Option<(String, String)>>,
     preview: RwSignal<bool>,
     new_chapter: RwSignal<String>,
-    board: RwSignal<Option<api::BoardInfo>>,
+    board: RwSignal<Option<api::Board>>,
     board_moves: RwSignal<Vec<String>>,
     board_arrows: RwSignal<Vec<brick_chess::Shape>>,
     board_ply: RwSignal<usize>,
@@ -141,7 +141,7 @@ impl Page {
     /// Takes a study a write returned: it replaces the list's row at once, and
     /// the list is read again, so a list sent before the write cannot bring
     /// the old row back.
-    fn adopt(self, updated: StudyInfo) {
+    fn adopt(self, updated: Study) {
         adopt_study(self.studies, updated);
         self.reload_studies();
     }
@@ -205,7 +205,7 @@ impl Page {
     /// The open study's `field`, as the server last gave it. A memo of its
     /// own: an answer that changes another field leaves an input showing this
     /// one alone, rather than putting the stored text back over a typed one.
-    fn field<T>(self, field: impl Fn(&StudyInfo) -> T + Send + Sync + 'static) -> Memo<T>
+    fn field<T>(self, field: impl Fn(&Study) -> T + Send + Sync + 'static) -> Memo<T>
     where
         T: Default + PartialEq + Send + Sync + 'static,
     {
@@ -294,9 +294,9 @@ fn rail(page: Page) -> impl IntoView {
 /// each is set only when it changes (the columns are drawn from the chapter,
 /// the board on screen from the board), and typed notes are not given to it.
 fn take_chapters(
-    list: Vec<ChapterInfo>,
+    list: Vec<Chapter>,
     remembered: Option<&str>,
-    chapters: RwSignal<Vec<ChapterInfo>>,
+    chapters: RwSignal<Vec<Chapter>>,
     active_chapter: RwSignal<Option<String>>,
     active_board: RwSignal<Option<String>>,
 ) {
@@ -320,7 +320,7 @@ fn take_chapters(
 /// copy that a second Save would write back. Text typed while the save was
 /// out is newer than it and stays.
 fn take_saved_notes(
-    chapters: RwSignal<Vec<ChapterInfo>>,
+    chapters: RwSignal<Vec<Chapter>>,
     typed_notes: RwSignal<Option<(String, String)>>,
     chapter: &str,
     text: String,
@@ -345,7 +345,7 @@ fn take_saved_notes(
 /// the first; and the board on screen while that chapter still shows it, else
 /// the chapter's first. None when the study has no chapters.
 fn reselect(
-    list: &[ChapterInfo],
+    list: &[Chapter],
     chapter: Option<&str>,
     remembered: Option<&str>,
     board: Option<&str>,
@@ -375,7 +375,7 @@ fn replace<T: PartialEq>(slot: &mut T, next: T) -> bool {
 /// else what the server holds.
 fn notes_for(
     typed_notes: RwSignal<Option<(String, String)>>,
-    chapters: RwSignal<Vec<ChapterInfo>>,
+    chapters: RwSignal<Vec<Chapter>>,
     chapter: &str,
 ) -> String {
     typed_notes.with(|typed| match typed {
@@ -390,7 +390,7 @@ fn notes_for(
 }
 
 /// The board a chapter opens on: its first listed board, else its primary.
-fn first_board(chapter: &ChapterInfo) -> String {
+fn first_board(chapter: &Chapter) -> String {
     chapter
         .board_ids()
         .into_iter()
@@ -399,7 +399,7 @@ fn first_board(chapter: &ChapterInfo) -> String {
 }
 
 /// The study `id` names in `list`, if it lists it.
-fn open_in<'a>(list: &'a [StudyInfo], id: Option<&str>) -> Option<&'a StudyInfo> {
+fn open_in<'a>(list: &'a [Study], id: Option<&str>) -> Option<&'a Study> {
     list.iter().find(|s| Some(s.id.as_str()) == id)
 }
 
@@ -408,7 +408,7 @@ fn open_in<'a>(list: &'a [StudyInfo], id: Option<&str>) -> Option<&'a StudyInfo>
 /// a rebuild restarts the board and a practice run, and an edited title,
 /// description or tag list is already on screen.
 fn shown(
-    studies: RwSignal<Vec<StudyInfo>>,
+    studies: RwSignal<Vec<Study>>,
     study_id: RwSignal<Option<String>>,
 ) -> Memo<Option<(String, bool)>> {
     Memo::new(move |_| {
@@ -421,7 +421,7 @@ fn shown(
 }
 
 /// Takes a study the server returned into the list, in place of its old row.
-fn adopt_study(studies: RwSignal<Vec<StudyInfo>>, updated: StudyInfo) {
+fn adopt_study(studies: RwSignal<Vec<Study>>, updated: Study) {
     studies.update(|list| match list.iter_mut().find(|s| s.id == updated.id) {
         Some(row) => *row = updated,
         None => list.push(updated),
@@ -448,7 +448,7 @@ fn record_progress(
 
 /// How many of `chapters` are ticked done. Progress rows of chapters no longer
 /// in the study, or a chapter ticked on two boards, count once at most.
-fn chapters_done(chapters: &[ChapterInfo], progress: &[(String, bool)]) -> usize {
+fn chapters_done(chapters: &[Chapter], progress: &[(String, bool)]) -> usize {
     chapters
         .iter()
         .filter(|chapter| progress.iter().any(|(id, done)| *id == chapter.id && *done))
@@ -459,16 +459,16 @@ fn chapters_done(chapters: &[ChapterInfo], progress: &[(String, bool)]) -> usize
 mod tests {
     use super::*;
 
-    fn chapter(id: &str) -> ChapterInfo {
-        ChapterInfo {
+    fn chapter(id: &str) -> Chapter {
+        Chapter {
             id: id.to_owned(),
             board_ids_json: "[]".to_owned(),
             ..Default::default()
         }
     }
 
-    fn study(id: &str) -> StudyInfo {
-        StudyInfo {
+    fn study(id: &str) -> Study {
+        Study {
             id: id.to_owned(),
             lifecycle: "draft".to_owned(),
             tags_json: "[]".to_owned(),
@@ -490,7 +490,7 @@ mod tests {
             });
             column.get();
 
-            let tagged = StudyInfo {
+            let tagged = Study {
                 tags_json: r#"["endgame"]"#.to_owned(),
                 ..study("a")
             };
@@ -499,7 +499,7 @@ mod tests {
             assert_eq!(builds.get_value(), 1, "a tag edit keeps the columns");
             assert_eq!(studies.get_untracked()[0].tags_json, tagged.tags_json);
 
-            let published = StudyInfo {
+            let published = Study {
                 lifecycle: "published".to_owned(),
                 ..tagged
             };
@@ -507,7 +507,7 @@ mod tests {
             column.get();
             assert_eq!(builds.get_value(), 2, "publishing rebuilds them");
 
-            let renamed = StudyInfo {
+            let renamed = Study {
                 title: "renamed".to_owned(),
                 ..study("b")
             };
@@ -536,8 +536,8 @@ mod tests {
         });
     }
 
-    fn chapter_with(id: &str, boards: &[&str], notes: &str) -> ChapterInfo {
-        ChapterInfo {
+    fn chapter_with(id: &str, boards: &[&str], notes: &str) -> Chapter {
+        Chapter {
             id: id.to_owned(),
             board_ids_json: serde_json::to_string(boards).unwrap(),
             primary_board_id: boards.first().copied().unwrap_or_default().to_owned(),

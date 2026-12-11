@@ -4,7 +4,7 @@ use super::*;
 use std::cell::Cell;
 
 pub use rbc_wire::{EngineEntry, Profile, Settings};
-pub use rbc_wire::{PieceSet as PieceSetInfo, VisionStatus};
+pub use rbc_wire::{PieceSet, VisionStatus};
 use rbc_wire::{
     PieceSetUpload, ProfileQuery, Recognition, SaveSession, SessionNotice, SessionQuery,
     SettingsInput, SoundUpload, StoredSession, VisionImage,
@@ -111,14 +111,14 @@ pub async fn profile(player: &str) -> Result<Profile, String> {
     get_with("/api/profile", &query).json().await
 }
 
-pub async fn piece_sets() -> Result<Vec<PieceSetInfo>, String> {
+pub async fn piece_sets() -> Result<Vec<PieceSet>, String> {
     get("/api/pieces").json().await
 }
 
 pub async fn upload_piece_set(
     name: &str,
     files: &std::collections::BTreeMap<String, String>,
-) -> Result<Vec<PieceSetInfo>, String> {
+) -> Result<Vec<PieceSet>, String> {
     let body = PieceSetUpload {
         name: name.into(),
         files: files.clone(),
@@ -126,7 +126,7 @@ pub async fn upload_piece_set(
     post("/api/pieces", &body).json().await
 }
 
-pub async fn delete_piece_set(name: &str) -> Result<Vec<PieceSetInfo>, String> {
+pub async fn delete_piece_set(name: &str) -> Result<Vec<PieceSet>, String> {
     delete(&format!("/api/pieces/{}", encode(name)))
         .json()
         .await

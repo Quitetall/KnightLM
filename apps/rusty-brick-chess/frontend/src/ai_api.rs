@@ -4,8 +4,8 @@
 use crate::api::{delete, get, get_with, post, post_empty, put};
 
 pub use rbc_wire::{
-    AiMatch, LeaderboardRow, MatchView, ModelMetrics, Outcome as TournamentOutcome,
-    TournamentDetail, TournamentRow, TournamentStep,
+    AiMatch, LeaderboardRow, MatchView, ModelMetrics, Outcome, TournamentDetail, TournamentRow,
+    TournamentStep,
 };
 use rbc_wire::{
     AiSession, AiTurn, AiTurnReplayed, AiTurnSent, ApprovalQueue, ApprovalRequest,

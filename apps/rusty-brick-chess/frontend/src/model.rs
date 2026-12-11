@@ -128,6 +128,15 @@ impl OpeningMode {
     }
 }
 
+/// What the Analysis dock shows while it is open.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Dock {
+    /// The AI coach's chat about the position.
+    Chat,
+    /// A UCI console on one of your engines.
+    Console,
+}
+
 /// How the puzzle on the board is going.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PuzzleState {
@@ -738,7 +747,7 @@ pub fn game_title(white: &str, black: &str, result: &str, variant: Option<&str>)
 }
 
 /// A game's main line as a PGN for a board.
-pub fn game_pgn(game: &api::GameDetail) -> String {
+pub fn game_pgn(game: &api::Game) -> String {
     line_pgn(&game.fen, &game.sans(), game.variant_name())
 }
 

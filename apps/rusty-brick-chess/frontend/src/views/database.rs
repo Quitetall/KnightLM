@@ -55,7 +55,7 @@ pub fn database(ctx: AppState) -> impl IntoView {
     let switch_db = crate::handlers::switch_db(ctx);
     // The game under the pointer (or focus): its last position and what to do
     // with it. The first game until you point at another.
-    let picked = RwSignal::new(None::<api::GameSummary>);
+    let picked = RwSignal::new(None::<api::Game>);
     let import_tools = NodeRef::<leptos::html::Details>::new();
     Effect::new(move |_| {
         let first = games.with(|g| g.first().cloned());

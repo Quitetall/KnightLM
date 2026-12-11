@@ -110,7 +110,7 @@ pub fn settings(ctx: AppState) -> impl IntoView {
     // secret is never typed here: `key_ref` is the *name* of an environment
     // variable or a keyring entry, and the page reports whether that name
     // resolves without ever showing its value.
-    let providers = RwSignal::new(Vec::<api::ProviderInfo>::new());
+    let providers = RwSignal::new(Vec::<api::Provider>::new());
     let provider_status = RwSignal::new(String::new());
     // Provider tests running; a second test must not clear the first's "testing…".
     let provider_busy = RwSignal::new(0_u32);

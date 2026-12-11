@@ -216,7 +216,7 @@ impl Models {
         lang: &str,
     ) -> Result<Player, String> {
         match key {
-            "bot" => Ok(model_seat(BOT_PROVIDER, BOT_MODEL)),
+            "bot" => Ok(model_seat(TEST_BOT_PROVIDER, TEST_BOT_MODEL)),
             "knightlm" => {
                 let provider = self.runtime.start(lang).await?;
                 Ok(model_seat(&provider, "knightlm"))

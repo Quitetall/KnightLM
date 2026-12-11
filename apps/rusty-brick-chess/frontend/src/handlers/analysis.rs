@@ -116,7 +116,7 @@ pub(crate) fn add_line_to_repertoire(
     }
 }
 
-pub(crate) fn adopt_detail(s: AppState) -> impl Fn(api::GameDetail) + Copy + 'static {
+pub(crate) fn adopt_detail(s: AppState) -> impl Fn(api::Game) + Copy + 'static {
     let AnalysisState {
         ann_ply,
         annotations,
@@ -133,7 +133,7 @@ pub(crate) fn adopt_detail(s: AppState) -> impl Fn(api::GameDetail) + Copy + 'st
         tree_ply,
         ..
     } = s.analysis;
-    move |d: api::GameDetail| {
+    move |d: api::Game| {
         // A tree edit's answer for a game you have since left is not this
         // game's tree: adopting it would show A's moves on B and send B's id
         // with A's paths on the next edit.
@@ -168,7 +168,7 @@ pub(crate) fn adopt_detail(s: AppState) -> impl Fn(api::GameDetail) + Copy + 'st
 /// refresh the Library list.
 fn tree_edit(
     s: AppState,
-    edit: impl std::future::Future<Output = Result<api::GameDetail, String>> + 'static,
+    edit: impl std::future::Future<Output = Result<api::Game, String>> + 'static,
     done: impl FnOnce(&str) -> String + 'static,
 ) {
     let ShellState { status, .. } = s.shell;
