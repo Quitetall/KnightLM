@@ -809,7 +809,7 @@ pub(crate) fn export_report(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Co
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
             .collect();
-        download_text(&format!("{name}-report.md"), &text);
+        download(&format!("{name}-report.md"), &text);
         status.set(i18n::t(&language.get(), "status.m22").into());
     }
 }

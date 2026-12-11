@@ -1,10 +1,27 @@
 //! Pure data types and helpers shared by the app (no reactive state).
 
 use crate::{api, store};
+use brick_chess_analysis::Eval;
+
 use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
 
 /// The standard starting position.
 pub const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+/// The variants a board plays: the value the server knows and the label shown,
+/// in the order the variant pickers list them.
+pub const VARIANTS: [(&str, &str); 9] = [
+    ("standard", "Standard"),
+    ("chess960", "Chess960"),
+    ("atomic", "Atomic"),
+    ("antichess", "Antichess"),
+    ("kingofthehill", "King of the Hill"),
+    ("3check", "Three-check"),
+    ("crazyhouse", "Crazyhouse"),
+    ("racingkings", "Racing Kings"),
+    ("horde", "Horde"),
+];
 
 /// Whether White is to move at `fen`; a FEN without a side field counts as
 /// White's move.
@@ -438,12 +455,12 @@ pub struct TreeItem {
     pub clock: Option<String>,
 }
 
-/// Save a PGN as a file the browser downloads (a Blob, so large games are fine).
-pub fn download_pgn(name: &str, pgn: &str) {
+/// Saves text as a file the browser downloads (a Blob, so large files are fine).
+pub fn download(name: &str, text: &str) {
     let Some(document) = web_sys::window().and_then(|window| window.document()) else {
         return;
     };
-    let parts = js_sys::Array::of1(&wasm_bindgen::JsValue::from_str(pgn));
+    let parts = js_sys::Array::of1(&wasm_bindgen::JsValue::from_str(text));
     let Ok(blob) = web_sys::Blob::new_with_str_sequence(&parts) else {
         return;
     };
@@ -457,25 +474,41 @@ pub fn download_pgn(name: &str, pgn: &str) {
         anchor.set_download(name);
         anchor.click();
     }
-    let _ = web_sys::Url::revoke_object_url(&url);
+    // Later, not now: a desktop webview may still be reading it.
+    gloo_timers::callback::Timeout::new(60_000, move || {
+        let _ = web_sys::Url::revoke_object_url(&url);
+    })
+    .forget();
 }
 
-pub fn download_text(name: &str, text: &str) {
-    let Some(window) = web_sys::window() else {
+/// How `read_file_as` reads a file.
+#[derive(Clone, Copy)]
+pub enum ReadAs {
+    Text,
+    DataUrl,
+}
+
+/// Reads a picked or dropped file and calls `done` with its contents, or with
+/// `None` when the browser could not read it (a folder, a file that is gone).
+pub fn read_file_as(
+    file: &web_sys::File,
+    how: ReadAs,
+    done: impl FnOnce(Option<String>) + 'static,
+) {
+    let Ok(reader) = web_sys::FileReader::new() else {
+        done(None);
         return;
     };
-    let Some(document) = window.document() else {
-        return;
+    let finished = reader.clone();
+    // `loadend` comes after a failed read too; `load` only after a good one.
+    let on_end = Closure::once_into_js(move || {
+        done(finished.result().ok().and_then(|value| value.as_string()));
+    });
+    reader.set_onloadend(Some(on_end.unchecked_ref()));
+    let _ = match how {
+        ReadAs::Text => reader.read_as_text(file),
+        ReadAs::DataUrl => reader.read_as_data_url(file),
     };
-    let encoded = js_sys::encode_uri_component(text);
-    let href = format!("data:text/markdown;charset=utf-8,{encoded}");
-    if let Ok(anchor) = document.create_element("a") {
-        let _ = anchor.set_attribute("href", &href);
-        let _ = anchor.set_attribute("download", name);
-        if let Ok(element) = anchor.dyn_into::<web_sys::HtmlElement>() {
-            element.click();
-        }
-    }
 }
 
 pub fn clock_of(node: &api::PgnNode) -> Option<String> {
@@ -629,12 +662,8 @@ pub fn pieces_from_fen(fen: &str) -> [Option<char>; 64] {
     out
 }
 
-pub fn fen_from_editor(
-    pieces: &[Option<char>; 64],
-    turn: &str,
-    castling: &str,
-    ep: &str,
-) -> String {
+/// The placement field of a FEN, the reverse of `pieces_from_fen`.
+pub fn placement_from_pieces(pieces: &[Option<char>; 64]) -> String {
     let mut placement = String::new();
     for rank in (0..8).rev() {
         let mut empty = 0;
@@ -657,6 +686,16 @@ pub fn fen_from_editor(
             placement.push('/');
         }
     }
+    placement
+}
+
+pub fn fen_from_editor(
+    pieces: &[Option<char>; 64],
+    turn: &str,
+    castling: &str,
+    ep: &str,
+) -> String {
+    let placement = placement_from_pieces(pieces);
     let castling = if castling.is_empty() { "-" } else { castling };
     let ep = if ep.trim().is_empty() { "-" } else { ep.trim() };
     format!("{placement} {turn} {castling} {ep} 0 1")
@@ -687,7 +726,12 @@ pub fn parse_time_control(value: &str) -> Option<(i64, i64)> {
     }
     let (base, inc) = value.split_once('+').unwrap_or((value, "0"));
     let base = base.parse::<i64>().ok()?;
-    let inc = inc.parse::<i64>().unwrap_or(0);
+    // Both come from an imported PGN tag: a day at most, so clocks never overflow.
+    let inc = inc
+        .parse::<i64>()
+        .ok()
+        .filter(|inc| (0..=86_400).contains(inc))
+        .unwrap_or(0);
     (base > 0 && base <= 86_400).then_some((base, inc))
 }
 
@@ -713,18 +757,22 @@ pub fn format_clock(seconds: i64) -> String {
     }
 }
 
-pub fn eval_text(row: &api::EvalRow) -> String {
-    if let Some(mate) = row.mate {
-        format!("M{mate}")
-    } else {
-        format!("{:+.2}", row.cp.unwrap_or(0) as f64 / 100.0)
+/// An engine score as shown: "M3", "+0.35", or "—" when there is none.
+pub fn score_text(cp: Option<i32>, mate: Option<i32>) -> String {
+    match (mate, cp) {
+        (Some(mate), _) => format!("M{mate}"),
+        (None, Some(cp)) => format!("{:+.2}", f64::from(cp) / 100.0),
+        (None, None) => "—".to_owned(),
     }
+}
+
+pub fn eval_text(row: &api::EvalRow) -> String {
+    score_text(Some(row.cp.unwrap_or(0)), row.mate)
 }
 
 /// Win chance (0 to 100) for a centipawn score, on the Lichess curve.
 pub fn win_pct(cp: i32) -> f64 {
-    let cp = f64::from(cp.clamp(-1000, 1000));
-    50.0 + 50.0 * (2.0 / (1.0 + (-0.003_682_08 * cp).exp()) - 1.0)
+    Eval::Cp(cp).win_percent()
 }
 
 /// White's share of the eval bar (0 to 100) and its label, from an engine score
@@ -773,7 +821,7 @@ pub fn write_active_ai_session(id: Option<&str>) {
 }
 
 #[cfg(test)]
-mod eval_bar_tests {
+mod tests {
     use super::*;
 
     #[test]
@@ -807,6 +855,39 @@ mod eval_bar_tests {
     }
 
     #[test]
+    fn a_time_control_from_a_pgn_is_at_most_a_day() {
+        assert_eq!(parse_time_control("300+2"), Some((300, 2)));
+        assert_eq!(parse_time_control("600"), Some((600, 0)));
+        assert_eq!(
+            parse_time_control("300+9000000000000000000"),
+            Some((300, 0))
+        );
+        assert_eq!(parse_time_control("300+-5"), Some((300, 0)));
+        assert_eq!(parse_time_control("90000+0"), None);
+    }
+
+    #[test]
+    fn a_placement_survives_being_taken_apart() {
+        for placement in [
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+            "r3k2r/1p4p1/8/3Pp3/7b/P6q/8/4K3",
+        ] {
+            assert_eq!(
+                placement_from_pieces(&pieces_from_fen(placement)),
+                placement
+            );
+        }
+    }
+
+    #[test]
+    fn scores_read_as_pawns_or_mate() {
+        assert_eq!(score_text(Some(35), None), "+0.35");
+        assert_eq!(score_text(Some(-120), None), "-1.20");
+        assert_eq!(score_text(Some(10), Some(3)), "M3");
+        assert_eq!(score_text(None, None), "—");
+    }
+
+    #[test]
     fn an_eval_is_plotted_for_white_whoever_moved_first() {
         let row = |ply| api::EvalRow {
             ply,
@@ -834,7 +915,6 @@ mod eval_bar_tests {
         assert_eq!(keys.flip, "x");
         assert_eq!(keys.next, crate::board::Keybinds::default().next);
     }
-
 
     #[test]
     fn the_curve_is_even_at_zero_and_symmetric() {

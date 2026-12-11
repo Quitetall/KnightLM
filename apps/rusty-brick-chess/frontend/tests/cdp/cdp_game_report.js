@@ -32,10 +32,12 @@ withBrowser(async ({ command, evaluate, click, clickText, destination, view }) =
       if (url.pathname === "/api/games/${game}/report" && response.ok) window.reportFixture = (await response.clone().json()).report;
       return response;
     };
-    HTMLAnchorElement.prototype.click = function() {
-      window.reportName = this.download;
-      if (this.href.startsWith("data:text/markdown")) window.reportText = decodeURIComponent(this.href.split(",").slice(1).join(","));
+    const objectUrl = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = blob => {
+      blob.text().then(text => { window.reportText = text; });
+      return objectUrl(blob);
     };
+    HTMLAnchorElement.prototype.click = function() { window.reportName = this.download; };
   })()`);
   await clickText(".detailed-analysis button", "Classify game");
   await waitFor(() => evaluate('window.reportFixture?.moves.length === 4 && document.querySelectorAll(".report .mv-list .mv").length === 4'), "classification did not show all moves");

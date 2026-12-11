@@ -253,7 +253,7 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
                                     // Outlives the view: a write is finished even if the view closes.
                                     spawn_local(async move {
                                         match ai_api::tournament_pgn(&id).await {
-                                            Ok(pgn) => crate::model::download_pgn("match.pgn", &pgn),
+                                            Ok(pgn) => crate::model::download("match.pgn", &pgn),
                                             Err(error) => message.set(error),
                                         }
                                     });

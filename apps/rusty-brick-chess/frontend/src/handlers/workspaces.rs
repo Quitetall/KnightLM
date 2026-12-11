@@ -1013,21 +1013,7 @@ pub(crate) fn open_game_at(s: AppState) -> impl Fn((api::GameSummary, usize)) + 
         let preview_only = g
             .variant
             .as_deref()
-            .map(|v| {
-                !matches!(
-                    v,
-                    "standard"
-                        | "chess960"
-                        | "atomic"
-                        | "antichess"
-                        | "kingofthehill"
-                        | "3check"
-                        | "crazyhouse"
-                        | "racingkings"
-                        | "horde"
-                )
-            })
-            .unwrap_or(false);
+            .is_some_and(|v| !VARIANTS.iter().any(|(value, _)| *value == v));
         let variant_name = g.variant.clone().unwrap_or_else(|| "standard".into());
         board_variant.set(variant_name.clone());
         editor_variant.set(variant_name.clone());
