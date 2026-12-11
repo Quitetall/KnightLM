@@ -1,6 +1,6 @@
 # Serving a checkpoint
 
-Status: current. How to serve a real checkpoint, talk to it over UCI and connect it to RBC. The
+Status: current, for the Run 1 family of checkpoints (SmolVLM-500M plus an adapter). How to serve a real checkpoint, talk to it over UCI and connect it to RBC. The
 wire contract is [the seam](seam.md); serving with no model at all (the fake predictor) is in the
 [contributing guide](../../CONTRIBUTING.md); publishing a checkpoint for the app is in
 [models in the app](../app/models.md).
@@ -23,7 +23,7 @@ CKPT=/mnt/4tb/artifacts/KnightLM/keep/model-provisional-base-2026-11-13
   --base-dir $BASE --adapter-dir $CKPT/adapter --mode constrained --port 8000
 
 # UCI engine for a GUI (point the GUI's engine command at this line)
-timeout 600 cargo build --release -p knightlm-cli-uci --bin knightlm-match
+timeout 600 cargo build --release --locked -p knightlm-cli --bin knightlm-uci --bin knightlm-match
 target/release/knightlm-uci --player model --model http://127.0.0.1:8000/v1/move
 
 # or a headless game against the random player

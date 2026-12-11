@@ -1,9 +1,8 @@
 # KnightLM strength baseline protocol
 
 Status: proposed for review (ticket t-e135, implemented by t-c199). Nothing here
-is a strength claim. No trained checkpoint exists yet; the harness exists so the
-untrained base model can be scored now and the change from training measured
-later under identical rules.
+is a strength claim. It has scored the untrained base, Run 1 short and the rules-question
+arms under identical rules; the results are in the [training gate](training-gate.md).
 
 The protocol keeps five things apart, as the [model plan](plan.md) requires:
 
@@ -398,8 +397,7 @@ language model.
 ## Not covered
 
 - Strength in Elo. Depth-limited Stockfish at depth 1 is not a calibrated rating.
-- Perception (the image pass), explanations, causal accuracy and language
-  retention from the plan: separate axes, not built here.
-- Pilot scorecard of a trained model (t-c199 second item): needs a checkpoint.
+- Causal accuracy and language retention: separate axes, not built here. Reading images is
+  left to a tool outside the model.
 - Syzygy: the local tables are 3-piece only and are not used as an oracle.
 - A per-game wall-clock budget. Only per-move timeouts exist.

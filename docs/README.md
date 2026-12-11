@@ -71,25 +71,27 @@ Chess truth comes only from the Rust rules core (`crates/core`, `crates/notation
 
 | Package or entry point | What it is | Documented in |
 | --- | --- | --- |
-| `model/tokenizer/`, `model.tokenizer` (`manifest`), `model.tokenizer.token_cost` | `ctok/1` board-native tokens and their cost | [tokenizer](tokenizer.md) |
-| `model/encoder/`, `model.encoder.rows` | board planes, the encoder, projector injection; rows for it | [board encoder](board-encoder.md); gate A7, A8 |
-| `model/policy_head/` | the move head over 1,968 moves, masked to legal | [move head](move-head.md) |
-| `model/perceiver/` | image to piece placement, a separate model | [perceiver](perceiver.md) |
+| `model/tokenizer/`, `model.tokenizer` (`manifest`), `model.tokenizer.token_cost` | `ctok/1`: one token per square and per move, and their cost. The current design extends it | [tokenizer](tokenizer.md) |
+| `model/encoder/`, `model.encoder.rows` | dropped: board planes, the encoder, projector injection; rows for it | [board encoder](board-encoder.md); gate A7, A8 |
+| `model/policy_head/` | dropped: the move head. Its list of 1,968 moves (`space.py`) is still used | [move head](move-head.md) |
+| `model/perceiver/` | dropped: image to piece placement | [perceiver](perceiver.md) |
 
 ### 4. Training (`model/train/`; each GPU launch needs the owner's go)
 
-Each arm in `arms/` names the entry points below as its steps (`scripts/arm.py` resolves and checks them).
+Each arm in `arms/` names the entry points below as its steps (`scripts/arm.py` resolves and checks them). The trainer for the
+[current design](one-model.md) is not written yet. `model.train.run` is the recipe behind `arms/main`; the rows marked dropped
+belong to arms that will not run.
 
 | Entry point | Arm | Documented in |
 | --- | --- | --- |
 | `model.train.run` | the BLUT LoRA recipe: S0 arms, Run 1, v2a | gate, The recipe; A1 to A3, A9 |
-| `model.train.ctok` | embedding extension for T1 and T3 | gate A4 |
-| `model.policy_head.train` | S1 move head (warm-up, then joint) | gate A5; [move head](move-head.md) |
-| `model.encoder.pretrain` | P0 encoder pretraining on rules labels | gate A6 |
-| `model.encoder.align` | P1 projector alignment | gate A7 |
-| `model.encoder.task` | T4 and T5 (adapter + projector) | gate A8 |
-| `model.train.masked` | v2b, loss on the tool calls only | gate A10 |
-| `model.perceiver.train` | the perceiver | gate A11 |
+| `model.train.ctok` | adds the `ctok/1` tokens to a base model; the current design will extend it | gate A4 |
+| `model.policy_head.train` | dropped: S1 move head (warm-up, then joint) | gate A5; [move head](move-head.md) |
+| `model.encoder.pretrain` | dropped: P0 encoder pretraining on rules labels | gate A6 |
+| `model.encoder.align` | dropped: P1 projector alignment | gate A7 |
+| `model.encoder.task` | dropped: T4 and T5 (adapter + projector) | gate A8 |
+| `model.train.masked` | dropped: v2b, loss on the tool calls only | gate A10 |
+| `model.perceiver.train` | dropped: the perceiver | gate A11 |
 | `model.train.harness` | the reference trainer the recipe is checked against, token for token | gate, The recipe |
 | `model.run_pipeline` | the joined smoke: corpus slice to a registered adapter in one command | gate, The recipe |
 | `model.tests.crash_resume` | GPU check: kill the recipe mid-run, resume, compare | gate, The recipe |
@@ -116,7 +118,7 @@ through it; neither has run on the GPU yet. `knightlm_blut.task` has no recipe y
 | `model.perceiver.evaluate` | the perceiver's per-style scorecard | [perceiver](perceiver.md) |
 
 `explain.py` checks every claim in a reasoning against the rules; `engine.py` is the only Stockfish
-client, used after a move is chosen, never at inference.
+client in Python, used to score a move after it is chosen.
 
 ### 6. Serving and checkpoints (`model/serve/`)
 
