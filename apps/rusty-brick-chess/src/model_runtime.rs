@@ -24,6 +24,7 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::panic::UnwindSafe;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -1083,18 +1084,27 @@ impl Runtime {
             });
         }
         let me = self.clone();
-        std::thread::spawn(move || {
-            let result = me.run_install();
-            let mut inner = me.inner();
-            match result {
-                Ok(()) => {
-                    inner.activity = Activity::Idle;
-                    inner.python = None;
-                }
-                Err(error) => inner.activity = failed(&error, "install_failed"),
-            }
-        });
+        std::thread::Builder::new()
+            .spawn(move || me.record_install(|| me.run_install()))
+            .inspect_err(|_| self.inner().activity = Activity::Idle)
+            .context("could not start installing the model")?;
         Ok(())
+    }
+
+    /// Run the install and store how it ended. A panic is a failure like any other: left
+    /// unrecorded, it would read as "installing" until the app is restarted.
+    fn record_install(&self, install: impl FnOnce() -> Result<()> + UnwindSafe) {
+        let result = std::panic::catch_unwind(install).unwrap_or_else(|_| {
+            bail!("The install stopped unexpectedly. Press Get the model again.")
+        });
+        let mut inner = self.inner();
+        match result {
+            Ok(()) => {
+                inner.activity = Activity::Idle;
+                inner.python = None;
+            }
+            Err(error) => inner.activity = failed(&error, "install_failed"),
+        }
     }
 
     /// Install and wait (tests, and the thread above).
@@ -1534,4 +1544,30 @@ pub async fn post_stop(State(state): State<AppState>) -> Result<Json<Value>, Api
         })
         .await?,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_install_that_panics_is_a_failure_not_an_endless_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            manifest: Manifest::pinned(),
+            unpinned: false,
+            fake: true,
+            dev_base_dir: None,
+            python: None,
+            code_dir: None,
+        };
+        let runtime = Runtime::new(dir.path(), config);
+        runtime.inner().activity = Activity::Installing(Phase::Verifying);
+        runtime.record_install(|| panic!("no thread to read pip's output"));
+        let phase = runtime.phase();
+        assert!(
+            matches!(&phase, Phase::Error { code, .. } if code == "install_failed"),
+            "{phase:?}"
+        );
+    }
 }
