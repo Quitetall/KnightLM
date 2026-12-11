@@ -180,39 +180,46 @@ impl Notes {
         }
         self.saving.set_value(true);
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
-            // The save finishes after the editor closes; the editor's state
-            // may be gone by then, so every read is a try_ read.
-            loop {
-                let _ = self.again.try_set_value(false);
-                // `load` sets the board, its revision and its content at once,
-                // so reading them together always gives one board's values.
-                let (Some(Some(id)), Some(body), Some(revision), Some(load)) = (
-                    self.board_id.try_get_untracked(),
-                    self.content.try_with_untracked(Value::to_string),
-                    self.revision.try_get_untracked(),
-                    self.loads.try_get_value(),
-                ) else {
-                    break;
-                };
-                match api::update_board(&id, revision, &body).await {
-                    // A board loaded meanwhile (another one, or this one again)
-                    // keeps its own revision.
-                    Ok(saved) if self.loads.try_get_value() == Some(load) => {
-                        self.revision.set(saved.revision)
-                    }
-                    Ok(_) => {}
-                    Err(error) => {
-                        self.message.set(error);
+        spawn_local(self.save(api::update_board));
+    }
+
+    /// Sends the open board's content with `put`, and again for every change
+    /// made while a send was on its way.
+    async fn save(self, put: impl AsyncFn(&str, i64, &str) -> Result<api::BoardInfo, String>) {
+        // The save finishes after the editor closes; the editor's state
+        // may be gone by then, so every read is a try_ read.
+        loop {
+            let _ = self.again.try_set_value(false);
+            // `load` sets the board, its revision and its content at once,
+            // so reading them together always gives one board's values.
+            let (Some(Some(id)), Some(body), Some(revision), Some(load)) = (
+                self.board_id.try_get_untracked(),
+                self.content.try_with_untracked(Value::to_string),
+                self.revision.try_get_untracked(),
+                self.loads.try_get_value(),
+            ) else {
+                break;
+            };
+            let answer = put(&id, revision, &body).await;
+            // A board loaded meanwhile (another one, or this one again) keeps
+            // its own revision, and a change made on it still has to be sent.
+            let reloaded = self.loads.try_get_value() != Some(load);
+            match answer {
+                Ok(saved) if !reloaded => self.revision.set(saved.revision),
+                Ok(_) => {}
+                Err(error) => {
+                    self.message.set(error);
+                    // Sent again at the same revision, it would fail the same way.
+                    if !reloaded {
                         break;
                     }
                 }
-                if !self.again.try_get_value().unwrap_or(false) {
-                    break;
-                }
             }
-            let _ = self.saving.try_set_value(false);
-        });
+            if !self.again.try_get_value().unwrap_or(false) {
+                break;
+            }
+        }
+        let _ = self.saving.try_set_value(false);
     }
 }
 
@@ -549,6 +556,62 @@ mod tests {
         let late = "8/8/8/8/8/8/k7/K7 b - - 0 30";
         assert_eq!(move_label(late, 0, "Kb1"), "30… Kb1");
         assert_eq!(move_label(late, 1, "Ka3"), "31. Ka3");
+    }
+
+    fn board(id: &str, revision: i64) -> api::BoardInfo {
+        serde_json::from_value(json!({
+            "id": id, "kind": "study", "title": "", "variant": "standard", "start_fen": "",
+            "revision": revision, "mutability": "mutable", "lifecycle": "draft", "content_json": "{}",
+        }))
+        .unwrap()
+    }
+
+    /// Runs a save to its end; its sends never wait.
+    fn run(save: impl Future<Output = ()>) {
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(std::pin::pin!(save).poll(&mut cx).is_ready());
+    }
+
+    /// Saves board A, during which `meanwhile` runs; A's save fails, and later
+    /// sends succeed. Returns the board and revision of each send.
+    fn fail_first_save(notes: Notes, meanwhile: impl Fn()) -> Vec<(String, i64)> {
+        notes.load(&board("a", 3), json!({}));
+        notes.saving.set_value(true);
+        let sent = std::cell::RefCell::new(Vec::new());
+        run(notes.save(async |id: &str, revision, _body: &str| {
+            sent.borrow_mut().push((id.to_owned(), revision));
+            if id == "a" && revision == 3 {
+                meanwhile();
+                return Err("conflict".to_owned());
+            }
+            Ok(board(id, revision + 1))
+        }));
+        assert!(!notes.saving.get_value());
+        assert_eq!(notes.message.get_untracked(), "conflict");
+        sent.into_inner()
+    }
+
+    #[test]
+    fn a_change_on_a_board_opened_during_a_failed_save_is_still_sent() {
+        Owner::new().with(|| {
+            let notes = Notes::new(RwSignal::new(String::new()));
+            let sent = fail_first_save(notes, || {
+                notes.load(&board("b", 7), json!({}));
+                notes.change(|c| set_note(c, 0, "on b", ""));
+            });
+            assert_eq!(sent, [("a".to_owned(), 3), ("b".to_owned(), 7)]);
+            assert_eq!(notes.revision.get_untracked(), 8);
+        });
+    }
+
+    #[test]
+    fn a_failed_save_is_not_sent_again_at_the_same_revision() {
+        Owner::new().with(|| {
+            let notes = Notes::new(RwSignal::new(String::new()));
+            let sent = fail_first_save(notes, || notes.change(|c| set_note(c, 0, "on a", "")));
+            assert_eq!(sent, [("a".to_owned(), 3)]);
+            assert_eq!(notes.revision.get_untracked(), 3);
+        });
     }
 
     #[test]
