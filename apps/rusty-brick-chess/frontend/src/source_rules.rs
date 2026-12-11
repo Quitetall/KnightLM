@@ -111,6 +111,21 @@ fn keys_are_never_compared_with_translations() {
 /// can never read the view's signals after they are gone; that read panics
 /// and takes the whole app down. A task that must finish anyway (a write) uses
 /// `spawn_local`, says so with an "Outlives the view" comment just above, and
+/// A timer outlives the board that set it, and a gone board's signals panic
+/// the whole app when read: every board timer goes through `later`, which does
+/// nothing once the board is gone.
+#[test]
+fn board_timers_stop_with_their_board() {
+    let mut files = Vec::new();
+    rust_sources(&root().join("src/board"), &mut files);
+    let timers: usize = files
+        .iter()
+        .map(|path| std::fs::read_to_string(path).expect("read source"))
+        .map(|text| text.matches("Timeout::new(").count())
+        .sum();
+    assert_eq!(timers, 1, "only `later` in board/mod.rs sets a timer");
+}
+
 /// checks an `alive()` ticket or uses `try_` reads after each await.
 #[test]
 fn view_tasks_are_cancelled_with_their_view_or_say_why_not() {

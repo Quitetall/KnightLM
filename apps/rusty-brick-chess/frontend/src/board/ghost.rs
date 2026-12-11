@@ -47,7 +47,8 @@ pub(super) fn set_ghost_style(
 }
 
 pub(super) fn ghost_element(node: &NodeRef<Div>) -> Option<web_sys::HtmlElement> {
-    node.get()
+    node.try_get_untracked()
+        .flatten()
         .and_then(|ghost| ghost.dyn_into::<web_sys::HtmlElement>().ok())
 }
 
