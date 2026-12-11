@@ -380,9 +380,14 @@ impl Play {
         });
     }
 
+    /// Whether the game `id` is still the one on the board.
+    fn on_board(self, id: &str) -> bool {
+        self.id().as_deref() == Some(id)
+    }
+
     /// Show a payload if it is still the game on the board.
     fn show(self, id: &str, payload: Value) {
-        if self.id().as_deref() == Some(id) && payload.get("id").is_some() {
+        if self.on_board(id) && payload.get("id").is_some() {
             self.detail.set(Some(payload));
         }
     }
@@ -391,7 +396,11 @@ impl Play {
         spawn_in_view(async move {
             match ai_api::get_ai_match(&id).await {
                 Ok(value) => self.show(&id, value),
-                Err(error) => self.message.set(plain(&error)),
+                Err(error) => {
+                    if self.on_board(&id) {
+                        self.message.set(plain(&error));
+                    }
+                }
             }
         });
     }
@@ -469,6 +478,10 @@ impl Play {
                 return;
             }
             self.busy.set(false);
+            // Another game (or the setup) is on the board now: this answer is not its.
+            if !self.on_board(&id) {
+                return;
+            }
             match reply {
                 Ok(reply) => {
                     if route == "model-move" {
@@ -563,10 +576,24 @@ impl Play {
 
     /// Two models play each other; the game is stepped by hand.
     fn watch(self) {
+        if self.busy.get_untracked() {
+            return;
+        }
         let key = self.setup.ai.get_untracked();
         let default_model = self.ctx.state.settings_model.get_untracked();
-        spawn_in_view(async move {
-            match self.models.seat_for(&key, &default_model).await {
+        self.busy.set(true);
+        self.message.set(String::new());
+        // Outlives the view: as in `start`, the setup panel that holds the
+        // button may be rebuilt while the model starts, which would cancel this
+        // and leave Play busy for good.
+        spawn_local(async move {
+            let seat = self.models.seat_for(&key, &default_model).await;
+            if !self.alive.current() {
+                return;
+            }
+            // Back to idle first: `create` does nothing while Play is busy.
+            self.busy.set(false);
+            match seat {
                 Ok(seat) => {
                     let mut config = match_config(Opponent::Ai, seat.clone(), "white", "none");
                     config["white"] = seat;
@@ -618,9 +645,10 @@ impl Play {
                 return;
             }
             self.busy.set(false);
+            let current = self.on_board(&id);
             match reply {
                 Ok(value) => {
-                    if action == "watch/step" {
+                    if action == "watch/step" && current {
                         self.apply_turn(&value);
                     }
                     match value.get("match").cloned().unwrap_or(value) {
@@ -629,7 +657,11 @@ impl Play {
                     }
                     self.reload_list();
                 }
-                Err(error) => self.message.set(plain(&error)),
+                Err(error) => {
+                    if current {
+                        self.message.set(plain(&error));
+                    }
+                }
             }
         });
     }
@@ -785,7 +817,15 @@ impl Play {
         let body = json!({"message": text, "coach": coach, "summary": summary, "history": history});
         // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
-            match ai_api::match_action(&id, "chat", body).await {
+            let reply = ai_api::match_action(&id, "chat", body).await;
+            if !self.alive.current() {
+                return;
+            }
+            self.busy.set(false);
+            if !self.on_board(&id) {
+                return;
+            }
+            match reply {
                 Ok(value) => {
                     if let Some(reply) = value["reply"].as_str() {
                         self.chat_log
@@ -795,7 +835,6 @@ impl Play {
                 }
                 Err(error) => self.message.set(plain(&error)),
             }
-            self.busy.set(false);
         });
     }
 
