@@ -1954,9 +1954,8 @@ fn result_panel(play: Play, payload: Value) -> impl IntoView {
         <div class="play-result">
             <p class="result-head" role="status">{t(head)}</p>
             <p class="result-why">
-                {move || i18n::tf(&language.get(), if plies.div_ceil(2) == 1 { "play.result_line_one" } else { "play.result_line" }, &[
+                {move || i18n::tn(&language.get(), plies.div_ceil(2), "play.result_line_1", "play.result_line", &[
                     ("why", i18n::t(&language.get(), why).to_string()),
-                    ("moves", plies.div_ceil(2).to_string()),
                 ])}
             </p>
             <div class="result-actions">

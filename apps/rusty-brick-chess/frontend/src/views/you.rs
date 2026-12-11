@@ -280,15 +280,14 @@ fn result_of(game: &YourGame) -> (&'static str, String) {
 
 /// "3 best moves, 1 inaccuracy, 0 mistakes, 0 blunders" for your moves.
 fn counts_line(page: Page, counts: &LabelCounts) -> String {
-    let part = |n: usize, one: &'static str, many: &'static str| {
-        page.tf(if n == 1 { one } else { many }, &[("n", n.to_string())])
-    };
+    let lang = page.ctx.state.language.get();
     [
-        part(counts.best, "you.n_best_1", "you.n_best"),
-        part(counts.inaccuracy, "you.n_inaccuracy_1", "you.n_inaccuracy"),
-        part(counts.mistake, "you.n_mistake_1", "you.n_mistake"),
-        part(counts.blunder, "you.n_blunder_1", "you.n_blunder"),
+        (counts.best, "you.n_best_1", "you.n_best"),
+        (counts.inaccuracy, "you.n_inaccuracy_1", "you.n_inaccuracy"),
+        (counts.mistake, "you.n_mistake_1", "you.n_mistake"),
+        (counts.blunder, "you.n_blunder_1", "you.n_blunder"),
     ]
+    .map(|(n, one, many)| i18n::tn(&lang, n, one, many, &[]))
     .join(", ")
 }
 

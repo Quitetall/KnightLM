@@ -263,7 +263,8 @@ pub struct AppState {
     pub boards_busy: RwSignal<bool>,
     /// The workspace key a board would be moved to.
     pub board_move_target: RwSignal<String>,
-    pub reset_notice: RwSignal<String>,
+    /// How many older sessions were set aside, while the notice is shown.
+    pub reset_notice: RwSignal<Option<i64>>,
     /// Loads of the open game's annotations, details and evals: only the
     /// newest game's answers are applied.
     pub game_load: crate::latest::Latest,
@@ -526,7 +527,7 @@ impl AppState {
             boards_msg: RwSignal::new(String::new()),
             boards_busy: RwSignal::new(false),
             board_move_target: RwSignal::new(String::new()),
-            reset_notice: RwSignal::new(String::new()),
+            reset_notice: RwSignal::new(None),
             game_load: crate::latest::Latest::new(),
             session_save: crate::latest::Latest::new(),
             pending_settings: RwSignal::new(None::<api::Settings>),

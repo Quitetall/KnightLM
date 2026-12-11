@@ -252,11 +252,11 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("play.result_draw", "Draw", "Tablas"),
     (
         "play.result_line",
-        "{why}, after {moves} moves.",
-        "{why}, tras {moves} jugadas.",
+        "{why}, after {n} moves.",
+        "{why}, tras {n} jugadas.",
     ),
     (
-        "play.result_line_one",
+        "play.result_line_1",
         "{why}, after 1 move.",
         "{why}, tras 1 jugada.",
     ),
@@ -930,8 +930,8 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     (
         "notice.upgraded_body",
-        "Tabs from {count} older sessions were set aside, so you start with a fresh set of tabs.",
-        "Las pestañas de {count} sesiones anteriores se guardaron aparte, así que empiezas con pestañas nuevas.",
+        "Tabs from {n} older sessions were set aside, so you start with a fresh set of tabs.",
+        "Las pestañas de {n} sesiones anteriores se guardaron aparte, así que empiezas con pestañas nuevas.",
     ),
     (
         "notice.upgraded_body_1",
@@ -2412,12 +2412,48 @@ const STRINGS: &[(&str, &str, &str)] = &[
 
 /// Like [`t`], but substitutes `{name}` placeholders. Used for messages that
 /// carry counts or names so the sentence can be translated as a whole.
+/// Values go in verbatim in one pass: a player or file name that contains
+/// `{error}` is not itself substituted. A placeholder with no value is kept.
 pub fn tf(lang: &str, key: &str, args: &[(&str, String)]) -> String {
-    let mut text = t(lang, key).to_string();
-    for (name, value) in args {
-        text = text.replace(&format!("{{{name}}}"), value);
+    let mut rest = t(lang, key);
+    let mut out = String::with_capacity(rest.len());
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let value = after.find('}').and_then(|close| {
+            let name = &after[..close];
+            args.iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, value)| (close, value))
+        });
+        match value {
+            Some((close, value)) => {
+                out.push_str(value);
+                rest = &after[close + 1..];
+            }
+            None => {
+                out.push('{');
+                rest = after;
+            }
+        }
     }
-    text
+    out.push_str(rest);
+    out
+}
+
+/// Like [`tf`] with `{n}` set to `n`, from the `one` row when `n` is 1 and the
+/// `many` row otherwise. Callers name both keys, so the key test sees them.
+pub fn tn<N: PartialEq + From<u8> + ToString>(
+    lang: &str,
+    n: N,
+    one: &str,
+    many: &str,
+    args: &[(&str, String)],
+) -> String {
+    let key = if n == N::from(1) { one } else { many };
+    let mut all = vec![("n", n.to_string())];
+    all.extend_from_slice(args);
+    tf(lang, key, &all)
 }
 
 pub fn t(lang: &str, key: &str) -> &'static str {
@@ -2516,6 +2552,47 @@ mod tests {
     #[test]
     fn a_key_nobody_knows_returns_empty_rather_than_panicking() {
         assert_eq!(t("en", "no.such.key"), "");
+    }
+
+    /// Names come from PGN headers and file names, so a value may look like a
+    /// placeholder; it must reach the screen as written.
+    #[test]
+    fn tf_never_substitutes_inside_a_value() {
+        let names =
+            |white: &str, black: &str| [("white", white.to_string()), ("black", black.to_string())];
+        assert_eq!(tf("en", "db.vs", &names("{black}", "B")), "{black} vs B");
+        assert_eq!(
+            tf(
+                "en",
+                "status.d08",
+                &[("name", "{error}.pgn".into()), ("error", "boom".into())]
+            ),
+            "{error}.pgn: boom"
+        );
+        assert_eq!(tf("es", "db.vs", &names("Ann", "Bob")), "Ann contra Bob");
+        assert_eq!(
+            tf("en", "db.vs", &[("white", "Ann".into())]),
+            "Ann vs {black}"
+        );
+    }
+
+    #[test]
+    fn tn_picks_the_singular_row_only_for_one() {
+        let games = |lang, n: i64| tn(lang, n, "db.count_1", "db.count", &[]);
+        assert_eq!(games("en", 1), "1 game");
+        assert_eq!(games("en", 2), "2 games");
+        assert_eq!(games("en", 0), "0 games");
+        assert_eq!(games("es", 1), "1 partida");
+        assert_eq!(games("es", 3), "3 partidas");
+        let why = [("why", "Checkmate".to_string())];
+        assert_eq!(
+            tn("en", 1usize, "play.result_line_1", "play.result_line", &why),
+            "Checkmate, after 1 move."
+        );
+        assert_eq!(
+            tn("en", 4usize, "play.result_line_1", "play.result_line", &why),
+            "Checkmate, after 4 moves."
+        );
     }
 
     /// Both languages are present for every key: a half-filled row shows English

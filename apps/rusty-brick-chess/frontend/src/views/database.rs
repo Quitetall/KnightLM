@@ -114,8 +114,7 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
             <div class="panel-head lib-head">
                 <h2>{move || i18n::t(&language.get(), "nav.library")}</h2>
                 <span class="muted">{move || {
-                    let n = total.get();
-                    if n == 1 { i18n::t(&language.get(), "db.count_1").to_string() } else { i18n::tf(&language.get(), "db.count", &[("n", n.to_string())]) }
+                    i18n::tn(&language.get(), total.get(), "db.count_1", "db.count", &[])
                 }}</span>
                 // Search sits in the Library's own header, as in the mockup.
                 <form class="lib-search" role="search" on:submit=move |ev| {
