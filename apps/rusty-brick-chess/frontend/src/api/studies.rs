@@ -7,8 +7,8 @@ pub use rbc_wire::{
     StudyVersion as StudyVersionInfo,
 };
 use rbc_wire::{
-    CompareScope, CreateChapter, CreateStudy, NewChapterBoard, PrimaryBoard, PublishStudy,
-    ReorderChapters, ScopeState, SetProgress, UpdateChapter, UpdateStudy,
+    CompareMarkdown, CompareScope, CreateChapter, CreateStudy, NewChapterBoard, PrimaryBoard,
+    PublishStudy, ReorderChapters, ScopeState, SetProgress, UpdateChapter, UpdateStudy,
 };
 
 /// Progress rows are kept under this user, so changing it loses sight of the
@@ -247,8 +247,8 @@ pub async fn compare(left: &str, right: &str) -> Result<Value, String> {
 
 /// The same comparison as Markdown, for pasting into a review.
 pub async fn compare_markdown(left: &str, right: &str) -> Result<String, String> {
-    let value: Value = get(&format!("{}&format=markdown", compare_url(left, right)))
+    let reply: CompareMarkdown = get(&format!("{}&format=markdown", compare_url(left, right)))
         .json()
         .await?;
-    Ok(value["markdown"].as_str().unwrap_or_default().to_owned())
+    Ok(reply.markdown)
 }

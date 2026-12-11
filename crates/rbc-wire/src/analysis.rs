@@ -250,3 +250,24 @@ pub struct ConsoleCommand {
 pub struct ConsoleOutput {
     pub output: Vec<String>,
 }
+
+/// One UCI option an engine declares.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EngineOptionInfo {
+    pub name: String,
+    pub kind: String,
+    pub default: Option<String>,
+    pub min: Option<String>,
+    pub max: Option<String>,
+}
+
+/// What `POST /api/engines/test` found: the engine's UCI identity and options,
+/// or why it did not start.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EngineInfo {
+    pub ok: bool,
+    pub name: String,
+    pub author: String,
+    pub options: Vec<EngineOptionInfo>,
+    pub error: Option<String>,
+}

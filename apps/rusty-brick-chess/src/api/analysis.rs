@@ -467,12 +467,10 @@ pub async fn cloud_eval(Query(q): Query<CloudQuery>) -> Result<Json<serde_json::
     Ok(Json(value))
 }
 
-pub async fn test_engine(
-    Json(body): Json<rbc_wire::EngineTest>,
-) -> Json<crate::console::EngineInfo> {
+pub async fn test_engine(Json(body): Json<rbc_wire::EngineTest>) -> Json<rbc_wire::EngineInfo> {
     let info = tokio::task::spawn_blocking(move || crate::console::probe(&body.path))
         .await
-        .unwrap_or_else(|e| crate::console::EngineInfo {
+        .unwrap_or_else(|e| rbc_wire::EngineInfo {
             ok: false,
             name: String::new(),
             author: String::new(),

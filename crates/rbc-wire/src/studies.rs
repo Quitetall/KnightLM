@@ -171,6 +171,12 @@ pub struct ScopeState {
     pub scope: Option<CompareScope>,
 }
 
+/// `GET /api/compare?format=markdown`: the comparison as Markdown.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompareMarkdown {
+    pub markdown: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

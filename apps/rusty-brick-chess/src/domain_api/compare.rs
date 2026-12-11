@@ -127,9 +127,9 @@ pub async fn compare_studies(
         .with_db(move |db| rbc_ai::diff::diff_studies(db, &left, &right, user.as_deref()))
         .await?;
     if format.as_deref() == Some("markdown") {
-        return Ok(Json(serde_json::json!({
-            "markdown": rbc_ai::diff::to_markdown(&report),
-        })));
+        return Ok(Json(serde_json::to_value(rbc_wire::CompareMarkdown {
+            markdown: rbc_ai::diff::to_markdown(&report),
+        })?));
     }
     Ok(Json(serde_json::to_value(&report)?))
 }

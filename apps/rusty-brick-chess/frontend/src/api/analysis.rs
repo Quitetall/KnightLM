@@ -6,7 +6,7 @@ pub use rbc_wire::{
     AnalyzeBody, AnalyzeReply, Arrow, Circle, ClientAction, DockReply, EngineAnalysis,
     EngineLine as Analysis, Engines, Explorer, GameOver, TablebaseReply as Tablebase,
 };
-pub use rbc_wire::{AnalyzedMove, GameReport, LabelCounts, MoveLabel};
+pub use rbc_wire::{AnalyzedMove, EngineInfo, GameReport, LabelCounts, MoveLabel};
 use rbc_wire::{
     ConsoleCommand, ConsoleOutput, ConsoleStart, ConsoleStarted, DockChat, EngineTest, ReportReply,
 };
@@ -54,16 +54,6 @@ pub async fn chat(fen: &str, message: &str) -> Result<DockReply, String> {
         depth: None,
     };
     post("/api/chat", &body).json().await
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct EngineInfo {
-    pub ok: bool,
-    pub name: String,
-    pub author: String,
-    /// Only counted.
-    pub options: Vec<serde::de::IgnoredAny>,
-    pub error: Option<String>,
 }
 
 pub async fn test_engine(path: &str) -> Result<EngineInfo, String> {

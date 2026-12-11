@@ -32,7 +32,8 @@ pub use ai::{
 };
 pub use analysis::{
     AnalyzeBody, AnalyzeReply, ConsoleCommand, ConsoleOutput, ConsoleStart, ConsoleStarted,
-    EngineAnalysis, EngineLine, EngineTest, Engines, GameOver, TablebaseReply,
+    EngineAnalysis, EngineInfo, EngineLine, EngineOptionInfo, EngineTest, Engines, GameOver,
+    TablebaseReply,
 };
 pub use assets::{PieceSet, PieceSetUpload, Recognition, SoundUpload, VisionImage, VisionStatus};
 pub use boards::{
@@ -62,9 +63,9 @@ pub use settings::{
     EngineEntry, SaveSession, SessionNotice, Settings, SettingsInput, StoredSession, UI_LOOKS,
 };
 pub use studies::{
-    Chapter, CompareScope, CreateChapter, CreateStudy, DEFAULT_READER, NewChapterBoard,
-    PrimaryBoard, PublishStudy, ReorderChapters, ScopeState, SetProgress, Study, StudyProgress,
-    StudyVersion, UpdateChapter, UpdateStudy,
+    Chapter, CompareMarkdown, CompareScope, CreateChapter, CreateStudy, DEFAULT_READER,
+    NewChapterBoard, PrimaryBoard, PublishStudy, ReorderChapters, ScopeState, SetProgress, Study,
+    StudyProgress, StudyVersion, UpdateChapter, UpdateStudy,
 };
 pub use tournaments::{
     CreateTournament, LeaderboardRow, ModelMetrics, ScheduledTournament, StandingRow, StartedGame,
