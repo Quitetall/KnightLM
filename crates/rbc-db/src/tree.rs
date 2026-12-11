@@ -3,6 +3,7 @@ use super::*;
 use crate::refusal::invalid;
 use knightlm_notation::pgn::PgnNode;
 use shakmaty::variant::VariantPosition;
+use std::collections::HashMap;
 
 /// The deepest variation nesting a stored tree can have and still be read back:
 /// serde_json refuses JSON nested past 127 levels, and a node at variation level
@@ -19,7 +20,6 @@ impl Db {
         check_variation_depth(&parsed.movetext)?;
         let edited = self.edit_movetext(
             id,
-            0,
             |_| Ok(parsed.movetext),
             |nodes, (start, mode)| validate_tree(nodes, start, *mode, true).map(drop),
         )?;
@@ -28,7 +28,7 @@ impl Db {
 
     /// Remove a node and everything after it in its own line.
     pub fn delete_tree_node(&self, id: i64, path: &str) -> Result<bool> {
-        let edited = self.edit_movetext(id, 0, stored_tree, |nodes, _| {
+        let edited = self.edit_movetext(id, stored_tree, |nodes, _| {
             let (line, idx) = resolve_tree_path(nodes, path)?;
             let first_variation = line
                 .get_mut(idx)
@@ -45,7 +45,7 @@ impl Db {
 
     /// Promote a variation to the mainline; the old line becomes a variation.
     pub fn promote_variation(&self, id: i64, path: &str) -> Result<bool> {
-        let edited = self.edit_movetext(id, 0, stored_tree, |nodes, _| {
+        let edited = self.edit_movetext(id, stored_tree, |nodes, _| {
             let (prefix, variation) = path.rsplit_once('~').context("not a variation")?;
             let (j, _) = variation.split_once('.').context("bad variation path")?;
             let j: usize = j.parse().context("bad variation path")?;
@@ -67,7 +67,7 @@ impl Db {
     /// comments and annotations on them, and drop everything after.
     pub fn truncate_mainline(&self, id: i64, ply: usize) -> Result<bool> {
         let tree = |game: &Game| Ok(readable_tree(game));
-        let edited = self.edit_movetext(id, ply, tree, |nodes, _| {
+        let edited = self.edit_movetext(id, tree, |nodes, _| {
             nodes.truncate(ply);
             Ok(())
         })?;
@@ -84,7 +84,7 @@ impl Db {
         san: &str,
         clock: Option<&str>,
     ) -> Result<(Game, String)> {
-        self.edit_movetext(id, usize::MAX, stored_tree, |nodes, (start, _)| {
+        self.edit_movetext(id, stored_tree, |nodes, (start, _)| {
             let position = position_after(nodes, parent_path, start)?;
             let mv = SanPlus::from_ascii(san.as_bytes())?
                 .san
@@ -125,12 +125,12 @@ impl Db {
     /// what `edit` returned with the game as it now is. `None` when there is no
     /// such game. `tree` says what the edit starts from.
     ///
-    /// Annotations name a node by its path, so the ones from main-line move
-    /// `stale_from` on go with the nodes the edit removes or renumbers.
+    /// An annotation stays on its move wherever the edit puts it, and goes only
+    /// with the move: it names the move by a path, and paths shift when a
+    /// variation is promoted or a move before it is deleted.
     fn edit_movetext<R>(
         &self,
         id: i64,
-        stale_from: usize,
         tree: impl FnOnce(&Game) -> Result<Vec<PgnNode>>,
         edit: impl FnOnce(&mut Vec<PgnNode>, &(VariantPosition, CastlingMode)) -> Result<R>,
     ) -> Result<Option<(R, Game)>> {
@@ -140,6 +140,14 @@ impl Db {
             };
             let mut nodes = tree(&game)?;
             let start = variant_start(&game.fen, game.variant.as_deref())?;
+            let notes = game_annotations(tx, id)?;
+            let mut before = Vec::new();
+            if !notes.is_empty() {
+                before = readable_tree(&game);
+                // In the form the edit stores, so a move unchanged by it is
+                // recognised. A move that cannot be played keeps its text.
+                let _ = validate_tree(&mut before, &start.0, start.1, false);
+            }
             // The stored game is sound, so what fails here is what the caller asked for.
             let out = edit(&mut nodes, &start).map_err(invalid)?;
             check_variation_depth(&nodes)?;
@@ -159,12 +167,32 @@ impl Db {
                     params![id],
                 )?;
             }
-            // A path starts with its main-line index, and the cast reads just that.
-            tx.execute(
-                "DELETE FROM annotations WHERE game_id = ?1
-                 AND CASE WHEN COALESCE(path, '') = '' THEN ply ELSE CAST(path AS INTEGER) END >= ?2",
-                params![id, i64::try_from(stale_from).unwrap_or(i64::MAX)],
-            )?;
+            if !notes.is_empty() {
+                let after = paths_by_line(&nodes);
+                for note in notes {
+                    // A note with no path names main-line move `ply`.
+                    let path = match note.path.as_deref().filter(|path| !path.is_empty()) {
+                        Some(path) => path.to_owned(),
+                        None => note.ply.to_string(),
+                    };
+                    // One that names no move of the tree is left as it is.
+                    let Some(line) = line_to(&before, &path) else {
+                        continue;
+                    };
+                    match after.get(&line) {
+                        Some(now) if *now == path => {}
+                        Some(now) => {
+                            tx.execute(
+                                "UPDATE annotations SET path = ?2, ply = ?3 WHERE id = ?1",
+                                params![note.id, now, line.len() as i64 - 1],
+                            )?;
+                        }
+                        None => {
+                            tx.execute("DELETE FROM annotations WHERE id = ?1", [note.id])?;
+                        }
+                    }
+                }
+            }
             index_positions(
                 tx,
                 id,
@@ -340,6 +368,49 @@ fn position_after(
         play(line.get(..=idx).context("move not found")?)?;
     }
     Ok(position)
+}
+
+/// The moves that reach the node at `path` and the node's own, as `Vec` of SAN:
+/// what names a move whichever path it is at.
+fn line_to(nodes: &[PgnNode], path: &str) -> Option<Vec<String>> {
+    let (mut idx, variations) = split_tree_path(path).ok()?;
+    let mut line = nodes;
+    let mut moves = Vec::new();
+    for (variation, node) in variations {
+        let owner = line.get(idx)?;
+        moves.extend(line[..idx].iter().map(|node| node.san.clone()));
+        line = owner.variations.get(variation)?;
+        idx = node;
+    }
+    moves.extend(line.get(..=idx)?.iter().map(|node| node.san.clone()));
+    Some(moves)
+}
+
+/// The path of every node, by [`line_to`]. A line found twice (a variation
+/// repeating the move it hangs on) keeps the place nearest the main line.
+fn paths_by_line(nodes: &[PgnNode]) -> HashMap<Vec<String>, String> {
+    fn walk(
+        line: &[PgnNode],
+        before: &[String],
+        prefix: &str,
+        out: &mut HashMap<Vec<String>, String>,
+    ) {
+        let mut moves = before.to_vec();
+        for (i, node) in line.iter().enumerate() {
+            moves.push(node.san.clone());
+            out.entry(moves.clone())
+                .or_insert_with(|| format!("{prefix}{i}"));
+        }
+        for (i, node) in line.iter().enumerate() {
+            let before = &moves[..before.len() + i];
+            for (j, variation) in node.variations.iter().enumerate() {
+                walk(variation, before, &format!("{prefix}{i}~{j}."), out);
+            }
+        }
+    }
+    let mut out = HashMap::new();
+    walk(nodes, &[], "", &mut out);
+    out
 }
 
 fn split_tree_path(path: &str) -> Result<(usize, Vec<(usize, usize)>)> {

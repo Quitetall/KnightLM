@@ -93,6 +93,94 @@ fn recording_a_move_keeps_the_games_annotations() {
     );
 }
 
+/// Each note, with the path it is at now (a path-less note by its ply).
+fn placed(db: &Db, id: i64) -> Vec<(String, String)> {
+    let mut all: Vec<(String, String)> = db
+        .annotations(id)
+        .unwrap()
+        .into_iter()
+        .map(|a| {
+            let at = a.path.unwrap_or_else(|| format!("ply {}", a.ply));
+            (a.comment.unwrap_or_default(), at)
+        })
+        .collect();
+    all.sort();
+    all
+}
+
+/// A note stays on its move wherever an edit puts the move, and goes only with
+/// the move.
+#[test]
+fn notes_follow_their_moves_through_tree_edits() {
+    let db = Db::open_memory().unwrap();
+    let id = game(
+        &db,
+        "1. e4 e5 (1... c5 2. Nf3 d6) 2. Nf3 Nc6 (2... d6) 3. Bb5",
+    );
+    note(&db, id, 0, Some("0"), "e4");
+    note(&db, id, 2, Some("1~0.1"), "Sicilian Nf3");
+    note(&db, id, 3, Some("3~0.0"), "d6");
+    note(&db, id, 4, Some("4"), "Bb5");
+    note(&db, id, 2, None, "Nf3");
+    note(&db, id, 9, Some("9"), "nowhere");
+
+    assert!(db.delete_tree_node(id, "3~0.0").unwrap());
+    assert_eq!(
+        placed(&db, id),
+        [
+            ("Bb5".into(), "4".into()),
+            ("Nf3".into(), "ply 2".into()),
+            ("Sicilian Nf3".into(), "1~0.1".into()),
+            ("e4".into(), "0".into()),
+            ("nowhere".into(), "9".into()),
+        ]
+    );
+
+    // The Sicilian becomes the main line and the old main line its variation.
+    assert!(db.promote_variation(id, "1~0.0").unwrap());
+    assert_eq!(db.get(id).unwrap().unwrap().moves, "e4 c5 Nf3 d6");
+    assert_eq!(
+        placed(&db, id),
+        [
+            ("Bb5".into(), "1~0.3".into()),
+            ("Nf3".into(), "1~0.1".into()),
+            ("Sicilian Nf3".into(), "2".into()),
+            ("e4".into(), "0".into()),
+            ("nowhere".into(), "9".into()),
+        ]
+    );
+    let moved = db
+        .annotations(id)
+        .unwrap()
+        .into_iter()
+        .find(|a| a.comment.as_deref() == Some("Bb5"))
+        .unwrap();
+    assert_eq!(moved.ply, 4);
+
+    assert!(db.update_pgn_tree(id, "1. e4 c5 2. Nf3 Nc6 *").unwrap());
+    assert_eq!(
+        placed(&db, id),
+        [
+            ("Sicilian Nf3".into(), "2".into()),
+            ("e4".into(), "0".into()),
+            ("nowhere".into(), "9".into()),
+        ]
+    );
+}
+
+/// A game is stored as it was written (here without the mate sign) until an
+/// edit stores it in standard form; its notes still find their moves.
+#[test]
+fn notes_find_their_moves_when_an_edit_rewrites_the_stored_text() {
+    let db = Db::open_memory().unwrap();
+    let id = game(&db, "1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7");
+    assert!(db.get(id).unwrap().unwrap().moves.ends_with("Qxf7"));
+    note(&db, id, 6, Some("6"), "mate");
+    db.add_tree_move(id, "4", "Nh6", None).unwrap();
+    assert!(db.get(id).unwrap().unwrap().moves.ends_with("Qxf7#"));
+    assert_eq!(placed(&db, id), [("mate".into(), "6".into())]);
+}
+
 /// Archive games store no movetext tree, only their moves.
 #[test]
 fn recording_into_an_archive_game_keeps_its_moves() {
