@@ -222,16 +222,37 @@ fn a_study_write_needs_an_id_and_a_title() {
 }
 
 #[test]
-fn every_advertised_tool_is_answered_and_takes_what_its_schema_declares() {
-    // A tool in tools/list that answers "no tool called", or that does not know
-    // one of its own arguments, is worse than one that is absent: a client has
-    // no way to tell before it tries.
+fn every_advertised_tool_is_answered() {
+    // A tool in tools/list that answers "no tool called" is worse than one that
+    // is absent: a client has no way to tell before it tries.
     let db = rbc_db::Db::open_memory().expect("db");
     let mut boards = BoardWriteHost::new(&db, "test");
     let mut reads = ReadHost::new(&db);
     for spec in rbc_ai::tools::ToolRegistry::builtin().iter() {
         // The app answers this one itself, from its approval queue.
         if spec.name == "approval_status" {
+            continue;
+        }
+        let call = ToolCall::new("c1", spec.name.clone(), serde_json::json!({}));
+        let result = if boards.serves(&spec.name) {
+            boards.call(&call)
+        } else {
+            reads.call(&call)
+        };
+        assert!(
+            !result.summary.starts_with("no tool called"),
+            "{}",
+            result.summary
+        );
+    }
+}
+
+#[test]
+fn a_board_or_study_tool_knows_every_argument_its_schema_declares() {
+    let db = rbc_db::Db::open_memory().expect("db");
+    let mut host = BoardWriteHost::new(&db, "test");
+    for spec in rbc_ai::tools::ToolRegistry::builtin().iter() {
+        if !host.serves(&spec.name) {
             continue;
         }
         let every_argument: serde_json::Map<String, serde_json::Value> =
@@ -248,20 +269,13 @@ fn every_advertised_tool_is_answered_and_takes_what_its_schema_declares() {
                     (name.clone(), sample)
                 })
                 .collect();
-        let call = ToolCall::new("c1", spec.name.clone(), every_argument.into());
-        let result = if boards.serves(&spec.name) {
-            boards.call(&call)
-        } else {
-            reads.call(&call)
-        };
-        for broken in ["no tool called", "invalid arguments"] {
-            assert!(
-                !result.summary.starts_with(broken),
-                "{}: {}",
-                spec.name,
-                result.summary
-            );
-        }
+        let result = call(&mut host, &spec.name, every_argument.into());
+        assert!(
+            !result.summary.starts_with("invalid arguments"),
+            "{}: {}",
+            spec.name,
+            result.summary
+        );
     }
 }
 

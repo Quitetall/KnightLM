@@ -1,15 +1,16 @@
 //! Security properties, as tests rather than as claims in a document.
 //!
-//! The review behind `t-69c9` looked for four things; each has a test here:
-//!
 //! 1. **A key stays where it belongs.** It travels in the `Authorization` header
 //!    and nowhere else: not in the request body, not in an error, not in a
 //!    stored turn.
-//! 2. **A denied tool does not run.** The policy refuses before the host is
-//!    called, so a refusal is not "called and then discarded".
-//! 3. **An approval is answered once.** A second answer is refused, and a
-//!    refused write leaves the board alone.
-//! 4. **A locked board cannot be written** even through the tool path.
+//! 2. **The policy knows what a write needs.** A study write has no place in a
+//!    game, and a board write in chat waits for a person until it is granted.
+//! 3. **A model cannot talk its way past validation.** A reply that is not a
+//!    legal move leaves the board alone.
+//!
+//! `agent_loop.rs` and `mcp.rs` check that a refused call never reaches the host,
+//! `approvals.rs` that a request is answered once, `write_tools.rs` that a locked
+//! board is not written.
 mod common;
 
 use common::{MockServer, Reply};
