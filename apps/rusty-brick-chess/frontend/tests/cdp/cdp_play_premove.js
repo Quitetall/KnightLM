@@ -22,7 +22,13 @@ withBrowser(async (ctx) => {
     window.held = 0;
     window.fetch = async (...args) => {
       const response = await fetchOriginal(...args);
-      if (new URL(args[0].url || args[0], location.href).pathname.endsWith("/model-move")) {
+      const path = new URL(args[0].url || args[0], location.href).pathname;
+      if (path.endsWith("/move") && window.holdMove) {
+        window.movesHeld = (window.movesHeld || 0) + 1;
+        await new Promise(resolve => { window.releaseMove = resolve; });
+        window.movesHeld -= 1;
+      }
+      if (path.endsWith("/model-move")) {
         window.held += 1;
         await new Promise(resolve => { window.releaseModel = resolve; });
         window.held -= 1;
@@ -134,6 +140,34 @@ withBrowser(async (ctx) => {
   await square(to);
   await waitFor(async () => (await sans()).length === before + 1, "the held knight's move was not played");
   assert.match((await sans())[before], /^N/, "the move played was not the knight's");
+
+  // A premove made at once after your own move, while that move is still on its
+  // way to the server: the board shows your move played and takes the premove.
+  await waitFor(async () => (await evaluate("window.held")) === 1, "the machine was not asked after the knight");
+  await evaluate("window.releaseModel()");
+  await waitFor(async () => (await status()) === "Your move", "the game did not come back to White");
+  const legalNow = (await game(id)).legal_moves;
+  const pushes = ["a3", "h3", "b3", "g3", "a4", "h4", "b4", "g4"].filter(san => legalNow.includes(san));
+  assert.ok(pushes.length >= 2, "no two quiet pawn moves to make: " + legalNow.join(" "));
+  const [now, next] = [pushes[0], pushes.find(san => san[0] !== pushes[0][0])];
+  await evaluate("window.holdMove = true");
+  await move(now[0] + "2", now);
+  await waitFor(async () => (await evaluate("window.movesHeld")) === 1, "your move was not sent");
+  await waitFor(() => evaluate(`!!document.querySelector(".play-board.premoving")`), "the board did not take premoves while your move was on its way");
+  await move(next[0] + "2", next);
+  await waitFor(async () => (await premoveSquares()) === 2, "the premove made while your move was sent was not queued");
+  await evaluate("window.holdMove = false; window.releaseMove()");
+  await waitFor(async () => (await evaluate("window.held")) === 1, "the machine was not asked after your move");
+  const played = (await sans()).length;
+  await evaluate("window.releaseModel()");
+  // It plays if the machine's reply left it legal; otherwise the queue is dropped.
+  await waitFor(async () => (await sans()).length > played || ((await premoveSquares()) === 0 && (await status()) === "Your move"), "the premove neither played nor was dropped");
+  const after = await game(id);
+  if (after.moves.length > played) {
+    assert.equal(after.moves[played].san, next, "the queued premove was not the one played");
+  } else {
+    assert.ok(!after.legal_moves.includes(next), "a legal premove was dropped");
+  }
 
   console.log("RBC_PLAY_PREMOVE_PASS");
 }).catch(error => {
