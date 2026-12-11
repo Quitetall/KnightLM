@@ -1137,7 +1137,7 @@ fn model_spec(
 /// scratch-board, marks and game-pointer tools, with no real-move submission.
 /// Neither set can reach an engine, a database or the app registry.
 pub fn model_tool_specs(mode: ModelMode) -> Vec<ToolSpec> {
-    use ToolEffect::{BoardWrite, Read};
+    use ToolEffect::{BoardWrite, ClientBoard, Read};
     match mode {
         ModelMode::Play => vec![
             model_spec(
@@ -1213,7 +1213,7 @@ pub fn model_tool_specs(mode: ModelMode) -> Vec<ToolSpec> {
             ),
             model_spec(
                 mode,
-                BoardWrite,
+                ClientBoard,
                 "mark_arrow",
                 "Draw an arrow between two squares.",
                 object(
@@ -1223,7 +1223,7 @@ pub fn model_tool_specs(mode: ModelMode) -> Vec<ToolSpec> {
             ),
             model_spec(
                 mode,
-                BoardWrite,
+                ClientBoard,
                 "mark_square",
                 "Highlight one square.",
                 object(
@@ -1233,7 +1233,7 @@ pub fn model_tool_specs(mode: ModelMode) -> Vec<ToolSpec> {
             ),
             model_spec(
                 mode,
-                BoardWrite,
+                ClientBoard,
                 "clear_marks",
                 "Remove every arrow and highlight the model drew.",
                 object(json!({}), &[]),
@@ -1820,8 +1820,18 @@ mod tests {
             ToolRegistry::new(model_tool_specs(mode)).unwrap();
             for spec in model_tool_specs(mode) {
                 assert!(
-                    matches!(spec.effects, ToolEffect::Read | ToolEffect::BoardWrite),
+                    matches!(
+                        spec.effects,
+                        ToolEffect::Read | ToolEffect::BoardWrite | ToolEffect::ClientBoard
+                    ),
                     "{} must not reach an engine or study state",
+                    spec.name
+                );
+                // The coach's marks are drawn by the client; only a real move lands in the game.
+                assert_eq!(
+                    spec.effects == ToolEffect::BoardWrite,
+                    spec.name == "submit_move",
+                    "{}",
                     spec.name
                 );
                 for banned in ["engine", "analy", "evaluat", "stockfish", "tablebase"] {
