@@ -119,7 +119,7 @@ pub(crate) fn adopt_detail(s: AppState) -> impl Fn(api::GameDetail) + Copy + 'st
     let AppState {
         ann_ply,
         annotations,
-        edit_moves_open,
+        edit_moves_for,
         evals,
         game_detail,
         goto_sig,
@@ -152,12 +152,13 @@ pub(crate) fn adopt_detail(s: AppState) -> impl Fn(api::GameDetail) + Copy + 'st
         load_fen_sig.set(None);
         play_uci.set(None);
         goto_sig.set(Some(0));
-        edit_moves_open.set(false);
+        edit_moves_for.set(None);
     }
 }
 
 pub(crate) fn apply_moves(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
     let AppState {
+        edit_moves_for,
         language,
         moves_text,
         selected_game_id,
@@ -167,7 +168,10 @@ pub(crate) fn apply_moves(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy
     let adopt_detail = crate::handlers::adopt_detail(s);
     let reload = crate::handlers::reload(s);
     move |_: leptos::ev::MouseEvent| {
-        let Some(id) = selected_game_id.get() else {
+        let Some(id) = selected_game_id
+            .get_untracked()
+            .filter(|id| edit_moves_for.get_untracked() == Some(*id))
+        else {
             return;
         };
         let pgn = moves_text.get();
