@@ -287,3 +287,51 @@ fn a_model_that_fails_before_saying_anything_is_the_failure() {
         "the model server is down"
     );
 }
+
+/// The engine on a fresh install: none is set.
+struct NoEngine;
+
+impl Engine for NoEngine {
+    fn analyse(&self, _fen: &str, _depth: u32) -> Result<EngineLine, String> {
+        Err("no engine is set".into())
+    }
+
+    fn fingerprint(&self) -> String {
+        "none".into()
+    }
+}
+
+#[test]
+fn a_turn_the_loop_stops_keeps_what_the_model_already_drew() {
+    let arrow = || {
+        call(
+            "draw_arrow",
+            json!({"from": "e2", "to": "e4", "color": "green"}),
+        )
+    };
+    // A tool that keeps failing, then a model that never stops calling tools.
+    let scripts = [
+        vec![
+            Step::Reply(tool_reply(vec![arrow(), call("analyze", json!({}))])),
+            Step::Reply(tool_reply(vec![call("analyze", json!({}))])),
+            Step::Reply(tool_reply(vec![call("analyze", json!({}))])),
+        ],
+        (0..6)
+            .map(|_| Step::Reply(tool_reply(vec![arrow()])))
+            .collect(),
+    ];
+    for (steps, arrows) in scripts.into_iter().zip([1, 6]) {
+        let answer = turn(
+            &Scripted::new(steps),
+            ModelRef::new("openai_compatible", "knightlm"),
+            &NoEngine,
+            START,
+            15,
+            "what now?",
+        )
+        .expect("the drawings, not a failure");
+        assert_eq!(answer.reply, "");
+        assert_eq!(answer.actions.len(), arrows, "{:?}", answer.actions);
+        assert!(matches!(answer.actions[0], ClientAction::Arrow(_)));
+    }
+}

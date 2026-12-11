@@ -49,8 +49,10 @@ pub struct Reply {
 /// One dock turn: `provider` answers `message` about the position `fen` with
 /// the dock's tools. `depth` is the engine's depth when the model names none.
 ///
-/// A turn that fails before the model says anything is that failure: there is
-/// no reply to show, and its actions are not shown without one.
+/// A model that fails before it says anything is the turn's failure: there is
+/// no reply to show, and its actions are not shown without one. A turn the
+/// loop stops itself (out of rounds, calls or retries) is not the model
+/// failing, so what the tools already drew and played still reaches the board.
 pub fn turn(
     provider: &dyn Provider,
     model: ModelRef,
@@ -87,8 +89,10 @@ pub fn turn(
         &mut |_| {},
     );
     let reply = outcome.reply();
+    // Only a provider failure closes a draft with its error; the loop's own
+    // stops record theirs on the outcome alone.
     if reply.trim().is_empty()
-        && let Some(error) = outcome.error
+        && let Some(error) = outcome.drafts.last().and_then(|draft| draft.error.clone())
     {
         return Err(error);
     }
