@@ -1,23 +1,11 @@
+mod common;
+
 use axum::{
     Json,
     extract::{Path, State},
 };
+use common::state;
 use rusty_brick_chess::{api::AppState, domain_api};
-
-fn state() -> AppState {
-    AppState {
-        db: rbc_db::Db::open_memory().unwrap(),
-        db_dir: std::env::temp_dir(),
-        data_dir: std::env::temp_dir(),
-        engine_path: None,
-        model_url: None,
-        lamu_child: Default::default(),
-        tournament_actions: Default::default(),
-        default_depth: 5,
-        console: Default::default(),
-        turn_cancels: Default::default(),
-    }
-}
 
 async fn create(state: &AppState) -> String {
     let body = serde_json::from_value(serde_json::json!({

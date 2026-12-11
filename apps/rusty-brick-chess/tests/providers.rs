@@ -9,30 +9,17 @@
 //! router under `oneshot` exercises the same handlers, extractors and policies
 //! without a socket.
 
+mod common;
+
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::state;
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
 const SECRET: &str = "sk-not-a-real-key-but-shaped-like-one";
 const KEY_REF: &str = "RBC_TEST_PROVIDER_KEY";
 const OTHER_KEY_REF: &str = "RBC_TEST_PROVIDER_KEY_FOR_DB";
-
-fn state() -> rusty_brick_chess::api::AppState {
-    let db = rbc_db::Db::open_memory().expect("memory database");
-    rusty_brick_chess::api::AppState {
-        db,
-        db_dir: std::env::temp_dir(),
-        data_dir: std::env::temp_dir(),
-        engine_path: None,
-        model_url: None,
-        default_depth: 12,
-        console: Default::default(),
-        turn_cancels: Default::default(),
-        lamu_child: Default::default(),
-        tournament_actions: Default::default(),
-    }
-}
 
 async fn call(
     state: rusty_brick_chess::api::AppState,

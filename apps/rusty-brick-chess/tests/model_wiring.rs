@@ -5,6 +5,8 @@
 //! harness), including the structured marks a coach turn returns for the board.
 //! No KnightLM code and no model weights are involved.
 
+mod common;
+
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -13,6 +15,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use common::state;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -104,21 +107,6 @@ async fn serve_fake(replies: &[String]) -> (String, Shared) {
     (base, fake)
 }
 
-fn state() -> rusty_brick_chess::api::AppState {
-    rusty_brick_chess::api::AppState {
-        db: rbc_db::Db::open_memory().expect("memory database"),
-        db_dir: std::env::temp_dir(),
-        data_dir: std::env::temp_dir(),
-        engine_path: None,
-        model_url: None,
-        default_depth: 12,
-        console: Default::default(),
-        turn_cancels: Default::default(),
-        lamu_child: Default::default(),
-        tournament_actions: Default::default(),
-    }
-}
-
 async fn call(
     state: &rusty_brick_chess::api::AppState,
     method: &str,
@@ -169,20 +157,15 @@ async fn new_match(
     seat_provider: &str,
     rated: bool,
 ) -> String {
-    let (status, body, text) = call(
+    let id = common::new_match(
         state,
-        "POST",
-        "/api/ai/matches",
-        Some(json!({"config": {
-            "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        json!({
             "white": {"kind": "human", "name": "You"},
             "black": {"kind": "model", "provider": seat_provider, "model": "fake-model"},
-            "max_plies": 300, "rated": rated
-        }})),
+            "rated": rated,
+        }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{text}");
-    let id = body["id"].as_str().unwrap().to_string();
     let (status, _, text) = call(
         state,
         "POST",

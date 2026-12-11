@@ -4,10 +4,11 @@
 //! Needs Python with fastapi and uvicorn for the start/stop tests (`KNIGHTLM_FAKE_SERVER_PYTHON`,
 //! else `python3`); without them those tests skip unless `RBC_REQUIRE_FAKE_SERVER=1` (CI sets it).
 
+mod common;
+
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
@@ -140,34 +141,13 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn python() -> String {
-    std::env::var("KNIGHTLM_FAKE_SERVER_PYTHON").unwrap_or_else(|_| "python3".into())
-}
-
-/// Whether the fake server's Python is usable; panics in CI when it is not.
-fn have_python() -> bool {
-    let ready = Command::new(python())
-        .args(["-c", "import fastapi, uvicorn"])
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    if !ready {
-        assert!(
-            std::env::var("RBC_REQUIRE_FAKE_SERVER").map_or(true, |v| v != "1"),
-            "RBC_REQUIRE_FAKE_SERVER=1 but python lacks fastapi/uvicorn"
-        );
-        eprintln!("skipped: python lacks fastapi or uvicorn");
-    }
-    ready
-}
-
 fn config(manifest: &Manifest) -> Config {
     Config {
         manifest: manifest.clone(),
         unpinned: true,
         fake: true,
         dev_base_dir: None,
-        python: Some(PathBuf::from(python())),
+        python: Some(PathBuf::from(common::fake_server_python())),
         code_dir: Some(repo_root()),
     }
 }
@@ -516,7 +496,7 @@ async fn an_unreachable_source_is_a_download_error_not_a_ready_state() {
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn start_registers_the_provider_and_stop_leaves_no_process() {
-    if !have_python() {
+    if !common::fake_server_ready("fastapi, uvicorn") {
         return;
     }
     let fx = fixture().await;
@@ -590,7 +570,7 @@ async fn start_registers_the_provider_and_stop_leaves_no_process() {
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_starts_at_once_share_one_server_and_leave_other_rows_alone() {
-    if !have_python() {
+    if !common::fake_server_ready("fastapi, uvicorn") {
         return;
     }
     let fx = fixture().await;
@@ -668,7 +648,7 @@ fn stopping_ends_a_start_in_flight() {
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_server_exits_when_the_app_goes_away() {
-    if !have_python() {
+    if !common::fake_server_ready("fastapi, uvicorn") {
         return;
     }
     let fx = fixture().await;
@@ -710,10 +690,7 @@ async fn the_server_exits_when_the_app_goes_away() {
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_routes_drive_the_whole_flow() {
-    use axum::http::Request;
-    use http_body_util::BodyExt;
-    use tower::ServiceExt;
-    if !have_python() {
+    if !common::fake_server_ready("fastapi, uvicorn") {
         return;
     }
     let fx = fixture().await;
@@ -721,38 +698,11 @@ async fn the_routes_drive_the_whole_flow() {
     let dir = dir.path();
     install_runtime(dir, config(&fx.manifest));
     let state = rusty_brick_chess::api::AppState {
-        tournament_actions: Default::default(),
-        db: db(),
         db_dir: dir.to_path_buf(),
         data_dir: dir.to_path_buf(),
-        engine_path: None,
-        model_url: None,
-        default_depth: 12,
-        console: Default::default(),
-        turn_cancels: Default::default(),
-        lamu_child: Default::default(),
+        ..common::state()
     };
-    let call = |method: &'static str, path: &'static str| {
-        let state = state.clone();
-        async move {
-            let response = rusty_brick_chess::router(state)
-                .oneshot(
-                    Request::builder()
-                        .method(method)
-                        .uri(path)
-                        .body(Body::empty())
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
-            let status = response.status();
-            let bytes = response.into_body().collect().await.unwrap().to_bytes();
-            (
-                status,
-                serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default(),
-            )
-        }
-    };
+    let call = |method, path| common::call(&state, method, path, None);
     let (status, body) = call("GET", "/api/knightlm/runtime").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["phase"]["state"], "not_installed");
