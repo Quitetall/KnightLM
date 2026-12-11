@@ -231,3 +231,79 @@ async fn recognition_without_the_model_is_unavailable() {
     .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
 }
+
+/// Every engine route checks the position before it starts an engine; the
+/// configured engine here does not exist, so reaching it would fail as 500.
+#[tokio::test]
+async fn every_engine_route_refuses_a_bad_position_first() {
+    let mut state = state();
+    state.engine_path = Some("/nonexistent/engine".into());
+    let (status, body) = call(
+        &state,
+        "POST",
+        "/api/analyze/engine",
+        Some(json!({"fen": "not a position", "engine": "Stockfish"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("not a valid FEN"));
+    let (status, body) = call(
+        &state,
+        "GET",
+        "/api/analyze/engines?fen=8/8/8/8/8/8/8/K6k%20w%20-%20-%200%201%0Aquit",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+#[tokio::test]
+async fn a_variant_needs_only_the_variant_engine() {
+    let state = state();
+    let (status, _) = call(
+        &state,
+        "PUT",
+        "/api/settings",
+        Some(json!({"variant_engine_path": "/nonexistent/fairy"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR%20w%20KQkq%20-%200%201";
+    let (status, body) = call(
+        &state,
+        "GET",
+        &format!("/api/analyze/engines?fen={start}&variant=atomic&depth=1"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body[0]["name"], "Variant engine", "{body}");
+    assert_eq!(body[0]["path"], "/nonexistent/fairy", "{body}");
+    assert!(body[0]["error"].is_string(), "{body}");
+}
+
+#[tokio::test]
+async fn a_tablebase_probe_checks_the_position_first() {
+    let state = state();
+    let (status, _) = call(
+        &state,
+        "PUT",
+        "/api/settings",
+        Some(json!({"syzygy_path": "/nonexistent/syzygy"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR%20w%20KQkq%20-%200%201";
+    for fen in ["garbage", start] {
+        let (status, body) = call(&state, "GET", &format!("/api/tablebase?fen={fen}"), None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{fen}: {body}");
+    }
+    let (status, body) = call(
+        &state,
+        "GET",
+        "/api/tablebase?fen=8/8/8/8/8/8/8/K6k%20w%20-%20-%200%201",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+}

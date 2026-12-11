@@ -20,13 +20,11 @@ pub async fn analyze_lines(
     let lines = q.lines.unwrap_or(3).clamp(1, 8);
     let fen = q.fen;
     let variant = q.variant.unwrap_or_else(|| "standard".into());
-    let (path, options) = engine_for(&settings, &fen, &variant)?;
-    let out = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-        let mut engine = knightlm_engine::Engine::spawn_with(&path, 60, options)?;
+    let (path, options) = engine_for(&settings, &fen, &variant, None)?;
+    let out = run_engine(path, 60, options, move |engine| {
         engine.analyse_lines(&fen, depth, lines)
     })
-    .await
-    .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))??;
+    .await?;
     Ok(Json(out))
 }
 
@@ -43,68 +41,65 @@ pub async fn analyze_engines(
     Query(q): Query<LinesQuery>,
 ) -> Result<Json<Vec<EngineAnalysis>>, ApiError> {
     let settings = effective(&state).await?;
-    let engines: Vec<EngineEntry> = settings.engines.iter().take(4).cloned().collect();
-    if engines.is_empty() {
-        return Err(ApiError::Unavailable(crate::engine_locate::NO_ENGINE));
-    }
     let depth = q.depth.unwrap_or(settings.depth).clamp(1, 30);
     let lines = q.lines.unwrap_or(3).clamp(1, 8);
     let fen = q.fen;
-    let variant = canonical_variant(q.variant.as_deref().unwrap_or("standard"));
-    if variant_uci(&variant).is_some() && settings.variant_engine_path.is_none() {
-        return Err(ApiError::Unavailable(
-            "configure a variant-capable engine (e.g. Fairy-Stockfish)",
-        ));
+    let variant = rbc_db::normalize_variant(q.variant.as_deref());
+    // A variant has one engine that plays it; chess has every configured one.
+    let engines: Vec<(String, String, knightlm_engine::EngineOptions)> =
+        if variant_uci(&variant).is_some() {
+            let (path, options) = engine_for(&settings, &fen, &variant, None)?;
+            vec![("Variant engine".into(), path, options)]
+        } else {
+            settings
+                .engines
+                .iter()
+                .take(ENGINE_SLOTS)
+                .map(|entry| {
+                    let (path, options) = engine_for(&settings, &fen, &variant, Some(entry))?;
+                    Ok((entry.name.clone(), path, options))
+                })
+                .collect::<Result<_, ApiError>>()?
+        };
+    if engines.is_empty() {
+        return Err(ApiError::Unavailable(crate::engine_locate::NO_ENGINE));
     }
-
-    let engines: Vec<EngineEntry> = if variant_uci(&variant).is_some() {
-        vec![EngineEntry {
-            name: "Variant engine".into(),
-            path: settings.variant_engine_path.clone().unwrap_or_default(),
-            options: BTreeMap::new(),
-        }]
-    } else {
-        settings.engines.iter().take(4).cloned().collect()
-    };
-    let out = tokio::task::spawn_blocking(move || {
-        std::thread::scope(|scope| {
+    let out = engine_task(engines.len(), move || {
+        Ok(std::thread::scope(|scope| {
             let handles: Vec<_> = engines
                 .iter()
-                .map(|engine| {
-                    let fen = fen.clone();
-                    let mut options = engine_options(&settings, &fen, &variant);
-                    apply_entry_options(&mut options, Some(engine));
+                .map(|(_, path, options)| {
+                    let fen = &fen;
                     scope.spawn(move || {
-                        let result = knightlm_engine::Engine::spawn_with(&engine.path, 30, options)
-                            .and_then(|mut e| e.analyse_lines(&fen, depth, lines));
-                        (engine.clone(), result)
+                        knightlm_engine::Engine::spawn_with(path, 30, options.clone())
+                            .and_then(|mut e| e.analyse_lines(fen, depth, lines))
                     })
                 })
                 .collect();
             handles
                 .into_iter()
-                .map(|handle| {
-                    let (engine, result) = handle.join().expect("engine thread");
-                    match result {
-                        Ok(lines) => EngineAnalysis {
-                            name: engine.name,
-                            path: engine.path,
-                            lines,
-                            error: None,
-                        },
-                        Err(e) => EngineAnalysis {
-                            name: engine.name,
-                            path: engine.path,
-                            lines: Vec::new(),
-                            error: Some(e.to_string()),
-                        },
+                .zip(&engines)
+                .map(|(handle, (name, path, _))| {
+                    // A panicking engine thread (a UCI line the parser cannot
+                    // hold) costs only its own entry, not the others' lines.
+                    let result = handle
+                        .join()
+                        .unwrap_or_else(|_| Err(anyhow::anyhow!("the engine stopped unexpectedly")));
+                    let (lines, error) = match result {
+                        Ok(lines) => (lines, None),
+                        Err(e) => (Vec::new(), Some(e.to_string())),
+                    };
+                    EngineAnalysis {
+                        name: name.clone(),
+                        path: path.clone(),
+                        lines,
+                        error,
                     }
                 })
                 .collect::<Vec<_>>()
-        })
+        }))
     })
-    .await
-    .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?;
+    .await?;
     Ok(Json(out))
 }
 
@@ -121,16 +116,19 @@ pub async fn game_report(
     Path(id): Path<i64>,
     Query(q): Query<ReportQuery>,
 ) -> Result<Json<ReportResponse>, ApiError> {
-    let game = state.db.get(id)?.ok_or(ApiError::NotFound)?;
+    let game = state
+        .with_db(move |db| db.get(id))
+        .await?
+        .ok_or(ApiError::NotFound)?;
     let settings = effective(&state).await?;
-    let variant = game.variant.clone().unwrap_or_else(|| "standard".into());
+    let variant = rbc_db::normalize_variant(game.variant.as_deref());
     let depth = q.depth.unwrap_or(settings.depth).clamp(1, 20);
-    let (path, options) = engine_for(&settings, &game.fen, &variant)?;
-    let (report, eval_rows) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-        let canonical = canonical_variant(&variant);
-        let variant_type = knightlm_core::state::variant_for_name(&canonical);
+    let (path, options) = engine_for(&settings, &game.fen, &variant, None)?;
+    let (start, moves) = (game.fen.clone(), game.moves.clone());
+    let (report, eval_rows) = engine_task(1, move || {
+        let variant_type = knightlm_core::state::variant_for_name(&variant);
         let mode = if variant_type == shakmaty::variant::Variant::Chess {
-            if canonical == "chess960" {
+            if variant == "chess960" {
                 shakmaty::CastlingMode::Chess960
             } else {
                 shakmaty::CastlingMode::Standard
@@ -138,10 +136,9 @@ pub async fn game_report(
         } else {
             shakmaty::CastlingMode::Standard
         };
-        let (mut pos, mode) =
-            knightlm_core::state::parse_variant_fen(&game.fen, variant_type, mode)?;
+        let (mut pos, mode) = knightlm_core::state::parse_variant_fen(&start, variant_type, mode)?;
         let white_first = pos.turn() == shakmaty::Color::White;
-        let sans: Vec<String> = game.moves.split_whitespace().map(str::to_owned).collect();
+        let sans: Vec<String> = moves.split_whitespace().map(str::to_owned).collect();
         let mut ucis = Vec::new();
         let mut fens = vec![fen_of(&pos)];
         for san in &sans {
@@ -209,12 +206,18 @@ pub async fn game_report(
             eval_rows,
         ))
     })
-    .await
-    .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))??;
-    state.db.save_evals(id, depth, &eval_rows)?;
-    state
-        .db
-        .save_review(id, depth, &serde_json::to_string(&report)?)?;
+    .await?;
+    let report_json = serde_json::to_string(&report)?;
+    let kept = state
+        .with_db(move |db| db.save_report_if(&game, depth, &eval_rows, &report_json))
+        .await?;
+    if !kept {
+        return Err(ApiError::Conflict(
+            "The game changed while it was being reviewed, so the review was not kept. \
+             Review it again."
+                .into(),
+        ));
+    }
     Ok(Json(ReportResponse { report }))
 }
 
@@ -235,13 +238,8 @@ pub async fn analyze(
     let depth = body.depth.unwrap_or(settings.depth).clamp(1, 30);
     let fen = body.fen;
     let variant = body.variant.unwrap_or_else(|| "standard".into());
-    let (path, options) = engine_for(&settings, &fen, &variant)?;
-    let analysis = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-        let mut engine = knightlm_engine::Engine::spawn_with(&path, 60, options)?;
-        engine.analyse(&fen, depth)
-    })
-    .await
-    .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))??;
+    let (path, options) = engine_for(&settings, &fen, &variant, None)?;
+    let analysis = run_engine(path, 60, options, move |engine| engine.analyse(&fen, depth)).await?;
     Ok(Json(serde_json::to_value(analysis)?))
 }
 
@@ -251,8 +249,6 @@ pub struct EngineMoveBody {
     pub engine: String,
     #[serde(default)]
     pub depth: Option<u32>,
-    #[serde(default)]
-    pub variant: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -271,7 +267,6 @@ pub async fn analyze_engine(
 ) -> Result<Json<EngineMove>, ApiError> {
     let settings = effective(&state).await?;
     let depth = body.depth.unwrap_or(settings.depth).clamp(1, 30);
-    let variant = body.variant.unwrap_or_else(|| "standard".into());
     let entry = settings
         .engines
         .iter()
@@ -288,15 +283,12 @@ pub async fn analyze_engine(
             game_over,
         }));
     }
-    let mut options = engine_options(&settings, &body.fen, &variant);
-    apply_entry_options(&mut options, Some(&entry));
-    let fen = body.fen.clone();
-    let lines = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-        let mut engine = knightlm_engine::Engine::spawn_with(&entry.path, 60, options)?;
+    let (path, options) = engine_for(&settings, &body.fen, "standard", Some(&entry))?;
+    let fen = body.fen;
+    let lines = run_engine(path, 60, options, move |engine| {
         engine.analyse_lines(&fen, depth, 1)
     })
-    .await
-    .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))??;
+    .await?;
     let best = lines
         .into_iter()
         .next()
@@ -341,19 +333,16 @@ pub(crate) async fn engine_seat_move(
     elo: Option<u32>,
 ) -> Result<String, ApiError> {
     let settings = effective(state).await?;
-    let (path, mut options) = if engine.trim().is_empty() {
-        engine_for(&settings, fen, "standard")?
-    } else {
-        let entry = settings
-            .engines
-            .iter()
-            .find(|e| e.path == engine || e.name == engine)
-            .cloned()
-            .ok_or_else(|| ApiError::BadRequest(format!("unknown engine {engine}")))?;
-        let mut options = engine_options(&settings, fen, "standard");
-        apply_entry_options(&mut options, Some(&entry));
-        (entry.path, options)
-    };
+    let entry = (!engine.trim().is_empty())
+        .then(|| {
+            settings
+                .engines
+                .iter()
+                .find(|e| e.path == engine || e.name == engine)
+                .ok_or_else(|| ApiError::BadRequest(format!("unknown engine {engine}")))
+        })
+        .transpose()?;
+    let (path, mut options) = engine_for(&settings, fen, "standard", entry)?;
     // The seat's strength wins over any strength option the entry carries.
     options
         .extra
@@ -365,12 +354,7 @@ pub(crate) async fn engine_seat_move(
         settings.depth.clamp(1, 30)
     };
     let fen = fen.to_string();
-    let analysis = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-        let mut engine = knightlm_engine::Engine::spawn_with(&path, 60, options)?;
-        engine.analyse(&fen, depth)
-    })
-    .await
-    .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))??;
+    let analysis = run_engine(path, 60, options, move |engine| engine.analyse(&fen, depth)).await?;
     Ok(analysis.best_move)
 }
 
@@ -397,35 +381,44 @@ pub async fn tablebase(
     State(state): State<AppState>,
     Query(q): Query<OpeningQuery>,
 ) -> Result<Json<TablebaseReply>, ApiError> {
-    let path = effective(&state).await?
+    let path = effective(&state)
+        .await?
         .syzygy_path
         .ok_or(ApiError::Unavailable("syzygy path is not set"))?;
-    let fen = q.fen;
-    let variant_name = q.variant.as_deref().unwrap_or("standard");
-    if canonical_variant(variant_name) != "standard" {
+    if rbc_db::normalize_variant(q.variant.as_deref()) != "standard" {
         return Err(ApiError::Unavailable(
             "tablebases are only supported for standard chess",
         ));
     }
-    let out = tokio::task::spawn_blocking(move || -> anyhow::Result<TablebaseReply> {
-        let mut guard = TABLEBASE
-            .get_or_init(|| Mutex::new(None))
-            .lock()
-            .expect("tablebase lock");
-        let needs_load = guard
-            .as_ref()
-            .map(|(loaded, _)| loaded != &path)
-            .unwrap_or(true);
-        if needs_load {
+    let pos: Chess = Fen::from_ascii(q.fen.trim().as_bytes())
+        .ok()
+        .and_then(|fen| fen.into_position(CastlingMode::Standard).ok())
+        .ok_or_else(|| ApiError::BadRequest("That is not a valid FEN.".into()))?;
+    let pieces = pos.board().occupied().count();
+    if pieces > 7 {
+        return Err(ApiError::BadRequest(
+            "Tablebases cover positions of at most 7 pieces.".into(),
+        ));
+    }
+    let out = tokio::task::spawn_blocking(move || -> Result<TablebaseReply, ApiError> {
+        let mut guard = lock(TABLEBASE.get_or_init(|| Mutex::new(None)));
+        if guard.as_ref().is_none_or(|(loaded, _)| loaded != &path) {
             let mut tb = Tablebase::new();
-            tb.add_directory(&path)?;
+            tb.add_directory(&path)
+                .map_err(|_| ApiError::Unavailable("the syzygy path could not be read"))?;
             *guard = Some((path.clone(), tb));
         }
         let tb = &guard.as_ref().expect("tablebase").1;
-        let pos: Chess = Fen::from_ascii(fen.as_bytes())?.into_position(CastlingMode::Standard)?;
-        let pieces = pos.board().occupied().count();
-        let wdl = tb.probe_wdl_after_zeroing(&pos)?;
-        let wdl = match wdl {
+        let refused = |error: shakmaty_syzygy::SyzygyError| match error {
+            shakmaty_syzygy::SyzygyError::MissingTable { .. } => {
+                ApiError::Unavailable("no tablebase file on the syzygy path covers this position")
+            }
+            shakmaty_syzygy::SyzygyError::Castling => ApiError::BadRequest(
+                "Tablebases do not cover positions where castling is still possible.".into(),
+            ),
+            other => ApiError::Internal(other.into()),
+        };
+        let wdl = match tb.probe_wdl_after_zeroing(&pos).map_err(refused)? {
             shakmaty_syzygy::Wdl::Win => "win",
             shakmaty_syzygy::Wdl::CursedWin => "cursed-win",
             shakmaty_syzygy::Wdl::Draw => "draw",
@@ -433,7 +426,8 @@ pub async fn tablebase(
             shakmaty_syzygy::Wdl::Loss => "loss",
         };
         let best = tb
-            .best_move(&pos)?
+            .best_move(&pos)
+            .map_err(refused)?
             .map(|(mv, _)| UciMove::from_move(mv, CastlingMode::Standard).to_string());
         Ok(TablebaseReply {
             wdl: wdl.to_owned(),
@@ -442,8 +436,7 @@ pub async fn tablebase(
             path,
         })
     })
-    .await
-    .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))??;
+    .await??;
     Ok(Json(out))
 }
 
@@ -466,8 +459,7 @@ pub async fn cloud_eval(Query(q): Query<CloudQuery>) -> Result<Json<serde_json::
             Err(error) => Err(error.into()),
         }
     })
-    .await
-    .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))??;
+    .await??;
     Ok(Json(value))
 }
 
@@ -507,7 +499,7 @@ pub async fn console_start(
         .ok_or(ApiError::Unavailable("no engine is configured"))?;
     let slot = state.console.clone();
     let name = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
-        let mut guard = slot.lock().expect("console lock");
+        let mut guard = lock(&slot);
         if let Some(old) = guard.take() {
             old.stop();
         }
@@ -516,8 +508,7 @@ pub async fn console_start(
         *guard = Some(console);
         Ok(name)
     })
-    .await
-    .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))??;
+    .await??;
     Ok(Json(serde_json::json!({
         "running": true,
         "name": if name.is_empty() { "engine".to_string() } else { name },
@@ -537,14 +528,13 @@ pub async fn console_command(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let slot = state.console.clone();
     let output = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<String>> {
-        let mut guard = slot.lock().expect("console lock");
+        let mut guard = lock(&slot);
         let console = guard
             .as_mut()
             .ok_or_else(|| anyhow::anyhow!("engine console is not running"))?;
         console.command(&body.command, body.wait_ms.unwrap_or(500))
     })
-    .await
-    .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))??;
+    .await??;
     Ok(Json(serde_json::json!({ "output": output })))
 }
 
@@ -553,12 +543,11 @@ pub async fn console_stop(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let slot = state.console.clone();
     tokio::task::spawn_blocking(move || {
-        let mut guard = slot.lock().expect("console lock");
+        let mut guard = lock(&slot);
         if let Some(console) = guard.take() {
             console.stop();
         }
     })
-    .await
-    .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?;
+    .await?;
     Ok(Json(serde_json::json!({ "running": false })))
 }

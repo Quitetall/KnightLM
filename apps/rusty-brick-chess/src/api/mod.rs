@@ -207,16 +207,6 @@ pub struct EngineEntry {
     pub options: BTreeMap<String, String>,
 }
 
-fn canonical_variant(name: &str) -> String {
-    match name.trim().to_ascii_lowercase().as_str() {
-        "" | "standard" | "chess" | "from position" => "standard".into(),
-        "chess960" | "chess 960" | "fischer random" => "chess960".into(),
-        "king of the hill" | "kingofthehill" => "kingofthehill".into(),
-        "three-check" | "three check" | "threecheck" => "3check".into(),
-        other => other.to_owned(),
-    }
-}
-
 fn variant_uci(name: &str) -> Option<&'static str> {
     match name {
         "atomic" => Some("atomic"),
@@ -246,7 +236,7 @@ fn engine_options(
     fen: &str,
     variant: &str,
 ) -> knightlm_engine::EngineOptions {
-    let canonical = canonical_variant(variant);
+    let canonical = rbc_db::normalize_variant(Some(variant));
     let chess960 = canonical == "chess960"
         || knightlm_core::state::parse_chess(fen)
             .map(|(_, mode)| mode.is_chess960())
@@ -304,30 +294,80 @@ pub(super) fn game_over_for(fen: &str) -> Option<String> {
     }
 }
 
+/// What a variant position gets when no variant engine is set.
+const NO_VARIANT_ENGINE: &str = "configure a variant-capable engine (e.g. Fairy-Stockfish)";
+
+/// The engine and its options for a position: `entry` when the caller named
+/// one, else the variant engine for a variant and the default engine for chess.
+/// The position passes [`check_position`] first.
 fn engine_for(
     settings: &SettingsResponse,
     fen: &str,
     variant: &str,
+    entry: Option<&EngineEntry>,
 ) -> Result<(String, knightlm_engine::EngineOptions), ApiError> {
-    let canonical = canonical_variant(variant);
-    check_position(fen, &canonical)?;
-    let path = if variant_uci(&canonical).is_some() {
-        settings
+    let variant = rbc_db::normalize_variant(Some(variant));
+    check_position(fen, &variant)?;
+    let path = match entry {
+        Some(entry) => entry.path.clone(),
+        None if variant_uci(&variant).is_some() => settings
             .variant_engine_path
             .clone()
-            .ok_or(ApiError::Unavailable(
-                "configure a variant-capable engine (e.g. Fairy-Stockfish)",
-            ))?
-    } else {
-        settings
+            .ok_or(ApiError::Unavailable(NO_VARIANT_ENGINE))?,
+        None => settings
             .engine_path
             .clone()
-            .ok_or(ApiError::Unavailable(crate::engine_locate::NO_ENGINE))?
+            .ok_or(ApiError::Unavailable(crate::engine_locate::NO_ENGINE))?,
     };
-    let mut options = engine_options(settings, fen, &canonical);
-    let entry = settings.engines.iter().find(|e| e.path == path);
+    let mut options = engine_options(settings, fen, &variant);
+    let entry = entry.or_else(|| settings.engines.iter().find(|e| e.path == path));
     apply_entry_options(&mut options, entry);
     Ok((path, options))
+}
+
+/// Engines that may run at once. Each takes the configured threads and hash,
+/// and repeated clicks or several matches would otherwise start one apiece.
+const ENGINE_SLOTS: usize = 4;
+static ENGINES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(ENGINE_SLOTS);
+
+/// Engine work on the blocking pool, holding `slots` of the engine permits
+/// until the work ends, which is not when the client leaves.
+async fn engine_task<T: Send + 'static>(
+    slots: usize,
+    work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+) -> Result<T, ApiError> {
+    let slots = slots.clamp(1, ENGINE_SLOTS) as u32;
+    let permit = ENGINES
+        .acquire_many(slots)
+        .await
+        .map_err(|e| ApiError::Internal(e.into()))?;
+    Ok(tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        work()
+    })
+    .await??)
+}
+
+/// Start the engine at `path` and hand it to `work`, in an engine slot.
+async fn run_engine<T: Send + 'static>(
+    path: String,
+    timeout_s: u64,
+    options: knightlm_engine::EngineOptions,
+    work: impl FnOnce(&mut knightlm_engine::Engine) -> anyhow::Result<T> + Send + 'static,
+) -> Result<T, ApiError> {
+    engine_task(1, move || {
+        work(&mut knightlm_engine::Engine::spawn_with(
+            &path, timeout_s, options,
+        )?)
+    })
+    .await
+}
+
+/// Lock a std mutex even after a panic poisoned it. What these mutexes guard
+/// (an optional slot, a map) stays valid through a panic, and a poisoned lock
+/// must not turn every later request into one.
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// The bytes of a base64 data URL (`data:<type>;base64,<payload>`) or of bare

@@ -164,7 +164,7 @@ fn run_chat_tool(
                 .unwrap_or(depth)
                 .clamp(1, 30);
             let analysed: Result<Vec<knightlm_engine::Analysis>, String> =
-                match engine_for(settings, fen, "standard") {
+                match engine_for(settings, fen, "standard", None) {
                     Ok((path, options)) => knightlm_engine::Engine::spawn_with(&path, 30, options)
                         .and_then(|mut engine| engine.analyse_lines(fen, depth, 1))
                         .map_err(|e| e.to_string()),
@@ -538,7 +538,6 @@ pub async fn chat(
             None,
         )
     })
-    .await
-    .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))??;
+    .await??;
     Ok(Json(reply))
 }
