@@ -71,6 +71,44 @@ async fn a_refused_setting_saves_nothing() {
     assert_eq!(saved["sound_volume"], 100);
 }
 
+/// The settings page sends null for a setting it leaves alone and "" for one
+/// the person cleared.
+#[tokio::test]
+async fn a_null_setting_is_kept_and_an_empty_one_is_unset() {
+    let state = state();
+    let names = [
+        "engine_path",
+        "model_url",
+        "syzygy_path",
+        "variant_engine_path",
+        "profile_player",
+    ];
+    let every = |value: fn(&str) -> Value| {
+        Value::Object(
+            names
+                .iter()
+                .map(|&name| (name.into(), value(name)))
+                .collect(),
+        )
+    };
+    let (status, saved) = call(
+        &state,
+        "PUT",
+        "/api/settings",
+        Some(every(|name| json!(name))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let (status, kept) = call(&state, "PUT", "/api/settings", Some(every(|_| Value::Null))).await;
+    assert_eq!(status, StatusCode::OK, "{kept}");
+    let (status, unset) = call(&state, "PUT", "/api/settings", Some(every(|_| json!("")))).await;
+    assert_eq!(status, StatusCode::OK, "{unset}");
+    for name in names {
+        assert_eq!(kept[name], name, "{kept}");
+        assert_eq!(unset[name], Value::Null, "{unset}");
+    }
+}
+
 #[tokio::test]
 async fn a_settings_read_that_fails_is_an_error_not_the_defaults() {
     let state = state();
