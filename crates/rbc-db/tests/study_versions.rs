@@ -252,10 +252,12 @@ fn a_branch_and_a_copy_hold_editable_copies_of_every_board() {
         let chapters = db.chapters(&made.id).expect("chapters");
         let titles: Vec<&str> = chapters.iter().map(|c| c.title.as_str()).collect();
         assert_eq!(titles, ["Opposition", "Opposition (copy)"]);
-        let boards = db.boards("study_chapter", &chapters[0].id).expect("boards");
-        assert_eq!(boards.len(), 2, "{}", made.title);
-        assert_eq!(boards[1].content_json, r#"{"moves":["e4"]}"#);
         for chapter in &chapters {
+            let boards = db.boards("study_chapter", &chapter.id).expect("boards");
+            let ids: Vec<&str> = boards.iter().map(|board| board.id.as_str()).collect();
+            assert_eq!(chapter.board_ids_json, serde_json::json!(ids).to_string());
+            assert_eq!(boards.len(), 2, "{} in {}", chapter.title, made.title);
+            assert_eq!(boards[1].content_json, r#"{"moves":["e4"]}"#);
             let board = db.board(&chapter.primary_board_id).unwrap().expect("board");
             assert_ne!(board.id, primary.id, "not the published board");
             assert_eq!(board.start_fen, fen);
@@ -264,6 +266,44 @@ fn a_branch_and_a_copy_hold_editable_copies_of_every_board() {
                 .expect("the new draft is editable");
         }
     }
+}
+
+/// The boards a duplicated chapter shows belong to the original chapter, so a
+/// version must hold them even when that chapter is gone.
+#[test]
+fn a_version_holds_the_boards_of_a_chapter_that_outlived_its_original() {
+    let db = Db::open_memory().expect("db");
+    let id = study_with_a_chapter(&db);
+    let original = db.chapters(&id).expect("chapters").remove(0).id;
+    db.add_board_to_chapter(&id, &original, "Line", START, r#"{"moves":["e4"]}"#)
+        .expect("a second board");
+    db.duplicate_chapter(&id, &original).expect("again");
+    assert!(db.delete_chapter(&id, &original).expect("delete"));
+    db.publish_study(&id, 1).expect("publish");
+    let branched = || {
+        let branch = db.branch_study_from_version(&id, 2).expect("branch");
+        let chapter = db.chapters(&branch.id).expect("chapters").remove(0).id;
+        let boards = db.boards("study_chapter", &chapter).expect("boards");
+        let moves = boards.into_iter().map(|board| board.content_json);
+        moves.collect::<Vec<_>>()
+    };
+
+    let bundle = db.study_versions(&id).expect("versions").remove(0);
+    let mut bundle: serde_json::Value = serde_json::from_str(&bundle.bundle_json).expect("bundle");
+    let boards = bundle["chapters"][0]["boards"].as_array_mut();
+    let boards = boards.expect("boards");
+    assert_eq!(boards.len(), 2, "the version is complete on its own");
+    assert_eq!(branched(), ["{}", r#"{"moves":["e4"]}"#]);
+
+    // Versions published before they held these boards are still branched whole.
+    boards.clear();
+    db.connection_for_test()
+        .execute(
+            "UPDATE study_versions SET bundle_json = ?1",
+            [bundle.to_string()],
+        )
+        .unwrap();
+    assert_eq!(branched(), ["{}", r#"{"moves":["e4"]}"#]);
 }
 
 /// A copy that fails part-way leaves no half-built study behind.

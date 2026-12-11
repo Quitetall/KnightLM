@@ -108,6 +108,14 @@ pub struct Chapter {
     pub metadata_json: String,
 }
 
+impl Chapter {
+    /// The boards this chapter shows, in order. A duplicated chapter shows
+    /// boards that belong to the original one.
+    fn board_ids(&self) -> Vec<String> {
+        serde_json::from_str(&self.board_ids_json).unwrap_or_default()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StudyVersion {
     pub id: String,
@@ -339,7 +347,7 @@ fn insert_chapter_board(
         start_fen,
         content_json,
     )?;
-    let mut ids: Vec<String> = serde_json::from_str(&chapter.board_ids_json).unwrap_or_default();
+    let mut ids = chapter.board_ids();
     ids.push(board.id.clone());
     tx.execute(
         "UPDATE study_chapters SET board_ids_json = ?1 WHERE id = ?2",
@@ -367,7 +375,7 @@ fn insert_study(
     read_study(conn, &id)?.context("study just inserted")
 }
 
-/// A chapter and the boards that belong to it, as a published bundle holds them.
+/// A chapter with the boards it shows or owns, as a published bundle holds them.
 #[derive(Serialize, Deserialize)]
 struct ChapterContent {
     chapter: Chapter,
@@ -378,7 +386,12 @@ fn study_content(conn: &Connection, study_id: &str) -> Result<Vec<ChapterContent
     read_chapters(conn, study_id)?
         .into_iter()
         .map(|chapter| {
-            let boards = read_boards(conn, "study_chapter", &chapter.id)?;
+            let mut boards = read_boards(conn, "study_chapter", &chapter.id)?;
+            for id in chapter.board_ids() {
+                if boards.iter().all(|board| board.id != id) {
+                    boards.extend(read_board(conn, &id)?);
+                }
+            }
             Ok(ChapterContent { chapter, boards })
         })
         .collect()
@@ -394,17 +407,29 @@ fn clone_study(
     chapters: &[ChapterContent],
 ) -> Result<Study> {
     let study = insert_study(tx, title, description_md, metadata_json)?;
-    for ChapterContent { chapter, boards } in chapters {
-        // A duplicated chapter shows a board that belongs to the original one.
-        let primary = match chapters
-            .iter()
-            .flat_map(|content| &content.boards)
-            .find(|board| board.id == chapter.primary_board_id)
-        {
-            Some(board) => Some(board.clone()),
-            None => read_board(tx, &chapter.primary_board_id)?,
-        };
-        let (start_fen, content_json) = match &primary {
+    for content in chapters {
+        let chapter = &content.chapter;
+        let mut ids = vec![chapter.primary_board_id.clone()];
+        ids.extend(chapter.board_ids());
+        ids.extend(content.boards.iter().map(|board| board.id.clone()));
+        let mut boards: Vec<Board> = Vec::new();
+        for id in ids {
+            if boards.iter().any(|board| board.id == id) {
+                continue;
+            }
+            // Older versions hold a duplicated chapter's boards only under the
+            // original chapter, or not at all once that one was deleted.
+            let held = chapters
+                .iter()
+                .flat_map(|content| &content.boards)
+                .find(|board| board.id == id);
+            match held {
+                Some(board) => boards.push(board.clone()),
+                None => boards.extend(read_board(tx, &id)?),
+            }
+        }
+        let mut boards = boards.iter();
+        let (start_fen, content_json) = match boards.next() {
             Some(board) => (board.start_fen.as_str(), board.content_json.as_str()),
             None => (START_FEN, "{}"),
         };
@@ -417,16 +442,14 @@ fn clone_study(
             content_json,
         )?;
         for board in boards {
-            if board.id != chapter.primary_board_id {
-                insert_chapter_board(
-                    tx,
-                    &study.id,
-                    &copy.id,
-                    &board.title,
-                    &board.start_fen,
-                    &board.content_json,
-                )?;
-            }
+            insert_chapter_board(
+                tx,
+                &study.id,
+                &copy.id,
+                &board.title,
+                &board.start_fen,
+                &board.content_json,
+            )?;
         }
     }
     Ok(study)
@@ -1023,10 +1046,8 @@ impl Db {
         let conn = self.conn();
         editable_study(&conn, study_id)?;
         let mut chapter = read_chapter(&conn, study_id, chapter_id)?;
-        let board_ids: Vec<String> =
-            serde_json::from_str(&chapter.board_ids_json).unwrap_or_default();
         anyhow::ensure!(
-            board_ids.iter().any(|id| id == board_id),
+            chapter.board_ids().iter().any(|id| id == board_id),
             Refusal::Invalid(format!("board {board_id} is not in chapter {chapter_id}"))
         );
         conn.execute(
