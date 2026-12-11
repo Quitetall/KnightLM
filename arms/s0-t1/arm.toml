@@ -1,6 +1,6 @@
 name = "s0-t1"
 extends = "s0-t0"
-status = "proposed"
+status = "rejected"
 run = "s0b-t1"
 compare = "s0-t0"
 hypothesis = "Board-native ctok/1 tokens (one token per square, piece and move) instead of FEN text improve S0 answers at fewer tokens"
@@ -31,3 +31,6 @@ gpu = true
 # The recipe never evaluates an extended base; the suite scores it with the base pointed at the ctok1
 # snapshot. Not tested: the serving predictor on an extended base.
 env = { KNIGHTLM_BASE_DIR = "$(dirname $BASE)/smolvlm-500m-ctok1" }
+
+[results]
+summary = "Dropped before training: board tokens return as ctok/2 in the one-model arms, where the model also learns to play (docs/model/one-model.md)"

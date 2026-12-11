@@ -1,5 +1,8 @@
 # Perceiver: image to `BoardObservation`
 
+Dropped on 2026-12-10 without training: an existing tool will read board images (see [one model](one-model.md)). The
+contract below, placement only and checked by the compiler, still holds for that tool.
+
 Invariant 9: perception is not reasoning. The perceiver turns a picture into a
 piece placement; the compiler decides whether that placement is true. It is a
 separate model from any LLM, so any language model can take image input by

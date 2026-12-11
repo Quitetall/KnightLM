@@ -1,6 +1,8 @@
 # Move-policy head (arm: human-only move head)
 
-Status: specification and Python reference (`model/policy_head/`, `model/eval/move_head.py`), the trainer (prepared; `--gpu` not run), plus the
+Dropped on 2026-12-10: KnightLM is [one model](one-model.md), and its own move tokens choose the move.
+
+Status before that: specification and Python reference (`model/policy_head/`, `model/eval/move_head.py`), the trainer (prepared; `--gpu` not run), plus the
 prompt kind `play-head` (`model/prompt.py`), the serve predictor (`model/serve/head.py`) and the eval wiring
 (`--move-head`, `model.eval.playmode:head_from_env`). Nothing trains and nothing has run on a GPU: the serve and
 eval paths are tested on a tiny random CPU host only. This is goal item 5 of the approved plan ("move-policy

@@ -1,6 +1,6 @@
 name = "perceiver"
 extends = "main"
-status = "proposed"
+status = "rejected"
 run = "perceiver-run-a"
 compare = "none"
 hypothesis = "A small vision model reads piece placement from board images, including styles it was not trained on; a separate model, it shares nothing with the LLM arms"
@@ -22,3 +22,6 @@ name = "scorecard"
 module = "model.perceiver.evaluate"
 args = ["--checkpoint", "$R/{run}/perceiver.pt", "--boards-per-style", "300", "--out", "$R/{run}/scorecard.json"]
 note = "read held-out whole-board exact match per style"
+
+[results]
+summary = "Dropped before training: an existing tool will read board images (docs/model/one-model.md)"
