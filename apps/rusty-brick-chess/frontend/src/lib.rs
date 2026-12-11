@@ -391,13 +391,7 @@ pub fn App() -> impl IntoView {
         if restored_tab == Some(Tab::Analysis) {
             activate_workspace(active);
         } else {
-            let page_kind = match restored_tab {
-                Some(Tab::Database) => Some("database"),
-                Some(Tab::Openings) => Some("openings"),
-                Some(Tab::Puzzles) => Some("puzzles"),
-                _ => None,
-            };
-            if let Some(kind) = page_kind {
+            if let Some(kind) = restored_tab.and_then(WorkspaceKind::of_page) {
                 if let Some(key) = session
                     .workspaces
                     .iter()

@@ -16,7 +16,7 @@ use leptos::task::spawn_local;
 use crate::api::{self, EvalRow, GameReport, MoveLabel};
 use crate::board::Board;
 use crate::i18n;
-use crate::model::{Tab, eval_bar};
+use crate::model::{Tab, WorkspaceKind, eval_bar};
 use crate::review::{self, Step};
 use crate::views::icons::icon;
 use crate::views::{AppCtx, AppState};
@@ -91,7 +91,7 @@ pub fn review(ctx: AppCtx) -> impl IntoView {
         let active = active_ws.get();
         workspaces.with(|list| {
             list.iter()
-                .find(|w| w.key == active && w.kind == "review")
+                .find(|w| w.key == active && w.kind == WorkspaceKind::Review)
                 .and_then(|w| w.game_id)
         })
     });

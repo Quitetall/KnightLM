@@ -86,8 +86,82 @@ pub struct AnalysisPosition {
     pub node: String,
 }
 
-pub fn default_workspace_kind() -> String {
-    "analysis".into()
+/// What a workspace tab shows. Saved in the session, and sent to the server,
+/// as `as_str`; a name this version does not know is an analysis tab.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(from = "String", into = "&'static str")]
+pub enum WorkspaceKind {
+    #[default]
+    Analysis,
+    /// A blank tab showing the New tab page.
+    New,
+    Database,
+    Openings,
+    Puzzles,
+    Review,
+    Assistant,
+}
+
+impl WorkspaceKind {
+    const ALL: [Self; 7] = [
+        Self::Analysis,
+        Self::New,
+        Self::Database,
+        Self::Openings,
+        Self::Puzzles,
+        Self::Review,
+        Self::Assistant,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Analysis => "analysis",
+            Self::New => "new",
+            Self::Database => "database",
+            Self::Openings => "openings",
+            Self::Puzzles => "puzzles",
+            Self::Review => "review",
+            Self::Assistant => "assistant",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == name)
+    }
+
+    /// The page a tab of this kind shows.
+    pub fn tab(self) -> Tab {
+        match self {
+            Self::Analysis => Tab::Analysis,
+            Self::New => Tab::Blank,
+            Self::Database => Tab::Database,
+            Self::Openings => Tab::Openings,
+            Self::Puzzles => Tab::Puzzles,
+            Self::Review => Tab::Review,
+            Self::Assistant => Tab::Assistant,
+        }
+    }
+
+    /// The kind of tab that holds `page`, for the pages that have one tab each.
+    pub fn of_page(page: Tab) -> Option<Self> {
+        [Self::Database, Self::Openings, Self::Puzzles]
+            .into_iter()
+            .find(|kind| kind.tab() == page)
+    }
+}
+
+impl From<String> for WorkspaceKind {
+    fn from(name: String) -> Self {
+        Self::parse(&name).unwrap_or_default()
+    }
+}
+
+impl From<WorkspaceKind> for &'static str {
+    fn from(kind: WorkspaceKind) -> Self {
+        kind.as_str()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -142,6 +216,25 @@ impl BoardRef {
 }
 
 impl Workspace {
+    /// A tab with nothing in it yet.
+    pub fn new(key: u32, kind: WorkspaceKind, title: String) -> Self {
+        Self {
+            key,
+            kind,
+            game_id: None,
+            title,
+            pgn: String::new(),
+            ply: 0,
+            variant: default_variant(),
+            preview_only: false,
+            moves: Vec::new(),
+            boards: Vec::new(),
+            active_board: 0,
+            server_id: None,
+            session_id: None,
+        }
+    }
+
     /// The board this workspace is looking at, if it has any.
     pub fn active_board_ref(&self) -> Option<&BoardRef> {
         self.boards.get(self.active_board)
@@ -172,8 +265,8 @@ fn default_draft() -> String {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Workspace {
     pub key: u32,
-    #[serde(default = "default_workspace_kind")]
-    pub kind: String,
+    #[serde(default)]
+    pub kind: WorkspaceKind,
     pub game_id: Option<i64>,
     // Saved sessions outlive the code that wrote them: every field but the
     // key has a default, so a session from an older version restores.
@@ -682,6 +775,23 @@ pub fn write_active_ai_session(id: Option<&str>) {
 #[cfg(test)]
 mod eval_bar_tests {
     use super::*;
+
+    #[test]
+    fn a_tab_kind_is_saved_by_name_and_an_unknown_one_is_an_analysis() {
+        for kind in WorkspaceKind::ALL {
+            let saved = serde_json::to_string(&kind).expect("a name");
+            assert_eq!(saved, format!("\"{}\"", kind.as_str()));
+            assert_eq!(
+                serde_json::from_str::<WorkspaceKind>(&saved).expect("a kind"),
+                kind
+            );
+        }
+        assert_eq!(
+            serde_json::from_str::<WorkspaceKind>("\"play\"").expect("a kind"),
+            WorkspaceKind::Analysis
+        );
+        assert_eq!(WorkspaceKind::parse(""), None);
+    }
 
     #[test]
     fn a_line_is_numbered_from_its_start_position() {

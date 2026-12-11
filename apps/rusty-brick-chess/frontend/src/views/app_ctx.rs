@@ -34,7 +34,7 @@ pub struct AppCtx {
     pub move_active_board: UnsyncCallback<(), ()>,
     pub commit_rename: UnsyncCallback<(), ()>,
     pub move_workspace: UnsyncCallback<(u32, i32), ()>,
-    pub open_page_tab: UnsyncCallback<String, ()>,
+    pub open_page_tab: UnsyncCallback<crate::model::WorkspaceKind, ()>,
     pub add_collection_clicked: UnsyncCallback<MouseEvent, ()>,
     pub add_engine: UnsyncCallback<MouseEvent, ()>,
     pub add_game_to_collection: UnsyncCallback<MouseEvent, ()>,
