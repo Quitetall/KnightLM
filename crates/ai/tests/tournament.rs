@@ -528,7 +528,7 @@ mod running {
         cup.concurrency = 1;
         let pairing = cup.next_batch().into_iter().next().expect("a game");
         cup.finish(&pairing.white, &pairing.black, Outcome::White, 50, 0.002);
-        tournament_store::save(&db, &cup, "").expect("saved");
+        tournament_store::save(&db, &cup).expect("saved");
 
         // "Restart": load from storage into a fresh value.
         let resumed = tournament_store::load(&db, "t1")
@@ -552,7 +552,7 @@ mod running {
         let db = rbc_db::Db::open_memory().expect("db");
         let mut cup = running(4);
         cup.pause();
-        tournament_store::save(&db, &cup, "").expect("saved");
+        tournament_store::save(&db, &cup).expect("saved");
         let resumed = tournament_store::load(&db, "t1")
             .expect("load")
             .expect("present");
@@ -571,7 +571,7 @@ mod running {
         cup.concurrency = 1;
         let pairing = cup.next_batch().into_iter().next().expect("a game");
         cup.finish(&pairing.white, &pairing.black, Outcome::White, 10, 0.0);
-        tournament_store::save(&db, &cup, "").expect("saved");
+        tournament_store::save(&db, &cup).expect("saved");
 
         let rows = tournament_store::standings(&db, "t1").expect("standings");
         assert_eq!(rows.len(), 2);

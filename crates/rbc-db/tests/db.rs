@@ -910,6 +910,38 @@ fn an_ai_match_save_from_a_stale_read_is_refused() {
     assert_eq!(now.termination.as_deref(), Some("resignation"));
 }
 
+/// Standings are a projection of the state, so one never lands without the other.
+#[test]
+fn a_tournament_is_saved_with_its_standings_or_not_at_all() {
+    use rbc_db::tournament::{StandingRow, TournamentRow};
+    let db = Db::open_memory().unwrap();
+    let cup = |state: &str| TournamentRow {
+        id: "cup".into(),
+        name: "Cup".into(),
+        format: "knockout".into(),
+        status: "running".into(),
+        state_json: state.into(),
+    };
+    let standing = |points: f64| StandingRow {
+        competitor: "A".into(),
+        points,
+        played: 1,
+        wins: 1,
+        buchholz: 0.0,
+        sonneborn_berger: 0.0,
+    };
+    db.save_tournament(&cup("one"), &[standing(1.0)]).unwrap();
+    db.connection_for_test()
+        .execute_batch(
+            "CREATE TRIGGER refuse BEFORE INSERT ON tournament_standings
+             BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        )
+        .unwrap();
+    assert!(db.save_tournament(&cup("two"), &[standing(2.0)]).is_err());
+    assert_eq!(db.tournament("cup").unwrap(), Some(cup("one")));
+    assert_eq!(db.standings_of("cup").unwrap(), [standing(1.0)]);
+}
+
 /// The rating moves by the puzzle's own rating, even an absurd imported one, and
 /// an attempt at a puzzle that is not here records nothing.
 #[test]
@@ -934,4 +966,30 @@ fn a_puzzle_attempt_is_scored_against_the_stored_puzzle() {
         db.record_puzzle_attempt("hard", true).unwrap(),
         (1500, 1532)
     );
+}
+
+/// A database that cannot be read says so. Taken as "no row", the failure would
+/// restart the puzzle rating from 1500 or show an empty list.
+#[test]
+fn a_failed_read_is_an_error_not_an_absent_row() {
+    let db = Db::open_memory().unwrap();
+    let puzzle = db.next_puzzle(None, None).unwrap().expect("puzzle").id;
+    assert!(db.tournament("nosuch").unwrap().is_none());
+    assert!(db.rating_of("nobody").unwrap().is_none());
+    assert!(db.next_repertoire_card(1).unwrap().is_none());
+    db.connection_for_test()
+        .execute_batch(
+            "DROP TABLE settings; DROP TABLE tournaments; DROP TABLE ratings;
+             DROP TABLE repertoire_cards;",
+        )
+        .unwrap();
+    assert!(db.record_puzzle_attempt(&puzzle, true).is_err());
+    assert!(db.puzzle_attempts(10).unwrap().is_empty());
+    assert!(db.tournament("nosuch").is_err());
+    assert!(db.rating_of("nobody").is_err());
+    assert!(db.next_repertoire_card(1).is_err());
+    db.connection_for_test()
+        .execute_batch("DROP TABLE puzzles;")
+        .unwrap();
+    assert!(db.next_puzzle(None, None).is_err());
 }
