@@ -349,6 +349,9 @@ struct Play {
     coach_ply: RwSignal<Option<(usize, String)>>,
     /// A move queued (UCI) while the machine thinks; played on your turn if legal.
     premove: RwSignal<Vec<String>>,
+    /// Your move (UCI) on its way to the server. The board shows it played and
+    /// takes premoves meanwhile, as it does while the machine thinks.
+    sending: RwSignal<Option<String>>,
     /// Arrows and marked squares you drew on the board (right button).
     marks: RwSignal<Vec<brick_chess::Shape>>,
     saved: RwSignal<bool>,
@@ -609,6 +612,7 @@ impl Play {
         let Some(id) = self.id() else { return };
         self.replay_ply.set(None);
         self.busy.set(true);
+        self.sending.set(Some(uci.clone()));
         self.message.set(String::new());
         // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
@@ -616,6 +620,7 @@ impl Play {
             if !self.alive.current() {
                 return;
             }
+            self.sending.set(None);
             self.busy.set(false);
             match reply {
                 Ok(value) => {
@@ -923,6 +928,7 @@ pub fn play(ctx: AppCtx) -> impl IntoView {
         coach_marks: RwSignal::new(Vec::new()),
         coach_ply: RwSignal::new(None),
         premove: RwSignal::new(Vec::new()),
+        sending: RwSignal::new(None),
         marks: RwSignal::new(Vec::new()),
         saved: RwSignal::new(false),
         saved_id: RwSignal::new(None),
@@ -1098,6 +1104,11 @@ fn player_bar(play: Play, top: bool) -> impl IntoView {
 
 /// Whether `uci` is a legal move in `fen`.
 fn premove_legal(fen: &str, uci: &str) -> bool {
+    after_move(fen, uci).is_some()
+}
+
+/// `fen` after `uci`, when that move is legal there.
+fn after_move(fen: &str, uci: &str) -> Option<String> {
     let mut board = brick_chess::Widget::new();
     board.apply(brick_chess::Command::LoadFen {
         fen: fen.to_owned(),
@@ -1109,6 +1120,7 @@ fn premove_legal(fen: &str, uci: &str) -> bool {
         })
         .iter()
         .any(|event| matches!(event, brick_chess::Event::Move { .. }))
+        .then(|| board.fen())
 }
 
 /// The position with `color` to move, for picking a premove while the other side
@@ -1307,10 +1319,33 @@ fn board_state(play: Play) -> Option<BoardState> {
         || replay.is_some()
         || payload["tournament"] == true;
     let facing = orientation(&payload, play.setup.turn_board.get_untracked());
-    // While a machine thinks, your pieces can still be moved: that queues a premove.
-    let premove_side = your_color(&payload).filter(|_| {
-        machine_route(&payload).is_some() && replay.is_none() && payload["tournament"] != true
-    });
+    // Your move on its way to the server is shown played, with the other side to move.
+    let sending = play.sending.get().filter(|_| replay.is_none());
+    let (fen, last_move) = match sending
+        .as_deref()
+        .and_then(|uci| Some((after_move(&fen, uci)?, uci)))
+    {
+        Some((after, uci)) => (
+            after,
+            Some(brick_chess::Shape::Highlight {
+                squares: vec![uci[0..2].to_string(), uci[2..4].to_string()],
+                color: "last".into(),
+            }),
+        ),
+        None => (fen, last_move),
+    };
+    // While a machine thinks, or your move is still on its way to it, your pieces
+    // can still be moved: that queues a premove.
+    let machine_next = match sending {
+        Some(_) => your_color(&payload).is_some_and(|you| {
+            let them = if you == "white" { "black" } else { "white" };
+            payload["result"].is_null()
+                && matches!(payload[them]["kind"].as_str(), Some("engine" | "model"))
+        }),
+        None => machine_route(&payload).is_some(),
+    };
+    let premove_side = your_color(&payload)
+        .filter(|_| machine_next && replay.is_none() && payload["tournament"] != true);
     let queued = play.premove.get();
     let premove_state = premove_side.and_then(|you| premove_board(&fen, you, &queued));
     let premoving = premove_state.as_ref().is_some_and(|(_, more)| *more);
@@ -1985,9 +2020,21 @@ enum Then {
 
 #[cfg(test)]
 mod tests {
-    use super::{flag_due, premove_board, premove_fen, premove_legal, premove_shown};
+    use super::{after_move, flag_due, premove_board, premove_fen, premove_legal, premove_shown};
 
     const AFTER_E4: &str = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1";
+
+    /// The board shows a move still on its way to the server as played.
+    #[test]
+    fn a_move_being_sent_is_shown_played() {
+        let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        let after = after_move(start, "e2e4").expect("e4 is legal");
+        assert!(
+            after.starts_with("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b "),
+            "{after}"
+        );
+        assert_eq!(after_move(start, "e2e5"), None);
+    }
 
     #[test]
     fn white_picks_a_premove_while_black_thinks() {
