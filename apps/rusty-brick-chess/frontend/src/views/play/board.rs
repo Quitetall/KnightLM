@@ -36,7 +36,7 @@ fn bar_seat(play: Play, top: bool) -> (Player, Side, Option<i64>, bool) {
                 _ if side == you => person("You"),
                 Opponent::Engine => engine_seat(play.setup.elo.get()),
                 Opponent::Ai => match play.setup.ai.get().as_str() {
-                    "bot" => model_seat(BOT_PROVIDER, BOT_MODEL),
+                    "bot" => model_seat(TEST_BOT_PROVIDER, TEST_BOT_MODEL),
                     "knightlm" | "lamu" => model_seat("", "knightlm"),
                     _ => model_seat("", "AI model"),
                 },

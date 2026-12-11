@@ -1,10 +1,10 @@
 //! Model providers and chat seats.
 
 use super::*;
-pub use rbc_wire::{LocalEndpoint, Provider as ProviderInfo, ProviderTest};
+pub use rbc_wire::{LocalEndpoint, Provider, ProviderTest};
 use rbc_wire::{LocalScan, ModelSeats, NewProvider, ProviderList, SeatRef};
 
-pub async fn list_providers() -> Result<Vec<ProviderInfo>, String> {
+pub async fn list_providers() -> Result<Vec<Provider>, String> {
     let list: ProviderList = get("/api/providers").json().await?;
     Ok(list.providers)
 }
@@ -13,7 +13,7 @@ pub async fn add_provider(
     label: &str,
     base_url: &str,
     key_ref: Option<&str>,
-) -> Result<ProviderInfo, String> {
+) -> Result<Provider, String> {
     let body = NewProvider {
         label: label.into(),
         base_url: base_url.into(),
@@ -25,12 +25,12 @@ pub async fn add_provider(
 
 /// Add the "KnightLM server" preset: a provider row for the local
 /// OpenAI-compatible chat endpoint, then ask it for its model list.
-pub async fn add_provider_preset(preset: &str) -> Result<ProviderInfo, String> {
+pub async fn add_provider_preset(preset: &str) -> Result<Provider, String> {
     let body = NewProvider {
         preset: Some(preset.into()),
         ..NewProvider::default()
     };
-    let row: ProviderInfo = post("/api/providers", &body).json().await?;
+    let row: Provider = post("/api/providers", &body).json().await?;
     let _ = refresh_provider_models(&row.id).await;
     Ok(row)
 }

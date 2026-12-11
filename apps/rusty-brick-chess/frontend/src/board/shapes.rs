@@ -8,7 +8,7 @@ use rbc_wire::{Mark, UiEffect};
 /// Study boards store SAN moves against a start position, so a PGN with a FEN
 /// header is the shortest honest description of one: the board component parses
 /// it the same way it parses a game from the database.
-pub fn pgn_for(board: &crate::api::BoardInfo, moves: &[String]) -> String {
+pub fn pgn_for(board: &crate::api::Board, moves: &[String]) -> String {
     crate::model::line_pgn(board.start_fen.trim(), moves, &board.variant)
 }
 

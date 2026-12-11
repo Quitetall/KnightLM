@@ -2,14 +2,14 @@
 
 use super::*;
 
-pub use rbc_wire::{Board as BoardInfo, Workspace as WorkspaceInfo};
-use rbc_wire::{CopyBoard, CreateBoard, CreateWorkspace, ReparentBoard, UpdateBoard};
+pub use rbc_wire::Board;
+use rbc_wire::{CopyBoard, CreateBoard, CreateWorkspace, ReparentBoard, UpdateBoard, Workspace};
 
-pub async fn list_workspaces() -> Result<Vec<WorkspaceInfo>, String> {
+pub async fn list_workspaces() -> Result<Vec<Workspace>, String> {
     get("/api/workspaces").json().await
 }
 
-pub async fn create_workspace(title: &str, kind: &str) -> Result<WorkspaceInfo, String> {
+pub async fn create_workspace(title: &str, kind: &str) -> Result<Workspace, String> {
     let body = CreateWorkspace {
         title: title.into(),
         kind: kind.into(),
@@ -18,11 +18,11 @@ pub async fn create_workspace(title: &str, kind: &str) -> Result<WorkspaceInfo, 
 }
 
 /// One board, with its content and revision.
-pub async fn get_board(id: &str) -> Result<BoardInfo, String> {
+pub async fn get_board(id: &str) -> Result<Board, String> {
     get(&format!("/api/boards/{id}")).json().await
 }
 
-pub async fn list_boards(workspace_id: &str) -> Result<Vec<BoardInfo>, String> {
+pub async fn list_boards(workspace_id: &str) -> Result<Vec<Board>, String> {
     get(&format!("/api/workspaces/{workspace_id}/boards"))
         .json()
         .await
@@ -35,7 +35,7 @@ pub async fn create_board(
     title: &str,
     start_fen: &str,
     content_json: &str,
-) -> Result<BoardInfo, String> {
+) -> Result<Board, String> {
     let body = CreateBoard {
         parent_kind: parent_kind.into(),
         parent_id: parent_id.into(),
@@ -51,7 +51,7 @@ pub async fn update_board(
     id: &str,
     expected_revision: i64,
     content_json: &str,
-) -> Result<BoardInfo, String> {
+) -> Result<Board, String> {
     let body = UpdateBoard {
         expected_revision,
         content_json: content_json.into(),
@@ -59,7 +59,7 @@ pub async fn update_board(
     put(&format!("/api/boards/{id}"), &body).json().await
 }
 
-pub async fn copy_board(id: &str, title: Option<&str>) -> Result<BoardInfo, String> {
+pub async fn copy_board(id: &str, title: Option<&str>) -> Result<Board, String> {
     let body = CopyBoard {
         title: title.map(str::to_owned),
         ..CopyBoard::default()
@@ -73,7 +73,7 @@ pub async fn reparent_board(
     parent_kind: &str,
     parent_id: &str,
     expected_revision: i64,
-) -> Result<BoardInfo, String> {
+) -> Result<Board, String> {
     let body = ReparentBoard {
         parent_kind: parent_kind.into(),
         parent_id: parent_id.into(),
@@ -84,7 +84,7 @@ pub async fn reparent_board(
         .await
 }
 
-pub async fn lock_board(id: &str, locked: bool) -> Result<BoardInfo, String> {
+pub async fn lock_board(id: &str, locked: bool) -> Result<Board, String> {
     let path = if locked { "lock" } else { "unlock" };
     post_empty(&format!("/api/boards/{id}/{path}")).json().await
 }

@@ -738,7 +738,7 @@ pub fn game_title(white: &str, black: &str, result: &str, variant: Option<&str>)
 }
 
 /// A game's main line as a PGN for a board.
-pub fn game_pgn(game: &api::GameDetail) -> String {
+pub fn game_pgn(game: &api::Game) -> String {
     line_pgn(&game.fen, &game.sans(), game.variant_name())
 }
 

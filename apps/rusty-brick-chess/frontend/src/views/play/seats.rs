@@ -6,8 +6,8 @@ use rbc_wire::{MatchConfig, MatchView, Outcome, Player, Side, TimeControl, Watch
 
 pub use crate::model::START_FEN;
 pub use rbc_wire::{
-    ENGINE_ELO_MAX as ELO_MAX, ENGINE_ELO_MIN as ELO_MIN, LAMU_KNIGHTLM_MODEL as LAMU_KNIGHTLM,
-    LAMU_PROVIDER, TEST_BOT_MODEL as BOT_MODEL, TEST_BOT_PROVIDER as BOT_PROVIDER,
+    ENGINE_ELO_MAX, ENGINE_ELO_MIN, LAMU_KNIGHTLM_MODEL as LAMU_KNIGHTLM, LAMU_PROVIDER,
+    TEST_BOT_MODEL, TEST_BOT_PROVIDER,
 };
 pub const ELO_DEFAULT: u32 = 1500;
 
@@ -82,7 +82,7 @@ pub fn person(name: &str) -> Player {
 pub fn engine_seat(elo: u32) -> Player {
     Player::Engine {
         engine: String::new(),
-        elo: Some(elo.clamp(ELO_MIN, ELO_MAX)),
+        elo: Some(elo.clamp(ENGINE_ELO_MIN, ENGINE_ELO_MAX)),
     }
 }
 
@@ -130,7 +130,7 @@ pub fn seat_name(seat: &Player) -> String {
         {
             "KnightLM".into()
         }
-        Player::Model { provider, .. } if provider == BOT_PROVIDER => "Test bot".into(),
+        Player::Model { provider, .. } if provider == TEST_BOT_PROVIDER => "Test bot".into(),
         Player::Model { model, .. } if model == "knightlm" => "KnightLM".into(),
         // The endpoint set in Settings is addressed as local/assistant.
         Player::Model { provider, model } if provider == "local" && model == "assistant" => {
@@ -168,7 +168,9 @@ pub fn seat_detail(seat: &Player) -> String {
     match seat {
         Player::Engine { elo: Some(elo), .. } => format!("Engine, about {elo} Elo"),
         Player::Engine { elo: None, .. } => "Engine, full strength".into(),
-        Player::Model { provider, .. } if provider == BOT_PROVIDER => "Random legal moves".into(),
+        Player::Model { provider, .. } if provider == TEST_BOT_PROVIDER => {
+            "Random legal moves".into()
+        }
         Player::Model { provider, .. } => {
             let provider = provider
                 .strip_prefix("local:")
@@ -384,12 +386,12 @@ mod tests {
         assert_eq!(config.time_control, None);
         let config = match_config(
             Opponent::Ai,
-            model_seat(BOT_PROVIDER, BOT_MODEL),
+            model_seat(TEST_BOT_PROVIDER, TEST_BOT_MODEL),
             Side::White,
             "3+2",
         );
         assert_eq!(config.white, person("You"));
-        assert_eq!(config.black, model_seat(BOT_PROVIDER, BOT_MODEL));
+        assert_eq!(config.black, model_seat(TEST_BOT_PROVIDER, TEST_BOT_MODEL));
     }
 
     /// The fields the Play page sent when it wrote the config by hand.
@@ -429,8 +431,8 @@ mod tests {
             Player::Engine { elo, .. } => elo,
             _ => None,
         };
-        assert_eq!(elo(engine_seat(800)), Some(ELO_MIN));
-        assert_eq!(elo(engine_seat(9000)), Some(ELO_MAX));
+        assert_eq!(elo(engine_seat(800)), Some(ENGINE_ELO_MIN));
+        assert_eq!(elo(engine_seat(9000)), Some(ENGINE_ELO_MAX));
     }
 
     #[test]
@@ -446,7 +448,10 @@ mod tests {
     fn seats_have_names_people_recognise() {
         assert_eq!(seat_name(&engine_seat(1500)), "Stockfish");
         assert_eq!(seat_detail(&engine_seat(1500)), "Engine, about 1500 Elo");
-        assert_eq!(seat_name(&model_seat(BOT_PROVIDER, BOT_MODEL)), "Test bot");
+        assert_eq!(
+            seat_name(&model_seat(TEST_BOT_PROVIDER, TEST_BOT_MODEL)),
+            "Test bot"
+        );
         assert_eq!(
             seat_name(&model_seat(LAMU_PROVIDER, LAMU_KNIGHTLM)),
             "KnightLM"
@@ -478,7 +483,7 @@ mod tests {
         assert_eq!(machine_route(&game), Some("engine-move"));
         game.turn = Side::Black;
         assert_eq!(machine_route(&game), None);
-        let mut game = payload(person("You"), model_seat(BOT_PROVIDER, BOT_MODEL));
+        let mut game = payload(person("You"), model_seat(TEST_BOT_PROVIDER, TEST_BOT_MODEL));
         game.turn = Side::Black;
         assert_eq!(machine_route(&game), Some("model-move"));
         game.result = result(Outcome::White, "resignation");
@@ -580,7 +585,7 @@ mod tests {
     #[test]
     fn a_saved_game_carries_the_names_play_shows() {
         let pgn = "[Event \"Assistant match\"]\n[White \"You\"]\n[Black \"local:rbc-test-bot/rbc-test-bot\"]\n[Result \"0-1\"]\n\n1. e4 e5 0-1";
-        let mut game = payload(person("You"), model_seat(BOT_PROVIDER, BOT_MODEL));
+        let mut game = payload(person("You"), model_seat(TEST_BOT_PROVIDER, TEST_BOT_MODEL));
         game.pgn = pgn.into();
         let named = named_pgn(&game);
         assert!(named.contains("[White \"You\"]"));

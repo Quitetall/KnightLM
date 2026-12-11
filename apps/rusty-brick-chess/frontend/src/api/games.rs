@@ -6,11 +6,9 @@ use rbc_wire::{
     AddTreeMove, GameQuery, GamesImported, NewAnnotation, PgnText, PositionQuery, QueryResponse,
     ReportQuery, TreeMoveAdded, TreePath, TruncateMoves,
 };
-pub use rbc_wire::{
-    Annotation, EvalRow, EventRow, Game as GameDetail, Game as GameSummary, GameTags, PlayerRow,
-};
+pub use rbc_wire::{Annotation, EvalRow, EventRow, Game, GameTags, PlayerRow};
 
-pub async fn get_game(id: i64) -> Result<GameDetail, String> {
+pub async fn get_game(id: i64) -> Result<Game, String> {
     get(&format!("/api/games/{id}")).json().await
 }
 
@@ -79,7 +77,7 @@ impl Filters {
     }
 }
 
-pub async fn list_games(filters: &Filters) -> Result<(Vec<GameSummary>, i64), String> {
+pub async fn list_games(filters: &Filters) -> Result<(Vec<Game>, i64), String> {
     let r: QueryResponse = get_with("/api/games", &filters.query()).json().await?;
     Ok((r.games, r.total))
 }
@@ -128,11 +126,7 @@ pub async fn events() -> Result<Vec<EventRow>, String> {
     get("/api/events").json().await
 }
 
-pub async fn search_position(
-    fen: &str,
-    partial: bool,
-    variant: &str,
-) -> Result<Vec<GameSummary>, String> {
+pub async fn search_position(fen: &str, partial: bool, variant: &str) -> Result<Vec<Game>, String> {
     let query = PositionQuery {
         fen: fen.into(),
         partial,
@@ -141,11 +135,11 @@ pub async fn search_position(
     get_with("/api/positions", &query).json().await
 }
 
-pub async fn save_tags(id: i64, tags: &GameTags) -> Result<GameDetail, String> {
+pub async fn save_tags(id: i64, tags: &GameTags) -> Result<Game, String> {
     patch(&format!("/api/games/{id}"), tags).json().await
 }
 
-pub async fn truncate_moves(id: i64, ply: usize) -> Result<GameDetail, String> {
+pub async fn truncate_moves(id: i64, ply: usize) -> Result<Game, String> {
     post(
         &format!("/api/games/{id}/moves/truncate"),
         &TruncateMoves { ply },
@@ -158,7 +152,7 @@ pub async fn game_pgn_text(id: i64) -> Result<String, String> {
     get(&game_pgn_url(id)).text().await
 }
 
-pub async fn update_tree(id: i64, pgn: &str) -> Result<GameDetail, String> {
+pub async fn update_tree(id: i64, pgn: &str) -> Result<Game, String> {
     put(
         &format!("/api/games/{id}/tree"),
         &PgnText { pgn: pgn.into() },
@@ -167,7 +161,7 @@ pub async fn update_tree(id: i64, pgn: &str) -> Result<GameDetail, String> {
     .await
 }
 
-pub async fn delete_tree_node(id: i64, path: &str) -> Result<GameDetail, String> {
+pub async fn delete_tree_node(id: i64, path: &str) -> Result<Game, String> {
     post(
         &format!("/api/games/{id}/tree/delete"),
         &TreePath { path: path.into() },
@@ -176,7 +170,7 @@ pub async fn delete_tree_node(id: i64, path: &str) -> Result<GameDetail, String>
     .await
 }
 
-pub async fn promote_variation(id: i64, path: &str) -> Result<GameDetail, String> {
+pub async fn promote_variation(id: i64, path: &str) -> Result<Game, String> {
     post(
         &format!("/api/games/{id}/tree/promote"),
         &TreePath { path: path.into() },
@@ -190,7 +184,7 @@ pub async fn add_tree_move(
     parent: &str,
     san: &str,
     clock: Option<&str>,
-) -> Result<(GameDetail, String), String> {
+) -> Result<(Game, String), String> {
     let body = AddTreeMove {
         parent: parent.into(),
         san: san.into(),

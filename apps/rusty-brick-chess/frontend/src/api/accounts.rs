@@ -2,9 +2,9 @@
 
 use super::*;
 use rbc_wire::{AccountImport, AccountImported, LinkAccount, UnlinkAccount};
-pub use rbc_wire::{AccountProfile, AccountView as AccountState};
+pub use rbc_wire::{AccountProfile, AccountView};
 
-pub async fn accounts() -> Result<Vec<AccountState>, String> {
+pub async fn accounts() -> Result<Vec<AccountView>, String> {
     get("/api/accounts").json().await
 }
 
@@ -12,7 +12,7 @@ pub async fn link_account(
     provider: &str,
     username: &str,
     token_ref: Option<&str>,
-) -> Result<Vec<AccountState>, String> {
+) -> Result<Vec<AccountView>, String> {
     let body = LinkAccount {
         provider: provider.into(),
         username: username.into(),
@@ -21,7 +21,7 @@ pub async fn link_account(
     post("/api/accounts/link", &body).json().await
 }
 
-pub async fn unlink_account(provider: &str) -> Result<Vec<AccountState>, String> {
+pub async fn unlink_account(provider: &str) -> Result<Vec<AccountView>, String> {
     let body = UnlinkAccount {
         provider: provider.into(),
     };

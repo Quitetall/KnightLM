@@ -80,7 +80,7 @@ fn close_enough(best: f64, mine: f64) -> bool {
 }
 
 /// The winning chance, 0 to 100, of the side to move in an analysed position.
-fn mover_win(a: &api::Analysis) -> f64 {
+fn mover_win(a: &api::EngineLine) -> f64 {
     match a.mate {
         Some(moves) => Eval::Mate(moves),
         None => Eval::Cp(a.score_cp.unwrap_or(0)),
@@ -358,7 +358,7 @@ mod tests {
             engines: vec![api::EngineAnalysis {
                 name: "Engine".into(),
                 path: "/engine".into(),
-                lines: vec![api::Analysis {
+                lines: vec![api::EngineLine {
                     engine: "Engine".into(),
                     version: "Engine".into(),
                     best_move: "d8h4".into(),
