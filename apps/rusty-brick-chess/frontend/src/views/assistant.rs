@@ -321,7 +321,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
     let inspector_open = RwSignal::new(false);
     let inspector = RwSignal::new(None::<ai_api::AiCompiledContext>);
     let legacy_context = RwSignal::new(None::<String>);
-    let replay = RwSignal::new(None::<serde_json::Value>);
+    let replay = RwSignal::new(None::<Result<serde_json::Value, String>>);
     // Pinned shows the exact context that was sent; live rebuilds it for the
     // position on the board right now, which is how drift becomes visible.
     let context_live = RwSignal::new(false);
@@ -749,21 +749,30 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                 <button
                                     on:click=move |_| {
                                         let id = id_save.clone();
-                                        let title = rename_text.get_untracked();
-                                        if title.trim().is_empty() {
+                                        let title = rename_text.get_untracked().trim().to_string();
+                                        if title.is_empty() {
                                             return;
                                         }
+                                        // The editor stays open until the rename lands, so a
+                                        // refused one can be corrected and saved again.
                                         // Outlives the view: a write is finished even if the view closes.
                                         spawn_local(async move {
-                                            if ai_api::rename_ai_session(&id, title.trim()).await.is_ok() {
-                                                sessions.update(|list| {
-                                                    if let Some(session) = list.iter_mut().find(|s| s.id == id) {
-                                                        session.title = title.trim().to_string();
+                                            match ai_api::rename_ai_session(&id, &title).await {
+                                                Ok(_) => {
+                                                    sessions.update(|list| {
+                                                        if let Some(session) = list.iter_mut().find(|s| s.id == id) {
+                                                            session.title = title;
+                                                        }
+                                                    });
+                                                    if alive.current() && renaming.get_untracked().as_deref() == Some(id.as_str()) {
+                                                        renaming.set(None);
                                                     }
-                                                });
+                                                }
+                                                Err(failure) => {
+                                                    let _ = error.try_set(failure);
+                                                }
                                             }
                                         });
-                                        renaming.set(None);
                                     }
                                 >
                                     {move || i18n::t(&language.get(), "assistant.save")}
@@ -841,14 +850,20 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                                 let id = id_archive.clone();
                                                 // Outlives the view: a write is finished even if the view closes.
                                                 spawn_local(async move {
-                                                    if ai_api::archive_ai_session(&id).await.is_ok() && alive.current() {
-                                                        sessions_for_archive.update(|list| list.retain(|s| s.id != id));
-                                                        if selected_for_archive.get_untracked().as_deref() == Some(id.as_str()) {
-                                                            let next = sessions_for_archive
-                                                                .get_untracked()
-                                                                .first()
-                                                                .map(|s| s.id.clone());
-                                                            selected_for_archive.set(next);
+                                                    match ai_api::archive_ai_session(&id).await {
+                                                        Ok(()) if alive.current() => {
+                                                            sessions_for_archive.update(|list| list.retain(|s| s.id != id));
+                                                            if selected_for_archive.get_untracked().as_deref() == Some(id.as_str()) {
+                                                                let next = sessions_for_archive
+                                                                    .get_untracked()
+                                                                    .first()
+                                                                    .map(|s| s.id.clone());
+                                                                selected_for_archive.set(next);
+                                                            }
+                                                        }
+                                                        Ok(()) => {}
+                                                        Err(failure) => {
+                                                            let _ = error.try_set(failure);
                                                         }
                                                     }
                                                 });
@@ -1080,10 +1095,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                 let replay = replay;
                                 let position = fen.get_untracked();
                                 spawn_in_view(async move {
-                                    match ai_api::replay_ai_turn(&id, seq, &position).await {
-                                        Ok(value) => replay.set(Some(value)),
-                                        Err(error) => replay.set(Some(serde_json::json!({"error": error}))),
-                                    }
+                                    replay.set(Some(ai_api::replay_ai_turn(&id, seq, &position).await));
                                 });
                             }>
                                 {move || i18n::t(&language.get(), "assistant.replay")}
@@ -1345,19 +1357,28 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                     }
                                 })
                             }}
-                            {move || replay.get().map(|value| {
-                                let identical = value.get("diff")
-                                    .and_then(|diff| diff.get("identical"))
-                                    .and_then(|flag| flag.as_bool())
-                                    .unwrap_or(false);
-                                if identical {
-                                    view! { <div class="muted">"replay · identical"</div> }.into_any()
-                                } else {
-                                    let changed = value.get("diff").cloned().unwrap_or(serde_json::Value::Null);
-                                    view! {
-                                        <div class="muted">"replay · differs"</div>
-                                        <pre style="white-space:pre-wrap;">{changed.to_string()}</pre>
-                                    }.into_any()
+                            {move || replay.get().map(|answer| match answer {
+                                // The server's own words: explain() would call a
+                                // context that failed to compile "too large".
+                                Err(failure) => view! {
+                                    <div class="muted" role="alert">
+                                        {move || i18n::t(&language.get(), "assistant.replay_failed")}": "{failure}
+                                    </div>
+                                }.into_any(),
+                                Ok(value) => {
+                                    let identical = value.get("diff")
+                                        .and_then(|diff| diff.get("identical"))
+                                        .and_then(|flag| flag.as_bool())
+                                        .unwrap_or(false);
+                                    if identical {
+                                        view! { <div class="muted">{move || i18n::t(&language.get(), "assistant.replay_identical")}</div> }.into_any()
+                                    } else {
+                                        let changed = value.get("diff").cloned().unwrap_or(serde_json::Value::Null);
+                                        view! {
+                                            <div class="muted">{move || i18n::t(&language.get(), "assistant.replay_differs")}</div>
+                                            <pre style="white-space:pre-wrap;">{changed.to_string()}</pre>
+                                        }.into_any()
+                                    }
                                 }
                             })}
                         </div>
@@ -1431,32 +1452,32 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                             let Some(file) = files.get(0) else {
                                 return;
                             };
-                            let reader = web_sys::FileReader::new().ok();
-                            let Some(reader) = reader else { return };
-                            let reader_for_load = reader.clone();
-                            let onload = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
-                                if let Ok(result) = reader_for_load.result()
-                                    && let Some(data) = result.as_string() {
-                                        // Outlives the view: a write is finished even if the view closes.
-                                        spawn_local(async move {
-                                            match api::recognize_image(&data).await {
-                                                Ok(vision) => {
-                                                    attachments.update(|list| {
-                                                        list.push((
-                                                            "position".into(),
-                                                            format!("from image ({:.0}%)", vision.confidence * 100.0),
-                                                            vision.placement,
-                                                        ));
-                                                    });
-                                                }
-                                                Err(failure) => error.set(failure),
-                                            }
-                                        });
+                            let name = file.name();
+                            crate::model::read_file_as(&file, crate::model::ReadAs::DataUrl, move |data| {
+                                let Some(data) = data else {
+                                    let _ = error.try_set(i18n::tf(
+                                        &language.get_untracked(),
+                                        "assistant.image_unreadable",
+                                        &[("name", name)],
+                                    ));
+                                    return;
+                                };
+                                // Outlives the view: a write is finished even if the view closes.
+                                spawn_local(async move {
+                                    match api::recognize_image(&data).await {
+                                        Ok(vision) => {
+                                            attachments.update(|list| {
+                                                list.push((
+                                                    "position".into(),
+                                                    format!("from image ({:.0}%)", vision.confidence * 100.0),
+                                                    vision.placement,
+                                                ));
+                                            });
+                                        }
+                                        Err(failure) => error.set(failure),
                                     }
+                                });
                             });
-                            reader.set_onload(Some(onload.as_ref().unchecked_ref()));
-                            onload.forget();
-                            let _ = reader.read_as_data_url(&file);
                         }
                     />
                 </div>

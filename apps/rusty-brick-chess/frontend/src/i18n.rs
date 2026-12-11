@@ -2181,6 +2181,26 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("assistant.stop", "Stop", "Detener"),
     ("assistant.context", "Context", "Contexto"),
     ("assistant.replay", "Replay", "Reproducir"),
+    (
+        "assistant.replay_identical",
+        "replay · identical",
+        "repetición · idéntica",
+    ),
+    (
+        "assistant.replay_differs",
+        "replay · differs",
+        "repetición · difiere",
+    ),
+    (
+        "assistant.replay_failed",
+        "replay · failed",
+        "repetición · falló",
+    ),
+    (
+        "assistant.image_unreadable",
+        "could not read {name}",
+        "no se pudo leer {name}",
+    ),
     ("assistant.canonical", "Canonical prompt", "Prompt canónico"),
     (
         "assistant.legacy_context",
