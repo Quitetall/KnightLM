@@ -135,6 +135,64 @@ fn a_failed_annotation_replace_keeps_the_old_annotation() {
     assert_eq!(kept[0].comment.as_deref(), Some("first"));
 }
 
+/// An imported study is written whole: a chapter refused part way leaves no
+/// study, chapter, board or revision of it behind.
+#[test]
+fn a_study_import_that_fails_part_way_stores_nothing() {
+    let db = Db::open_memory().unwrap();
+    let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    let chapter = |title: &str| rbc_db::NewChapter {
+        title: title.into(),
+        start_fen: start.into(),
+        notes_md: String::new(),
+        content_json: Some(r#"{"moves":["e4"]}"#.into()),
+        boards: vec![rbc_db::NewBoard {
+            title: "Imported".into(),
+            start_fen: start.into(),
+            content_json: r#"{"moves":["d4"]}"#.into(),
+        }],
+    };
+    let study = rbc_db::NewStudy {
+        title: "Imported study".into(),
+        description_md: String::new(),
+        chapters: vec![chapter("One"), chapter("Two")],
+    };
+    let imported = db.import_study(&study).unwrap();
+    let chapters = db.chapters(&imported.id).unwrap();
+    assert_eq!(chapters.len(), 2);
+    let boards = db.chapter_boards(&chapters[1]).unwrap();
+    let shown: Vec<_> = boards
+        .iter()
+        .map(|board| (board.content_json.as_str(), board.revision))
+        .collect();
+    assert_eq!(
+        shown,
+        [(r#"{"moves":["e4"]}"#, 2), (r#"{"moves":["d4"]}"#, 2)]
+    );
+
+    let rows = |db: &Db| -> Vec<i64> {
+        let conn = db.connection_for_test();
+        ["studies", "study_chapters", "boards", "board_revisions"]
+            .iter()
+            .map(|table| {
+                conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .unwrap()
+            })
+            .collect()
+    };
+    let before = rows(&db);
+    db.connection_for_test()
+        .execute_batch(
+            "CREATE TRIGGER refuse BEFORE INSERT ON study_chapters WHEN NEW.title = 'Two'
+             BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        )
+        .unwrap();
+    assert!(db.import_study(&study).is_err());
+    assert_eq!(rows(&db), before);
+}
+
 /// A setting is refused part-way through the list: the ones before it must not
 /// be saved without it.
 #[test]

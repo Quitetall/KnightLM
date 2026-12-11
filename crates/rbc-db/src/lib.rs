@@ -50,7 +50,7 @@ pub use providers::ProviderRow;
 pub use puzzles::{Puzzle, PuzzleAttempt};
 pub use refusal::Refusal;
 pub use repertoire::{Repertoire, RepertoireCard};
-pub use studies::{Chapter, Study, StudyProgress, StudyVersion};
+pub use studies::{Chapter, NewBoard, NewChapter, NewStudy, Study, StudyProgress, StudyVersion};
 pub use workspaces::Workspace;
 
 use anyhow::{Context, Result};

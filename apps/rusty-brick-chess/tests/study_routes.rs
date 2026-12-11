@@ -59,3 +59,54 @@ async fn a_study_body_of_the_wrong_shape_is_refused() {
         "Endgames"
     );
 }
+
+/// Each import route stores the study it reads: a chapter per game or per
+/// bundle chapter, each board holding its moves.
+#[tokio::test]
+async fn a_study_import_stores_every_chapter_with_its_moves() {
+    let state = state();
+    let pgn = "[Event \"Italian\"]\n\n1. e4 e5 2. Nf3 *\n\n[Event \"?\"]\n\n1. d4 *\n";
+    let (status, body) = call(
+        &state,
+        "POST",
+        "/api/studies/import-pgn",
+        Some(json!({ "pgn": pgn })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["title"], "Imported study");
+    assert_eq!(body["chapters"], 2);
+    let id = body["study_id"].as_str().unwrap().to_owned();
+    let chapters = state.db.chapters(&id).unwrap();
+    let titles: Vec<_> = chapters.iter().map(|c| c.title.as_str()).collect();
+    assert_eq!(titles, ["Italian", "Chapter 2"]);
+    let moves = |board: &rbc_db::Board| {
+        let content: serde_json::Value = serde_json::from_str(&board.content_json).unwrap();
+        content["moves"].clone()
+    };
+    let boards = state.db.chapter_boards(&chapters[0]).unwrap();
+    assert_eq!(boards.len(), 1);
+    assert_eq!(moves(&boards[0]), json!(["e4", "e5", "Nf3"]));
+
+    let (status, bundle) = call(&state, "GET", &format!("/api/studies/{id}/bundle"), None).await;
+    assert_eq!(status, StatusCode::OK, "{bundle}");
+    let (status, body) = call(&state, "POST", "/api/studies/import", Some(bundle)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        (body["chapters"].clone(), body["boards"].clone()),
+        (json!(2), json!(2))
+    );
+    let copy = state
+        .db
+        .chapters(body["study_id"].as_str().unwrap())
+        .unwrap();
+    let imported: Vec<_> = state
+        .db
+        .chapter_boards(&copy[0])
+        .unwrap()
+        .into_iter()
+        .filter(|board| board.title == "Imported")
+        .collect();
+    assert_eq!(imported.len(), 1);
+    assert_eq!(moves(&imported[0]), json!(["e4", "e5", "Nf3"]));
+}
