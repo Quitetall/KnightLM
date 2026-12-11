@@ -6,7 +6,7 @@ use crate::views::{AppState, DockState, SettingsState};
 use leptos::prelude::*;
 
 pub(super) fn dock(ctx: AppState) -> impl IntoView {
-    let DockState { dock, .. } = ctx.dock;
+    let dock = ctx.dock.dock;
     let language = ctx.settings.language;
     move || {
         let kind = dock.get();

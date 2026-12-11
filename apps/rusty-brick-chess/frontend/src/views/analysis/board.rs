@@ -156,73 +156,73 @@ fn recorded_board(ctx: AppState, preview: Preview) -> impl IntoView {
     let persist_settings = crate::handlers::persist_settings(ctx);
     view! {
         <div class="recorded-board" hidden=move || preview.active()>
-        <Board
-            pgn=selected_pgn
-            title=Signal::derive(move || selected_title.get())
-            on_position=Callback::new(move |f: String| fen.set(f))
-            on_variant=Callback::new(move |variant: String| board_variant.set(variant))
-            on_ply=Callback::new(move |p: usize| tree_ply.set(p))
-            resize_key="analysis"
-            eval=Signal::derive(move || {
-                // Both are cleared when the position changes, so they belong to it.
-                let white = fen.with(|f| white_to_move(f));
-                analysis
-                    .with(|a| a.as_ref().and_then(|a| crate::model::eval_bar(a.score_cp, a.mate, white)))
-                    .or_else(|| {
-                        lines.with(|l| l.first().and_then(|l| crate::model::eval_bar(l.score_cp, l.mate, white)))
-                    })
-            })
-            on_moves=Callback::new(move |(sans, pgn): (Vec<String>, String)| {
-                // A line that is not a Library game lives only on this board:
-                // keep the tab's copy current, so the tree shows it, the tab
-                // keeps it, and closing the tab knows there is something to lose.
-                if selected_game_id.get_untracked().is_none() {
-                    if selected_moves.with_untracked(|m| *m != sans) {
-                        selected_moves.set(sans);
+            <Board
+                pgn=selected_pgn
+                title=Signal::derive(move || selected_title.get())
+                on_position=Callback::new(move |f: String| fen.set(f))
+                on_variant=Callback::new(move |variant: String| board_variant.set(variant))
+                on_ply=Callback::new(move |p: usize| tree_ply.set(p))
+                resize_key="analysis"
+                eval=Signal::derive(move || {
+                    // Both are cleared when the position changes, so they belong to it.
+                    let white = fen.with(|f| white_to_move(f));
+                    analysis
+                        .with(|a| a.as_ref().and_then(|a| crate::model::eval_bar(a.score_cp, a.mate, white)))
+                        .or_else(|| {
+                            lines.with(|l| l.first().and_then(|l| crate::model::eval_bar(l.score_cp, l.mate, white)))
+                        })
+                })
+                on_moves=Callback::new(move |(sans, pgn): (Vec<String>, String)| {
+                    // A line that is not a Library game lives only on this board:
+                    // keep the tab's copy current, so the tree shows it, the tab
+                    // keeps it, and closing the tab knows there is something to lose.
+                    if selected_game_id.get_untracked().is_none() {
+                        if selected_moves.with_untracked(|m| *m != sans) {
+                            selected_moves.set(sans);
+                        }
+                        if selected_pgn.with_untracked(|p| *p != pgn) {
+                            selected_pgn.set(pgn);
+                        }
                     }
-                    if selected_pgn.with_untracked(|p| *p != pgn) {
-                        selected_pgn.set(pgn);
+                })
+                goto=Signal::derive(move || goto_sig.get())
+                play=Signal::derive(move || play_uci.get())
+                load_fen=Signal::derive(move || load_fen_sig.get())
+                on_move=Callback::new(on_board_move)
+                on_play=Callback::new(on_engine_play)
+                animate_last=Signal::derive(move || animate_last_move.get())
+                animation_ms=Signal::derive(move || piece_animation_ms.get())
+                keybinds=Signal::derive(move || keybinds.get())
+                orientation=Signal::derive(move || {
+                    if vs_engine.get() && play_as.get() == "black" {
+                        "black".to_string()
+                    } else {
+                        "white".to_string()
                     }
-                }
-            })
-            goto=Signal::derive(move || goto_sig.get())
-            play=Signal::derive(move || play_uci.get())
-            load_fen=Signal::derive(move || load_fen_sig.get())
-            on_move=Callback::new(on_board_move)
-            on_play=Callback::new(on_engine_play)
-            animate_last=Signal::derive(move || animate_last_move.get())
-            animation_ms=Signal::derive(move || piece_animation_ms.get())
-            keybinds=Signal::derive(move || keybinds.get())
-            orientation=Signal::derive(move || {
-                if vs_engine.get() && play_as.get() == "black" {
-                    "black".to_string()
-                } else {
-                    "white".to_string()
-                }
-            })
-            interaction_disabled=Signal::derive(move || {
-                // The engine's turn: the side to move is not yours.
-                variant_only.get() || (vs_engine.get() && (thinking.get()
-                    || white_to_move(&fen.get()) != (play_as.get() == "white")))
-            })
-            shapes=Signal::derive(move || {
-                let mut list = shapes.get();
-                list.extend(ai_shapes.get());
-                list.extend(preview.arrows());
-                list
-            })
-            on_shape=Callback::new(move |s: brick_chess::Shape| {
-                shapes.update(|v| v.push(s));
-            })
-            on_theme=Callback::new(move |v: String| {
-                settings_theme.set(v);
-                persist_settings();
-            })
-            on_pieces=Callback::new(move |v: String| {
-                settings_pieces.set(v);
-                persist_settings();
-            })
-        />
+                })
+                interaction_disabled=Signal::derive(move || {
+                    // The engine's turn: the side to move is not yours.
+                    variant_only.get() || (vs_engine.get() && (thinking.get()
+                        || white_to_move(&fen.get()) != (play_as.get() == "white")))
+                })
+                shapes=Signal::derive(move || {
+                    let mut list = shapes.get();
+                    list.extend(ai_shapes.get());
+                    list.extend(preview.arrows());
+                    list
+                })
+                on_shape=Callback::new(move |s: brick_chess::Shape| {
+                    shapes.update(|v| v.push(s));
+                })
+                on_theme=Callback::new(move |v: String| {
+                    settings_theme.set(v);
+                    persist_settings();
+                })
+                on_pieces=Callback::new(move |v: String| {
+                    settings_pieces.set(v);
+                    persist_settings();
+                })
+            />
         </div>
     }
 }

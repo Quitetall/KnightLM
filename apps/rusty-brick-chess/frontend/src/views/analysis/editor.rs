@@ -1,5 +1,5 @@
 //! The position editor in the Tools pane: set up a position by hand or
-//! from a picture, then analyse it.
+//! from a picture, and put it on the board.
 
 use crate::i18n;
 use crate::model::*;
