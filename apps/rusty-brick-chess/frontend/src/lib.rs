@@ -212,7 +212,6 @@ pub fn App() -> impl IntoView {
 
     let select_board = handlers::select_board(state);
     let activate_workspace = handlers::activate_workspace(state);
-    let open_study_board = handlers::open_study_board(state);
     let switch_tab = handlers::switch_tab(state);
 
     // Tell a person, once, that the v4 reset moved their old tabs aside.
@@ -330,7 +329,7 @@ pub fn App() -> impl IntoView {
             if let Some(ws) = session.workspaces.iter().find(|w| w.key == active) {
                 selected_pgn.set(ws.pgn.clone());
                 selected_title.set(ws.title.clone());
-                selected_game_id.set(ws.game_id);
+                selected_game_id.set(ws.game_id());
                 selected_moves.set(ws.moves.clone());
                 board_variant.set(ws.variant.clone());
                 variant_only.set(ws.preview_only);
@@ -347,26 +346,34 @@ pub fn App() -> impl IntoView {
     };
 
     Effect::new(move |_| {
-        if let Some(session) = read_session() {
-            apply_session(session);
-            session_restored.set(true);
-            return;
-        }
         let client = client_for_restore.clone();
         spawn_detached(async move {
-            let loaded = api::with_retries(|| api::load_session(&client)).await;
-            match loaded {
-                Ok(Some(raw)) => match serde_json::from_str::<Session>(&raw) {
-                    Ok(session) => {
-                        apply_session(session);
-                        session_restored.set(true);
-                    }
-                    Err(error) => status.set(format!(
-                        "{} ({error})",
-                        i18n::t(&language.get_untracked(), "status.session_unloaded")
-                    )),
+            // Game ids are rows of one database file: a saved tab's game is
+            // settled against the file open now before any tab is shown.
+            let open = api::with_retries(api::databases)
+                .await
+                .ok()
+                .and_then(|list| open_database(&list));
+            let saved = match read_session() {
+                Some(session) => Ok(Some(session)),
+                None => match api::with_retries(|| api::load_session(&client)).await {
+                    Ok(Some(raw)) => serde_json::from_str::<Session>(&raw)
+                        .map(Some)
+                        .map_err(|error| error.to_string()),
+                    Ok(None) => Ok(None),
+                    Err(error) => Err(error),
                 },
-                Ok(None) => session_restored.set(true),
+            };
+            match saved {
+                Ok(session) => {
+                    if let Some(mut session) = session {
+                        if let Some(open) = &open {
+                            session.settle_games(open);
+                        }
+                        apply_session(session);
+                    }
+                    session_restored.set(true);
+                }
                 // Saving stays off: the saved boards are kept, not overwritten
                 // by this visit's empty ones.
                 Err(error) => status.set(format!(
@@ -566,9 +573,7 @@ pub fn App() -> impl IntoView {
     let play_view = move || views::play::play(state);
 
     let practice_view = move || views::practice::practice(state);
-    let study_view = move || {
-        view! { <views::study::StudyView language=language message=status open_in_analysis=UnsyncCallback::new(open_study_board) /> }
-    };
+    let study_view = move || views::study::study(state);
     let compare_view = move || {
         view! { <views::compare::CompareView ctx=state /> }
     };

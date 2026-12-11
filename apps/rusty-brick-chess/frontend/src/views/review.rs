@@ -102,7 +102,7 @@ pub fn review(ctx: AppState) -> impl IntoView {
         workspaces.with(|list| {
             list.iter()
                 .find(|w| w.key == active && w.kind == WorkspaceKind::Review)
-                .and_then(|w| w.game_id)
+                .and_then(|w| w.game_id())
         })
     });
     move || match game.get() {
