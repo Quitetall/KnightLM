@@ -247,6 +247,48 @@ pub struct ApprovalQueue {
     pub pending: Vec<ApprovalRequest>,
 }
 
+/// The canonical outcome of a tool invocation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolResult {
+    /// The id of the tool call this result answers.
+    pub call_id: String,
+    /// The tool name, repeated for observable transcripts.
+    pub tool: String,
+    /// Whether the tool did what was asked.
+    pub ok: bool,
+    /// Stable result code, from `rbc_ai::protocol::result_code`.
+    pub code: String,
+    /// Short summary shown in a tool card.
+    pub summary: String,
+    /// Structured payload; shape depends on the tool.
+    #[serde(default)]
+    pub data: Option<Value>,
+    /// The new board/study revision when the call wrote content.
+    #[serde(default)]
+    pub revision: Option<u64>,
+    /// Audit row id when the call was recorded.
+    #[serde(default)]
+    pub audit_id: Option<String>,
+    /// Failure details when `ok` is false.
+    #[serde(default)]
+    pub error: Option<ErrorInfo>,
+}
+
+/// A normalized error, suitable for both provider and tool failures.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ErrorInfo {
+    /// Stable machine-readable code, for example `provider_timeout`.
+    pub code: String,
+    /// Human-readable message. Secrets must already be redacted.
+    pub message: String,
+    /// Whether retrying the same operation may succeed.
+    #[serde(default)]
+    pub retryable: bool,
+    /// Optional provider-specific error code.
+    #[serde(default)]
+    pub provider_code: Option<String>,
+}
+
 /// `POST /api/ai/sessions`. Its scopes are granted through `PUT /permissions`
 /// and its board through `POST /target`, where they are checked.
 #[derive(Debug, Clone, Serialize, Deserialize)]

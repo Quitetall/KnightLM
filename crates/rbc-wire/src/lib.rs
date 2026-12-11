@@ -28,8 +28,8 @@ pub use accounts::{
 };
 pub use ai::{
     AiMatch, AiSession, AiTurn, ApprovalQueue, ApprovalRequest, ApprovalStatus, Cancelled,
-    CompileContext, CreateAiSession, Origin, PermissionScope, RenameAiSession, SendAiTurn,
-    SessionMode, SetAiTarget, SetPermissions,
+    CompileContext, CreateAiSession, ErrorInfo, Origin, PermissionScope, RenameAiSession,
+    SendAiTurn, SessionMode, SetAiTarget, SetPermissions, ToolResult,
 };
 pub use analysis::{
     AnalyzeBody, AnalyzeReply, ConsoleCommand, ConsoleOutput, ConsoleStart, ConsoleStarted,

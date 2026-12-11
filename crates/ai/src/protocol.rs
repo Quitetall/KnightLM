@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use rbc_wire::{ApprovalRequest, ApprovalStatus, SessionMode};
+pub use rbc_wire::{ApprovalRequest, ApprovalStatus, ErrorInfo, SessionMode, ToolResult};
 
 /// Who produced a turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -70,21 +70,6 @@ pub struct Usage {
     pub latency_ms: u64,
 }
 
-/// A normalized error, suitable for both provider and tool failures.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ErrorInfo {
-    /// Stable machine-readable code, for example `provider_timeout`.
-    pub code: String,
-    /// Human-readable message. Secrets must already be redacted.
-    pub message: String,
-    /// Whether retrying the same operation may succeed.
-    #[serde(default)]
-    pub retryable: bool,
-    /// Optional provider-specific error code.
-    #[serde(default)]
-    pub provider_code: Option<String>,
-}
-
 /// A tool invocation proposed by the model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ToolCall {
@@ -105,33 +90,6 @@ impl ToolCall {
             arguments,
         }
     }
-}
-
-/// The canonical outcome of a tool invocation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ToolResult {
-    /// The [`ToolCall::id`] this result answers.
-    pub call_id: String,
-    /// The tool name, repeated for observable transcripts.
-    pub tool: String,
-    /// Whether the tool did what was asked.
-    pub ok: bool,
-    /// Stable result code, see [`result_code`].
-    pub code: String,
-    /// Short summary shown in a tool card.
-    pub summary: String,
-    /// Structured payload; shape depends on the tool.
-    #[serde(default)]
-    pub data: Option<Value>,
-    /// The new board/study revision when the call wrote content.
-    #[serde(default)]
-    pub revision: Option<u64>,
-    /// Audit row id when the call was recorded.
-    #[serde(default)]
-    pub audit_id: Option<String>,
-    /// Failure details when `ok` is false.
-    #[serde(default)]
-    pub error: Option<ErrorInfo>,
 }
 
 /// Result codes shared by tools and the event stream.
