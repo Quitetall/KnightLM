@@ -450,19 +450,25 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
         });
     };
 
-    let send = move || {
+    // Sends the composer's draft, or `resend`: a stored message sent again as
+    // it is, which already carries its attachments and leaves the draft alone.
+    let send = move |resend: Option<String>| {
         let Some(id) = selected.get_untracked() else {
             error.set(i18n::t(&language.get_untracked(), "assistant.no_session").to_string());
             return;
         };
-        let mut message = draft.get_untracked().trim().to_owned();
+        let from_composer = resend.is_none();
+        let mut message = resend
+            .unwrap_or_else(|| draft.get_untracked())
+            .trim()
+            .to_owned();
         if message.is_empty() || in_flight.with_untracked(Option::is_some) {
             return;
         }
         // Attachments travel in the message text, in a block the model can read
         // and a person can see in the transcript afterwards.
         let attached = attachments.get_untracked();
-        if !attached.is_empty() {
+        if from_composer && !attached.is_empty() {
             let refs = attached
                 .iter()
                 .map(|(kind, label, value)| format!("- {kind}: {label} ({value})"))
@@ -472,7 +478,9 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
         }
         let fen = fen.get_untracked();
         let fen = (!fen.trim().is_empty()).then_some(fen);
-        draft.set(String::new());
+        if from_composer {
+            draft.set(String::new());
+        }
         error.set(String::new());
         in_flight.set(Some(id.clone()));
         live_text.set(String::new());
@@ -1526,7 +1534,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                         }
                                     } else {
                                         ev.prevent_default();
-                                        send();
+                                        send(None);
                                     }
                                 }
                                 "Escape" => {
@@ -1569,7 +1577,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                     }
                                 });
                             } else {
-                                send();
+                                send(None);
                             }
                         }
                     >
@@ -1626,8 +1634,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                 .into_iter().rfind(|turn| turn.role == "user")
                                 .map(|turn| turn.content);
                             if let Some(content) = last_user {
-                                draft.set(content);
-                                send();
+                                send(Some(content));
                             }
                         }
                     >
