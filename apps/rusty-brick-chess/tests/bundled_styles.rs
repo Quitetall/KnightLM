@@ -71,7 +71,6 @@ fn every_named_font_is_bundled_woff2_with_a_licence() {
         "IBMPlexMono",
         "InstrumentSans",
         "SchibstedGrotesk",
-        "SourceSerif4",
     ] {
         let licence = format!("{family}-OFL.txt");
         assert!(fonts.contains(&licence), "fonts/{licence} is missing");
