@@ -10,6 +10,7 @@ mod ai;
 mod analysis;
 mod assets;
 mod boards;
+mod compare;
 mod dock;
 mod games;
 mod play;
@@ -39,6 +40,10 @@ pub use assets::{PieceSet, PieceSetUpload, Recognition, SoundUpload, VisionImage
 pub use boards::{
     Board, CopyBoard, CreateBoard, CreateWorkspace, ReparentBoard, UpdateBoard, Workspace,
 };
+pub use compare::{
+    BoardDiff, Change, ChapterDiff, CompareMarkdown, CompareScope, DiffReport, FieldChange,
+    LuaDiff, ProgressDiff, ScopeState, StudySummary, TextDiff,
+};
 pub use dock::{Arrow, Circle, ClientAction, DEFAULT_COLOR, DockChat, DockReply};
 pub use games::{
     AddTreeMove, Annotation, Collection, Continuation, DatabaseInfo, EvalRow, EventRow, Explorer,
@@ -63,9 +68,9 @@ pub use settings::{
     EngineEntry, SaveSession, SessionNotice, Settings, SettingsInput, StoredSession, UI_LOOKS,
 };
 pub use studies::{
-    Chapter, CompareMarkdown, CompareScope, CreateChapter, CreateStudy, DEFAULT_READER,
-    NewChapterBoard, PrimaryBoard, PublishStudy, ReorderChapters, ScopeState, SetProgress, Study,
-    StudyProgress, StudyVersion, UpdateChapter, UpdateStudy,
+    Chapter, CreateChapter, CreateStudy, DEFAULT_READER, NewChapterBoard, PrimaryBoard,
+    PublishStudy, ReorderChapters, SetProgress, Study, StudyProgress, StudyVersion, UpdateChapter,
+    UpdateStudy,
 };
 pub use tournaments::{
     CreateTournament, LeaderboardRow, ModelMetrics, ScheduledTournament, StandingRow, StartedGame,

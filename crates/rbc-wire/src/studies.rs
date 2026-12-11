@@ -156,56 +156,10 @@ pub struct SetProgress {
     pub mastery: Option<f64>,
 }
 
-/// Two studies to compare, as stored and as a client sends them.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct CompareScope {
-    pub left: String,
-    pub right: String,
-}
-
-/// What `/api/compare/scope` answers: the two studies, while a scope is set.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ScopeState {
-    pub active: bool,
-    #[serde(flatten)]
-    pub scope: Option<CompareScope>,
-}
-
-/// `GET /api/compare?format=markdown`: the comparison as Markdown.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CompareMarkdown {
-    pub markdown: String,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn the_compare_scope_answer_keeps_its_json_shape() {
-        let off = ScopeState {
-            active: false,
-            scope: None,
-        };
-        assert_eq!(
-            serde_json::to_value(&off).unwrap(),
-            json!({"active": false})
-        );
-        let on = ScopeState {
-            active: true,
-            scope: Some(CompareScope {
-                left: "a".into(),
-                right: "b".into(),
-            }),
-        };
-        assert_eq!(
-            serde_json::to_value(&on).unwrap(),
-            json!({"active": true, "left": "a", "right": "b"})
-        );
-        let read: ScopeState = serde_json::from_value(json!({"active": false})).unwrap();
-        assert_eq!(read.scope, None);
-    }
 
     #[test]
     fn progress_that_names_no_reader_is_kept_under_the_default_one() {

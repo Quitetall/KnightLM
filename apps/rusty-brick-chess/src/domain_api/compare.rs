@@ -1,4 +1,5 @@
-use rbc_wire::{CompareScope, ScopeState};
+use axum::response::{IntoResponse, Response};
+use rbc_wire::{CompareMarkdown, CompareScope, ScopeState};
 
 use super::*;
 
@@ -116,7 +117,7 @@ pub struct CompareQuery {
 pub async fn compare_studies(
     State(state): State<AppState>,
     Query(query): Query<CompareQuery>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Response, ApiError> {
     let CompareQuery {
         left,
         right,
@@ -127,9 +128,8 @@ pub async fn compare_studies(
         .with_db(move |db| rbc_ai::diff::diff_studies(db, &left, &right, user.as_deref()))
         .await?;
     if format.as_deref() == Some("markdown") {
-        return Ok(Json(serde_json::to_value(rbc_wire::CompareMarkdown {
-            markdown: rbc_ai::diff::to_markdown(&report),
-        })?));
+        let markdown = rbc_ai::diff::to_markdown(&report);
+        return Ok(Json(CompareMarkdown { markdown }).into_response());
     }
-    Ok(Json(serde_json::to_value(&report)?))
+    Ok(Json(report).into_response())
 }

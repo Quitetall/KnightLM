@@ -7,8 +7,9 @@
 //! not. A comparison that reported "changed" for everything would pass a
 //! positive-only suite.
 
-use rbc_ai::diff::{Change, DiffReport, diff_studies, to_markdown};
+use rbc_ai::diff::{diff_studies, to_markdown};
 use rbc_db::Db;
+use rbc_wire::{Change, DiffReport};
 
 const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
