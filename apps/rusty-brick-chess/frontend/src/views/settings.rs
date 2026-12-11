@@ -4,12 +4,11 @@ use crate::api;
 use crate::board::Keybinds;
 use crate::focus::focus_soon;
 use crate::i18n;
-use crate::latest::{Latest, spawn_in_view};
+use crate::latest::{Latest, spawn_detached, spawn_in_view};
 use crate::views::AppCtx;
 use crate::views::AppState;
 use crate::views::number_input::{on_number_commit, on_number_input};
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 
 /// Where one rebindable key is kept.
 type KeyField = fn(&mut Keybinds) -> &mut String;
@@ -314,7 +313,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                                         on:click=move |_| {
                                                             let name = name_for_delete.clone();
                                                             // Outlives the view: a write is finished even if the view closes.
-                                                            spawn_local(async move {
+                                                            spawn_detached(async move {
                                                                 match api::delete_piece_set(&name).await {
                                                                     Ok(list) => {
                                                                         custom_sets.set(list);
@@ -799,7 +798,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                             let id = id_test.clone();
                                             provider_busy.update(|n| *n += 1);
                                             // Outlives the view: a write is finished even if the view closes.
-                                            spawn_local(async move {
+                                            spawn_detached(async move {
                                                 match api::test_provider(&id).await {
                                                     Ok(test) => provider_status.set(match test.error {
                                                         None => format!("ok: {} model(s) in {} ms", test.models, test.latency_ms),
@@ -921,7 +920,7 @@ fn provider_write<T: 'static>(
     load_providers: impl Fn() + 'static,
 ) {
     // Outlives the view: a write is finished even if the view closes.
-    spawn_local(async move {
+    spawn_detached(async move {
         match write.await {
             Ok(_) => {
                 provider_status.set(String::new());

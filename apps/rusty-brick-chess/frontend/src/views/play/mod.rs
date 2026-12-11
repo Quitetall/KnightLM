@@ -9,9 +9,8 @@
 mod knightlm;
 pub mod seats;
 
-use crate::latest::spawn_in_view;
+use crate::latest::{spawn_detached, spawn_in_view};
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 use serde_json::{Value, json};
 
 use crate::ai_api;
@@ -142,7 +141,7 @@ impl Models {
         // Outlives the view: `scanning` is Play's, but the Scan button sits in a panel that
         // is rebuilt when the opponent or the game changes; cancelled with that panel, the
         // scan would leave `scanning` set and the button disabled.
-        spawn_local(async move {
+        spawn_detached(async move {
             if let Ok(endpoints) = db_api::scan_local_providers().await {
                 let responding: Vec<_> = endpoints.into_iter().filter(|e| e.responding).collect();
                 self.lamu_up
@@ -252,7 +251,7 @@ impl Models {
     fn save_chat(self) {
         let (chat, coach) = (self.chat_on.get_untracked(), self.coach.get_untracked());
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_detached(async move {
             if let Err(error) = db_api::save_chat_seats(chat, coach).await {
                 let _ = self.lamu_status.try_set(plain(&error));
             }
@@ -279,7 +278,7 @@ impl Models {
             format!("Unloading {LAMU_KNIGHTLM}…")
         });
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_detached(async move {
             match ai_api::manage_lamu_model(action, LAMU_KNIGHTLM).await {
                 Ok(()) if action == "load" => {
                     self.lamu_status.set(format!("{LAMU_KNIGHTLM} is loaded"));
@@ -513,7 +512,7 @@ impl Play {
         self.busy.set(true);
         self.clear_game_state();
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_detached(async move {
             let created = ai_api::create_ai_match(config.clone()).await;
             if !self.alive.current() {
                 return;
@@ -559,7 +558,7 @@ impl Play {
                 self.message.set(String::new());
                 // Outlives the view: "Use the test bot" starts a game and is removed by its own
                 // click, which would cancel the start and leave Play busy for good.
-                spawn_local(async move {
+                spawn_detached(async move {
                     let seat = self.models.seat_for(&key, &default_model, &lang).await;
                     if !self.alive.current() {
                         return;
@@ -590,7 +589,7 @@ impl Play {
         // Outlives the view: as in `start`, the setup panel that holds the
         // button may be rebuilt while the model starts, which would cancel this
         // and leave Play busy for good.
-        spawn_local(async move {
+        spawn_detached(async move {
             let seat = self.models.seat_for(&key, &default_model, &lang).await;
             if !self.alive.current() {
                 return;
@@ -615,7 +614,7 @@ impl Play {
         self.sending.set(Some(uci.clone()));
         self.message.set(String::new());
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_detached(async move {
             let reply = ai_api::match_action(&id, "move", json!({"mv": uci})).await;
             if !self.alive.current() {
                 return;
@@ -645,7 +644,7 @@ impl Play {
         self.busy.set(true);
         self.message.set(String::new());
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_detached(async move {
             let reply = ai_api::match_action(&id, action, body).await;
             if !self.alive.current() {
                 return;
@@ -684,7 +683,7 @@ impl Play {
         self.busy.set(true);
         self.message.set(String::new());
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_detached(async move {
             let mut last = None;
             for _ in 0..if twice { 2 } else { 1 } {
                 let reply = ai_api::match_action(&id, "takeback", json!({})).await;
@@ -763,7 +762,7 @@ impl Play {
         let ctx = self.ctx;
         let lang = self.language.get_untracked();
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_detached(async move {
             // Saving finishes after you leave Play, so reads here may find the
             // view's signals gone: try_ reads, and writes to gone signals are
             // dropped.
@@ -822,7 +821,7 @@ impl Play {
             .map(|(provider, model)| json!({"provider": provider, "model": model}));
         let body = json!({"message": text, "coach": coach, "summary": summary, "history": history});
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_detached(async move {
             let reply = ai_api::match_action(&id, "chat", body).await;
             if !self.alive.current() {
                 return;
@@ -874,7 +873,7 @@ impl Play {
         // In flight: the 200 ms timer must not send a second report meanwhile.
         self.flagged.set(Some((id.clone(), plies, i64::MAX)));
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_detached(async move {
             let reply = ai_api::match_action(&id, "tick", json!({})).await;
             if !self.alive.current() {
                 return;

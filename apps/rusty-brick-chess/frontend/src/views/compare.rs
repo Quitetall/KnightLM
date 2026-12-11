@@ -4,9 +4,8 @@
 //! sees as a compact directory, so the question you ask about a comparison is
 //! about the comparison you are looking at.
 
-use crate::latest::{Latest, spawn_in_view};
+use crate::latest::{Latest, spawn_detached, spawn_in_view};
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 
 use crate::api::{self, StudyInfo};
 use crate::i18n;
@@ -77,7 +76,7 @@ pub fn CompareView(ctx: AppCtx) -> impl IntoView {
         };
         let ticket = shown.ticket();
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::set_compare_scope(&l, &r).await {
                 Ok(_) => {
                     if !ticket.current() {
@@ -176,7 +175,7 @@ pub fn CompareView(ctx: AppCtx) -> impl IntoView {
                             return;
                         };
                         // Outlives the view: a write is finished even if the view closes.
-                        spawn_local(async move {
+                        spawn_detached(async move {
                             match api::compare_markdown(&l, &r).await {
                                 Ok(markdown) => crate::model::download("diff.md", &markdown),
                                 Err(error) => message.set(error),
@@ -228,7 +227,7 @@ pub fn CompareView(ctx: AppCtx) -> impl IntoView {
                                 on:click=move |_| {
                                     let ticket = shown.ticket();
                                     // Outlives the view: a write is finished even if the view closes.
-                                    spawn_local(async move {
+                                    spawn_detached(async move {
                                         // Clear only what the server cleared, or the
                                         // scope would come back on the next visit.
                                         if let Err(error) = api::clear_compare_scope().await {

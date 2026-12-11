@@ -1,9 +1,8 @@
 //! The Tournaments page: model tournaments, their pairings and standings, and the
 //! leaderboard across every rated game.
 
-use crate::latest::{Latest, spawn_in_view};
+use crate::latest::{Latest, spawn_detached, spawn_in_view};
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 
 use crate::ai_api;
 use crate::i18n;
@@ -74,7 +73,7 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
         };
         tour_busy.set(true);
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_detached(async move {
             let response = ai_api::tournament_action(&id, action).await;
             if tournament_id.try_get_untracked().flatten().as_deref() == Some(&id) {
                 match response {
@@ -225,7 +224,7 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
                                         .collect();
                                     let log = tour_log;
                                     // Outlives the view: a write is finished even if the view closes.
-                                    spawn_local(async move {
+                                    spawn_detached(async move {
                                         match ai_api::create_tournament(&name, &format, &competitors).await {
                                             Ok(created) => {
                                                 reload_tournaments();
@@ -252,7 +251,7 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
                             <button class="tournament-export" on:click=move |_| {
                                 if let Some(id) = tournament_id.get_untracked() {
                                     // Outlives the view: a write is finished even if the view closes.
-                                    spawn_local(async move {
+                                    spawn_detached(async move {
                                         match ai_api::tournament_pgn(&id).await {
                                             Ok(pgn) => crate::model::download("match.pgn", &pgn),
                                             Err(error) => message.set(error),

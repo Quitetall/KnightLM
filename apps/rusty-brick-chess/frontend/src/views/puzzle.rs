@@ -1,7 +1,7 @@
 use crate::api;
 use crate::board::Board;
 use crate::i18n;
-use crate::latest::{Latest, spawn_in_view};
+use crate::latest::{Latest, spawn_detached, spawn_in_view};
 use crate::model::*;
 use crate::views::AppCtx;
 use crate::views::AppState;
@@ -9,7 +9,6 @@ use crate::views::mistakes::{Solver, fetch_you, played, read_solved, unsolved};
 use crate::views::number_input::{on_number_commit, on_number_input};
 use crate::views::you::side;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 
 pub fn puzzle(ctx: AppCtx) -> impl IntoView {
     let AppState {
@@ -87,7 +86,7 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
         }
         puzzle_recorded.set(true);
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::puzzle_attempt(&id, solved).await {
                 Ok((before, after)) => {
                     // The before/after line belongs to this try only; the
@@ -366,7 +365,7 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
                         return;
                     }
                     // Outlives the view: a write is finished even if the view closes.
-                    spawn_local(async move {
+                    spawn_detached(async move {
                         match api::import_puzzles(&csv).await {
                             Ok(n) => {
                                 status.set(i18n::tf(&language.get(), "status.d18", &[("n", n.to_string())]));

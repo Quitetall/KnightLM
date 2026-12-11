@@ -6,9 +6,8 @@
 //! tab is showing and the tab's pinned conversation, and it publishes the open
 //! session and its target board back for the board strip.
 
-use crate::latest::spawn_in_view;
+use crate::latest::{spawn_detached, spawn_in_view};
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 
 use crate::api;
 use wasm_bindgen::JsCast;
@@ -434,7 +433,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
         let title = i18n::t(&language.get_untracked(), "assistant.new_chat").to_string();
         error.set(String::new());
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_detached(async move {
             match ai_api::create_ai_session(&title, "chat").await {
                 Ok(session) => {
                     let id = session.id.clone();
@@ -562,7 +561,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
         }
 
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_detached(async move {
             let result = ai_api::send_ai_message(
                 &id,
                 &message,
@@ -752,7 +751,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                         // The editor stays open until the rename lands, so a
                                         // refused one can be corrected and saved again.
                                         // Outlives the view: a write is finished even if the view closes.
-                                        spawn_local(async move {
+                                        spawn_detached(async move {
                                             match ai_api::rename_ai_session(&id, &title).await {
                                                 Ok(_) => {
                                                     sessions.update(|list| {
@@ -845,7 +844,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                             on:click=move |_| {
                                                 let id = id_archive.clone();
                                                 // Outlives the view: a write is finished even if the view closes.
-                                                spawn_local(async move {
+                                                spawn_detached(async move {
                                                     match ai_api::archive_ai_session(&id).await {
                                                         Ok(()) if alive.current() => {
                                                             sessions_for_archive.update(|list| list.retain(|s| s.id != id));
@@ -1140,7 +1139,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                                 let id = id_approve.clone();
                                                 let msg = msg;
                                                 // Outlives the view: a write is finished even if the view closes.
-                                                spawn_local(async move {
+                                                spawn_detached(async move {
                                                     match ai_api::resolve_approval(&id, true).await {
                                                         Ok(report) => {
                                                             approve.update(|list| list.retain(|a| a.id != id));
@@ -1165,7 +1164,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                             <button on:click=move |_| {
                                                 let id = id_deny.clone();
                                                 // Outlives the view: a write is finished even if the view closes.
-                                                spawn_local(async move {
+                                                spawn_detached(async move {
                                                     match ai_api::resolve_approval(&id, false).await {
                                                         Ok(_) => {
                                                             deny.update(|list| list.retain(|a| a.id != id));
@@ -1189,7 +1188,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                     let ids: Vec<String> = approvals.get_untracked().iter().map(|a| a.id.clone()).collect();
                                     let msg = approvals_msg;
                                     // Outlives the view: a write is finished even if the view closes.
-                                    spawn_local(async move {
+                                    spawn_detached(async move {
                                         let mut failed = 0;
                                         for id in ids {
                                             if ai_api::resolve_approval(&id, true).await.is_err() {
@@ -1239,7 +1238,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                                     in_app_grants.set(Some((id.clone(), scopes.clone())));
                                                     let msg = approvals_msg;
                                                     // Outlives the view: a write is finished even if the view closes.
-                                                    spawn_local(async move {
+                                                    spawn_detached(async move {
                                                         if let Err(error) = ai_api::set_ai_permissions(&id, &scopes).await {
                                                             msg.set(error);
                                                         }
@@ -1459,7 +1458,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                     return;
                                 };
                                 // Outlives the view: a write is finished even if the view closes.
-                                spawn_local(async move {
+                                spawn_detached(async move {
                                     match api::recognize_image(&data).await {
                                         Ok(vision) => {
                                             attachments.update(|list| {
@@ -1588,7 +1587,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                 // Ask the server to stop the turn; the
                                 // stream closes when the turn reports done.
                                 // Outlives the view: a write is finished even if the view closes.
-                                spawn_local(async move {
+                                spawn_detached(async move {
                                     if let Err(error_text) = ai_api::cancel_ai_turn(&id).await {
                                         let _ = error.try_set(error_text);
                                     }

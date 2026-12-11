@@ -1,7 +1,7 @@
 //! Library handlers: the game database, collections, imports, tags, reports, online accounts.
 
+use crate::latest::spawn_detached;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 
 use crate::model::*;
@@ -52,7 +52,7 @@ pub(crate) fn reload(s: AppState) -> impl Fn() + Copy + 'static {
             variant: filter_variant.get_untracked(),
             sort: sort_by.get_untracked(),
         };
-        spawn_local(async move {
+        spawn_detached(async move {
             let result = api::list_games(&filters).await;
             if !ticket.current() {
                 return;
@@ -65,7 +65,7 @@ pub(crate) fn reload(s: AppState) -> impl Fn() + Copy + 'static {
                 Err(e) => status.set(e),
             }
         });
-        spawn_local(async move {
+        spawn_detached(async move {
             if let Ok(list) = api::databases().await {
                 db_list.set(list);
             }
@@ -104,7 +104,7 @@ pub(crate) fn add_collection_clicked(s: AppState) -> impl Fn(MouseEvent) + Copy 
         if name.trim().is_empty() {
             return;
         }
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::create_collection(name.trim()).await {
                 Ok(c) => {
                     new_collection.set(String::new());
@@ -150,7 +150,7 @@ pub(crate) fn switch_db(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + 'sta
         if name.is_empty() {
             return;
         }
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::switch_database(&name).await {
                 Ok(()) => {
                     forget_old_database(s);
@@ -180,7 +180,7 @@ pub(crate) fn create_db(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy +
         if name.trim().is_empty() {
             return;
         }
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::create_database(name.trim()).await {
                 Ok(()) => {
                     new_database.set(String::new());
@@ -213,7 +213,7 @@ pub(crate) fn rename_collection(s: AppState) -> impl Fn(leptos::ev::MouseEvent) 
         if id <= 0 || name.trim().is_empty() {
             return;
         }
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::rename_collection(id, name.trim()).await {
                 Ok(()) => {
                     collection_name.set(String::new());
@@ -249,7 +249,7 @@ pub(crate) fn delete_collection(s: AppState) -> impl Fn(leptos::ev::MouseEvent) 
         if !confirmed {
             return;
         }
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::delete_collection(id).await {
                 Ok(()) => {
                     if active_collection.get_untracked() == Some(id) {
@@ -285,7 +285,7 @@ pub(crate) fn search_position(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + 
         let ticket = library_load.ticket();
         let partial = partial_search.get_untracked();
         let variant = position_variant.get_untracked();
-        spawn_local(async move {
+        spawn_detached(async move {
             let result = api::search_position(&f, partial, &variant).await;
             if !ticket.current() {
                 return;
@@ -321,7 +321,7 @@ pub(crate) fn add_game_to_collection(
         if cid <= 0 {
             return;
         }
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::add_to_collection(cid, gid).await {
                 Ok(()) => {
                     status.set(i18n::t(&language.get(), "status.m00").into());
@@ -349,7 +349,7 @@ pub(crate) fn import(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
             return;
         }
         import_busy.set(true);
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::import_pgn(&text).await {
                 Ok(n) => {
                     status.set(i18n::tf(
@@ -384,7 +384,7 @@ pub(crate) fn import_file(s: AppState) -> impl Fn(String, String) + Copy + 'stat
             ));
             return;
         }
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::import_pgn(&text).await {
                 Ok(n) => {
                     status.set(i18n::tf(
@@ -468,7 +468,7 @@ pub(crate) fn import_online(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Co
         let provider = online_provider.get_untracked();
         let max = online_max.get_untracked();
         status.set(i18n::t(&language.get(), "status.m11").into());
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::import_online(&provider, user.trim(), max).await {
                 Ok((n, skipped)) => {
                     status.set(if skipped > 0 {
@@ -512,7 +512,7 @@ pub(crate) fn classify(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
             return;
         };
         reporting.set(true);
-        spawn_local(async move {
+        spawn_detached(async move {
             let depth = settings_depth.get_untracked();
             let answer = api::game_report(id, depth).await;
             // A report for a game you have since left belongs to that game:
@@ -592,7 +592,7 @@ pub(crate) fn save_tags(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy +
             "black_elo": number(tag_black_elo.get_untracked()),
             "time_control": text(tag_time_control.get_untracked()),
         });
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::save_tags(id, payload).await {
                 Ok(d) => {
                     status.set(i18n::t(&language.get(), "status.m28").into());
@@ -632,7 +632,7 @@ pub(crate) fn delete_current(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + C
         if !confirmed {
             return;
         }
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::delete_game(id).await {
                 Ok(()) => {
                     status.set(i18n::t(&language.get(), "status.m10").into());
@@ -679,7 +679,7 @@ pub(crate) fn link_account(s: AppState) -> impl Fn(&'static str) + Copy + 'stati
             "status.d19",
             &[("provider", provider.to_string())],
         ));
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::link_account(provider, username.trim(), token.as_deref()).await {
                 Ok(list) => {
                     accounts.set(list);
@@ -709,7 +709,7 @@ pub(crate) fn unlink_account(s: AppState) -> impl Fn(&'static str) + Copy + 'sta
     } = s;
     move |provider: &'static str| {
         account_busy.set(true);
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::unlink_account(provider).await {
                 Ok(list) => {
                     accounts.set(list);
@@ -743,7 +743,7 @@ pub(crate) fn import_account(s: AppState) -> impl Fn(&'static str) + Copy + 'sta
             "status.d22",
             &[("provider", provider.to_string())],
         ));
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::import_account(provider, max).await {
                 Ok(count) => {
                     account_msg.set(i18n::tf(
@@ -824,7 +824,7 @@ pub(crate) fn annotate_game(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Co
         };
         annotating.set(true);
         status.set(i18n::t(&language.get(), "status.m32").into());
-        spawn_local(async move {
+        spawn_detached(async move {
             let mut written = 0usize;
             let mut failed = None;
             for m in &report.moves {

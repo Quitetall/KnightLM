@@ -1,5 +1,5 @@
+use crate::latest::spawn_detached;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 
 use crate::ai_api;
 use crate::i18n;
@@ -136,7 +136,7 @@ pub fn boards_bar(ctx: AppCtx) -> impl IntoView {
                         return;
                     };
                     // Outlives the view: a write is finished even if the view closes.
-                    spawn_local(async move {
+                    spawn_detached(async move {
                         match ai_api::set_ai_target(&session, Some(&board)).await {
                             Ok(_) => {
                                 ai_target_board.set(Some(board));

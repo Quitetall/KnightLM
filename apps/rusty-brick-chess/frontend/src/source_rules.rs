@@ -129,9 +129,9 @@ fn board_timers_stop_with_their_board() {
 /// A view's async work is cancelled with the view (`spawn_in_view`), so it
 /// can never read the view's signals after they are gone; that read panics
 /// and takes the whole app down. A task that must finish anyway (a write, or a
-/// load into state that outlives the view) uses `spawn_local`, says why with an
-/// "Outlives the view" comment just above, and checks an `alive()` ticket or uses
-/// `try_` reads after each await.
+/// load into state that outlives the view) uses `spawn_detached`, says why with
+/// an "Outlives the view" comment just above, and checks an `alive()` ticket or
+/// uses `try_` reads after each await.
 #[test]
 fn view_tasks_are_cancelled_with_their_view_or_say_why_not() {
     let mut files = Vec::new();
@@ -141,7 +141,7 @@ fn view_tasks_are_cancelled_with_their_view_or_say_why_not() {
         let text = std::fs::read_to_string(&path).expect("read source");
         let lines: Vec<&str> = text.lines().collect();
         for (n, line) in lines.iter().enumerate() {
-            if !line.contains("spawn_local(") {
+            if !line.contains("spawn_detached(") {
                 continue;
             }
             let said = lines[n.saturating_sub(3)..n]

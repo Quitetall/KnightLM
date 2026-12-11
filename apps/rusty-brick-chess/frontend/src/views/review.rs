@@ -9,9 +9,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use crate::latest::spawn_in_view;
+use crate::latest::{spawn_detached, spawn_in_view};
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 
 use crate::api::{self, EvalRow, GameReport, MoveLabel};
 use crate::board::Board;
@@ -671,7 +670,7 @@ fn ai(rv: Review) -> impl IntoView {
         busy.set(true);
         turns.update(|t| t.push((true, shown)));
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_detached(async move {
             let id = match session.get_value() {
                 Some(id) => Ok(id),
                 None => {

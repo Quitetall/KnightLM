@@ -2,9 +2,8 @@
 //! is on this computer, getting it (about 1.4 GB), and starting it for a game.
 //! Talks to `/api/knightlm/runtime/...`; every failure becomes a sentence.
 
-use crate::latest::spawn_in_view;
+use crate::latest::{spawn_detached, spawn_in_view};
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 use serde_json::Value;
 
 use crate::{api, i18n};
@@ -70,7 +69,7 @@ impl Runtime {
         // it, the loop never asked again and `polling` stayed set, so the panel showed
         // "Downloading" for good.
         // Outlives the view: a write that finds Play's signals gone ends the loop.
-        spawn_local(async move {
+        spawn_detached(async move {
             while let Ok(value) = api::knightlm_runtime().await {
                 let active = matches!(
                     value["phase"]["state"].as_str().unwrap_or(""),
