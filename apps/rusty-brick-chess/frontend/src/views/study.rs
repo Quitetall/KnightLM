@@ -6,7 +6,7 @@
 //! the model, not from here: a published study refuses writes in the repository,
 //! and duplicating a chapter shares its boards rather than cloning them.
 
-use crate::latest::spawn_in_view;
+use crate::latest::{Latest, spawn_in_view};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -45,7 +45,6 @@ pub fn StudyView(
     let board_arrows = RwSignal::new(Vec::<brick_chess::Shape>::new());
     let board_ply = RwSignal::new(0usize);
     let goto_ply = RwSignal::new(None::<usize>);
-    let annotations = RwSignal::new(Vec::<String>::new());
     // The selected board's content and revision, for comments, marks and shapes.
     let move_notes = Notes::new(message);
     let practising = RwSignal::new(false);
@@ -59,17 +58,48 @@ pub fn StudyView(
 
     let reload_studies = move || {
         spawn_in_view(async move {
-            if let Ok(list) = api::list_studies().await {
-                studies.set(list);
+            match api::list_studies().await {
+                Ok(list) => studies.set(list),
+                Err(error) => message.set(error),
             }
         });
     };
+    // A study the server returned replaces the rail's copy and, while it is
+    // still the one open, the open copy.
+    let adopt_study = move |updated: StudyInfo| {
+        studies.update(|list| {
+            if let Some(row) = list.iter_mut().find(|s| s.id == updated.id) {
+                *row = updated.clone();
+            }
+        });
+        open_study.maybe_update(|open| match open {
+            Some(study) if study.id == updated.id => {
+                *study = updated;
+                true
+            }
+            _ => false,
+        });
+    };
 
+    // Only the newest chapter load applies its answer, and none once the view
+    // is gone.
+    let chapters_load = Latest::new();
     let load_chapters = move |study_id: String| {
+        // A reload for a study that is no longer open has nothing to show: a
+        // write finished after the person moved on, or the view is gone. A
+        // try_ read never panics.
+        if !open_study
+            .try_with_untracked(|open| open.as_ref().is_some_and(|s| s.id == study_id))
+            .unwrap_or(false)
+        {
+            return;
+        }
+        let ticket = chapters_load.ticket();
         let study_for_progress = study_id.clone();
-        // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
-            if let Ok(rows) = api::study_progress(&study_for_progress).await {
+        spawn_in_view(async move {
+            if let Ok(rows) = api::study_progress(&study_for_progress).await
+                && ticket.current()
+            {
                 progress.set(
                     rows.into_iter()
                         .map(|row| (row.chapter_id, row.completed))
@@ -78,24 +108,35 @@ pub fn StudyView(
             }
         });
         spawn_in_view(async move {
-            match api::list_chapters(&study_id).await {
+            let answer = api::list_chapters(&study_id).await;
+            if !ticket.current() {
+                return;
+            }
+            match answer {
                 Ok(list) => {
                     // Keep the selection if it still exists; otherwise take the first.
-                    let still_there = active_chapter
-                        .get_untracked()
+                    let previous = active_chapter.get_untracked();
+                    let still_there = previous
+                        .clone()
                         .filter(|id| list.iter().any(|c| &c.id == id));
                     let remembered =
                         api::last_chapter(&study_id).filter(|id| list.iter().any(|c| &c.id == id));
                     let chosen = still_there
                         .or(remembered)
                         .or_else(|| list.first().map(|c| c.id.clone()));
-                    if let Some(chapter) = list.iter().find(|c| Some(c.id.clone()) == chosen) {
-                        notes.set(chapter.notes_md.clone());
-                        let chosen_board = board_ids_of(chapter)
-                            .first()
-                            .cloned()
-                            .unwrap_or_else(|| chapter.primary_board_id.clone());
-                        active_board.set(Some(chosen_board));
+                    if let Some(chapter) = list.iter().find(|c| Some(&c.id) == chosen.as_ref()) {
+                        // Notes that differ from the cached copy of the chapter
+                        // still open are an edit not saved yet: keep them.
+                        let unsaved = previous == chosen
+                            && chapters.with_untracked(|old| {
+                                old.iter().find(|c| c.id == chapter.id).is_some_and(|c| {
+                                    notes.with_untracked(|text| *text != c.notes_md)
+                                })
+                            });
+                        if !unsaved {
+                            notes.set(chapter.notes_md.clone());
+                        }
+                        active_board.set(Some(first_board(chapter)));
                     }
                     active_chapter.set(chosen);
                     chapters.set(list);
@@ -105,11 +146,39 @@ pub fn StudyView(
             }
         });
     };
+    // A chapter write landed: reload the chapters, or say why it failed.
+    let reload_after =
+        move |study_id: String, result: Result<serde_json::Value, String>| match result {
+            Ok(_) => load_chapters(study_id),
+            Err(error) => message.set(error),
+        };
+    let reorder = move |study_id: String, chapter_id: String, delta: isize| {
+        let mut ids: Vec<String> =
+            chapters.with_untracked(|list| list.iter().map(|c| c.id.clone()).collect());
+        let Some(at) = ids.iter().position(|id| *id == chapter_id) else {
+            return;
+        };
+        let Some(to) = at.checked_add_signed(delta).filter(|to| *to < ids.len()) else {
+            return;
+        };
+        ids.swap(at, to);
+        // Outlives the view: a write is finished even if the view closes.
+        spawn_local(async move {
+            let result = api::reorder_chapters(&study_id, &ids).await;
+            reload_after(study_id, result);
+        });
+    };
+    // A study row's click runs under the rail, which is rebuilt whenever a
+    // study in it changes; its chapter load belongs to the view instead, so a
+    // rename landing meanwhile does not cancel it.
+    let view_owner = Owner::current().unwrap_or_default();
 
     reload_studies();
     if let Some(id) = OPEN_NEXT.with(|next| next.borrow_mut().take()) {
         spawn_in_view(async move {
+            // Unless the person opened a study meanwhile.
             if let Ok(list) = api::list_studies().await
+                && open_study.with_untracked(Option::is_none)
                 && let Some(study) = list.into_iter().find(|s| s.id == id)
             {
                 open_study.set(Some(study));
@@ -127,7 +196,6 @@ pub fn StudyView(
             board.set(None);
             board_moves.set(Vec::new());
             board_arrows.set(Vec::new());
-            annotations.set(Vec::new());
             return;
         };
         spawn_in_view(async move {
@@ -146,25 +214,10 @@ pub fn StudyView(
                         })
                         .unwrap_or_default();
                     let shapes = crate::board::shapes_from_content(&content);
-                    let notes: Vec<String> = content
-                        .get("annotations")
-                        .and_then(|a| a.as_array())
-                        .map(|items| {
-                            items
-                                .iter()
-                                .filter_map(|item| {
-                                    item.get("comment")
-                                        .and_then(|c| c.as_str())
-                                        .map(str::to_string)
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    move_notes.load(&loaded, content.clone());
+                    move_notes.load(&loaded, content);
                     practising.set(false);
                     board_moves.set(moves);
                     board_arrows.set(shapes);
-                    annotations.set(notes);
                     board.set(Some(loaded));
                 }
                 Err(error) if active_board.get_untracked().as_deref() == Some(&id) => {
@@ -238,6 +291,7 @@ pub fn StudyView(
                     {move || studies.get().into_iter().map(|study| {
                         let id = study.id.clone();
                         let title = study.title.clone();
+                        let view_owner = view_owner.clone();
                         let selected = move || open_study.get().map(|s| s.id == id).unwrap_or(false);
                         view! {
                             <li
@@ -246,7 +300,7 @@ pub fn StudyView(
                                 on:click=move |_| {
                                     let id = study.id.clone();
                                     open_study.set(Some(study.clone()));
-                                    load_chapters(id);
+                                    view_owner.with(|| load_chapters(id));
                                 }
                             >
                                 <span class="study-row-title">{title.clone()}</span>
@@ -288,7 +342,7 @@ pub fn StudyView(
                                         // Outlives the view: a write is finished even if the view closes.
                                         spawn_local(async move {
                                             match api::update_study(&id, Some(&title), None).await {
-                                                Ok(updated) => open_study.set(Some(updated)),
+                                                Ok(updated) => adopt_study(updated),
                                                 Err(error) => message.set(error),
                                             }
                                         });
@@ -299,12 +353,9 @@ pub fn StudyView(
                                 </span>
                                 <span class="study-progress" title=move || t("study.progress")>
                                     {move || {
-                                        let total = chapters.get().len();
-                                        let done = progress
-                                            .get()
-                                            .into_iter()
-                                            .filter(|(_, complete)| *complete)
-                                            .count();
+                                        let (done, total) = chapters.with(|list| {
+                                            progress.with(|rows| (chapters_done(list, rows), list.len()))
+                                        });
                                         if total == 0 {
                                             String::new()
                                         } else {
@@ -332,13 +383,11 @@ pub fn StudyView(
                                             let id = (*study_id).clone();
                                             // Outlives the view: a write is finished even if the view closes.
                                             spawn_local(async move {
-                                                match api::create_chapter(&id, &title, "").await {
-                                                    Ok(_) => {
-                                                        new_chapter.set(String::new());
-                                                        load_chapters(id);
-                                                    }
-                                                    Err(error) => message.set(error),
+                                                let result = api::create_chapter(&id, &title, "").await;
+                                                if result.is_ok() {
+                                                    new_chapter.set(String::new());
                                                 }
+                                                reload_after(id, result);
                                             });
                                         }
                                     }
@@ -354,7 +403,6 @@ pub fn StudyView(
                                         let id = chapter.id.clone();
                                         let id_dup = chapter.id.clone();
                                         let id_del = chapter.id.clone();
-                                        let id_up = chapter.id.clone();
                                         let title = chapter.title.clone();
                                         let study_for_actions = study_id.clone();
                                         let selected = move || active_chapter.get().as_deref() == Some(id.as_str());
@@ -367,24 +415,14 @@ pub fn StudyView(
                                                     move |_| {
                                                         active_chapter.set(Some(id.clone()));
                                                         let found = chapters
-                                                            .get_untracked()
-                                                            .into_iter()
-                                                            .find(|c| c.id == id);
-                                                        let notes_text = found
-                                                            .as_ref()
-                                                            .map(|c| c.notes_md.clone())
-                                                            .unwrap_or_default();
-                                                        notes.set(notes_text);
+                                                            .with_untracked(|list| list.iter().find(|c| c.id == id).cloned());
+                                                        notes.set(found.as_ref().map(|c| c.notes_md.clone()).unwrap_or_default());
                                                         // Selecting a chapter selects its first
                                                         // board and reloads it: the tree and the
                                                         // position belong to the chapter you are
                                                         // looking at, not the one you left.
                                                         if let Some(chapter) = found {
-                                                            let first = board_ids_of(&chapter)
-                                                                .first()
-                                                                .cloned()
-                                                                .unwrap_or(chapter.primary_board_id.clone());
-                                                            active_board.set(Some(first));
+                                                            active_board.set(Some(first_board(&chapter)));
                                                         }
                                                         board_tick.update(|tick| *tick = tick.wrapping_add(1));
                                                         if let Some(study) = open_study.get_untracked() {
@@ -456,26 +494,10 @@ pub fn StudyView(
                                                         prop:disabled=index == 0 || published
                                                         on:click={
                                                             let study_id = study_for_actions.clone();
-                                                            let id_up = id_up.clone();
+                                                            let id = chapter.id.clone();
                                                             move |event| {
                                                                 event.stop_propagation();
-                                                                let mut ids: Vec<String> = chapters
-                                                                    .get_untracked()
-                                                                    .iter()
-                                                                    .map(|c| c.id.clone())
-                                                                    .collect();
-                                                                if let Some(at) = ids.iter().position(|c| c == &id_up)
-                                                                    && at > 0 {
-                                                                        ids.swap(at, at - 1);
-                                                                    }
-                                                                let study_id = study_id.clone();
-                                                                // Outlives the view: a write is finished even if the view closes.
-                                                                spawn_local(async move {
-                                                                    match api::reorder_chapters(&study_id, &ids).await {
-                                                                        Ok(_) => load_chapters(study_id),
-                                                                        Err(error) => message.set(error),
-                                                                    }
-                                                                });
+                                                                reorder(study_id.clone(), id.clone(), -1);
                                                             }
                                                         }
                                                     >"↑"</button>
@@ -485,26 +507,10 @@ pub fn StudyView(
                                                         prop:disabled=index + 1 == count || published
                                                         on:click={
                                                             let study_id = study_for_actions.clone();
-                                                            let id_down = chapter.id.clone();
+                                                            let id = chapter.id.clone();
                                                             move |event| {
                                                                 event.stop_propagation();
-                                                                let mut ids: Vec<String> = chapters
-                                                                    .get_untracked()
-                                                                    .iter()
-                                                                    .map(|c| c.id.clone())
-                                                                    .collect();
-                                                                if let Some(at) = ids.iter().position(|c| c == &id_down)
-                                                                    && at + 1 < ids.len() {
-                                                                        ids.swap(at, at + 1);
-                                                                    }
-                                                                let study_id = study_id.clone();
-                                                                // Outlives the view: a write is finished even if the view closes.
-                                                                spawn_local(async move {
-                                                                    match api::reorder_chapters(&study_id, &ids).await {
-                                                                        Ok(_) => load_chapters(study_id),
-                                                                        Err(error) => message.set(error),
-                                                                    }
-                                                                });
+                                                                reorder(study_id.clone(), id.clone(), 1);
                                                             }
                                                         }
                                                     >"↓"</button>
@@ -519,10 +525,8 @@ pub fn StudyView(
                                                                 let id = id_dup.clone();
                                                                 // Outlives the view: a write is finished even if the view closes.
                                                                 spawn_local(async move {
-                                                                    match api::duplicate_chapter(&study_id, &id).await {
-                                                                        Ok(_) => load_chapters(study_id),
-                                                                        Err(error) => message.set(error),
-                                                                    }
+                                                                    let result = api::duplicate_chapter(&study_id, &id).await;
+                                                                    reload_after(study_id, result);
                                                                 });
                                                             }
                                                         }
@@ -538,10 +542,8 @@ pub fn StudyView(
                                                                 let id = id_del.clone();
                                                                 // Outlives the view: a write is finished even if the view closes.
                                                                 spawn_local(async move {
-                                                                    match api::delete_chapter(&study_id, &id).await {
-                                                                        Ok(_) => load_chapters(study_id),
-                                                                        Err(error) => message.set(error),
-                                                                    }
+                                                                    let result = api::delete_chapter(&study_id, &id).await;
+                                                                    reload_after(study_id, result);
                                                                 });
                                                             }
                                                         }
@@ -604,10 +606,8 @@ pub fn StudyView(
                                             let chapter_id = chapter_id.clone();
                                             // Outlives the view: a write is finished even if the view closes.
                                             spawn_local(async move {
-                                                match api::add_chapter_board(&study_id, &chapter_id, "Board", None).await {
-                                                    Ok(_) => load_chapters(study_id),
-                                                    Err(error) => message.set(error),
-                                                }
+                                                let result = api::add_chapter_board(&study_id, &chapter_id, "Board", None).await;
+                                                reload_after(study_id, result);
                                             });
                                         }
                                     }
@@ -627,10 +627,8 @@ pub fn StudyView(
                                             let chapter_id = chapter_id.clone();
                                             // Outlives the view: a write is finished even if the view closes.
                                             spawn_local(async move {
-                                                match api::set_chapter_primary(&study_id, &chapter_id, &board_id).await {
-                                                    Ok(_) => load_chapters(study_id),
-                                                    Err(error) => message.set(error),
-                                                }
+                                                let result = api::set_chapter_primary(&study_id, &chapter_id, &board_id).await;
+                                                reload_after(study_id, result);
                                             });
                                         }
                                     }
@@ -814,7 +812,16 @@ pub fn StudyView(
                                             // Outlives the view: a write is finished even if the view closes.
                                             spawn_local(async move {
                                                 match api::update_chapter(&study_id, &chapter_save, None, Some(&text)).await {
-                                                    Ok(_) => message.set("saved".to_string()),
+                                                    Ok(_) => {
+                                                        // The cached copy is what a chapter click shows;
+                                                        // rows and board do not change, so no notification.
+                                                        let _ = chapters.try_update_untracked(|list| {
+                                                            if let Some(chapter) = list.iter_mut().find(|c| c.id == chapter_save) {
+                                                                chapter.notes_md = text;
+                                                            }
+                                                        });
+                                                        message.set("saved".to_string());
+                                                    }
                                                     Err(error) => message.set(error),
                                                 }
                                             });
@@ -854,12 +861,12 @@ pub fn StudyView(
                                         prop:disabled=published
                                         on:change=move |event| {
                                             let description = event_target_value(&event);
-                                            let id = study_id_for(&open_study);
+                                            let id = open_study.get_untracked().map(|study| study.id);
                                             // Outlives the view: a write is finished even if the view closes.
                                             spawn_local(async move {
                                                 if let Some(id) = id {
                                                     match api::update_study(&id, None, Some(&description)).await {
-                                                        Ok(updated) => open_study.set(Some(updated)),
+                                                        Ok(updated) => adopt_study(updated),
                                                         Err(error) => message.set(error),
                                                     }
                                                 }
@@ -890,8 +897,9 @@ pub fn StudyView(
                                                 let id = id.clone();
                                                 // Outlives the view: a write is finished even if the view closes.
                                                 spawn_local(async move {
-                                                    if let Err(error) = api::update_study_tags(&id, &tags).await {
-                                                        message.set(error);
+                                                    match api::update_study_tags(&id, &tags).await {
+                                                        Ok(updated) => adopt_study(updated),
+                                                        Err(error) => message.set(error),
                                                     }
                                                 });
                                             }
@@ -913,9 +921,10 @@ pub fn StudyView(
                                                 Ok(published) => {
                                                     message.set(format!("published v{}", published.version));
                                                     if let Ok(list) = api::list_studies().await {
-                                                        studies.set(list.clone());
-                                                        if let Some(updated) = list.into_iter().find(|s| s.id == id) {
-                                                            open_study.set(Some(updated));
+                                                        let updated = list.iter().find(|s| s.id == id).cloned();
+                                                        studies.set(list);
+                                                        if let Some(updated) = updated {
+                                                            adopt_study(updated);
                                                         }
                                                     }
                                                 }
@@ -948,6 +957,46 @@ fn board_ids_of(chapter: &ChapterInfo) -> Vec<String> {
     serde_json::from_str::<Vec<String>>(&chapter.board_ids_json).unwrap_or_default()
 }
 
-fn study_id_for(open: &RwSignal<Option<StudyInfo>>) -> Option<String> {
-    open.get_untracked().map(|study| study.id)
+/// The board a chapter opens on: its first listed board, else its primary.
+fn first_board(chapter: &ChapterInfo) -> String {
+    board_ids_of(chapter)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| chapter.primary_board_id.clone())
+}
+
+/// How many of `chapters` are ticked done. Progress rows of chapters no longer
+/// in the study, or a chapter ticked on two boards, count once at most.
+fn chapters_done(chapters: &[ChapterInfo], progress: &[(String, bool)]) -> usize {
+    chapters
+        .iter()
+        .filter(|chapter| progress.iter().any(|(id, done)| *id == chapter.id && *done))
+        .count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chapter(id: &str) -> ChapterInfo {
+        ChapterInfo {
+            id: id.to_owned(),
+            title: String::new(),
+            primary_board_id: String::new(),
+            board_ids_json: "[]".to_owned(),
+            notes_md: String::new(),
+        }
+    }
+
+    #[test]
+    fn done_counts_each_chapter_still_in_the_study_once() {
+        let chapters = [chapter("a"), chapter("b")];
+        let progress = [
+            ("a".to_owned(), true),
+            ("a".to_owned(), true),
+            ("b".to_owned(), false),
+            ("deleted".to_owned(), true),
+        ];
+        assert_eq!(chapters_done(&chapters, &progress), 1);
+    }
 }
