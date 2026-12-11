@@ -539,8 +539,13 @@ impl Play {
                 let default_model = self.ctx.state.settings_model.get_untracked();
                 self.busy.set(true);
                 self.message.set(String::new());
-                spawn_in_view(async move {
+                // Outlives the view: "Use the test bot" starts a game and is removed by its own
+                // click, which would cancel the start and leave Play busy for good.
+                spawn_local(async move {
                     let seat = self.models.seat_for(&key, &default_model).await;
+                    if !self.alive.current() {
+                        return;
+                    }
                     self.busy.set(false);
                     match seat {
                         Ok(seat) => self.create(match_config(opponent, seat, you, time)),

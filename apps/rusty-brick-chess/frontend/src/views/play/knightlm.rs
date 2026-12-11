@@ -4,6 +4,7 @@
 
 use crate::latest::spawn_in_view;
 use leptos::prelude::*;
+use leptos::task::spawn_local;
 use serde_json::Value;
 
 use crate::{api, i18n};
@@ -65,24 +66,25 @@ impl Runtime {
             return;
         }
         self.polling.set(true);
-        spawn_in_view(async move {
-            loop {
-                match api::knightlm_runtime().await {
-                    Ok(value) => {
-                        let active = matches!(
-                            value["phase"]["state"].as_str().unwrap_or(""),
-                            "downloading" | "verifying" | "setting_up" | "starting"
-                        );
-                        self.status.set(value);
-                        if !active {
-                            break;
-                        }
-                    }
-                    Err(_) => break,
+        // The panel that starts this re-renders as soon as the status changes. Cancelled with
+        // it, the loop never asked again and `polling` stayed set, so the panel showed
+        // "Downloading" for good.
+        // Outlives the view: a write that finds Play's signals gone ends the loop.
+        spawn_local(async move {
+            while let Ok(value) = api::knightlm_runtime().await {
+                let active = matches!(
+                    value["phase"]["state"].as_str().unwrap_or(""),
+                    "downloading" | "verifying" | "setting_up" | "starting"
+                );
+                if self.status.try_set(value).is_some() {
+                    return;
+                }
+                if !active {
+                    break;
                 }
                 gloo_timers::future::TimeoutFuture::new(800).await;
             }
-            self.polling.set(false);
+            let _ = self.polling.try_set(false);
         });
     }
 
