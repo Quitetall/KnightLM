@@ -325,6 +325,8 @@ fn match_survives_the_repository_and_resumes() {
             &serde_json::to_string(&config.white).unwrap(),
             &serde_json::to_string(&config.black).unwrap(),
             &serde_json::to_string(&config).unwrap(),
+            "{}",
+            "",
         )
         .expect("stored match");
 
@@ -365,6 +367,8 @@ fn a_stored_match_keeps_its_termination() {
             &serde_json::to_string(&config.white).unwrap(),
             &serde_json::to_string(&config.black).unwrap(),
             &serde_json::to_string(&config).unwrap(),
+            "{}",
+            "",
         )
         .expect("stored match");
 

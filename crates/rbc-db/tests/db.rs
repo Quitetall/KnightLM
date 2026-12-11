@@ -757,9 +757,12 @@ fn ai_matches_save_state_and_pgn() {
             r#"{"kind":"human","name":"A"}"#,
             r#"{"kind":"model","provider":"p","model":"m"}"#,
             r#"{"max_plies":300}"#,
+            r#"{"state":"playing"}"#,
+            "",
         )
         .unwrap();
-    assert!(!game.rated);
+    assert_eq!(game.state_json, r#"{"state":"playing"}"#);
+    assert!(game.ended.is_none());
     let saved = db
         .save_ai_match(
             &game.id,
@@ -864,6 +867,8 @@ fn an_ai_match_save_from_a_stale_read_is_refused() {
             r#"{"kind":"human","name":"A"}"#,
             r#"{"kind":"human","name":"B"}"#,
             r#"{"max_plies":300}"#,
+            r#"{"state":"playing"}"#,
+            "",
         )
         .unwrap();
     let read = game.state_json.clone();

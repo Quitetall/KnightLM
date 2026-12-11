@@ -1782,7 +1782,6 @@ pub struct AiMatch {
     pub pgn: String,
     pub result_json: Option<String>,
     pub termination: Option<String>,
-    pub rated: bool,
     pub created: i64,
     pub ended: Option<i64>,
 }
@@ -1798,13 +1797,45 @@ fn ai_match_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AiMatch> {
         pgn: row.get(6)?,
         result_json: row.get(7)?,
         termination: row.get(8)?,
-        rated: row.get::<_, i64>(9)? != 0,
-        created: row.get(10)?,
-        ended: row.get(11)?,
+        created: row.get(9)?,
+        ended: row.get(10)?,
     })
 }
 
-const AI_MATCH_COLUMNS: &str = "id, session_id, white_json, black_json, config_json,     state_json, pgn, result_json, termination, rated, created, ended";
+const AI_MATCH_COLUMNS: &str = "id, session_id, white_json, black_json, config_json, state_json, \
+    pgn, result_json, termination, created, ended";
+
+/// Write a match's progress, if it still holds `read_state` (when one is given).
+/// Returns how many rows changed.
+#[allow(clippy::too_many_arguments)]
+fn update_ai_match(
+    conn: &Connection,
+    id: &str,
+    read_state: Option<&str>,
+    state_json: &str,
+    pgn: &str,
+    result_json: Option<&str>,
+    termination: Option<&str>,
+    ended: bool,
+) -> rusqlite::Result<usize> {
+    conn.execute(
+        &format!(
+            "UPDATE ai_matches SET state_json = ?1, pgn = ?2, result_json = ?3,
+             termination = ?4,
+             ended = CASE WHEN ?5 THEN COALESCE(ended, {NOW}) ELSE NULL END
+             WHERE id = ?6 AND (?7 IS NULL OR state_json = ?7)"
+        ),
+        params![
+            state_json,
+            pgn,
+            result_json,
+            termination,
+            ended,
+            id,
+            read_state
+        ],
+    )
+}
 
 impl Db {
     pub fn create_ai_match(
@@ -1813,6 +1844,8 @@ impl Db {
         white_json: &str,
         black_json: &str,
         config_json: &str,
+        state_json: &str,
+        pgn: &str,
     ) -> Result<AiMatch> {
         let id = Uuid::new_v4().to_string();
         {
@@ -1820,11 +1853,18 @@ impl Db {
             conn.execute(
                 &format!(
                     "INSERT INTO ai_matches
-                     (id, session_id, white_json, black_json, config_json, state_json, pgn,
-                      result_json, termination, rated, created, ended)
-                     VALUES (?1, ?2, ?3, ?4, ?5, '{{}}', '', NULL, NULL, 0, {NOW}, NULL)"
+                     (id, session_id, white_json, black_json, config_json, state_json, pgn, created)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, {NOW})"
                 ),
-                params![id, session_id, white_json, black_json, config_json],
+                params![
+                    id,
+                    session_id,
+                    white_json,
+                    black_json,
+                    config_json,
+                    state_json,
+                    pgn
+                ],
             )?;
         }
         self.ai_match(&id)?.context("AI match just inserted")
@@ -1887,18 +1927,16 @@ impl Db {
         termination: Option<&str>,
         ended: bool,
     ) -> Result<AiMatch> {
-        {
-            let conn = self.conn();
-            conn.execute(
-                &format!(
-                    "UPDATE ai_matches SET state_json = ?1, pgn = ?2, result_json = ?3,
-                     termination = ?4,
-                     ended = CASE WHEN ?5 THEN COALESCE(ended, {NOW}) ELSE NULL END
-                     WHERE id = ?6"
-                ),
-                params![state_json, pgn, result_json, termination, ended as i64, id],
-            )?;
-        }
+        update_ai_match(
+            &self.conn(),
+            id,
+            None,
+            state_json,
+            pgn,
+            result_json,
+            termination,
+            ended,
+        )?;
         self.ai_match(id)?
             .ok_or_else(|| not_found("AI match", id).into())
     }
@@ -1919,23 +1957,15 @@ impl Db {
         termination: Option<&str>,
         ended: bool,
     ) -> Result<bool> {
-        let conn = self.conn();
-        let changed = conn.execute(
-            &format!(
-                "UPDATE ai_matches SET state_json = ?1, pgn = ?2, result_json = ?3,
-                 termination = ?4,
-                 ended = CASE WHEN ?5 THEN COALESCE(ended, {NOW}) ELSE NULL END
-                 WHERE id = ?6 AND state_json = ?7"
-            ),
-            params![
-                state_json,
-                pgn,
-                result_json,
-                termination,
-                ended as i64,
-                id,
-                read_state
-            ],
+        let changed = update_ai_match(
+            &self.conn(),
+            id,
+            Some(read_state),
+            state_json,
+            pgn,
+            result_json,
+            termination,
+            ended,
         )?;
         Ok(changed == 1)
     }
