@@ -93,6 +93,167 @@ fn recording_a_move_keeps_the_games_annotations() {
     );
 }
 
+/// Each note, with the path it is at now (a path-less note by its ply).
+fn placed(db: &Db, id: i64) -> Vec<(String, String)> {
+    let mut all: Vec<(String, String)> = db
+        .annotations(id)
+        .unwrap()
+        .into_iter()
+        .map(|a| {
+            let at = a.path.unwrap_or_else(|| format!("ply {}", a.ply));
+            (a.comment.unwrap_or_default(), at)
+        })
+        .collect();
+    all.sort();
+    all
+}
+
+/// The first alternative to a deleted move takes its place, and the others stay
+/// alternatives to that one, with their notes.
+#[test]
+fn deleting_a_move_keeps_every_alternative_to_it() {
+    let db = Db::open_memory().unwrap();
+    let id = game(&db, "1. e4 e5 (1... c5 (1... c6) 2. Nf3) (1... e6) 2. Nf3");
+    note(&db, id, 1, Some("1~1.0"), "French");
+    assert!(db.delete_tree_node(id, "1").unwrap());
+    assert_eq!(db.get(id).unwrap().unwrap().moves, "e4 c5 Nf3");
+    let pgn = db.export_pgn(id).unwrap().unwrap();
+    assert!(
+        pgn.contains("1. e4 c5 (1... c6) (1... e6 {French}) 2. Nf3"),
+        "{pgn}"
+    );
+    assert_eq!(placed(&db, id), [("French".into(), "1~1.0".into())]);
+}
+
+/// A note stays on its move wherever an edit puts the move, and goes only with
+/// the move.
+#[test]
+fn notes_follow_their_moves_through_tree_edits() {
+    let db = Db::open_memory().unwrap();
+    let id = game(
+        &db,
+        "1. e4 e5 (1... c5 2. Nf3 d6) 2. Nf3 Nc6 (2... d6) 3. Bb5",
+    );
+    note(&db, id, 0, Some("0"), "e4");
+    note(&db, id, 2, Some("1~0.1"), "Sicilian Nf3");
+    note(&db, id, 3, Some("3~0.0"), "d6");
+    note(&db, id, 4, Some("4"), "Bb5");
+    note(&db, id, 2, None, "Nf3");
+    note(&db, id, 9, Some("9"), "nowhere");
+
+    assert!(db.delete_tree_node(id, "3~0.0").unwrap());
+    assert_eq!(
+        placed(&db, id),
+        [
+            ("Bb5".into(), "4".into()),
+            ("Nf3".into(), "ply 2".into()),
+            ("Sicilian Nf3".into(), "1~0.1".into()),
+            ("e4".into(), "0".into()),
+            ("nowhere".into(), "9".into()),
+        ]
+    );
+
+    // The Sicilian becomes the main line and the old main line its variation.
+    assert!(db.promote_variation(id, "1~0.0").unwrap());
+    assert_eq!(db.get(id).unwrap().unwrap().moves, "e4 c5 Nf3 d6");
+    assert_eq!(
+        placed(&db, id),
+        [
+            ("Bb5".into(), "1~0.3".into()),
+            ("Nf3".into(), "1~0.1".into()),
+            ("Sicilian Nf3".into(), "2".into()),
+            ("e4".into(), "0".into()),
+            ("nowhere".into(), "9".into()),
+        ]
+    );
+    let moved = db
+        .annotations(id)
+        .unwrap()
+        .into_iter()
+        .find(|a| a.comment.as_deref() == Some("Bb5"))
+        .unwrap();
+    assert_eq!(moved.ply, 4);
+}
+
+/// The Edit moves box is filled from the export, which writes every note into
+/// the text. Saving it keeps each note once, in the text, and a note taken out
+/// of the text stays out.
+#[test]
+fn saving_the_exported_moves_keeps_each_note_once() {
+    let db = Db::open_memory().unwrap();
+    let id = game(&db, "1. e4 e5");
+    db.add_annotation(&AnnotationInput {
+        game_id: id,
+        ply: 0,
+        path: Some("0".into()),
+        comment: Some("Good".into()),
+        nag: Some(1),
+        shapes: Some(r#"[{"kind":"arrow","from":"e2","to":"e4","color":"green"}]"#.into()),
+    })
+    .unwrap();
+    let exported = db.export_pgn(id).unwrap().unwrap();
+    assert!(db.update_pgn_tree(id, &exported).unwrap());
+    let again = db.export_pgn(id).unwrap().unwrap();
+    for once in ["Good", "$1", "[%cal Ge2e4]"] {
+        assert_eq!(again.matches(once).count(), 1, "{once} in {again}");
+    }
+
+    assert!(db.update_pgn_tree(id, "1. e4 e5 *").unwrap());
+    let cleared = db.export_pgn(id).unwrap().unwrap();
+    assert!(!cleared.contains("Good"), "{cleared}");
+}
+
+/// Playing a move that is already a variation adds it again, so a game can
+/// hold two copies of one line. Each copy keeps its own note.
+#[test]
+fn each_copy_of_a_repeated_variation_keeps_its_own_note() {
+    let db = Db::open_memory().unwrap();
+    let id = game(&db, "1. e4 e5 (1... c5)");
+    assert_eq!(db.add_tree_move(id, "0", "c5", None).unwrap().1, "1~1.0");
+    note(&db, id, 1, Some("1~0.0"), "first");
+    note(&db, id, 1, Some("1~1.0"), "second");
+
+    db.add_tree_move(id, "1~1.0", "Nf3", None).unwrap();
+    assert_eq!(
+        placed(&db, id),
+        [
+            ("first".into(), "1~0.0".into()),
+            ("second".into(), "1~1.0".into())
+        ]
+    );
+
+    assert!(db.promote_variation(id, "1~1.0").unwrap());
+    assert_eq!(db.get(id).unwrap().unwrap().moves, "e4 c5 Nf3");
+    assert_eq!(
+        placed(&db, id),
+        [
+            ("first".into(), "1~0.0~0.0".into()),
+            ("second".into(), "1".into())
+        ]
+    );
+    let stored = db.get(id).unwrap().unwrap().movetext.unwrap();
+    assert!(!stored.contains("\"nags\":[2"), "{stored}");
+
+    let id = game(&db, "1. e4 e5 (1... c5) (1... c5)");
+    note(&db, id, 1, Some("1~0.0"), "first");
+    note(&db, id, 1, Some("1~1.0"), "second");
+    assert!(db.delete_tree_node(id, "1~0.0").unwrap());
+    assert_eq!(placed(&db, id), [("second".into(), "1~0.0".into())]);
+}
+
+/// A game is stored as it was written (here without the mate sign) until an
+/// edit stores it in standard form; its notes still find their moves.
+#[test]
+fn notes_find_their_moves_when_an_edit_rewrites_the_stored_text() {
+    let db = Db::open_memory().unwrap();
+    let id = game(&db, "1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7");
+    assert!(db.get(id).unwrap().unwrap().moves.ends_with("Qxf7"));
+    note(&db, id, 6, Some("6"), "mate");
+    db.add_tree_move(id, "4", "Nh6", None).unwrap();
+    assert!(db.get(id).unwrap().unwrap().moves.ends_with("Qxf7#"));
+    assert_eq!(placed(&db, id), [("mate".into(), "6".into())]);
+}
+
 /// Archive games store no movetext tree, only their moves.
 #[test]
 fn recording_into_an_archive_game_keeps_its_moves() {

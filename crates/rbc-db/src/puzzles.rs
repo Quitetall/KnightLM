@@ -1,6 +1,13 @@
 //! Puzzle trainer.
-use super::*;
-use rusqlite::OptionalExtension;
+
+use anyhow::Result;
+use rusqlite::types::Value;
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
+use serde::{Deserialize, Serialize};
+use shakmaty::{CastlingMode, Chess, Position, fen::Fen, san::SanPlus, uci::UciMove};
+use std::collections::BTreeMap;
+
+use crate::{Db, Refusal};
 
 // ---------------------------------------------------------------------------
 // Puzzles (Lichess puzzle CSV, CC0)
@@ -31,62 +38,28 @@ pub struct PuzzleAttempt {
     pub at: String,
 }
 
-impl Db {
-    pub(crate) fn seed_puzzles(&self) -> Result<()> {
-        let count: i64 = {
-            let conn = self.conn();
-            conn.query_row("SELECT COUNT(*) FROM puzzles", [], |row| row.get(0))?
-        };
-        if count == 0 {
-            self.import_puzzles_csv(include_str!("../assets/puzzles_sample.csv"))?;
-        }
-        Ok(())
-    }
-
-    /// Import a Lichess puzzle CSV (`PuzzleId,FEN,Moves,Rating,...`).
-    pub fn import_puzzles_csv(&self, csv: &str) -> Result<usize> {
-        let conn = self.conn();
-        // One transaction for the whole file: row by row, every insert is its own commit and
-        // disk sync, which makes the 200-row seed on each new database slow on a busy disk and a
-        // full Lichess export (millions of rows) take hours. Short rows are still skipped; an SQL
-        // error now rolls the whole import back instead of keeping the rows before it.
-        let tx = conn.unchecked_transaction()?;
-        let mut imported = 0usize;
-        // Accept both the Lichess CSV with its header and a headerless paste.
-        let mut lines = csv.lines().filter(|l| !l.trim().is_empty());
-        let first = lines.next().unwrap_or_default();
-        let body: Vec<&str> = if first.starts_with("PuzzleId") {
-            lines.collect()
-        } else {
-            std::iter::once(first).chain(lines).collect()
-        };
-        for line in body {
-            let cols: Vec<&str> = line.split(',').collect();
-            if cols.len() < 7 {
-                continue;
-            }
-            tx.execute(
-                "INSERT OR IGNORE INTO puzzles
-                 (id, fen, moves, rating, rating_deviation, popularity, nb_plays,
-                  themes, game_url, opening_tags)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-                params![
-                    cols[0],
-                    cols[1],
-                    cols[2],
-                    cols[3].parse::<i32>().unwrap_or(0),
-                    cols[4].parse::<i32>().unwrap_or(0),
-                    cols[5].parse::<i32>().unwrap_or(0),
-                    cols[6].parse::<i32>().unwrap_or(0),
-                    cols.get(7).map(|s| s.to_string()),
-                    cols.get(8).map(|s| s.to_string()),
-                    cols.get(9).map(|s| s.to_string()),
-                ],
-            )?;
-            imported += tx.changes() as usize;
-        }
+/// Fills an empty puzzle table with the bundled sample, before the connection
+/// is shared. It reads first: opening a database that has its puzzles takes no
+/// write lock, so it does not wait while another process (an import) writes.
+pub(crate) fn seed_puzzles(conn: &mut Connection) -> Result<()> {
+    let count: i64 = conn.query_row("SELECT COUNT(*) FROM puzzles", [], |row| row.get(0))?;
+    if count == 0 {
+        let tx = conn.transaction()?;
+        insert_puzzles(&tx, include_str!("../assets/puzzles_sample.csv"))?;
         tx.commit()?;
-        Ok(imported)
+    }
+    Ok(())
+}
+
+impl Db {
+    /// Import a Lichess puzzle CSV (`PuzzleId,FEN,Moves,Rating,...`).
+    ///
+    /// One transaction for the whole file: row by row, every insert is its own
+    /// commit and disk sync, which makes a full Lichess export (millions of
+    /// rows) take hours. Short rows are skipped; an SQL error rolls the whole
+    /// import back.
+    pub fn import_puzzles_csv(&self, csv: &str) -> Result<usize> {
+        self.write(|tx| insert_puzzles(tx, csv))
     }
 
     /// A puzzle, nearest to `rating` when given, filtered by theme when given.
@@ -136,38 +109,37 @@ impl Db {
     /// The read and the write happen under one lock, so two attempts at once
     /// cannot both start from the same rating.
     pub fn record_puzzle_attempt(&self, puzzle_id: &str, solved: bool) -> Result<(i32, i32)> {
-        let mut conn = self.conn();
-        let tx = conn.transaction()?;
-        let puzzle_rating: i32 = tx
-            .query_row(
-                "SELECT rating FROM puzzles WHERE id = ?1",
-                params![puzzle_id],
-                |row| row.get(0),
-            )
-            .optional()?
-            .ok_or_else(|| Refusal::NotFound(format!("puzzle {puzzle_id} not found")))?;
-        let before: i32 = tx
-            .query_row(
-                "SELECT value FROM settings WHERE key = 'puzzle_rating'",
-                [],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(1500);
-        // An imported rating is whatever number the CSV held.
-        let after = elo_step(before, puzzle_rating.clamp(100, 3500), solved);
-        tx.execute(
-            "INSERT INTO puzzle_attempts (puzzle_id, solved, rating_before, rating_after)
+        self.write(|tx| {
+            let puzzle_rating: i32 = tx
+                .query_row(
+                    "SELECT rating FROM puzzles WHERE id = ?1",
+                    params![puzzle_id],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .ok_or_else(|| Refusal::NotFound(format!("puzzle {puzzle_id} not found")))?;
+            let before: i32 = tx
+                .query_row(
+                    "SELECT value FROM settings WHERE key = 'puzzle_rating'",
+                    [],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1500);
+            // An imported rating is whatever number the CSV held.
+            let after = elo_step(before, puzzle_rating.clamp(100, 3500), solved);
+            tx.execute(
+                "INSERT INTO puzzle_attempts (puzzle_id, solved, rating_before, rating_after)
              VALUES (?1, ?2, ?3, ?4)",
-            params![puzzle_id, solved, before, after],
-        )?;
-        tx.execute(
-            "INSERT OR REPLACE INTO settings (key, value) VALUES ('puzzle_rating', ?1)",
-            params![after.to_string()],
-        )?;
-        tx.commit()?;
-        Ok((before, after))
+                params![puzzle_id, solved, before, after],
+            )?;
+            tx.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('puzzle_rating', ?1)",
+                params![after.to_string()],
+            )?;
+            Ok((before, after))
+        })
     }
 
     /// Recent puzzle attempts, newest first.
@@ -189,6 +161,44 @@ impl Db {
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
+}
+
+fn insert_puzzles(tx: &Connection, csv: &str) -> Result<usize> {
+    let mut imported = 0usize;
+    // Accept both the Lichess CSV with its header and a headerless paste.
+    let mut lines = csv.lines().filter(|l| !l.trim().is_empty());
+    let first = lines.next().unwrap_or_default();
+    let body: Vec<&str> = if first.starts_with("PuzzleId") {
+        lines.collect()
+    } else {
+        std::iter::once(first).chain(lines).collect()
+    };
+    for line in body {
+        let cols: Vec<&str> = line.split(',').collect();
+        if cols.len() < 7 {
+            continue;
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO puzzles
+             (id, fen, moves, rating, rating_deviation, popularity, nb_plays,
+              themes, game_url, opening_tags)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            params![
+                cols[0],
+                cols[1],
+                cols[2],
+                cols[3].parse::<i32>().unwrap_or(0),
+                cols[4].parse::<i32>().unwrap_or(0),
+                cols[5].parse::<i32>().unwrap_or(0),
+                cols[6].parse::<i32>().unwrap_or(0),
+                cols.get(7).map(|s| s.to_string()),
+                cols.get(8).map(|s| s.to_string()),
+                cols.get(9).map(|s| s.to_string()),
+            ],
+        )?;
+        imported += tx.changes() as usize;
+    }
+    Ok(imported)
 }
 
 pub(crate) fn row_to_puzzle(row: &rusqlite::Row<'_>) -> rusqlite::Result<Puzzle> {

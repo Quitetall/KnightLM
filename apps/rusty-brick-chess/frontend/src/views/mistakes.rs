@@ -10,7 +10,7 @@ use leptos::prelude::*;
 
 use crate::api::{self, You, YourMistake};
 use crate::i18n;
-use crate::latest::{Latest, Ticket, spawn_in_view};
+use crate::latest::{Latest, Tasks, Ticket};
 use crate::review;
 use crate::views::AppCtx;
 
@@ -41,16 +41,20 @@ pub(crate) fn unsolved(you: &Option<Result<You, String>>, solved: &Solved) -> Ve
 }
 
 /// Keeps `you` on what the server says about your games, asking again when
-/// games come in, an account is linked or you choose another player. A newer
-/// question cancels the older one (the Effect's next run aborts its task).
-pub(crate) fn fetch_you(ctx: AppCtx, you: RwSignal<Option<Result<You, String>>>) {
+/// games come in, an account is linked or you choose another player. Only the
+/// newest question's answer applies.
+pub(crate) fn fetch_you(ctx: AppCtx, tasks: Tasks, you: RwSignal<Option<Result<You, String>>>) {
+    let asked = Latest::new();
     Effect::new(move |_| {
         ctx.state.home_refresh.track();
         ctx.state.accounts.track();
         let player = ctx.state.profile_player.get();
-        spawn_in_view(async move {
+        let ticket = asked.ticket();
+        tasks.spawn(async move {
             let answer = api::you(player.trim()).await;
-            let _ = you.try_set(Some(answer));
+            if ticket.current() {
+                you.set(Some(answer));
+            }
         });
     });
 }
@@ -84,16 +88,37 @@ fn mover_win(a: &api::Analysis) -> f64 {
     .win_percent()
 }
 
+/// The winning chance, 0 to 100, of the side that just moved, from the
+/// engines' answer about the position its move led to. A mate given wins and
+/// a stalemate draws, though no engine is asked about them. None when the
+/// engine failed.
+fn mover_win_after(after: api::AnalyzeReply) -> Option<f64> {
+    if after.engines.is_empty() {
+        return after
+            .game_over
+            .map(|over| if over == "checkmate" { 100.0 } else { 50.0 });
+    }
+    let reply = after.lines().ok()?.into_iter().next()?;
+    Some(100.0 - mover_win(&reply))
+}
+
 /// Whether the move that led from `root` to `after` is about as good as the
 /// engine's best in `root`. An engine failure counts as no.
 async fn near_best(root: &str, after: &str) -> bool {
-    let (Ok(best), Ok(reply)) = (
+    let body = api::AnalyzeBody {
+        fen: after,
+        variant: "standard",
+        depth: 12,
+        lines: 1,
+        engines: api::Engines::Default,
+    };
+    let (Ok(best), Ok(after)) = (
         api::analyze(root, 12, "standard").await,
-        api::analyze(after, 12, "standard").await,
+        api::ask_engines(&body).await,
     ) else {
         return false;
     };
-    close_enough(mover_win(&best), 100.0 - mover_win(&reply))
+    mover_win_after(after).is_some_and(|mine| close_enough(mover_win(&best), mine))
 }
 
 /// How the try at the open mistake is going.
@@ -131,6 +156,7 @@ impl Try {
 /// One mistake being solved: the position on the board and how the try goes.
 #[derive(Clone, Copy)]
 pub(crate) struct Solver {
+    tasks: Tasks,
     language: RwSignal<String>,
     solved: RwSignal<Solved>,
     /// The mistake on the board, if any.
@@ -146,10 +172,12 @@ pub(crate) struct Solver {
 impl Solver {
     pub(crate) fn new(
         ctx: AppCtx,
+        tasks: Tasks,
         solved: RwSignal<Solved>,
         current: RwSignal<Option<YourMistake>>,
     ) -> Self {
         Self {
+            tasks,
             language: ctx.state.language,
             solved,
             current,
@@ -202,7 +230,7 @@ impl Solver {
             // Another move may be as good: ask the engine.
             self.state.set(Try::Checking);
             let ticket = self.check.ticket();
-            spawn_in_view(async move {
+            self.tasks.spawn(async move {
                 let close = near_best(&mistake.fen, &after).await;
                 self.checked(ticket, mistake, after, close);
             });
@@ -310,6 +338,41 @@ mod tests {
     }
 
     #[test]
+    fn a_move_that_mates_is_won_and_one_that_stalemates_is_drawn() {
+        let over = |reason: &str| api::AnalyzeReply {
+            game_over: Some(reason.into()),
+            engines: Vec::new(),
+        };
+        assert_eq!(mover_win_after(over("checkmate")), Some(100.0));
+        assert_eq!(mover_win_after(over("stalemate")), Some(50.0));
+    }
+
+    #[test]
+    fn the_engines_word_on_the_reply_is_turned_round_and_its_failure_is_no_answer() {
+        let answer = |error: Option<&str>| api::AnalyzeReply {
+            game_over: None,
+            engines: vec![api::EngineAnalysis {
+                name: "Engine".into(),
+                lines: vec![api::Analysis {
+                    best_move: "d8h4".into(),
+                    score_cp: None,
+                    mate: Some(1),
+                    depth: 12,
+                    pv: vec!["d8h4".into()],
+                    nodes: None,
+                }],
+                error: error.map(Into::into),
+            }],
+        };
+        assert_eq!(
+            mover_win_after(answer(None)),
+            Some(0.0),
+            "the reply mates, so the move lost"
+        );
+        assert_eq!(mover_win_after(answer(Some("spawn /engine"))), None);
+    }
+
+    #[test]
     fn a_mistake_is_named_with_its_move_number() {
         let fen = |turn: &str| format!("8/8/8/8/8/8/8/K1k5 {turn} - - 0 18");
         assert_eq!(number(&fen("w")), "18.");
@@ -359,6 +422,7 @@ mod tests {
             };
             let after = "rnbqkbnr/pppp1ppp/8/4p3/8/5P1P/PPPPP1P1/RNBQKBNR b KQkq - 0 2";
             let solver = Solver {
+                tasks: Tasks::new(),
                 language: RwSignal::new("en".into()),
                 solved: RwSignal::new(Solved::new()),
                 current: RwSignal::new(None),

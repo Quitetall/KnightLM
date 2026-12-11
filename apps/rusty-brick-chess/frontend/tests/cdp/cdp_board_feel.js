@@ -18,7 +18,8 @@ withBrowser(async ({ base, command, evaluate, click, view, screenshot }) => {
     window.fetch = async (...args) => {
       const request = args[0] instanceof Request ? args[0] : new Request(...args);
       if (new URL(request.url).pathname === "/api/analyze") {
-        return new Response(JSON.stringify({best_move: "e2e4", score_cp: 300, mate: null, depth: 12, pv: ["e2e4"], nodes: 1}), {status: 200, headers: {"content-type": "application/json"}});
+        const line = {best_move: "e2e4", score_cp: 300, mate: null, depth: 12, pv: ["e2e4"], nodes: 1};
+        return new Response(JSON.stringify({game_over: null, engines: [{name: "Fixture", path: "", lines: [line], error: null}]}), {status: 200, headers: {"content-type": "application/json"}});
       }
       return original(...args);
     };

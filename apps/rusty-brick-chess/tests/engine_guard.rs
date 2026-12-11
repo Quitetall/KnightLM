@@ -1,7 +1,7 @@
 //! Positions are checked before any engine sees them: a FEN carrying a line
 //! break (which would be a second UCI command) or nonsense is a 400, and a
-//! finished game says so instead of failing inside the engine. No engine is
-//! needed: the check comes first.
+//! finished game is answered with why instead of failing inside the engine.
+//! No engine is needed: the check comes first.
 
 mod common;
 
@@ -42,22 +42,43 @@ async fn nonsense_is_a_bad_request() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
+/// However the engines are asked, a game with no move left is answered with
+/// why, and no engine is started (this one would fail).
 #[tokio::test]
-async fn a_finished_game_says_so() {
-    // Fool's mate: White is checkmated.
+async fn a_finished_game_says_why() {
+    // Fool's mate: White is checkmated. Then a stalemate.
     let mated = "rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3";
-    let (status, body) = analyze(mated).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert!(body.contains("checkmate"), "{body}");
+    let stalemated = "7k/5Q2/6K1/8/8/8/8/8 b - - 0 1";
+    for engines in [
+        json!("default"),
+        json!("all"),
+        json!({"named": "Stockfish"}),
+    ] {
+        for (fen, reason) in [(mated, "checkmate"), (stalemated, "stalemate")] {
+            let (status, body) = common::call(
+                &state(),
+                "POST",
+                "/api/analyze",
+                Some(json!({ "fen": fen, "engines": engines })),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{engines} {body}");
+            assert_eq!(
+                body,
+                json!({ "game_over": reason, "engines": [] }),
+                "{engines}"
+            );
+        }
+    }
 }
 
 #[tokio::test]
-async fn the_lines_endpoint_is_guarded_too() {
+async fn many_lines_are_guarded_too() {
     let (status, _) = common::call(
         &state(),
-        "GET",
-        "/api/analyze/lines?fen=8/8/8/8/8/8/8/K6k%20w%20-%20-%200%201%0Aquit",
-        None,
+        "POST",
+        "/api/analyze",
+        Some(json!({ "fen": "8/8/8/8/8/8/8/K6k w - - 0 1\nquit", "lines": 3 })),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);

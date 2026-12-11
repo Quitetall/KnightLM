@@ -33,9 +33,7 @@ GET    /api/games/{id}/report      Stockfish over the whole game + labels
 GET    /api/games/{id}/evals       cached per-ply evals (eval graph)
 GET    /api/games/{id}/annotations
 POST   /api/games/{id}/annotations {"ply":3,"path":"0.1","comment":"...","nag":1,"shapes":"[...]"}
-POST   /api/analyze                {"fen": "...", "depth": 15}
-GET    /api/analyze/lines?fen=...&depth=15&lines=3   MultiPV
-GET    /api/analyze/engines?fen=...&depth=15&lines=3 all configured engines
+POST   /api/analyze                {"fen":"...","variant":"standard","depth":15,"lines":3,"engines":"default"|"all"|{"named":"/path"}} -> {game_over, engines:[...]}
 GET    /api/openings?fen=...&source=local|lichess|masters
 GET    /api/positions?fen=...&partial=true            absolute or partial search
 GET    /api/tablebase?fen=...                         Syzygy WDL + best move
@@ -61,7 +59,6 @@ POST   /api/puzzles/import         {"csv": "PuzzleId,FEN,..."}
 GET    /api/settings
 PUT    /api/settings               engine/model/depth/theme/pieces/threads/hash/syzygy/engines/variant engine
 POST   /api/chat                   {"message": "...", "fen": "..."} -> reply + actions
-POST   /api/analyze/engine         {"fen": "...", "engine": "/path", "depth": 12} one engine
 GET    /api/accounts               linked Lichess / Chess.com accounts
 POST   /api/accounts/link          {"provider":"lichess","username":"...","token_ref":"LICHESS_TOKEN"} (a name, never the token)
 POST   /api/accounts/unlink        {"provider":"lichess"}

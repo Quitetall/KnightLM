@@ -1,6 +1,5 @@
-use crate::latest::{Latest, spawn_in_view};
+use crate::latest::{Latest, Tasks, spawn_detached};
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 
 use crate::api;
 use crate::board::Board;
@@ -29,6 +28,7 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
         status,
         ..
     } = ctx.state;
+    let tasks = Tasks::new();
     let opening_request = Latest::new();
     // Any request, even for an emptied box, drops the answer on its way and
     // the table it would replace.
@@ -40,7 +40,7 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
         }
         let src = opening_source.get_untracked();
         let source = (src != "local").then_some(src);
-        spawn_in_view(async move {
+        tasks.spawn(async move {
             let result = api::explore(&f, source.as_deref()).await;
             if !request.current() {
                 return;
@@ -181,10 +181,7 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
         }
         rep_id.set(id);
         card_loading.set(true);
-        // A grade that lands meanwhile redraws the pane this was started from, which
-        // would cancel the load and leave that grade under the card it graded.
-        // Outlives the view: the ticket drops a stale answer, or one for a closed view.
-        spawn_local(async move {
+        tasks.spawn(async move {
             let result = api::next_repertoire_card(id).await;
             if !ticket.current() {
                 return;
@@ -214,7 +211,7 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
         }
         let color = rep_color.get_untracked();
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::create_repertoire(name.trim(), &color).await {
                 Ok(r) => {
                     rep_name.set(String::new());
@@ -235,7 +232,7 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
 
     let delete_rep = move |id: i64| {
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::delete_repertoire(id).await {
                 Ok(()) => {
                     if rep_id.get_untracked() == id {
@@ -257,7 +254,7 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
             return;
         }
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::import_repertoire_pgn(id, &pgn).await {
                 Ok(n) => {
                     rep_pgn_input.set(String::new());
@@ -290,7 +287,7 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
         let expected = card.san.clone();
         let card_id = card.id;
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_detached(async move {
             let result = api::review_repertoire_card(card_id, correct).await;
             let _ = reviewing.try_update_value(|r| {
                 if *r == Some(card_id) {

@@ -4,12 +4,11 @@ use crate::api;
 use crate::board::Keybinds;
 use crate::focus::focus_soon;
 use crate::i18n;
-use crate::latest::{Latest, spawn_in_view};
+use crate::latest::{Latest, Tasks, spawn_detached};
 use crate::views::AppCtx;
 use crate::views::AppState;
 use crate::views::number_input::{on_number_commit, on_number_input};
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 
 /// Where one rebindable key is kept.
 type KeyField = fn(&mut Keybinds) -> &mut String;
@@ -64,6 +63,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
         vision_msg,
         ..
     } = ctx.state;
+    let tasks = Tasks::new();
     let engine_dialog_ref = NodeRef::<leptos::html::Div>::new();
     Effect::new(move |_| {
         if engine_dialog.get().is_some() {
@@ -123,7 +123,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
     let providers_load = Latest::new();
     let load_providers = move || {
         let ticket = providers_load.ticket();
-        spawn_in_view(async move {
+        tasks.spawn(async move {
             let result = api::list_providers().await;
             if !ticket.current() {
                 return;
@@ -138,7 +138,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
 
     let scan_local = move || {
         provider_status.set("scanning…".to_string());
-        spawn_in_view(async move {
+        tasks.spawn(async move {
             match api::scan_local_providers().await {
                 Ok(found) => {
                     let responding = found.iter().filter(|endpoint| endpoint.responding).count();
@@ -314,7 +314,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                                         on:click=move |_| {
                                                             let name = name_for_delete.clone();
                                                             // Outlives the view: a write is finished even if the view closes.
-                                                            spawn_local(async move {
+                                                            spawn_detached(async move {
                                                                 match api::delete_piece_set(&name).await {
                                                                     Ok(list) => {
                                                                         custom_sets.set(list);
@@ -799,7 +799,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                             let id = id_test.clone();
                                             provider_busy.update(|n| *n += 1);
                                             // Outlives the view: a write is finished even if the view closes.
-                                            spawn_local(async move {
+                                            spawn_detached(async move {
                                                 match api::test_provider(&id).await {
                                                     Ok(test) => provider_status.set(match test.error {
                                                         None => format!("ok: {} model(s) in {} ms", test.models, test.latency_ms),
@@ -921,7 +921,7 @@ fn provider_write<T: 'static>(
     load_providers: impl Fn() + 'static,
 ) {
     // Outlives the view: a write is finished even if the view closes.
-    spawn_local(async move {
+    spawn_detached(async move {
         match write.await {
             Ok(_) => {
                 provider_status.set(String::new());

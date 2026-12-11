@@ -12,13 +12,84 @@ pub struct Analysis {
     pub nodes: Option<u64>,
 }
 
+/// Which engines answer: the default one (the variant engine for a variant),
+/// every configured one, or one by its name or path.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Engines<'a> {
+    Default,
+    All,
+    Named(&'a str),
+}
+
+/// A position, and what to ask the engines about it.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct AnalyzeBody<'a> {
+    pub fen: &'a str,
+    pub variant: &'a str,
+    pub depth: u32,
+    pub lines: u32,
+    pub engines: Engines<'a>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct EngineAnalysis {
+    pub name: String,
+    pub lines: Vec<Analysis>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AnalyzeReply {
+    /// Why the game is over; with no move left, no engine was asked.
+    pub game_over: Option<String>,
+    pub engines: Vec<EngineAnalysis>,
+}
+
+impl AnalyzeReply {
+    /// Each engine's answer, or why no engine was asked.
+    pub fn answers(self) -> Result<Vec<EngineAnalysis>, String> {
+        match self.game_over {
+            Some(over) if self.engines.is_empty() => Err(format!(
+                "The game is over ({over}): there is nothing to analyse."
+            )),
+            _ => Ok(self.engines),
+        }
+    }
+
+    /// The one engine's lines, or why there are none.
+    pub fn lines(self) -> Result<Vec<Analysis>, String> {
+        let engine = self
+            .answers()?
+            .into_iter()
+            .next()
+            .ok_or("No engine answered.")?;
+        match engine.error {
+            Some(error) => Err(error),
+            None => Ok(engine.lines),
+        }
+    }
+}
+
+pub async fn ask_engines(body: &AnalyzeBody<'_>) -> Result<AnalyzeReply, String> {
+    post("/api/analyze", body).json().await
+}
+
+/// The best line of the default engine (the variant engine for a variant).
 pub async fn analyze(fen: &str, depth: u32, variant: &str) -> Result<Analysis, String> {
-    post(
-        "/api/analyze",
-        &json!({ "fen": fen, "depth": depth, "variant": variant }),
-    )
-    .json()
-    .await
+    let body = AnalyzeBody {
+        fen,
+        variant,
+        depth,
+        lines: 1,
+        engines: Engines::Default,
+    };
+    ask_engines(&body)
+        .await?
+        .lines()?
+        .into_iter()
+        .next()
+        .ok_or_else(|| "The engine returned no line.".into())
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -138,21 +209,6 @@ pub async fn game_report(id: i64, depth: u32) -> Result<GameReport, String> {
     Ok(r.report)
 }
 
-pub async fn engine_lines(
-    fen: &str,
-    depth: u32,
-    lines: u32,
-    variant: &str,
-) -> Result<Vec<Analysis>, String> {
-    get(&format!(
-        "/api/analyze/lines?fen={}&depth={depth}&lines={lines}&variant={}",
-        encode(fen),
-        encode(variant)
-    ))
-    .json()
-    .await
-}
-
 pub async fn chat(fen: &str, message: &str) -> Result<ChatReply, String> {
     post("/api/chat", &json!({ "message": message, "fen": fen }))
         .json()
@@ -231,43 +287,6 @@ pub async fn tablebase(fen: &str, variant: &str) -> Result<Tablebase, String> {
     .await
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct EngineAnalysis {
-    pub name: String,
-    pub lines: Vec<Analysis>,
-    pub error: Option<String>,
-}
-
-pub async fn analyze_engines(
-    fen: &str,
-    depth: u32,
-    lines: u32,
-    variant: &str,
-) -> Result<Vec<EngineAnalysis>, String> {
-    get(&format!(
-        "/api/analyze/engines?fen={}&depth={depth}&lines={lines}&variant={}",
-        encode(fen),
-        encode(variant)
-    ))
-    .json()
-    .await
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct EngineMove {
-    pub best_move: String,
-    pub game_over: Option<String>,
-}
-
-pub async fn analyze_engine(fen: &str, depth: u32, engine: &str) -> Result<EngineMove, String> {
-    post(
-        "/api/analyze/engine",
-        &json!({ "fen": fen, "depth": depth, "engine": engine }),
-    )
-    .json()
-    .await
-}
-
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct CloudEval {
     #[serde(default)]
@@ -307,4 +326,74 @@ pub async fn cloud_eval(fen: &str) -> Result<CloudEval, String> {
             .map(|moves| moves.split_whitespace().map(str::to_owned).collect())
             .unwrap_or_default(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AnalyzeBody, AnalyzeReply, Engines};
+    use serde_json::json;
+
+    fn reply(value: serde_json::Value) -> AnalyzeReply {
+        serde_json::from_value(value).expect("the server's reply")
+    }
+
+    fn line(best_move: &str) -> serde_json::Value {
+        json!({"engine": "SF", "version": "SF", "depth": 5, "best_move": best_move,
+               "score_cp": 20, "mate": null, "pv": [best_move], "nodes": 100, "nps": null})
+    }
+
+    #[test]
+    fn the_body_names_its_engines_as_the_server_reads_them() {
+        let body = |engines| AnalyzeBody {
+            fen: "8/8/8/8/8/8/8/K6k w - - 0 1",
+            variant: "standard",
+            depth: 5,
+            lines: 3,
+            engines,
+        };
+        assert_eq!(
+            serde_json::to_value(body(Engines::Default)).unwrap(),
+            json!({"fen": "8/8/8/8/8/8/8/K6k w - - 0 1", "variant": "standard",
+                   "depth": 5, "lines": 3, "engines": "default"})
+        );
+        assert_eq!(
+            serde_json::to_value(body(Engines::All)).unwrap()["engines"],
+            "all"
+        );
+        assert_eq!(
+            serde_json::to_value(body(Engines::Named("/bin/sf"))).unwrap()["engines"],
+            json!({"named": "/bin/sf"})
+        );
+    }
+
+    /// A game with no move left reads as it always has in the status line.
+    #[test]
+    fn a_finished_game_is_the_error_and_too_little_material_is_not() {
+        let mated = reply(json!({"game_over": "checkmate", "engines": []}));
+        assert_eq!(
+            mated.lines().unwrap_err(),
+            "The game is over (checkmate): there is nothing to analyse."
+        );
+        let mated = reply(json!({"game_over": "checkmate", "engines": []}));
+        assert!(mated.answers().is_err());
+        let bare_kings = reply(json!({"game_over": "insufficient material", "engines": [
+            {"name": "SF", "path": "/bin/sf", "lines": [line("a1b1")], "error": null}
+        ]}));
+        assert_eq!(bare_kings.lines().unwrap()[0].best_move, "a1b1");
+    }
+
+    #[test]
+    fn an_engines_failure_is_the_error() {
+        let failed = reply(json!({"game_over": null, "engines": [
+            {"name": "SF", "path": "/bin/sf", "lines": [], "error": "spawn /bin/sf"}
+        ]}));
+        assert_eq!(failed.lines().unwrap_err(), "spawn /bin/sf");
+        let answered = reply(json!({"game_over": null, "engines": [
+            {"name": "A", "path": "/a", "lines": [], "error": "spawn /a"},
+            {"name": "B", "path": "/b", "lines": [line("e2e4")], "error": null}
+        ]}));
+        let answers = answered.answers().unwrap();
+        assert_eq!(answers[0].error.as_deref(), Some("spawn /a"));
+        assert_eq!(answers[1].lines[0].best_move, "e2e4");
+    }
 }

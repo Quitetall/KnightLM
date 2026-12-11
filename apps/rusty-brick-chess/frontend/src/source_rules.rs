@@ -126,35 +126,161 @@ fn board_timers_stop_with_their_board() {
     assert_eq!(timers, 1, "only `later` in board/mod.rs sets a timer");
 }
 
-/// A view's async work is cancelled with the view (`spawn_in_view`), so it
-/// can never read the view's signals after they are gone; that read panics
-/// and takes the whole app down. A task that must finish anyway (a write, or a
-/// load into state that outlives the view) uses `spawn_local`, says why with an
-/// "Outlives the view" comment just above, and checks an `alive()` ticket or uses
-/// `try_` reads after each await.
+/// Only `latest` spawns. A task spawned under whatever owner is current at the
+/// call ends with the innermost block, so one whose own answer redraws that
+/// block dies half done (this shipped three times). A view's task goes through
+/// its `Tasks`; one that must outlive the view says so with `spawn_detached`.
 #[test]
-fn view_tasks_are_cancelled_with_their_view_or_say_why_not() {
+fn tasks_are_spawned_through_latest() {
     let mut files = Vec::new();
-    rust_sources(&root().join("src/views"), &mut files);
+    rust_sources(&root().join("src"), &mut files);
     let mut offenders = Vec::new();
     for path in files {
+        if path.ends_with("latest.rs") || path.ends_with("source_rules.rs") {
+            continue;
+        }
         let text = std::fs::read_to_string(&path).expect("read source");
-        let lines: Vec<&str> = text.lines().collect();
-        for (n, line) in lines.iter().enumerate() {
-            if !line.contains("spawn_local(") {
-                continue;
-            }
-            let said = lines[n.saturating_sub(3)..n]
-                .iter()
-                .any(|above| above.contains("Outlives the view"));
-            if !said {
-                offenders.push(format!("{}:{}", path.display(), n + 1));
+        for (n, line) in text.lines().enumerate() {
+            if [
+                "spawn_local",
+                "leptos::task",
+                "reactive::spawn",
+                "Executor::",
+            ]
+            .iter()
+            .any(|spawn| line.contains(spawn))
+            {
+                offenders.push(format!("{}:{}: {}", path.display(), n + 1, line.trim()));
             }
         }
     }
     assert!(
         offenders.is_empty(),
-        "use spawn_in_view, or mark the task \"Outlives the view\":\n{}",
+        "spawn through the view's Tasks, or spawn_detached:\n{}",
         offenders.join("\n")
     );
+}
+
+/// Where a view takes its lifetime (`Tasks::new()`, `alive()`): a page, which
+/// lib.rs's tab match draws, or a part whose tasks touch only its own signals.
+/// A part drawn inside a block of its page (a `move ||`, a <Show>, a <For> row)
+/// lives until that block redraws, so a task of its own that writes what the
+/// block reads cancels itself: such a part takes its page's `Tasks` instead.
+const VIEW_LIFETIMES: [(&str, &str); 14] = [
+    ("board/mod.rs", "Board"), // its own move animations
+    ("views/analysis.rs", "analysis"),
+    ("views/assistant.rs", "assistant"),
+    ("views/compare.rs", "CompareView"),
+    ("views/home.rs", "home"),
+    ("views/opening.rs", "opening"),
+    ("views/play/mod.rs", "play"),
+    ("views/practice.rs", "practice"),
+    ("views/puzzle.rs", "puzzle"),
+    ("views/review.rs", "review_game"), // one game's review, drawn again for the next game
+    ("views/settings.rs", "settings"),
+    ("views/study.rs", "StudyView"),
+    ("views/tournaments.rs", "tournaments"),
+    ("views/you.rs", "your_chess"), // drawn by home outside any block
+];
+
+/// The function a top-level item line declares, if it declares one.
+fn declared_fn(item: &str) -> Option<&str> {
+    let mut words = item.split_whitespace();
+    loop {
+        match words.next()? {
+            "fn" => return words.next()?.split(['(', '<']).next(),
+            "async" | "const" | "unsafe" => {}
+            word if word.starts_with("pub") => {}
+            _ => return None,
+        }
+    }
+}
+
+/// The lines of `text`, the source at `path`, that take a view lifetime
+/// anywhere but in a `let` at the top of a function in `VIEW_LIFETIMES`.
+/// Made in a closure (an event handler, an effect, a block the view redraws),
+/// one would hold that closure's block, which a redraw ends early.
+fn misplaced_view_lifetimes<'a>(path: &Path, text: &'a str) -> Vec<(usize, &'a str)> {
+    let mut misplaced = Vec::new();
+    // The top-level function the line is in; whether the next item is behind
+    // `#[cfg(test)]`, and whether the line is in a test module.
+    let (mut function, mut cfg_test, mut in_tests) = (None, false, false);
+    for (n, line) in text.lines().enumerate() {
+        if in_tests {
+            in_tests = line != "}";
+            continue;
+        }
+        // rustfmt starts a top-level item at column 0 and indents a function
+        // body's own statements by four spaces.
+        if line.starts_with(char::is_alphabetic) {
+            in_tests = cfg_test && line.starts_with("mod ") && line.ends_with('{');
+            function = declared_fn(line);
+        }
+        cfg_test = line == "#[cfg(test)]" || (cfg_test && line.starts_with("#["));
+        let listed = VIEW_LIFETIMES
+            .iter()
+            .any(|(file, name)| path.ends_with(file) && function == Some(*name));
+        let takes = line.contains("Tasks::new()") || line.contains("alive()");
+        if takes && !(listed && line.starts_with("    let ")) {
+            misplaced.push((n + 1, line));
+        }
+    }
+    misplaced
+}
+
+#[test]
+fn view_lifetimes_are_taken_at_the_top_of_a_view() {
+    let mut files = Vec::new();
+    rust_sources(&root().join("src"), &mut files);
+    let mut offenders = Vec::new();
+    for path in files {
+        if path.ends_with("latest.rs") || path.ends_with("source_rules.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("read source");
+        for (n, line) in misplaced_view_lifetimes(&path, &text) {
+            offenders.push(format!("{}:{n}: {}", path.display(), line.trim()));
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "make these with `let` at the top of a view in VIEW_LIFETIMES, or pass the page's Tasks in:\n{}",
+        offenders.join("\n")
+    );
+}
+
+#[test]
+fn the_view_lifetime_rule_reads_past_a_test_module_declaration_and_refuses_unlisted_parts() {
+    let planted = "\
+#[cfg(test)]
+mod helpers;
+
+pub fn play(ctx: AppCtx) -> impl IntoView {
+    let tasks = Tasks::new();
+    let alive = crate::latest::alive();
+    Effect::new(move |_| {
+        let tasks = Tasks::new();
+    });
+}
+
+fn game_panel(play: Play) -> impl IntoView {
+    let tasks = Tasks::new();
+}
+
+pub(super) async fn drive() {
+    let alive = alive();
+}
+
+#[cfg(test)]
+mod tests {
+    fn play() {
+        let tasks = Tasks::new();
+    }
+}
+";
+    let lines: Vec<usize> = misplaced_view_lifetimes(Path::new("src/views/play/mod.rs"), planted)
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    assert_eq!(lines, [8, 13, 17]);
 }

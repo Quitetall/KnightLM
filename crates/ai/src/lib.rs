@@ -7,6 +7,7 @@
 //! app server is the only consumer.
 
 pub mod agent;
+pub mod analysis_dock;
 pub mod approval;
 pub mod board;
 pub mod coach;

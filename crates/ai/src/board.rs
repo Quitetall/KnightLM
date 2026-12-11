@@ -21,7 +21,10 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use shakmaty::{
-    CastlingMode, Chess, EnPassantMode, Move, Position, fen::Fen, san::SanPlus, uci::UciMove,
+    CastlingMode, Chess, EnPassantMode, Move, Position,
+    fen::Fen,
+    san::{San, SanPlus},
+    uci::UciMove,
 };
 
 use crate::agent::ToolHost;
@@ -112,7 +115,7 @@ impl BoardContent {
     ) -> Result<(Chess, CastlingMode), String> {
         let (mut position, mode) = parse_position(start_fen)?;
         for (index, text) in self.moves.iter().enumerate() {
-            let mv = resolve_move(&position, mode, text)
+            let mv = resolve_move(&position, text)
                 .ok_or_else(|| format!("move {} ({text}) is not legal on this board", index + 1))?;
             let after = position
                 .clone()
@@ -136,8 +139,8 @@ impl BoardContent {
     /// the move exactly as the real write does, so a preview cannot promise
     /// something `play_move` would refuse.
     pub fn with_move(&self, start_fen: &str, text: &str) -> Result<Self, String> {
-        let (position, mode) = self.replay(start_fen, |_, _, _| {})?;
-        let (san, _) = play_text(&position, mode, text)?;
+        let (position, _) = self.replay(start_fen, |_, _, _| {})?;
+        let (san, _) = play_text(&position, text)?;
         let mut next = self.clone();
         next.moves.push(san);
         Ok(next)
@@ -295,7 +298,7 @@ struct PublishStudy {
     expected_version: i64,
 }
 
-fn args<T: DeserializeOwned>(call: &ToolCall) -> Result<T, ToolResult> {
+pub(crate) fn args<T: DeserializeOwned>(call: &ToolCall) -> Result<T, ToolResult> {
     T::deserialize(&call.arguments).map_err(|error| {
         refused(
             call,
@@ -378,9 +381,9 @@ impl BoardWriteHost<'_> {
             board,
             mut content,
             position,
-            mode,
+            ..
         } = Replayed::load(self.db, call, &a.board_id, |_, _, _| {})?;
-        let (san, played) = play_text(&position, mode, &a.text)
+        let (san, played) = play_text(&position, &a.text)
             .map_err(|message| refused(call, result_code::ILLEGAL, message))?;
 
         content.moves.push(san.clone());
@@ -919,28 +922,26 @@ fn start_fen(call: &ToolCall, fen: Option<String>) -> Result<String, ToolResult>
     Ok(fen)
 }
 
-fn parse_position(fen: &str) -> Result<(Chess, CastlingMode), String> {
+pub(crate) fn parse_position(fen: &str) -> Result<(Chess, CastlingMode), String> {
     knightlm_core::state::parse_chess(fen).map_err(|error| format!("invalid FEN: {error}"))
 }
 
-fn resolve_move(position: &Chess, mode: CastlingMode, text: &str) -> Option<Move> {
-    let wanted = text.trim().trim_end_matches(['!', '?', '+', '#']);
-    for mv in position.legal_moves() {
-        let uci = UciMove::from_move(mv, mode).to_string();
-        if uci == wanted {
-            return Some(mv);
-        }
-        let san = SanPlus::from_move(position.clone(), mv).to_string();
-        if san == wanted || san.trim_end_matches(['!', '?', '+', '#']) == wanted {
-            return Some(mv);
-        }
-    }
-    None
+/// The legal move `text` names: UCI with either castling form, or SAN however
+/// disambiguated. Check and annotation marks are ignored.
+pub(crate) fn resolve_move(position: &Chess, text: &str) -> Option<Move> {
+    let wanted = text
+        .trim()
+        .trim_end_matches(['!', '?', '+', '#'])
+        .as_bytes();
+    UciMove::from_ascii(wanted)
+        .ok()
+        .and_then(|uci| uci.to_move(position).ok())
+        .or_else(|| San::from_ascii(wanted).ok()?.to_move(position).ok())
 }
 
 /// Play one move given as SAN or UCI: its SAN, and the position after it.
-fn play_text(position: &Chess, mode: CastlingMode, text: &str) -> Result<(String, Chess), String> {
-    let mv = resolve_move(position, mode, text)
+fn play_text(position: &Chess, text: &str) -> Result<(String, Chess), String> {
+    let mv = resolve_move(position, text)
         .ok_or_else(|| format!("{text} is not a legal move in this position"))?;
     let san = SanPlus::from_move(position.clone(), mv).to_string();
     let played = position
@@ -954,7 +955,7 @@ pub(crate) fn fen_of(position: &Chess) -> String {
     Fen::from_position(position, EnPassantMode::Legal).to_string()
 }
 
-fn square_ok(name: &str) -> bool {
+pub(crate) fn square_ok(name: &str) -> bool {
     let bytes = name.as_bytes();
     bytes.len() == 2 && (b'a'..=b'h').contains(&bytes[0]) && (b'1'..=b'8').contains(&bytes[1])
 }
@@ -974,7 +975,7 @@ fn board_data(board: &Board) -> Value {
 }
 
 /// A JSON object with the keys of another added.
-fn with(mut object: Value, more: Value) -> Value {
+pub(crate) fn with(mut object: Value, more: Value) -> Value {
     if let (Value::Object(object), Value::Object(more)) = (&mut object, more) {
         object.extend(more);
     }

@@ -1,7 +1,7 @@
 //! Analysis handlers: engine lines, the move tree, annotations, repertoire, editor, tablebase.
 
+use crate::latest::spawn_detached;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 
 use crate::model::*;
 use crate::views::AppState;
@@ -26,7 +26,7 @@ pub(crate) fn run_analysis(
             return;
         }
         analyzing.set(true);
-        spawn_local(async move {
+        spawn_detached(async move {
             let depth = settings_depth.get_untracked();
             match api::analyze(&position.fen, depth, &position.variant).await {
                 Ok(a) if analysis_position.get_untracked() == position => {
@@ -93,7 +93,7 @@ pub(crate) fn add_line_to_repertoire(
             return;
         }
         let pgn = line_pgn(&detail.fen, &line, detail.variant_name());
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::import_repertoire_pgn(repertoire, &pgn).await {
                 Ok(n) => {
                     status.set(i18n::tf(
@@ -149,7 +149,7 @@ pub(crate) fn adopt_detail(s: AppState) -> impl Fn(api::GameDetail) + Copy + 'st
         goto_sig.set(Some(0));
         edit_moves_for.set(None);
         // The server keeps the notes on the moves an edit left in place.
-        spawn_local(async move {
+        spawn_detached(async move {
             if let Ok(list) = api::annotations(id).await
                 && selected_game_id.get_untracked() == Some(id)
             {
@@ -171,7 +171,7 @@ fn tree_edit(
     } = s;
     let adopt_detail = adopt_detail(s);
     let reload = crate::handlers::reload(s);
-    spawn_local(async move {
+    spawn_detached(async move {
         match edit.await {
             Ok(d) => {
                 adopt_detail(d);
@@ -298,7 +298,7 @@ pub(crate) fn add_game_to_repertoire(
         let Some(game) = selected_game_id.get() else {
             return;
         };
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::import_repertoire_game(repertoire, game).await {
                 Ok(n) => {
                     status.set(i18n::tf(
@@ -331,9 +331,16 @@ pub(crate) fn fetch_lines(
         if position.fen.is_empty() {
             return;
         }
-        spawn_local(async move {
-            let depth = settings_depth.get_untracked();
-            match api::engine_lines(&position.fen, depth, 3, &position.variant).await {
+        spawn_detached(async move {
+            let body = api::AnalyzeBody {
+                fen: &position.fen,
+                variant: &position.variant,
+                depth: settings_depth.get_untracked(),
+                lines: 3,
+                engines: api::Engines::Default,
+            };
+            let reply = api::ask_engines(&body).await;
+            match reply.and_then(api::AnalyzeReply::lines) {
                 Ok(l) if analysis_position.get_untracked() == position => lines.set(l),
                 Err(e) if analysis_position.get_untracked() == position => status.set(e),
                 _ => {}
@@ -358,9 +365,16 @@ pub(crate) fn fetch_engine_lines(
             return;
         }
         engine_results.set(Vec::new());
-        spawn_local(async move {
-            let depth = settings_depth.get_untracked();
-            match api::analyze_engines(&position.fen, depth, 3, &position.variant).await {
+        spawn_detached(async move {
+            let body = api::AnalyzeBody {
+                fen: &position.fen,
+                variant: &position.variant,
+                depth: settings_depth.get_untracked(),
+                lines: 3,
+                engines: api::Engines::All,
+            };
+            let reply = api::ask_engines(&body).await;
+            match reply.and_then(api::AnalyzeReply::answers) {
                 Ok(list) if analysis_position.get_untracked() == position => {
                     engine_results.set(list)
                 }
@@ -400,7 +414,7 @@ pub(crate) fn save_annotation(s: AppState) -> impl Fn(MouseEvent) + Copy + 'stat
                 serde_json::to_string(&list).ok()
             }
         };
-        spawn_local(async move {
+        spawn_detached(async move {
             let comment = if text.trim().is_empty() {
                 None
             } else {
@@ -666,7 +680,7 @@ pub(crate) fn probe_tablebase(
         }
         tb_status.set(i18n::t(&language.get(), "status.m20").into());
         tb_result.set(None);
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::tablebase(&position.fen, &position.variant).await {
                 Ok(t) if analysis_position.get_untracked() == position => {
                     tb_status.set(String::new());
@@ -696,7 +710,7 @@ pub(crate) fn fetch_cloud(
             return;
         }
         status.set(i18n::t(&language.get(), "status.m02").into());
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::cloud_eval(&position.fen).await {
                 Ok(result) if analysis_position.get_untracked() == position => {
                     if result.available {

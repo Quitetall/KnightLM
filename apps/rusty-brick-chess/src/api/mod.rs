@@ -14,10 +14,7 @@ use rbc_db::{
 };
 use serde::{Deserialize, Serialize};
 use shakmaty::{
-    CastlingMode, Chess, EnPassantMode, Position,
-    fen::Fen,
-    san::{San, SanPlus},
-    uci::UciMove,
+    CastlingMode, Chess, EnPassantMode, Position, fen::Fen, san::SanPlus, uci::UciMove,
 };
 use shakmaty_syzygy::Tablebase;
 use std::collections::BTreeMap;
@@ -320,22 +317,6 @@ fn check_position(fen: &str, variant: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// Why no move can be played in this position, if none can.
-pub(super) fn game_over_for(fen: &str) -> Option<String> {
-    let (pos, _) = knightlm_core::state::parse_chess(fen).ok()?;
-    if pos.is_checkmate() {
-        Some("checkmate".into())
-    } else if pos.is_stalemate() {
-        Some("stalemate".into())
-    } else if pos.is_insufficient_material() {
-        Some("insufficient material".into())
-    } else if pos.legal_moves().is_empty() {
-        Some("no legal moves".into())
-    } else {
-        None
-    }
-}
-
 /// What a variant position gets when no variant engine is set.
 const NO_VARIANT_ENGINE: &str = "configure a variant-capable engine (e.g. Fairy-Stockfish)";
 
@@ -375,19 +356,18 @@ const ENGINE_SLOTS: usize = 4;
 static ENGINES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(ENGINE_SLOTS);
 
 /// Engine work on the blocking pool, in an engine slot held until the work
-/// ends, which is not when the client leaves.
+/// ends, which is not when the client leaves. Work that panicked fails as
+/// "internal error", as [`blocking`] does.
 async fn engine_task<T: Send + 'static>(
     work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
-) -> Result<T, ApiError> {
-    let permit = ENGINES
-        .acquire()
-        .await
-        .map_err(|e| ApiError::Internal(e.into()))?;
-    Ok(tokio::task::spawn_blocking(move || {
+) -> anyhow::Result<T> {
+    let permit = ENGINES.acquire().await?;
+    tokio::task::spawn_blocking(move || {
         let _permit = permit;
         work()
     })
-    .await??)
+    .await
+    .map_err(|e| anyhow::Error::new(e).context("internal error"))?
 }
 
 /// Start the engine at `path` and hand it to `work`, in an engine slot.
@@ -396,7 +376,7 @@ async fn run_engine<T: Send + 'static>(
     timeout_s: u64,
     options: knightlm_engine::EngineOptions,
     work: impl FnOnce(&mut knightlm_engine::Engine) -> anyhow::Result<T> + Send + 'static,
-) -> Result<T, ApiError> {
+) -> anyhow::Result<T> {
     engine_task(move || {
         work(&mut knightlm_engine::Engine::spawn_with(
             &path, timeout_s, options,
@@ -586,21 +566,22 @@ mod tests {
             .await
             .unwrap();
         let _long_jobs = ENGINES.acquire_many(ENGINE_SLOTS as u32 - 1).await.unwrap();
-        let query = LinesQuery {
+        let body = AnalyzeBody {
             fen: knightlm_core::state::START_FEN.into(),
             variant: None,
             depth: Some(1),
             lines: Some(1),
+            engines: Engines::All,
         };
-        let Json(answers) = tokio::time::timeout(
+        let Json(reply) = tokio::time::timeout(
             std::time::Duration::from_secs(20),
-            analyze_engines(State(state), Query(query)),
+            analyze(State(state), Json(body)),
         )
         .await
         .expect("all engines waited for every slot at once")
         .unwrap();
-        assert_eq!(answers.len(), 4);
-        for answer in answers {
+        assert_eq!(reply.engines.len(), 4);
+        for answer in reply.engines {
             assert_eq!(answer.error, None, "{}", answer.name);
             assert_eq!(answer.lines[0].best_move, "e2e4");
         }
@@ -621,7 +602,7 @@ mod tests {
             let seen = seen.clone();
             move |body: String| {
                 let mut seen = lock(&seen);
-                seen.push((ENGINES.available_permits(), body.contains("best e2e4")));
+                seen.push((ENGINES.available_permits(), body.contains("e2e4 at depth")));
                 let answer = if seen.len() == 1 {
                     serde_json::json!({"choices": [{"message": {"tool_calls": [
                         {"id": "1", "function": {"name": "analyze", "arguments": "{}"}}
