@@ -1,5 +1,8 @@
 # Training gate: every arm, in run order (prepared, not run)
 
+**Superseded on 2026-12-10 by [one model](one-model.md).** Blocks A4 to A11 will not run as written. The page stays for
+the results of A0 to A3, A5 step 2 and A6, the measured costs and the resource rules.
+
 Status: Run 1 short (625 steps, `keep/eval-run1short-playmode-300-20261120T221837Z`) and the S0 step-1 arms T0, T2-lite and
 T2-full (A1 to A3, results below) have trained. Everything else below is
 prepared and its CPU preflight has run; each GPU command needs the owner's explicit "go" for that command. Numbers are

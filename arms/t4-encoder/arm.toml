@@ -1,6 +1,6 @@
 name = "t4-encoder"
 extends = "main"
-status = "proposed"
+status = "rejected"
 run = "t4-a"
 compare = "main"
 hypothesis = "Board-encoder soft tokens in place of the FEN text stop false piece claims (Run 1 short: 65% of piece-on-square claims wrong) without losing legality"
@@ -38,3 +38,6 @@ gpu = true
 
 [eval]
 env = { KNIGHTLM_ENCODER_DIR = "$R/{run:p0-encoder}/encoder", KNIGHTLM_PROJECTOR_DIR = "$R/{run}/projector" }
+
+[results]
+summary = "Dropped before training: KnightLM is one plain LLM, with no second network (docs/model/one-model.md)"
