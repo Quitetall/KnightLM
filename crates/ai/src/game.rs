@@ -580,13 +580,19 @@ impl Match {
         true
     }
 
-    pub fn resign(&mut self, color: Color) {
+    /// A resignation by `color`. Refused once the game is over, so a result
+    /// already reached is never rewritten.
+    pub fn resign(&mut self, color: Color) -> bool {
+        if self.state == MatchState::Finished {
+            return false;
+        }
         let score = if color == Color::White { "0-1" } else { "1-0" };
         self.result = Some(MatchResult {
             score: score.into(),
             termination: "resignation".into(),
         });
         self.state = MatchState::Finished;
+        true
     }
 
     pub fn snapshot(&self) -> MatchSnapshot {

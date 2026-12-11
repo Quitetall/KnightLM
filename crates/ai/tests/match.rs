@@ -160,11 +160,20 @@ fn match_ends_at_the_ply_limit() {
 #[test]
 fn match_resignation_gives_the_win_to_the_other_side() {
     let mut game = play(&["e4", "e5"]);
-    game.resign(Color::White);
+    assert!(game.resign(Color::White));
     assert_eq!(game.state(), &MatchState::Finished);
     let result = game.result().expect("result");
     assert_eq!(result.score, "0-1");
     assert_eq!(result.termination, "resignation");
+}
+
+#[test]
+fn match_refuses_a_resignation_once_it_is_over() {
+    let mut game = play(&["e4", "e5", "Qh5", "Nc6", "Bc4", "Nf6", "Qxf7#"]);
+    assert!(!game.resign(Color::White));
+    let result = game.result().expect("result");
+    assert_eq!(result.score, "1-0", "the mate stands");
+    assert_eq!(result.termination, "checkmate");
 }
 
 // --- clocks ----------------------------------------------------------------
