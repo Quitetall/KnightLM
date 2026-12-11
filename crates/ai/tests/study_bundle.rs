@@ -58,8 +58,11 @@ fn a_duplicated_chapter_exports_with_its_boards() {
     let bundle = study_bundle::export(&db, &id).expect("export");
     let chapters = bundle["chapters"].as_array().expect("chapters");
     assert_eq!(chapters.len(), 2);
-    assert_eq!(chapters[1]["boards"].as_array().expect("boards").len(), 1);
-    assert_eq!(chapters[1]["boards"], chapters[0]["boards"]);
+    let (first, copy) = (&chapters[0]["boards"], &chapters[1]["boards"]);
+    assert_eq!(copy.as_array().expect("boards").len(), 1);
+    // The PGN names the chapter, so only that differs.
+    assert_eq!(copy[0]["id"], first[0]["id"]);
+    assert_eq!(copy[0]["arrows"], first[0]["arrows"]);
 }
 
 #[test]
