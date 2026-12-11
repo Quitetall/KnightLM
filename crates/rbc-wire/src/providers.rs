@@ -19,10 +19,34 @@ pub struct ModelCard {
     pub reasoning: bool,
 }
 
-/// `POST /api/providers/lamu/{load,unload}`: the LAMU model to load or unload.
+/// `POST /api/providers/lamu/{action}`: the LAMU model to load or unload.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LamuModel {
     pub model: String,
+}
+
+/// The `{action}` of `POST /api/providers/lamu/{action}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LamuAction {
+    Load,
+    Unload,
+}
+
+impl LamuAction {
+    /// The path word, which is also the one LAMU's own admin route uses.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Load => "load",
+            Self::Unload => "unload",
+        }
+    }
+
+    /// The action a path word names, spelled exactly.
+    pub fn parse(word: &str) -> Option<Self> {
+        [Self::Load, Self::Unload]
+            .into_iter()
+            .find(|action| action.as_str() == word)
+    }
 }
 
 /// `POST /api/providers`: a new provider, or a preset.
@@ -97,4 +121,19 @@ pub struct LocalEndpoint {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LocalScan {
     pub endpoints: Vec<LocalEndpoint>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LamuAction;
+
+    #[test]
+    fn an_action_is_load_or_unload() {
+        assert_eq!(LamuAction::parse("load"), Some(LamuAction::Load));
+        assert_eq!(LamuAction::parse("unload"), Some(LamuAction::Unload));
+        for unknown in ["", "Load", "delete", "load "] {
+            assert!(LamuAction::parse(unknown).is_none(), "{unknown}");
+        }
+        assert_eq!(LamuAction::Unload.as_str(), "unload");
+    }
 }

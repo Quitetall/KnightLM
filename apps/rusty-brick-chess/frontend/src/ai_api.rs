@@ -156,9 +156,9 @@ pub async fn get_ai_match(id: &str) -> Result<MatchView, String> {
     get(&format!("/api/ai/matches/{id}")).json().await
 }
 
-pub async fn manage_lamu_model(action: &str, model: &str) -> Result<(), String> {
+pub async fn manage_lamu_model(action: rbc_wire::LamuAction, model: &str) -> Result<(), String> {
     post(
-        &format!("/api/providers/lamu/{action}"),
+        &format!("/api/providers/lamu/{}", action.as_str()),
         &rbc_wire::LamuModel {
             model: model.into(),
         },
