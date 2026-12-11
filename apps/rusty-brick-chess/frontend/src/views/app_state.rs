@@ -286,6 +286,13 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// Whether a chat model is set: the saved Model URL, else the MODEL_URL
+    /// the server started with (/api/settings returns the one in effect). The
+    /// Assistant and Review's Ask answer only through it, or through LAMU.
+    pub fn chat_model_configured(&self) -> bool {
+        !self.settings_model.get().trim().is_empty()
+    }
+
     pub fn new() -> Self {
         Self {
             tab: RwSignal::new(Tab::Home),

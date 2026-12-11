@@ -1,5 +1,8 @@
-//! Minimal UI translations. Keys are stable identifiers; missing keys fall back
-//! to English and then to the key itself, so a partial table never breaks the UI.
+//! Minimal UI translations. Keys are stable identifiers. `t` returns the row's
+//! string for the language (Spanish for "es", English otherwise) and an empty
+//! string for a key the table lacks. The tests below check that every key the
+//! sources name exists, that no key is defined twice, and that every row has
+//! both languages.
 
 pub const LANGS: [(&str, &str); 2] = [("en", "English"), ("es", "Español")];
 
@@ -14,7 +17,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Profile and linked accounts",
         "Perfil y cuentas vinculadas",
     ),
-    ("nav.database", "Database", "Base de datos"),
     (
         "analysis.preview_line",
         "Preview engine line",
@@ -533,13 +535,13 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     ("nav.settings", "Settings", "Ajustes"),
     ("top.search", "Search", "Buscar"),
-    ("home.welcome", "Welcome back", "Bienvenido de nuevo"),
+    (
+        "home.welcome",
+        "Welcome back, {name}",
+        "Bienvenido de nuevo, {name}",
+    ),
     ("home.local_account", "Local account", "Cuenta local"),
     ("home.save_profile", "Save profile", "Guardar perfil"),
-    ("home.games", "games", "partidas"),
-    ("home.players", "players", "jugadores"),
-    ("home.events", "events", "eventos"),
-    ("home.puzzles", "puzzles", "problemas"),
     ("home.recent", "Recent games", "Partidas recientes"),
     ("home.profile", "Player profile", "Perfil del jugador"),
     ("home.quick", "Quick actions", "Acciones rápidas"),
@@ -555,7 +557,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     ("home.solve", "Solve a puzzle", "Resolver un puzzle"),
     ("home.train", "Train a repertoire", "Entrenar un repertorio"),
-    ("db.import", "Import", "Importar"),
     ("db.import_file", "Import file…", "Importar archivo…"),
     ("db.all_games", "All games", "Todas las partidas"),
     ("db.recent_files", "Recent files", "Archivos recientes"),
@@ -595,9 +596,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "No se cargó la posición de la partida.",
     ),
     ("practice.match", "Engine match", "Partida de motores"),
-    ("practice.start", "Start", "Empezar"),
-    ("practice.pause", "Pause", "Pausa"),
-    ("practice.reset", "Reset", "Reiniciar"),
     ("analysis.analyze", "Analyze", "Analizar"),
     ("analysis.lines", "Lines", "Líneas"),
     ("analysis.all_engines", "All engines", "Todos los motores"),
@@ -623,7 +621,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     ("analysis.record_moves", "Record moves", "Registrar jugadas"),
     ("analysis.edit_moves", "Edit moves", "Editar jugadas"),
-    ("analysis.ask", "Ask", "Preguntar"),
     ("analysis.send", "Send", "Enviar"),
     ("analysis.console", "Console", "Consola"),
     ("analysis.ai", "AI", "IA"),
@@ -650,9 +647,7 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     ("db.statistics", "Statistics", "Estadísticas"),
     ("db.draws", "Draws", "Tablas"),
-    ("db.collection", "Collection", "Colección"),
     ("db.manage", "Manage collection…", "Gestionar colección…"),
-    ("db.rename", "Rename", "Renombrar"),
     ("db.delete", "Delete", "Eliminar"),
     (
         "db.delete_game",
@@ -673,7 +668,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "partial (pieces only)",
         "parcial (solo piezas)",
     ),
-    ("db.position", "Position", "Posición"),
     ("db.from", "From", "Desde"),
     ("db.to", "To", "Hasta"),
     ("db.result", "Result", "Resultado"),
@@ -692,7 +686,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("db.variant", "Variant", "Variante"),
     ("db.sort", "Sort", "Ordenar"),
     ("db.new_database", "New database…", "Nueva base de datos…"),
-    ("db.create", "Create", "Crear"),
     ("db.any", "Any", "Cualquiera"),
     ("db.unfinished", "Unfinished", "Sin terminar"),
     ("db.white_wins", "White wins", "Ganan blancas"),
@@ -701,7 +694,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("openings.explorer", "Explorer", "Explorador"),
     ("openings.repertoires", "Repertoires", "Repertorios"),
     ("openings.train", "Train", "Entrenar"),
-    ("openings.import_pgn", "Import PGN", "Importar PGN"),
     (
         "openings.import_into",
         "Import into selected repertoire",
@@ -797,7 +789,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Import latest month",
         "Importar el último mes",
     ),
-    ("home.save", "Save", "Guardar"),
     ("common.start", "Start", "Empezar"),
     ("common.save", "Save", "Guardar"),
     ("db.database", "Database", "Base de datos"),
@@ -917,9 +908,7 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("board.load_pgn", "Load PGN", "Cargar PGN"),
     ("board.hide_pgn", "Hide PGN", "Ocultar PGN"),
     ("board.paste_pgn", "Paste PGN…", "Pegar PGN…"),
-    ("board.copy_fen", "Copy FEN", "Copiar FEN"),
     ("board.fen_copied", "FEN copied", "FEN copiado"),
-    ("board.title", "Board", "Tablero"),
     ("common.add", "Add", "Añadir"),
     ("common.close", "Close", "Cerrar"),
     ("common.create", "Create", "Crear"),
@@ -1244,11 +1233,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Usar el color del aspecto",
     ),
     ("db.import_games", "Import games", "Importar partidas"),
-    (
-        "db.manage",
-        "Databases and collections",
-        "Bases de datos y colecciones",
-    ),
     ("db.open_analysis", "Open in Analysis", "Abrir en Análisis"),
     (
         "db.preview_result",
@@ -1598,7 +1582,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Tu línea: {moves}",
     ),
     ("review.back", "Back to the game", "Volver a la partida"),
-    ("review.accuracy", "Accuracy", "Precisión"),
     ("review.label.best", "Best", "Mejor"),
     ("review.label.good", "Good", "Buena"),
     ("review.label.inaccuracy", "Inaccuracy", "Imprecisión"),
@@ -1811,7 +1794,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Quedan {n} de tus partidas.",
     ),
     ("settings.engine_name", "Engine name", "Nombre del motor"),
-    ("settings.hash_label", "Hash", "Hash"),
     ("settings.hash_mb", "Hash (MB)", "Hash (MB)"),
     ("settings.threads_label", "Threads", "Hilos"),
     ("settings.test_engine", "Test engine", "Probar motor"),
@@ -2098,11 +2080,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "The game move is {next}",
         "La jugada de la partida es {next}",
     ),
-    (
-        "status.d30",
-        "You are {color}. Play a move.",
-        "Juegas con {color}. Haz una jugada.",
-    ),
     ("status.d31", "uploaded {name}", "{name} subido"),
     (
         "status.d32",
@@ -2183,11 +2160,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("assistant.send", "Send", "Enviar"),
     ("assistant.temperature", "Temperature", "Temperatura"),
     ("assistant.model", "Model", "Modelo"),
-    (
-        "assistant.slash_hint",
-        "Type / for a command or @ to reference a board or study",
-        "Escribe / para un comando o @ para referenciar un tablero o estudio",
-    ),
     ("assistant.stop", "Stop", "Detener"),
     ("assistant.context", "Context", "Contexto"),
     ("assistant.replay", "Replay", "Reproducir"),
@@ -2265,11 +2237,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Open in its own tab",
         "Abrir en su propia pestaña",
     ),
-    (
-        "assistant.no_match",
-        "No conversation matches",
-        "Ninguna conversación coincide",
-    ),
     ("assistant.model_auto", "session default", "por defecto"),
     (
         "assistant.attach_fen",
@@ -2284,8 +2251,8 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     (
         "assistant.no_provider",
-        "Choose KnightLM (LAMU), or configure another provider in Settings.",
-        "Elige KnightLM (LAMU) o configura otro proveedor en Ajustes.",
+        "Choose KnightLM (LAMU), or set Model URL (chat) in Settings.",
+        "Elige KnightLM (LAMU) o indica la URL del modelo (chat) en Ajustes.",
     ),
     (
         "assistant.context_too_large",
@@ -2323,8 +2290,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "suggest practice from this position",
         "sugerir ejercicios desde esta posición",
     ),
-    ("a11y.transcript", "Conversation", "Conversación"),
-    ("a11y.composer", "Message", "Mensaje"),
     ("settings.providers", "Providers", "Proveedores"),
     (
         "settings.providers_hint",
@@ -2444,21 +2409,21 @@ pub fn t(lang: &str, key: &str) -> &'static str {
 mod tests {
     use super::*;
 
-    /// Every key the UI asks for must exist in the table.
+    /// Every key the sources name must exist in the table.
     ///
-    /// `t` returns "" for a key it does not know, so a missing string is not a
-    /// crash - it is a blank label or an empty banner, which is exactly the kind
-    /// of thing nobody notices until a screenshot looks odd. This scans the view
-    /// sources for the literals they pass to `i18n::t` and `tf`.
-    /// Every source file, so a new view cannot forget a key: any literal that
-    /// starts like a known key family (`"review.`, `"common.` ...) must be a key.
-    /// A missing key would render as an empty string.
+    /// `t` returns "" for a key it does not know, so a missing key renders as
+    /// a blank label rather than a crash, and nobody notices. This scans every
+    /// .rs file under src/ except this one. Any literal shaped like a known key
+    /// family (`"review.x"`, `"common.x"`, ...) must be a key, wherever it sits:
+    /// helpers, tables and matches pass keys around as data. Any literal handed
+    /// to `i18n::t` or `tf` must be a key, whatever its family.
     #[test]
-    fn every_key_shaped_literal_in_the_sources_is_a_key() {
+    fn every_key_the_sources_name_exists() {
         let families: std::collections::BTreeSet<&str> = STRINGS
             .iter()
             .filter_map(|(key, _, _)| key.split_once('.').map(|(family, _)| family))
             .collect();
+        let known = |key: &str| STRINGS.iter().any(|(k, _, _)| *k == key);
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut stack = vec![root];
         let mut missing: Vec<String> = Vec::new();
@@ -2473,21 +2438,36 @@ mod tests {
                     continue;
                 }
                 let source = std::fs::read_to_string(&path).expect("read source");
-                for piece in source.split('"').skip(1).step_by(2) {
-                    let Some((family, rest)) = piece.split_once('.') else {
-                        continue;
-                    };
-                    if families.contains(family)
-                        && !rest.is_empty()
-                        && piece.chars().all(|c| {
-                            c.is_ascii_lowercase() || c.is_ascii_digit() || "._".contains(c)
+                let file = path
+                    .strip_prefix(env!("CARGO_MANIFEST_DIR"))
+                    .unwrap_or(&path)
+                    .display()
+                    .to_string();
+                // Anchored on each quote, so a `'"'` char literal or an escaped
+                // quote cannot put the scan out of step for the rest of a file.
+                for (open, _) in source.match_indices('"') {
+                    let body = &source[open + 1..];
+                    let len = body
+                        .bytes()
+                        .take_while(|b| {
+                            b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'.' || *b == b'_'
                         })
-                        && !STRINGS.iter().any(|(known, _, _)| *known == piece)
+                        .count();
+                    if body.as_bytes().get(len) != Some(&b'"') {
+                        continue;
+                    }
+                    let piece = &body[..len];
+                    if let Some((family, rest)) = piece.split_once('.')
+                        && families.contains(family)
+                        && !rest.is_empty()
+                        && !known(piece)
                     {
-                        let file = path
-                            .strip_prefix(env!("CARGO_MANIFEST_DIR"))
-                            .unwrap_or(&path);
-                        missing.push(format!("{} in {}", piece, file.display()));
+                        missing.push(format!("{piece} in {file}"));
+                    }
+                }
+                for piece in literals_in(&source) {
+                    if !known(&piece) {
+                        missing.push(format!("{piece} in {file}"));
                     }
                 }
             }
@@ -2497,81 +2477,16 @@ mod tests {
         assert!(missing.is_empty(), "keys with no string: {missing:#?}");
     }
 
+    /// `t` finds the first row of a key, so a second row is never shown.
     #[test]
-    fn every_key_the_views_ask_for_exists() {
-        let sources = [
-            include_str!("lib.rs"),
-            include_str!("views/assistant.rs"),
-            include_str!("views/settings.rs"),
-            include_str!("views/play/mod.rs"),
-            include_str!("views/play/knightlm.rs"),
-            include_str!("views/tournaments.rs"),
-            include_str!("views/study.rs"),
-            include_str!("views/compare.rs"),
-            include_str!("views/analysis.rs"),
-            include_str!("views/database.rs"),
-            include_str!("views/home.rs"),
-        ];
-        let mut missing: Vec<String> = Vec::new();
-        for source in sources {
-            for key in literals_in(source) {
-                if !STRINGS.iter().any(|(known, _, _)| *known == key) {
-                    missing.push(key);
-                }
-            }
-        }
-        missing.sort();
-        missing.dedup();
-        assert!(missing.is_empty(), "keys with no string: {missing:?}");
-    }
-
-    /// The Play screen passes keys through helpers, tables and matches, which
-    /// the call-site scan above cannot see, so every key-shaped literal in its
-    /// sources must be a known key.
-    #[test]
-    fn every_key_the_play_screen_names_exists() {
-        let sources = [
-            include_str!("views/play/mod.rs"),
-            include_str!("views/play/seats.rs"),
-            include_str!("views/play/knightlm.rs"),
-        ];
-        let mut missing: Vec<String> = Vec::new();
-        for source in sources {
-            for prefix in ["\"play.", "\"playai.", "\"common.", "\"nav."] {
-                let mut rest = source;
-                while let Some(at) = rest.find(prefix) {
-                    rest = &rest[at + 1..];
-                    let Some(end) = rest.find('"') else { break };
-                    let key = &rest[..end];
-                    if key
-                        .chars()
-                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._".contains(c))
-                        && !STRINGS.iter().any(|(known, _, _)| *known == key)
-                    {
-                        missing.push(key.to_string());
-                    }
-                }
-            }
-        }
-        missing.sort();
-        missing.dedup();
-        assert!(missing.is_empty(), "keys with no string: {missing:?}");
-    }
-
-    /// Keys the app asks for by a value that is not a literal at the call site -
-    /// the slash palette holds its keys as data.
-    #[test]
-    fn the_palette_keys_are_all_translated() {
-        for key in [
-            "assistant.cmd_analyse",
-            "assistant.cmd_plan",
-            "assistant.cmd_blunder",
-            "assistant.cmd_explain",
-            "assistant.cmd_drills",
-        ] {
-            assert!(!t("en", key).is_empty(), "{key} has no English string");
-            assert!(!t("es", key).is_empty(), "{key} has no Spanish string");
-        }
+    fn no_key_is_defined_twice() {
+        let mut seen = std::collections::BTreeSet::new();
+        let twice: Vec<&str> = STRINGS
+            .iter()
+            .map(|(key, _, _)| *key)
+            .filter(|key| !seen.insert(*key))
+            .collect();
+        assert!(twice.is_empty(), "keys defined twice: {twice:?}");
     }
 
     #[test]
