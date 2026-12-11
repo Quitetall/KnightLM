@@ -136,7 +136,6 @@ kbd {
 .review .btn.quiet { background: transparent; border-color: transparent; color: var(--ink-2); }
 .review .review-moment { font-family: var(--num); }
 .review-stage .layout { margin-inline: auto; }
-.review-stage .board-col { gap: 0; }
 .review-player { display: flex; align-items: center; gap: .55rem; padding: .35rem .1rem .35rem 22px; color: var(--ink); }
 .review-seat { width: .85rem; height: .85rem; border-radius: 3px; border: 1px solid var(--line-strong); }
 .review-seat.white { background: var(--eval-w); }
@@ -576,7 +575,7 @@ kbd {
 :where(.main .panel) :where(table) { border-collapse: collapse; width: 100%; font-size: .85rem; }
 :where(.main .panel) :where(th) { text-align: left; font-weight: 600; color: var(--muted); padding: .35rem .5rem; border-bottom: 1px solid var(--line); }
 :where(.main .panel) :where(td) { padding: .3rem .5rem; border-bottom: 1px solid var(--line); color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.competition-view h3, .competition-view .leaderboard h2, .competition-view .tournaments h2 { font-size: 1.05rem; margin: 1.2rem 0 .5rem; }
+.competition-view h3 { font-size: 1.05rem; margin: 1.2rem 0 .5rem; }
 .tournament-form, .tournament-actions { display: flex; flex-wrap: wrap; gap: .45rem; margin-bottom: .5rem; }
 .tournament-create { background: var(--act) !important; color: var(--act-ink) !important; border-color: transparent !important; }
 .color-choice .link { background: none; border: 0; padding: 0; color: var(--ink-2); text-decoration: underline; font-size: .78rem; cursor: pointer; }
@@ -606,7 +605,7 @@ kbd {
   background: transparent; border: 1px solid transparent; border-radius: var(--radius-s); color: var(--ink-2); cursor: pointer; font: inherit; font-size: .88rem;
 }
 .study-row:hover { background: var(--raised); }
-.study-row.selected, .study-row[aria-current="true"] { background: var(--raised); border-color: var(--line-strong); color: var(--ink); }
+.study-row.selected { background: var(--raised); border-color: var(--line-strong); color: var(--ink); }
 .study-row-state { font-size: .75rem; color: var(--muted); }
 .study-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-bottom: .6rem; }
 .study-title { flex: 1 1 100%; font-family: var(--display); font-weight: var(--display-wt); font-size: 1.15rem; background: transparent !important; border-color: transparent !important; padding-inline: 0 !important; }
@@ -619,12 +618,12 @@ kbd {
   border-radius: var(--radius-s); border: 1px solid transparent; cursor: pointer; color: var(--ink-2);
 }
 .chapter-row:hover { background: var(--raised); }
-.chapter-row.selected, .chapter-row.active, .chapter-row[aria-current="true"] { background: var(--raised); border-color: var(--line-strong); color: var(--ink); }
+.chapter-row.selected { background: var(--raised); border-color: var(--line-strong); color: var(--ink); }
 .chapter-ordinal { font-variant-numeric: tabular-nums; color: var(--muted); font-size: .8rem; }
 .chapter-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chapter-done { grid-column: 3; }
 .chapter-buttons { grid-column: 2 / 4; display: flex; gap: .25rem; }
-.chapter-row:not(:hover):not(:focus-within):not(.selected):not(.active) .chapter-buttons { display: none; }
+.chapter-row:not(:hover):not(:focus-within):not(.selected) .chapter-buttons { display: none; }
 .chapter-buttons button { padding: .15rem .45rem !important; font-size: .75rem !important; }
 .study-empty, .board-hint { color: var(--muted); }
 
