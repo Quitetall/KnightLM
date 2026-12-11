@@ -1,3 +1,5 @@
+use std::sync::PoisonError;
+
 use super::*;
 
 /// A new session. Its scopes are granted through `PUT /permissions` and its
@@ -227,7 +229,7 @@ impl TurnSlot {
         key: &str,
         cancel: rbc_ai::provider::Cancellation,
     ) -> Result<Self, ApiError> {
-        let mut map = registry.lock().expect("turn registry");
+        let mut map = registry.lock().unwrap_or_else(PoisonError::into_inner);
         if map.contains_key(key) {
             return Err(ApiError::Conflict(
                 "A reply is already being written in this session. Wait for it, or stop it first."
@@ -244,9 +246,12 @@ impl TurnSlot {
 
 impl Drop for TurnSlot {
     fn drop(&mut self) {
-        if let Ok(mut map) = self.registry.lock() {
-            map.remove(&self.key);
-        }
+        // The map holds plain data, so a poisoned lock still frees the slot;
+        // otherwise the session would refuse every later turn.
+        self.registry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.key);
     }
 }
 
@@ -631,5 +636,22 @@ mod turn_slot_tests {
         drop(slot);
         assert!(!registry.lock().unwrap().contains_key("s"));
         assert!(TurnSlot::claim(&registry, "s", rbc_ai::provider::Cancellation::new()).is_ok());
+    }
+
+    #[test]
+    fn a_turn_that_panicked_holding_the_registry_does_not_block_the_session() {
+        let registry = TurnRegistry::default();
+        let held = registry.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = held.lock();
+            panic!("a turn panics while it holds the registry");
+        })
+        .join();
+        assert!(registry.is_poisoned());
+        let slot = TurnSlot::claim(&registry, "s", rbc_ai::provider::Cancellation::new())
+            .expect("claimed despite the poison");
+        drop(slot);
+        let map = registry.lock().unwrap_or_else(PoisonError::into_inner);
+        assert!(!map.contains_key("s"), "the slot was freed");
     }
 }

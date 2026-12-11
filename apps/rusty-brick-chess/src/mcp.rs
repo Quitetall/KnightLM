@@ -12,6 +12,7 @@ use axum::{
     response::IntoResponse,
 };
 use serde_json::{Value, json};
+use std::sync::PoisonError;
 
 use crate::api::{ApiError, AppState};
 
@@ -130,7 +131,7 @@ impl RateLimiter {
     /// Whether this connection may make another call now.
     pub fn allow(&self, connection: &str) -> bool {
         let now = std::time::Instant::now();
-        let mut seen = self.seen.lock().expect("rate limiter");
+        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         // Forget connections that have been quiet for a window, so the map does
         // not grow with every client that ever connected.
         seen.retain(|_, (started, _)| now.duration_since(*started) < self.window);
@@ -147,7 +148,10 @@ impl RateLimiter {
 
     /// How many connections are inside the current window.
     pub fn connections(&self) -> usize {
-        self.seen.lock().expect("rate limiter").len()
+        self.seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
     }
 }
 

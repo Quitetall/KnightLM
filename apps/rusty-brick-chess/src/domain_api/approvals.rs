@@ -142,7 +142,7 @@ pub async fn cancel_ai_turn(
     let cancel = state
         .turn_cancels
         .lock()
-        .expect("turn registry")
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(&id)
         .cloned();
     let cancelled = match cancel {
