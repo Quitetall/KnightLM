@@ -3,42 +3,28 @@
 //! finished game says so instead of failing inside the engine. No engine is
 //! needed: the check comes first.
 
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use http_body_util::BodyExt;
+mod common;
+
+use axum::http::StatusCode;
 use serde_json::json;
-use tower::ServiceExt;
 
 fn state() -> rusty_brick_chess::api::AppState {
     rusty_brick_chess::api::AppState {
-        tournament_actions: Default::default(),
-        db: rbc_db::Db::open_memory().expect("memory database"),
-        db_dir: std::env::temp_dir(),
-        data_dir: std::env::temp_dir(),
         // A path that must never be started: the check refuses first.
         engine_path: Some("/nonexistent/engine".into()),
-        model_url: None,
-        default_depth: 8,
-        console: Default::default(),
-        turn_cancels: Default::default(),
-        lamu_child: Default::default(),
+        ..common::state()
     }
 }
 
 async fn analyze(fen: &str) -> (StatusCode, String) {
-    let body = json!({ "fen": fen }).to_string();
-    let response = rusty_brick_chess::router(state())
-        .oneshot(
-            Request::post("/api/analyze")
-                .header("content-type", "application/json")
-                .body(Body::from(body))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let status = response.status();
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    (status, String::from_utf8_lossy(&bytes).into_owned())
+    let (status, body) = common::call(
+        &state(),
+        "POST",
+        "/api/analyze",
+        Some(json!({ "fen": fen })),
+    )
+    .await;
+    (status, body.to_string())
 }
 
 #[tokio::test]
@@ -67,13 +53,12 @@ async fn a_finished_game_says_so() {
 
 #[tokio::test]
 async fn the_lines_endpoint_is_guarded_too() {
-    let response = rusty_brick_chess::router(state())
-        .oneshot(
-            Request::get("/api/analyze/lines?fen=8/8/8/8/8/8/8/K6k%20w%20-%20-%200%201%0Aquit")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let (status, _) = common::call(
+        &state(),
+        "GET",
+        "/api/analyze/lines?fen=8/8/8/8/8/8/8/K6k%20w%20-%20-%200%201%0Aquit",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }

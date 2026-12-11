@@ -540,18 +540,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_forwarded_for_header_or_a_new_port_buys_no_fresh_budget() {
-        let state = AppState {
-            db: db(),
-            db_dir: std::env::temp_dir(),
-            data_dir: std::env::temp_dir(),
-            engine_path: None,
-            model_url: None,
-            default_depth: 12,
-            console: Default::default(),
-            turn_cancels: Default::default(),
-            lamu_child: Default::default(),
-            tournament_actions: Default::default(),
-        };
+        let state = AppState::new(db(), std::env::temp_dir(), std::env::temp_dir());
         let token = ensure_token(&state.db).expect("token");
         let mut answers = Vec::new();
         for i in 0..=REQUESTS_PER_MINUTE {
