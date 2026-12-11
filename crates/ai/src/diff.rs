@@ -712,11 +712,11 @@ fn board_pgn_of(board: &rbc_db::Board, moves: &[String]) -> String {
     pgn
 }
 
-fn content_of(json: &str) -> Value {
+pub(crate) fn content_of(json: &str) -> Value {
     serde_json::from_str(json).unwrap_or(Value::Null)
 }
 
-fn string_list(content: &Value, key: &str) -> Vec<String> {
+pub(crate) fn string_list(content: &Value, key: &str) -> Vec<String> {
     content
         .get(key)
         .and_then(|value| value.as_array())

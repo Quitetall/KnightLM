@@ -27,8 +27,9 @@ use std::collections::BTreeMap;
 use anyhow::{Context, Result};
 use serde_json::{Map, Value, json};
 
-use rbc_db::Db;
+use rbc_db::{Db, Refusal};
 
+use crate::diff::{content_of, string_list};
 use crate::game::{pgn_movetext, pgn_setup_tags, pgn_tag};
 
 /// What this build writes.
@@ -97,11 +98,12 @@ const KNOWN_CHAPTER: &[&str] = &[
 ];
 const KNOWN_BOARD: &[&str] = &["id", "pgn", "fen", "arrows", "circles", "notes_md"];
 
-/// Export a study as a bundle.
+/// Export a study as a bundle. A study that does not exist is
+/// [`Refusal::NotFound`].
 pub fn export(db: &Db, study_id: &str) -> Result<Value> {
     let study = db
         .study(study_id)?
-        .with_context(|| format!("study {study_id} not found"))?;
+        .ok_or_else(|| Refusal::NotFound(format!("study {study_id} not found")))?;
     let tags: Vec<String> = serde_json::from_str(&study.tags_json).unwrap_or_default();
     let lineage = serde_json::from_str::<Value>(&study.metadata_json)
         .ok()
@@ -117,55 +119,53 @@ pub fn export(db: &Db, study_id: &str) -> Result<Value> {
     for chapter in db.chapters(study_id)? {
         let mut boards = Vec::new();
         for board in db.boards("study_chapter", &chapter.id)? {
-            let content: Value =
-                serde_json::from_str(&board.content_json).unwrap_or_else(|_| json!({}));
-            boards.push(json!({
-                "id": board.id,
-                "pgn": board_pgn(&chapter.title, &board),
-                "fen": board.start_fen,
-                "arrows": content.get("arrows").cloned().unwrap_or_else(|| json!([])),
-                "circles": content.get("circles").cloned().unwrap_or_else(|| json!([])),
-                "notes_md": content
+            let content = content_of(&board.content_json);
+            let array = |key: &str| {
+                content
+                    .get(key)
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            boards.push(BundleBoard {
+                pgn: board_pgn(&chapter.title, &board, &string_list(&content, "moves")),
+                id: Some(board.id),
+                fen: Some(board.start_fen),
+                arrows: array("arrows"),
+                circles: array("circles"),
+                notes_md: content
                     .get("notes_md")
-                    .and_then(|n| n.as_str())
-                    .unwrap_or_default(),
-            }));
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                other: BTreeMap::new(),
+            });
         }
-        chapters.push(json!({
-            "id": chapter.id,
-            "ordinal": chapter.ordinal,
-            "title": chapter.title,
-            "primary_board_id": chapter.primary_board_id,
-            "boards": boards,
-            "notes_md": chapter.notes_md,
-        }));
+        chapters.push(BundleChapter {
+            id: Some(chapter.id),
+            ordinal: chapter.ordinal,
+            title: chapter.title,
+            primary_board_id: Some(chapter.primary_board_id),
+            boards,
+            notes_md: chapter.notes_md,
+            other: BTreeMap::new(),
+        });
     }
 
-    Ok(json!({
-        "schema": SCHEMA,
-        "id": study.id,
-        "title": study.title,
-        "description_md": study.description_md,
-        "tags": tags,
-        "lineage": lineage.map(|lineage| json!({"from": lineage.from, "version": lineage.version})),
-        "chapters": chapters,
-        "lua": null,
+    Ok(to_json(&Bundle {
+        schema: SCHEMA.into(),
+        id: Some(study.id),
+        title: study.title,
+        description_md: study.description_md,
+        tags,
+        lineage,
+        chapters,
+        other: BTreeMap::new(),
     }))
 }
 
 /// A board as one PGN game, with the study and chapter in its headers.
-pub fn board_pgn(chapter_title: &str, board: &rbc_db::Board) -> String {
-    let content: Value = serde_json::from_str(&board.content_json).unwrap_or_else(|_| json!({}));
-    let moves: Vec<String> = content
-        .get("moves")
-        .and_then(|m| m.as_array())
-        .map(|moves| {
-            moves
-                .iter()
-                .filter_map(|m| m.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
+fn board_pgn(chapter_title: &str, board: &rbc_db::Board, moves: &[String]) -> String {
     let mut pgn: String = [
         ("Event", board.title.as_str()),
         ("Site", "RustyBrickChess study"),
@@ -180,7 +180,7 @@ pub fn board_pgn(chapter_title: &str, board: &rbc_db::Board) -> String {
     pgn.push_str(&pgn_setup_tags(&board.start_fen));
     pgn.push('\n');
     if !moves.is_empty() {
-        pgn.push_str(&pgn_movetext(&moves));
+        pgn.push_str(&pgn_movetext(moves));
         pgn.push(' ');
     }
     pgn.push_str("*\n");
@@ -380,6 +380,8 @@ pub fn to_json(bundle: &Bundle) -> Value {
         })
         .collect();
     object.insert("chapters".into(), json!(chapters));
+    // Reserved: this build reads and writes no Lua.
+    object.insert("lua".into(), Value::Null);
     for (key, extra) in &bundle.other {
         object.insert(key.clone(), extra.clone());
     }
