@@ -25,7 +25,7 @@ use board::{board, play_keys, player_bar};
 use controller::Play;
 use panels::{game_panel, result_panel};
 use premove::premove_legal;
-use seats::your_color;
+use seats::your_side;
 use setup::setup_panel;
 
 fn now_ms() -> i64 {
@@ -52,7 +52,7 @@ pub fn play(ctx: AppState) -> impl IntoView {
         let Some(payload) = play.detail.get() else {
             return;
         };
-        let Some(you) = your_color(&payload) else {
+        let Some(you) = your_side(&payload) else {
             play.premove.set(Vec::new());
             return;
         };
@@ -60,7 +60,7 @@ pub fn play(ctx: AppState) -> impl IntoView {
             play.premove.set(Vec::new());
             return;
         }
-        if payload.turn.as_str() != you {
+        if payload.turn != you {
             return;
         }
         let fen = payload.fen;

@@ -194,7 +194,7 @@ impl Play {
             let Some(payload) = self.detail.get_untracked() else {
                 return;
             };
-            if payload.id != id || your_color(&payload).is_none() {
+            if payload.id != id || your_side(&payload).is_none() {
                 return;
             }
             let Some(route) = machine_route(&payload) else {
@@ -278,7 +278,7 @@ impl Play {
             return;
         }
         let opponent = self.setup.opponent.get_untracked();
-        let you = self.setup.your_color();
+        let you = self.setup.your_side();
         let time = time_for(opponent, self.setup.time.get_untracked());
         self.setup.save();
         match opponent {
@@ -324,7 +324,7 @@ impl Play {
             self.busy.set(false);
             match seat {
                 Ok(seat) => {
-                    let mut config = match_config(Opponent::Ai, seat.clone(), "white", "none");
+                    let mut config = match_config(Opponent::Ai, seat.clone(), Side::White, "none");
                     config.white = seat;
                     self.create(config);
                 }
@@ -413,7 +413,7 @@ impl Play {
             return;
         };
         let plies = payload.moves.len();
-        let twice = your_color(&payload) == Some(payload.turn.as_str()) && plies >= 2;
+        let twice = your_side(&payload) == Some(payload.turn) && plies >= 2;
         self.busy.set(true);
         self.message.set(String::new());
         // Outlives the view: a write is finished even if the view closes.
@@ -462,8 +462,7 @@ impl Play {
             self.message.set("This game has no stored setup.".into());
             return;
         };
-        let person = |seat: &Player| matches!(seat, Player::Human { .. });
-        if person(&config.white) != person(&config.black) {
+        if is_person(&config.white) != is_person(&config.black) {
             std::mem::swap(&mut config.white, &mut config.black);
         }
         self.create(config);

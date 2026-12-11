@@ -93,19 +93,19 @@ pub fn model_seat(provider: &str, model: &str) -> Player {
     }
 }
 
-/// The match config a setup describes. `you_play` is "white" or "black";
+/// The match config a setup describes. `you` is the side you play;
 /// `opponent_seat` is the seat across from you (ignored for a person game,
 /// where both seats are people named after their colours).
 pub fn match_config(
     opponent: Opponent,
     opponent_seat: Player,
-    you_play: &str,
+    you: Side,
     time_label: &str,
 ) -> MatchConfig {
-    let (white, black) = match opponent {
-        Opponent::Person => (person("White"), person("Black")),
-        _ if you_play == "black" => (opponent_seat, person("You")),
-        _ => (person("You"), opponent_seat),
+    let (white, black) = match (opponent, you) {
+        (Opponent::Person, _) => (person("White"), person("Black")),
+        (_, Side::Black) => (opponent_seat, person("You")),
+        (_, Side::White) => (person("You"), opponent_seat),
     };
     MatchConfig {
         start_fen: START_FEN.into(),
@@ -185,23 +185,17 @@ pub fn seat_detail(seat: &Player) -> String {
 }
 
 /// The piece that stands for a seat on its player bar.
-pub fn seat_piece(seat: &Player, color: &str) -> String {
-    let side = if color == "black" { 'b' } else { 'w' };
+pub fn seat_piece(seat: &Player, side: Side) -> String {
+    let color = match side {
+        Side::White => 'w',
+        Side::Black => 'b',
+    };
     let piece = match seat {
         Player::Engine { .. } => 'R',
         Player::Model { .. } => 'N',
         Player::Human { .. } => 'K',
     };
-    format!("{side}{piece}")
-}
-
-/// The seat playing `color` ("white" or "black").
-pub fn seat_of<'a>(payload: &'a MatchView, color: &str) -> &'a Player {
-    payload.seat(if color == "black" {
-        Side::Black
-    } else {
-        Side::White
-    })
+    format!("{color}{piece}")
 }
 
 /// What drives the side to move, if it is not a person: the route that plays
@@ -217,7 +211,7 @@ pub fn machine_route(payload: &MatchView) -> Option<&'static str> {
     }
 }
 
-fn is_person(seat: &Player) -> bool {
+pub fn is_person(seat: &Player) -> bool {
     matches!(seat, Player::Human { .. })
 }
 
@@ -236,14 +230,12 @@ pub fn your_side(payload: &MatchView) -> Option<Side> {
         .find(|side| is_person(payload.seat(*side)))
 }
 
-/// `your_side` as the board and the markup name it.
-pub fn your_color(payload: &MatchView) -> Option<&'static str> {
-    your_side(payload).map(Side::as_str)
-}
-
-/// The other colour.
-pub fn other(color: &'static str) -> &'static str {
-    if color == "white" { "black" } else { "white" }
+/// The other side.
+pub fn other(side: Side) -> Side {
+    match side {
+        Side::White => Side::Black,
+        Side::Black => Side::White,
+    }
 }
 
 /// Time left on each clock at `now_ms`. The side to move is charged for the
@@ -296,16 +288,16 @@ pub fn clock_text(ms: i64) -> String {
 pub fn result_keys(payload: &MatchView) -> Option<(&'static str, &'static str)> {
     let result = payload.result.as_ref()?;
     let winner = match result.score {
-        Outcome::White => Some("white"),
-        Outcome::Black => Some("black"),
+        Outcome::White => Some(Side::White),
+        Outcome::Black => Some(Side::Black),
         Outcome::Draw => None,
     };
-    let head = match (winner, your_color(payload)) {
+    let head = match (winner, your_side(payload)) {
         (None, _) => "play.result_draw",
         (Some(won), Some(you)) if won == you => "play.result_you_won",
         (Some(_), Some(_)) => "play.result_you_lost",
-        (Some("white"), None) => "play.result_white_won",
-        (Some(_), None) => "play.result_black_won",
+        (Some(Side::White), None) => "play.result_white_won",
+        (Some(Side::Black), None) => "play.result_black_won",
     };
     let why = match result.termination.as_str() {
         "checkmate" => "play.by_checkmate",
@@ -321,16 +313,16 @@ pub fn result_keys(payload: &MatchView) -> Option<(&'static str, &'static str)> 
     Some((head, why))
 }
 
-/// Which way the board faces: your colour against a machine; in a game
-/// between two people, white, or the side to move when the board turns.
-pub fn orientation(payload: &MatchView, turn_board: bool) -> &'static str {
-    if let Some(color) = your_color(payload) {
-        return color;
+/// Which way the board faces: your side against a machine; in a game
+/// between two people, White, or the side to move when the board turns.
+pub fn orientation(payload: &MatchView, turn_board: bool) -> Side {
+    if let Some(side) = your_side(payload) {
+        return side;
     }
-    if turn_board && is_local(payload) && payload.turn == Side::Black {
-        "black"
+    if turn_board && is_local(payload) {
+        payload.turn
     } else {
-        "white"
+        Side::White
     }
 }
 
@@ -366,7 +358,7 @@ mod tests {
 
     #[test]
     fn a_person_game_seats_two_people_and_ignores_the_opponent_seat() {
-        let config = match_config(Opponent::Person, engine_seat(2000), "black", "5+3");
+        let config = match_config(Opponent::Person, engine_seat(2000), Side::Black, "5+3");
         assert_eq!(config.white, person("White"));
         assert_eq!(config.black, person("Black"));
         assert_eq!(
@@ -380,7 +372,7 @@ mod tests {
 
     #[test]
     fn you_sit_on_the_colour_you_chose() {
-        let config = match_config(Opponent::Engine, engine_seat(1600), "black", "none");
+        let config = match_config(Opponent::Engine, engine_seat(1600), Side::Black, "none");
         assert_eq!(
             config.white,
             Player::Engine {
@@ -393,7 +385,7 @@ mod tests {
         let config = match_config(
             Opponent::Ai,
             model_seat(BOT_PROVIDER, BOT_MODEL),
-            "white",
+            Side::White,
             "3+2",
         );
         assert_eq!(config.white, person("You"));
@@ -403,7 +395,7 @@ mod tests {
     /// The fields the Play page sent when it wrote the config by hand.
     #[test]
     fn a_config_is_sent_as_the_server_reads_it() {
-        let config = match_config(Opponent::Engine, engine_seat(1600), "white", "5+3");
+        let config = match_config(Opponent::Engine, engine_seat(1600), Side::White, "5+3");
         let sent = serde_json::to_value(&config).unwrap();
         assert_eq!(sent["start_fen"], START_FEN);
         assert_eq!(sent["white"], json!({"kind": "human", "name": "You"}));
@@ -476,8 +468,8 @@ mod tests {
             seat_name(&model_seat("local:Ollama", "assistant")),
             "assistant"
         );
-        assert_eq!(seat_piece(&engine_seat(1500), "black"), "bR");
-        assert_eq!(seat_piece(&person("You"), "white"), "wK");
+        assert_eq!(seat_piece(&engine_seat(1500), Side::Black), "bR");
+        assert_eq!(seat_piece(&person("You"), Side::White), "wK");
     }
 
     #[test]
@@ -578,11 +570,11 @@ mod tests {
     #[test]
     fn the_board_faces_you_or_turns_with_the_move() {
         let game = payload(engine_seat(1500), person("You"));
-        assert_eq!(orientation(&game, true), "black");
+        assert_eq!(orientation(&game, true), Side::Black);
         let mut local = payload(person("White"), person("Black"));
         local.turn = Side::Black;
-        assert_eq!(orientation(&local, false), "white");
-        assert_eq!(orientation(&local, true), "black");
+        assert_eq!(orientation(&local, false), Side::White);
+        assert_eq!(orientation(&local, true), Side::Black);
     }
 
     #[test]

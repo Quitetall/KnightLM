@@ -2,6 +2,10 @@
 //! board before it is played, and played on your turn if it is still legal
 //! there. Pure functions of FENs, so all of it is unit-tested on the host.
 
+use rbc_wire::Side;
+
+use super::seats::other;
+
 /// Whether `uci` is a legal move in `fen`.
 pub(super) fn premove_legal(fen: &str, uci: &str) -> bool {
     after_move(fen, uci).is_some()
@@ -23,15 +27,18 @@ pub(super) fn after_move(fen: &str, uci: &str) -> Option<String> {
         .then(|| board.fen())
 }
 
-/// The position with `color` to move, for picking a premove while the other side
+/// The position with `side` to move, for picking a premove while the other side
 /// thinks; `None` when that position is not one a board can hold (the side
 /// that would not be moving is in check).
-fn premove_fen(fen: &str, color: &str) -> Option<String> {
+fn premove_fen(fen: &str, side: Side) -> Option<String> {
     let mut fields: Vec<&str> = fen.split_whitespace().collect();
     if fields.len() < 4 {
         return None;
     }
-    fields[1] = if color == "black" { "b" } else { "w" };
+    fields[1] = match side {
+        Side::White => "w",
+        Side::Black => "b",
+    };
     fields[3] = "-";
     let flipped = fields.join(" ");
     let mut board = brick_chess::Widget::new();
@@ -51,17 +58,16 @@ fn premove_fen(fen: &str, color: &str) -> Option<String> {
 /// can be added; it cannot once the board would not hold the position (your
 /// premove leaves the other king in check). `None` when even the first premove
 /// board cannot be set up.
-pub(super) fn premove_board(fen: &str, color: &str, queue: &[String]) -> Option<(String, bool)> {
-    let mut current = premove_fen(fen, color)?;
-    let them = if color == "black" { "white" } else { "black" };
+pub(super) fn premove_board(fen: &str, you: Side, queue: &[String]) -> Option<(String, bool)> {
+    let mut current = premove_fen(fen, you)?;
     for uci in queue {
         let Some(after) = premove_shown(&current, uci) else {
             return Some((current, false));
         };
-        match premove_fen(&after, color) {
+        match premove_fen(&after, you) {
             Some(next) => current = next,
             // A check: shown with the other side to move, and the queue ends.
-            None => return Some((premove_fen(&after, them).unwrap_or(current), false)),
+            None => return Some((premove_fen(&after, other(you)).unwrap_or(current), false)),
         }
     }
     Some((current, true))
@@ -134,6 +140,7 @@ fn premove_shown(fen: &str, uci: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{after_move, premove_board, premove_fen, premove_legal, premove_shown};
+    use rbc_wire::Side;
 
     const AFTER_E4: &str = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1";
 
@@ -151,7 +158,7 @@ mod tests {
 
     #[test]
     fn white_picks_a_premove_while_black_thinks() {
-        let fen = premove_fen(AFTER_E4, "white").expect("white can premove here");
+        let fen = premove_fen(AFTER_E4, Side::White).expect("white can premove here");
         assert!(fen.contains(" w KQkq - "), "{fen}");
         assert!(premove_legal(&fen, "g1f3"));
     }
@@ -169,14 +176,14 @@ mod tests {
     fn no_premove_board_when_the_waiting_side_would_be_in_check() {
         // Black to move and in check from the e-file rook: white cannot be "to move" here.
         let check = "4k3/8/8/8/8/8/8/4R1K1 b - - 0 1";
-        assert_eq!(premove_fen(check, "white"), None);
-        assert_eq!(premove_fen("garbage", "white"), None);
+        assert_eq!(premove_fen(check, Side::White), None);
+        assert_eq!(premove_fen("garbage", Side::White), None);
     }
 
     #[test]
     fn queued_premoves_play_out_on_the_premove_board() {
         let queue = vec!["g1f3".to_string(), "f1c4".to_string()];
-        let (fen, more) = premove_board(AFTER_E4, "white", &queue).unwrap();
+        let (fen, more) = premove_board(AFTER_E4, Side::White, &queue).unwrap();
         // Both moves made, and White to move again for a third.
         assert!(
             fen.starts_with("rnbqkbnr/pppppppp/8/8/2B1P3/5N2/PPPP1PPP/RNBQK2R w"),
@@ -189,7 +196,7 @@ mod tests {
     fn a_premove_that_gives_check_ends_the_queue() {
         // Bb5+ leaves Black in check, so White cannot be "to move" again.
         let fen = "rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 2";
-        let (board, more) = premove_board(fen, "white", &["f1b5".to_string()]).unwrap();
+        let (board, more) = premove_board(fen, Side::White, &["f1b5".to_string()]).unwrap();
         assert!(!more, "a third premove was allowed after a check");
         assert!(board.contains(" b "), "{board}");
     }
@@ -197,7 +204,7 @@ mod tests {
     #[test]
     fn a_premove_capture_is_shown_on_an_empty_square() {
         let fen = "rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2";
-        let (board, more) = premove_board(fen, "white", &["f3d4".into()]).unwrap();
+        let (board, more) = premove_board(fen, Side::White, &["f3d4".into()]).unwrap();
         assert!(
             board.starts_with("rnbqkbnr/pppp1ppp/8/4p3/3NP3/8/PPPP1PPP/RNBQKB1R w"),
             "{board}"
@@ -218,7 +225,7 @@ mod tests {
     #[test]
     fn a_castling_premove_shows_the_castled_king_and_rook() {
         let fen = "rnbqkbnr/pppp1ppp/8/4p3/4P3/3P1N2/PPP1BPPP/RNBQK2R b KQkq - 1 4";
-        let (board, more) = premove_board(fen, "white", &["e1g1".into()]).unwrap();
+        let (board, more) = premove_board(fen, Side::White, &["e1g1".into()]).unwrap();
         assert!(
             board.starts_with("rnbqkbnr/pppp1ppp/8/4p3/4P3/3P1N2/PPP1BPPP/RNBQ1RK1 w"),
             "{board}"

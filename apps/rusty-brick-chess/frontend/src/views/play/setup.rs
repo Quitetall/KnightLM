@@ -2,7 +2,7 @@
 //! makes them, and the recent games to go back to.
 
 use leptos::prelude::*;
-use rbc_wire::Player;
+use rbc_wire::{Player, Side};
 use serde_json::{Value, json};
 
 use super::controller::Play;
@@ -74,12 +74,21 @@ impl Setup {
         crate::store::set(SETUP_KEY, &value.to_string());
     }
 
-    /// Your colour for the next game; "random" is decided here.
-    pub(super) fn your_color(self) -> &'static str {
+    /// Your side for the next game; "random" is decided here.
+    pub(super) fn your_side(self) -> Side {
         match self.color.get_untracked() {
-            "random" if js_sys::Math::random() < 0.5 => "black",
-            "random" => "white",
-            color => color,
+            "random" if js_sys::Math::random() < 0.5 => Side::Black,
+            "black" => Side::Black,
+            _ => Side::White,
+        }
+    }
+
+    /// The side the board faces before a game: yours, or White while it is random.
+    pub(super) fn facing(self) -> Side {
+        if self.color.get() == "black" {
+            Side::Black
+        } else {
+            Side::White
         }
     }
 }

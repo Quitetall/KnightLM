@@ -13,7 +13,7 @@ use crate::board::Board;
 use crate::i18n;
 use crate::model::Tab;
 use crate::views::mistakes::{Solved, Solver, fetch_you, played, read_solved, unsolved};
-use crate::views::play::seats::{is_local, orientation, seat_name, your_color};
+use crate::views::play::seats::{is_local, orientation, seat_name, your_side};
 use crate::views::{AppState, review::review_title};
 
 /// Puzzles shown at a time.
@@ -185,18 +185,18 @@ fn hero(page: Page, last: Option<YourGame>) -> AnyView {
     let id = game.id.clone();
     let title = format!("{} – {}", seat_name(&game.white), seat_name(&game.black));
     let number = (game.moves.len() / 2 + 1).to_string();
-    let turn = match your_color(&game) {
-        Some(you) if you == game.turn.as_str() => "you.move_yours",
+    let turn = match your_side(&game) {
+        Some(you) if you == game.turn => "you.move_yours",
         Some(_) => "you.move_theirs",
         None if game.turn == Side::Black => "you.move_black",
         None => "you.move_white",
     };
-    debug_assert!(is_local(&game) || your_color(&game).is_some());
+    debug_assert!(is_local(&game) || your_side(&game).is_some());
     view! {
         <div class="home-card home-hero-game">
             {still_board(
                 game.fen.clone(),
-                orientation(&game, false),
+                orientation(&game, false).as_str(),
             )}
             <div>
                 <p class="muted">{move || page.tr("you.unfinished")}</p>

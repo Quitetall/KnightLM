@@ -2,7 +2,7 @@
 //! through the game on it.
 
 use leptos::prelude::*;
-use rbc_wire::Player;
+use rbc_wire::{Player, Side};
 
 use super::controller::Play;
 use super::premove::{after_move, premove_board};
@@ -10,29 +10,30 @@ use super::seats::*;
 use crate::board::Board;
 use crate::i18n;
 
-/// The seat, colour and clock a player bar shows, before or during a game.
+/// The seat, side and clock a player bar shows, before or during a game.
 /// The bottom bar is the side the board faces.
-fn bar_seat(play: Play, top: bool) -> (Player, &'static str, Option<i64>, bool) {
+fn bar_seat(play: Play, top: bool) -> (Player, Side, Option<i64>, bool) {
     match play.detail.get() {
         Some(payload) => {
             let bottom = orientation(&payload, play.setup.turn_board.get());
-            let color = if top { other(bottom) } else { bottom };
+            let side = if top { other(bottom) } else { bottom };
             let clocks = live_clocks(&payload, play.now.get());
-            let clock = clocks.map(|(white, black)| if color == "white" { white } else { black });
-            let running =
-                payload.result.is_none() && payload.turn.as_str() == color && clock.is_some();
-            (seat_of(&payload, color).clone(), color, clock, running)
+            let clock = clocks.map(|(white, black)| match side {
+                Side::White => white,
+                Side::Black => black,
+            });
+            let running = payload.result.is_none() && payload.turn == side && clock.is_some();
+            (payload.seat(side).clone(), side, clock, running)
         }
         None => {
-            let you = if play.setup.color.get() == "black" {
-                "black"
-            } else {
-                "white"
-            };
-            let color = if top { other(you) } else { you };
+            let you = play.setup.facing();
+            let side = if top { other(you) } else { you };
             let seat = match play.setup.opponent.get() {
-                Opponent::Person => person(if color == "white" { "White" } else { "Black" }),
-                _ if color == you => person("You"),
+                Opponent::Person => person(match side {
+                    Side::White => "White",
+                    Side::Black => "Black",
+                }),
+                _ if side == you => person("You"),
                 Opponent::Engine => engine_seat(play.setup.elo.get()),
                 Opponent::Ai => match play.setup.ai.get().as_str() {
                     "bot" => model_seat(BOT_PROVIDER, BOT_MODEL),
@@ -45,14 +46,14 @@ fn bar_seat(play: Play, top: bool) -> (Player, &'static str, Option<i64>, bool) 
                 _ => time_control(play.setup.time.get())
                     .and_then(|control| i64::try_from(control.initial_ms).ok()),
             };
-            (seat, color, clock, false)
+            (seat, side, clock, false)
         }
     }
 }
 
 pub(super) fn player_bar(play: Play, top: bool) -> impl IntoView {
-    let (seat, color, clock, running) = bar_seat(play, top);
-    let piece = seat_piece(&seat, color);
+    let (seat, side, clock, running) = bar_seat(play, top);
+    let piece = seat_piece(&seat, side);
     let low = clock.is_some_and(|ms| ms < 20_000);
     let clock_class = match (running, low) {
         (true, true) => "play-clock run low",
@@ -60,14 +61,14 @@ pub(super) fn player_bar(play: Play, top: bool) -> impl IntoView {
         _ => "play-clock",
     };
     view! {
-        <div class=if top { "player-bar top" } else { "player-bar bottom" } data-color=color>
+        <div class=if top { "player-bar top" } else { "player-bar bottom" } data-color=side.as_str()>
             <span class="player-avatar" inner_html=crate::board::piece_icon(&piece)></span>
             <span class="player-who">
                 <b class="player-name">{seat_name(&seat)}</b>
                 <small class="player-detail">{seat_detail(&seat)}</small>
             </span>
             {clock.map(|ms| view! {
-                <span class=clock_class data-clock=color role="timer">{clock_text(ms)}</span>
+                <span class=clock_class data-clock=side.as_str() role="timer">{clock_text(ms)}</span>
             })}
         </div>
     }
@@ -121,7 +122,7 @@ pub(super) fn play_keys(play: Play) {
 #[derive(Clone, PartialEq)]
 struct BoardState {
     fen: String,
-    facing: &'static str,
+    facing: Side,
     locked: bool,
     premoving: bool,
     last_move: Option<brick_chess::Shape>,
@@ -177,17 +178,17 @@ fn board_state(play: Play) -> Option<BoardState> {
     // While a machine thinks, or your move is still on its way to it, your pieces
     // can still be moved: that queues a premove.
     let machine_next = match sending {
-        Some(_) => your_color(&payload).is_some_and(|you| {
+        Some(_) => your_side(&payload).is_some_and(|you| {
             payload.result.is_none()
                 && matches!(
-                    seat_of(&payload, other(you)),
+                    payload.seat(other(you)),
                     Player::Engine { .. } | Player::Model { .. }
                 )
         }),
         None => machine_route(&payload).is_some(),
     };
     let premove_side =
-        your_color(&payload).filter(|_| machine_next && replay.is_none() && !payload.tournament);
+        your_side(&payload).filter(|_| machine_next && replay.is_none() && !payload.tournament);
     let queued = play.premove.get();
     let premove_state = premove_side.and_then(|you| premove_board(&fen, you, &queued));
     let premoving = premove_state.as_ref().is_some_and(|(_, more)| *more);
@@ -217,17 +218,13 @@ fn board_state(play: Play) -> Option<BoardState> {
 pub(super) fn board(play: Play) -> impl IntoView {
     let language = play.language;
     if play.detail.with_untracked(Option::is_none) {
-        let facing = if play.setup.color.get() == "black" {
-            "black"
-        } else {
-            "white"
-        };
+        let facing = play.setup.facing();
         return view! {
             <div class="play-board">
                 <Board
                     pgn=Signal::derive(String::new)
                     load_fen=Signal::derive(move || Some((START_FEN.to_string(), "standard".into())))
-                    orientation=Signal::derive(move || facing.to_string())
+                    orientation=Signal::derive(move || facing.as_str().to_string())
                     board_only=true
                     resize_key="play"
                     read_only=true
@@ -261,7 +258,7 @@ pub(super) fn board(play: Play) -> impl IntoView {
                 pgn=Signal::derive(String::new)
                 load_fen=Signal::derive(move || fen.get().map(|fen| (fen, "standard".into())))
                 orientation=Signal::derive(move || {
-                    state.with(|s| s.as_ref().map_or("white", |s| s.facing)).to_string()
+                    state.with(|s| s.as_ref().map_or(Side::White, |s| s.facing)).as_str().to_string()
                 })
                 board_only=true
                 resize_key="play"
