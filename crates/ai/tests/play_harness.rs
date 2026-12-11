@@ -10,6 +10,7 @@ use rbc_ai::game::{Match, MatchConfig, Player};
 use rbc_ai::model_turn::{ChatLine, ChatRole, READ_BUDGET, format_play_completion};
 use rbc_ai::play::{
     CoachContext, MoveHarness, PlayPolicy, request_move, request_move_with_harness,
+    request_sampled_knightlm_move,
 };
 use rbc_ai::protocol::{ModelRef, StopReason};
 use rbc_ai::provider::{Cancellation, CompletionRequest, CompletionResponse};
@@ -105,6 +106,31 @@ fn the_default_harness_is_the_existing_request_move() {
     // And it still sent the old prompt, with no tool schema in it.
     let sent = &text(&provider.requests()[0], 0);
     assert!(!sent.contains("submit_move"));
+}
+
+#[test]
+fn a_finished_game_is_refused_the_same_way_however_the_move_is_asked_for() {
+    let mut game = game();
+    assert!(game.resign(shakmaty::Color::Black));
+    assert!(!game.legal_moves().is_empty(), "only the result ends it");
+    let provider = Scripted::says(&[]);
+    let cancel = Cancellation::new();
+    for harness in [
+        MoveHarness::Default,
+        MoveHarness::Play,
+        coach(),
+        MoveHarness::ServedPlay,
+        MoveHarness::ServedCoach(CoachContext::default()),
+    ] {
+        let policy = PlayPolicy::casual();
+        let refused =
+            request_move_with_harness(&mut game, &provider, &model(), &policy, &harness, &cancel)
+                .expect_err("the game is over");
+        assert_eq!(refused.message, "the game is over", "{harness:?}");
+    }
+    let refused = request_sampled_knightlm_move(&mut game, &provider, &model(), &cancel, 2, 0.6)
+        .expect_err("the game is over");
+    assert_eq!(refused.message, "the game is over");
 }
 
 #[test]

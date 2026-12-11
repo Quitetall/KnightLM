@@ -180,8 +180,11 @@ pub fn move_prompt(game: &Match, policy: &PlayPolicy) -> String {
 }
 
 /// The authoritative state of an untimed standard match, replayed from its moves, and the
-/// legal UCI moves to choose from. Refused when there is nothing to choose.
+/// legal UCI moves to choose from. Refused when the game is over or there is nothing to choose.
 fn playable(game: &Match) -> Result<(GameState, Vec<String>), ErrorInfo> {
+    if game.result().is_some() {
+        return Err(protocol_error("the game is over"));
+    }
     let config = game.config();
     if config.ruleset != STANDARD_RULESET || config.time_control.is_some() {
         return Err(protocol_error(
@@ -199,7 +202,7 @@ fn playable(game: &Match) -> Result<(GameState, Vec<String>), ErrorInfo> {
     })
     .map_err(|e| protocol_error(e.to_string()))?;
     let legal = game.legal_uci_moves();
-    if game.result().is_some() || legal.is_empty() {
+    if legal.is_empty() {
         return Err(protocol_error(
             "the model has no legal move in this position",
         ));
