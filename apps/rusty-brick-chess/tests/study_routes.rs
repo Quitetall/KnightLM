@@ -110,3 +110,21 @@ async fn a_study_import_stores_every_chapter_with_its_moves() {
     assert_eq!(imported.len(), 1);
     assert_eq!(moves(&imported[0]), json!(["e4", "e5", "Nf3"]));
 }
+
+/// The scope Compare and the assistant read stops naming a study once it is
+/// deleted, whichever side it was on.
+#[tokio::test]
+async fn deleting_a_study_ends_a_comparison_that_names_it() {
+    let state = state();
+    let [left, right] = ["Old", "New"].map(|title| state.db.create_study(title, "").unwrap().id);
+    let scope = json!({"left": left, "right": right});
+    let (status, body) = call(&state, "PUT", "/api/compare/scope", Some(scope)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let path = format!("/api/studies/{right}");
+    let (status, body) = call(&state, "DELETE", &path, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call(&state, "GET", "/api/compare/scope", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"active": false}));
+}

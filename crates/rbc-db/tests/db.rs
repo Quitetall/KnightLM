@@ -321,6 +321,39 @@ fn delete_game_removes_dependents() {
 }
 
 #[test]
+fn deleting_a_study_clears_a_comparison_that_names_it() {
+    let db = Db::open_memory().unwrap();
+    let [a, b, c] = ["A", "B", "C"].map(|title| db.create_study(title, "").unwrap().id);
+    let scope = |left: &str, right: &str| format!(r#"{{"left":"{left}","right":"{right}"}}"#);
+    let stored = || db.setting(rbc_db::COMPARE_SCOPE).unwrap();
+
+    db.set_setting(rbc_db::COMPARE_SCOPE, &scope(&a, &b))
+        .unwrap();
+    assert!(db.delete_study(&c).unwrap());
+    assert_eq!(
+        stored(),
+        Some(scope(&a, &b)),
+        "a scope of other studies stays"
+    );
+    assert!(db.delete_study(&b).unwrap());
+    assert_eq!(
+        stored().as_deref(),
+        Some(""),
+        "the right-hand study was deleted"
+    );
+
+    let d = db.create_study("D", "").unwrap().id;
+    db.set_setting(rbc_db::COMPARE_SCOPE, &scope(&a, &d))
+        .unwrap();
+    assert!(db.delete_study(&a).unwrap());
+    assert_eq!(
+        stored().as_deref(),
+        Some(""),
+        "the left-hand study was deleted"
+    );
+}
+
+#[test]
 fn update_game_tags() {
     let db = Db::open_memory().unwrap();
     let ids = db.import_pgn(PGN, None).unwrap();

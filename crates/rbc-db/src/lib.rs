@@ -49,7 +49,7 @@ pub use rbc_wire::{
     Repertoire, RepertoireCard, Stats, Study, StudyProgress, StudyVersion, Workspace,
 };
 pub use refusal::Refusal;
-pub use studies::{NewBoard, NewChapter, NewStudy};
+pub use studies::{COMPARE_SCOPE, NewBoard, NewChapter, NewStudy};
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, TransactionBehavior};
