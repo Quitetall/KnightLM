@@ -119,6 +119,15 @@ fn sha8(sha: &str) -> String {
     sha.chars().take(8).collect()
 }
 
+/// The newest answer with a stored context: the one the inspector shows and
+/// Replay re-runs.
+fn newest_with_context(turns: &[ai_api::AiTurnInfo]) -> Option<&ai_api::AiTurnInfo> {
+    turns
+        .iter()
+        .rev()
+        .find(|turn| turn.role == "assistant" && !turn.context_sha256.is_empty())
+}
+
 pub fn assistant(ctx: AppCtx) -> impl IntoView {
     let AppState {
         assistant_draft: draft,
@@ -409,10 +418,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
             match answer {
                 // Ignore a late response for a session the user already left.
                 Ok(list) if selected.get_untracked().as_deref() == Some(id.as_str()) => {
-                    if let Some(turn) = list
-                        .iter()
-                        .rev()
-                        .find(|turn| turn.role == "assistant" && !turn.context_sha256.is_empty())
+                    if let Some(turn) = newest_with_context(&list)
                         && let Ok(data) =
                             serde_json::from_str::<serde_json::Value>(&turn.context_json)
                     {
@@ -1093,12 +1099,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                     {move || {
                         // Tracked: the button appears once the transcript has
                         // loaded a turn with a stored context.
-                        let seq = turns
-                            .get()
-                            .iter()
-                            .rev()
-                            .find(|turn| turn.role == "assistant" && !turn.context_sha256.is_empty())
-                            .map(|turn| turn.seq);
+                        let seq = turns.with(|turns| newest_with_context(turns).map(|turn| turn.seq));
                         let Some(seq) = seq else { return ().into_any() };
                         let id = selected.get_untracked();
                         view! {
@@ -1108,8 +1109,14 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                 let position = fen.get_untracked();
                                 tasks.spawn(async move {
                                     let answer = ai_api::replay_ai_turn(&id, seq, &position).await;
-                                    // Not shown under a conversation opened meanwhile.
-                                    if selected.get_untracked().as_deref() == Some(id.as_str()) {
+                                    // Shown only under the turn it re-ran: a newer answer,
+                                    // a reload or another conversation may have come meanwhile.
+                                    let shown = turns.with_untracked(|turns| {
+                                        newest_with_context(turns).map(|turn| turn.seq)
+                                    });
+                                    if selected.get_untracked().as_deref() == Some(id.as_str())
+                                        && shown == Some(seq)
+                                    {
                                         replay.set(Some(answer));
                                     }
                                 });
@@ -1683,5 +1690,40 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                 </div>
             </aside>
         </section>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn turn(seq: i64, role: &str, context_sha256: &str) -> ai_api::AiTurnInfo {
+        serde_json::from_value(serde_json::json!({
+            "seq": seq,
+            "role": role,
+            "context_sha256": context_sha256,
+        }))
+        .expect("a turn")
+    }
+
+    /// A replay answer is shown only while the turn it re-ran is still the
+    /// newest with a context: a turn that streams in while the model re-runs
+    /// takes the inspector, and the late answer must not land under it.
+    #[test]
+    fn a_replay_belongs_to_the_newest_answer_with_a_context() {
+        let seq = |turns: &[ai_api::AiTurnInfo]| newest_with_context(turns).map(|turn| turn.seq);
+        let mut turns = vec![turn(4, "user", ""), turn(5, "assistant", "aa")];
+        assert_eq!(seq(&turns), Some(5));
+        turns.push(turn(6, "user", ""));
+        assert_eq!(seq(&turns), Some(5), "the question alone changes nothing");
+        turns.push(turn(7, "assistant", "bb"));
+        assert_eq!(seq(&turns), Some(7), "a replay of 5 no longer applies");
+        turns.push(turn(8, "assistant", ""));
+        assert_eq!(
+            seq(&turns),
+            Some(7),
+            "an answer without a context is not replayed"
+        );
+        assert_eq!(seq(&[]), None, "nothing while the transcript reloads");
     }
 }
