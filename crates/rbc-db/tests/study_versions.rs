@@ -105,8 +105,7 @@ fn a_lock_refuses_writes_without_publishing_anything() {
 
     for refused in [
         db.add_chapter(&id, "Berlin", START, "").map(drop),
-        db.update_study(&id, Some("Renamed"), None, None, None)
-            .map(drop),
+        db.update_study(&id, Some("Renamed"), None, None).map(drop),
         db.publish_study(&id, 1).map(drop),
     ] {
         let error = refused.expect_err("a locked study takes no edits");
@@ -137,6 +136,8 @@ fn a_refused_request_says_what_kind_it_is() {
     };
 
     for error in [
+        db.copy_study("nosuch").map(drop).unwrap_err(),
+        db.branch_study_from_version(&id, 9).map(drop).unwrap_err(),
         db.lock_study("nosuch", true).map(drop).unwrap_err(),
         db.update_chapter(&id, "nosuch", Some("x"), None)
             .map(drop)
@@ -168,6 +169,59 @@ fn branching_from_a_version_that_does_not_exist_is_refused() {
         format!("{failure}").contains('9'),
         "the refusal names the version: {failure}"
     );
+}
+
+/// The published boards are read-only, so a branch that pointed at them (or
+/// came with empty ones) could not continue the work it branched from.
+#[test]
+fn a_branch_and_a_copy_hold_editable_copies_of_every_board() {
+    let db = Db::open_memory().expect("db");
+    let study = db.create_study("Endgames", "").expect("study").id;
+    let fen = "4k3/8/4K3/4P3/8/8/8/8 w - - 0 1";
+    let (chapter, primary) = db.add_chapter(&study, "Opposition", fen, "").expect("one");
+    db.update_board_content(&primary.id, 1, r#"{"moves":["Kd6"]}"#, None)
+        .expect("moves");
+    db.add_board_to_chapter(&study, &chapter.id, "Line", START, r#"{"moves":["e4"]}"#)
+        .expect("a second board");
+    // This chapter shows the first one's boards.
+    db.duplicate_chapter(&study, &chapter.id).expect("again");
+    db.publish_study(&study, 1).expect("publish");
+
+    let branch = db.branch_study_from_version(&study, 2).expect("branch");
+    let copy = db.copy_study(&study).expect("copy");
+    for made in [branch, copy] {
+        let chapters = db.chapters(&made.id).expect("chapters");
+        let titles: Vec<&str> = chapters.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(titles, ["Opposition", "Opposition (copy)"]);
+        let boards = db.boards("study_chapter", &chapters[0].id).expect("boards");
+        assert_eq!(boards.len(), 2, "{}", made.title);
+        assert_eq!(boards[1].content_json, r#"{"moves":["e4"]}"#);
+        for chapter in &chapters {
+            let board = db.board(&chapter.primary_board_id).unwrap().expect("board");
+            assert_ne!(board.id, primary.id, "not the published board");
+            assert_eq!(board.start_fen, fen);
+            assert_eq!(board.content_json, r#"{"moves":["Kd6"]}"#);
+            db.update_board_content(&board.id, board.revision, "{}", None)
+                .expect("the new draft is editable");
+        }
+    }
+}
+
+/// A copy that fails part-way leaves no half-built study behind.
+#[test]
+fn a_failed_branch_or_copy_leaves_nothing() {
+    let db = Db::open_memory().expect("db");
+    let id = study_with_a_chapter(&db);
+    db.publish_study(&id, 1).expect("publish");
+    db.connection_for_test()
+        .execute_batch(
+            "CREATE TRIGGER refuse BEFORE INSERT ON study_chapters
+             BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        )
+        .unwrap();
+    assert!(db.copy_study(&id).is_err());
+    assert!(db.branch_study_from_version(&id, 2).is_err());
+    assert_eq!(db.studies().expect("studies").len(), 1);
 }
 
 #[test]

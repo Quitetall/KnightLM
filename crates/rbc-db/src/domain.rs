@@ -4,6 +4,7 @@
 //! published content returns `copy_required`; the caller must copy it.
 
 use anyhow::{Context, Result};
+use knightlm_core::state::START_FEN;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -194,6 +195,18 @@ fn chapter_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Chapter> {
     })
 }
 
+fn version_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StudyVersion> {
+    Ok(StudyVersion {
+        id: row.get(0)?,
+        study_id: row.get(1)?,
+        version: row.get(2)?,
+        bundle_json: row.get(3)?,
+        provenance: row.get(4)?,
+        created: row.get(5)?,
+        published: row.get(6)?,
+    })
+}
+
 const BOARD_COLUMNS: &str = "id, parent_kind, parent_id, kind, title, variant, start_fen, \
     revision, mutability, lifecycle, content_json, metadata_json, created, updated";
 
@@ -202,6 +215,8 @@ const STUDY_COLUMNS: &str = "id, title, description_md, lifecycle, current_versi
 
 const CHAPTER_COLUMNS: &str = "id, study_id, ordinal, title, primary_board_id, \
     board_ids_json, notes_md, metadata_json";
+
+const VERSION_COLUMNS: &str = "id, study_id, version, bundle_json, provenance, created, published";
 
 /// The three JSON blobs an AI session is created with.
 ///
@@ -244,12 +259,167 @@ fn insert_board(
             content_json
         ],
     )?;
-    conn.query_row(
-        &format!("SELECT {BOARD_COLUMNS} FROM boards WHERE id = ?1"),
-        params![id],
-        board_row,
-    )
-    .context("board just inserted")
+    read_board(conn, &id)?.context("board just inserted")
+}
+
+fn read_board(conn: &Connection, id: &str) -> Result<Option<Board>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT {BOARD_COLUMNS} FROM boards WHERE id = ?1"),
+            params![id],
+            board_row,
+        )
+        .optional()?)
+}
+
+/// Add a chapter with its primary board at the end of a study.
+fn insert_chapter(
+    tx: &Connection,
+    study_id: &str,
+    title: &str,
+    start_fen: &str,
+    notes_md: &str,
+    content_json: &str,
+) -> Result<(Chapter, Board)> {
+    let chapter_id = Uuid::new_v4().to_string();
+    let board = insert_board(
+        tx,
+        "study_chapter",
+        &chapter_id,
+        "study_primary",
+        title,
+        start_fen,
+        content_json,
+    )?;
+    tx.execute(
+        "INSERT INTO study_chapters
+             (id, study_id, ordinal, title, primary_board_id, board_ids_json,
+              notes_md, metadata_json)
+             VALUES (?1, ?2,
+                     (SELECT COALESCE(MAX(ordinal), 0) + 1 FROM study_chapters WHERE study_id = ?2),
+                     ?3, ?4, ?5, ?6, '{}')",
+        params![
+            chapter_id,
+            study_id,
+            title,
+            board.id,
+            json!([board.id]).to_string(),
+            notes_md
+        ],
+    )?;
+    Ok((read_chapter(tx, study_id, &chapter_id)?, board))
+}
+
+/// Add a further board to a chapter.
+fn insert_chapter_board(
+    tx: &Connection,
+    study_id: &str,
+    chapter_id: &str,
+    title: &str,
+    start_fen: &str,
+    content_json: &str,
+) -> Result<Board> {
+    let chapter = read_chapter(tx, study_id, chapter_id)?;
+    let board = insert_board(
+        tx,
+        "study_chapter",
+        chapter_id,
+        "study_additional",
+        title,
+        start_fen,
+        content_json,
+    )?;
+    let mut ids: Vec<String> = serde_json::from_str(&chapter.board_ids_json).unwrap_or_default();
+    ids.push(board.id.clone());
+    tx.execute(
+        "UPDATE study_chapters SET board_ids_json = ?1 WHERE id = ?2",
+        params![json!(ids).to_string(), chapter_id],
+    )?;
+    Ok(board)
+}
+
+fn insert_study(
+    conn: &Connection,
+    title: &str,
+    description_md: &str,
+    metadata_json: &str,
+) -> Result<Study> {
+    let id = Uuid::new_v4().to_string();
+    conn.execute(
+        &format!(
+            "INSERT INTO studies
+                 (id, title, description_md, lifecycle, current_version, tags_json,
+                  metadata_json, created, updated)
+                 VALUES (?1, ?2, ?3, 'draft', 1, '[]', ?4, {NOW}, {NOW})"
+        ),
+        params![id, title, description_md, metadata_json],
+    )?;
+    read_study(conn, &id)?.context("study just inserted")
+}
+
+/// A chapter and the boards that belong to it, as a published bundle holds them.
+#[derive(Serialize, Deserialize)]
+struct ChapterContent {
+    chapter: Chapter,
+    boards: Vec<Board>,
+}
+
+fn study_content(conn: &Connection, study_id: &str) -> Result<Vec<ChapterContent>> {
+    read_chapters(conn, study_id)?
+        .into_iter()
+        .map(|chapter| {
+            let boards = read_boards(conn, "study_chapter", &chapter.id)?;
+            Ok(ChapterContent { chapter, boards })
+        })
+        .collect()
+}
+
+/// A new draft with copies of these chapters. The boards are copied, not shared:
+/// a published chapter's boards are read-only, and a draft must be editable.
+fn clone_study(
+    tx: &Connection,
+    title: &str,
+    description_md: &str,
+    metadata_json: &str,
+    chapters: &[ChapterContent],
+) -> Result<Study> {
+    let study = insert_study(tx, title, description_md, metadata_json)?;
+    for ChapterContent { chapter, boards } in chapters {
+        // A duplicated chapter shows a board that belongs to the original one.
+        let primary = match chapters
+            .iter()
+            .flat_map(|content| &content.boards)
+            .find(|board| board.id == chapter.primary_board_id)
+        {
+            Some(board) => Some(board.clone()),
+            None => read_board(tx, &chapter.primary_board_id)?,
+        };
+        let (start_fen, content_json) = match &primary {
+            Some(board) => (board.start_fen.as_str(), board.content_json.as_str()),
+            None => (START_FEN, "{}"),
+        };
+        let (copy, _) = insert_chapter(
+            tx,
+            &study.id,
+            &chapter.title,
+            start_fen,
+            &chapter.notes_md,
+            content_json,
+        )?;
+        for board in boards {
+            if board.id != chapter.primary_board_id {
+                insert_chapter_board(
+                    tx,
+                    &study.id,
+                    &copy.id,
+                    &board.title,
+                    &board.start_fen,
+                    &board.content_json,
+                )?;
+            }
+        }
+    }
+    Ok(study)
 }
 
 fn read_study(conn: &Connection, id: &str) -> Result<Option<Study>> {
@@ -470,14 +640,7 @@ impl Db {
     }
 
     pub fn board(&self, id: &str) -> Result<Option<Board>> {
-        let conn = self.conn();
-        Ok(conn
-            .query_row(
-                &format!("SELECT {BOARD_COLUMNS} FROM boards WHERE id = ?1"),
-                params![id],
-                board_row,
-            )
-            .optional()?)
+        read_board(&self.conn(), id)
     }
 
     pub fn boards(&self, parent_kind: &str, parent_id: &str) -> Result<Vec<Board>> {
@@ -697,20 +860,7 @@ impl Db {
     // ------------------------------------------------------------------
 
     pub fn create_study(&self, title: &str, description_md: &str) -> Result<Study> {
-        let id = Uuid::new_v4().to_string();
-        {
-            let conn = self.conn();
-            conn.execute(
-                &format!(
-                    "INSERT INTO studies
-                     (id, title, description_md, lifecycle, current_version, tags_json,
-                      metadata_json, created, updated)
-                     VALUES (?1, ?2, ?3, 'draft', 1, '[]', '{{}}', {NOW}, {NOW})"
-                ),
-                params![id, title, description_md],
-            )?;
-        }
-        self.study(&id)?.context("study just inserted")
+        insert_study(&self.conn(), title, description_md, "{}")
     }
 
     pub fn study(&self, id: &str) -> Result<Option<Study>> {
@@ -743,39 +893,14 @@ impl Db {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         editable_study(&tx, study_id)?;
-        let chapter_id = Uuid::new_v4().to_string();
-        let board = insert_board(
-            &tx,
-            "study_chapter",
-            &chapter_id,
-            "study_primary",
-            title,
-            start_fen,
-            "{}",
-        )?;
-        let board_ids = json!([board.id]).to_string();
-        let ordinal: i64 = tx.query_row(
-            "SELECT COALESCE(MAX(ordinal), 0) + 1 FROM study_chapters WHERE study_id = ?1",
-            params![study_id],
-            |row| row.get(0),
-        )?;
-        tx.execute(
-            "INSERT INTO study_chapters
-                 (id, study_id, ordinal, title, primary_board_id, board_ids_json,
-                  notes_md, metadata_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '{}')",
-            params![
-                chapter_id, study_id, ordinal, title, board.id, board_ids, notes_md
-            ],
-        )?;
+        let added = insert_chapter(&tx, study_id, title, start_fen, notes_md, "{}")?;
         tx.execute(
             "UPDATE studies SET updated = CAST(strftime('%s','now') AS INTEGER)
                  WHERE id = ?1",
             params![study_id],
         )?;
-        let chapter = read_chapter(&tx, study_id, &chapter_id)?;
         tx.commit()?;
-        Ok((chapter, board))
+        Ok(added)
     }
 
     pub fn add_board_to_chapter(
@@ -789,23 +914,8 @@ impl Db {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         editable_study(&tx, study_id)?;
-        let chapter = read_chapter(&tx, study_id, chapter_id)?;
-        let board = insert_board(
-            &tx,
-            "study_chapter",
-            chapter_id,
-            "study_additional",
-            title,
-            start_fen,
-            content_json,
-        )?;
-        let mut ids: Vec<String> =
-            serde_json::from_str(&chapter.board_ids_json).unwrap_or_default();
-        ids.push(board.id.clone());
-        tx.execute(
-            "UPDATE study_chapters SET board_ids_json = ?1 WHERE id = ?2",
-            params![json!(ids).to_string(), chapter_id],
-        )?;
+        let board =
+            insert_chapter_board(&tx, study_id, chapter_id, title, start_fen, content_json)?;
         tx.commit()?;
         Ok(board)
     }
@@ -827,7 +937,8 @@ impl Db {
         Ok(())
     }
 
-    /// Update a study's own fields: title, description, tags and lifecycle.
+    /// Update a study's own fields: title, description and tags. Only
+    /// `publish_study` changes its lifecycle, because that also makes a version.
     ///
     /// `None` leaves a field as it is, so a caller can change one thing without
     /// having to send the whole object back.
@@ -837,7 +948,6 @@ impl Db {
         title: Option<&str>,
         description_md: Option<&str>,
         tags: Option<&[String]>,
-        lifecycle: Option<&str>,
     ) -> Result<Study> {
         let conn = self.conn();
         let mut study = editable_study(&conn, id)?;
@@ -850,19 +960,10 @@ impl Db {
         if let Some(tags) = tags {
             study.tags_json = serde_json::to_string(tags).unwrap_or_else(|_| "[]".into());
         }
-        if let Some(lifecycle) = lifecycle {
-            study.lifecycle = lifecycle.to_string();
-        }
         conn.execute(
             "UPDATE studies SET title = ?1, description_md = ?2, tags_json = ?3,
-             lifecycle = ?4, updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?5",
-            params![
-                study.title,
-                study.description_md,
-                study.tags_json,
-                study.lifecycle,
-                id
-            ],
+             updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?4",
+            params![study.title, study.description_md, study.tags_json, id],
         )?;
         Ok(study)
     }
@@ -883,70 +984,37 @@ impl Db {
         self.study(id)?.ok_or_else(|| not_found("study", id).into())
     }
 
-    /// Branch a new draft study from a published version.
-    ///
-    /// The new study gets its own id, its chapters and their board links copied
-    /// from the version's bundle, and a `branched_from` record in its metadata so
-    /// the lineage is a fact in the data rather than a convention. The boards are
-    /// shared: a branch that cloned every position would double the database on
-    /// every edit.
+    /// Branch a new draft study from a published version: its chapters and boards
+    /// as the version froze them, and a `branched_from` record in its metadata so
+    /// the lineage is a fact in the data rather than a convention.
     pub fn branch_study_from_version(&self, study_id: &str, version: i64) -> Result<Study> {
-        let parent = self
-            .study(study_id)?
-            .with_context(|| format!("study {study_id} not found"))?;
-        let bundle_json: String = {
-            let conn = self.conn();
-            conn.query_row(
+        #[derive(Deserialize)]
+        struct Bundle {
+            chapters: Vec<ChapterContent>,
+        }
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let parent = read_study(&tx, study_id)?.ok_or_else(|| not_found("study", study_id))?;
+        let bundle: String = tx
+            .query_row(
                 "SELECT bundle_json FROM study_versions WHERE study_id = ?1 AND version = ?2",
                 params![study_id, version],
                 |row| row.get(0),
             )
-            .with_context(|| format!("no version {version} of study {study_id}"))?
-        };
-        let bundle: serde_json::Value = serde_json::from_str(&bundle_json)?;
-        let metadata = serde_json::json!({
-            "branched_from": {"study_id": study_id, "version": version},
-        })
-        .to_string();
-        let draft =
-            self.create_study(&format!("{} (draft)", parent.title), &parent.description_md)?;
-        {
-            let conn = self.conn();
-            conn.execute(
-                "UPDATE studies SET metadata_json = ?1 WHERE id = ?2",
-                params![metadata, draft.id],
-            )?;
-        }
-        if let Some(chapters) = bundle.get("chapters").and_then(|c| c.as_array()) {
-            for entry in chapters {
-                let Some(chapter) = entry.get("chapter") else {
-                    continue;
-                };
-                let title = chapter
-                    .get("title")
-                    .and_then(|t| t.as_str())
-                    .unwrap_or("Chapter");
-                let notes = chapter
-                    .get("notes_md")
-                    .and_then(|n| n.as_str())
-                    .unwrap_or_default();
-                let primary = chapter
-                    .get("primary_board_id")
-                    .and_then(|p| p.as_str())
-                    .unwrap_or_default();
-                let (added, _) = self.add_chapter(
-                    &draft.id,
-                    title,
-                    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-                    notes,
-                )?;
-                if !primary.is_empty() {
-                    let _ = self.set_chapter_primary_board(&draft.id, &added.id, primary);
-                }
-            }
-        }
-        self.study(&draft.id)?
-            .with_context(|| format!("branched study {} disappeared", draft.id))
+            .optional()?
+            .ok_or_else(|| {
+                Refusal::NotFound(format!("no version {version} of study {study_id}"))
+            })?;
+        let bundle: Bundle = serde_json::from_str(&bundle)?;
+        let draft = clone_study(
+            &tx,
+            &format!("{} (draft)", parent.title),
+            &parent.description_md,
+            &json!({"branched_from": {"study_id": study_id, "version": version}}).to_string(),
+            &bundle.chapters,
+        )?;
+        tx.commit()?;
+        Ok(draft)
     }
 
     /// Delete a study, its chapters and the versions snapshotted from it.
@@ -1125,16 +1193,10 @@ impl Db {
                 study.current_version
             ))
         );
-        let chapters = read_chapters(&tx, study_id)?;
-        let mut chapter_values = Vec::new();
-        for chapter in &chapters {
-            let boards = read_boards(&tx, "study_chapter", &chapter.id)?;
-            chapter_values.push(json!({"chapter": chapter, "boards": boards}));
-        }
         let bundle = json!({
             "schema": "rbc-study/1",
             "study": study,
-            "chapters": chapter_values,
+            "chapters": study_content(&tx, study_id)?,
         });
         let version = study.current_version + 1;
         let id = Uuid::new_v4().to_string();
@@ -1152,20 +1214,9 @@ impl Db {
             params![version, study_id],
         )?;
         let published = tx.query_row(
-            "SELECT id, study_id, version, bundle_json, provenance, created, published
-             FROM study_versions WHERE id = ?1",
+            &format!("SELECT {VERSION_COLUMNS} FROM study_versions WHERE id = ?1"),
             params![id],
-            |row| {
-                Ok(StudyVersion {
-                    id: row.get(0)?,
-                    study_id: row.get(1)?,
-                    version: row.get(2)?,
-                    bundle_json: row.get(3)?,
-                    provenance: row.get(4)?,
-                    created: row.get(5)?,
-                    published: row.get(6)?,
-                })
-            },
+            version_row,
         )?;
         tx.commit()?;
         Ok(published)
@@ -1173,76 +1224,34 @@ impl Db {
 
     pub fn study_versions(&self, study_id: &str) -> Result<Vec<StudyVersion>> {
         let conn = self.conn();
-        let mut stmt = conn.prepare(
-            "SELECT id, study_id, version, bundle_json, provenance, created, published
-             FROM study_versions WHERE study_id = ?1 ORDER BY version",
-        )?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {VERSION_COLUMNS} FROM study_versions WHERE study_id = ?1 ORDER BY version"
+        ))?;
         Ok(stmt
-            .query_map(params![study_id], |row| {
-                Ok(StudyVersion {
-                    id: row.get(0)?,
-                    study_id: row.get(1)?,
-                    version: row.get(2)?,
-                    bundle_json: row.get(3)?,
-                    provenance: row.get(4)?,
-                    created: row.get(5)?,
-                    published: row.get(6)?,
-                })
-            })?
+            .query_map(params![study_id], version_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     pub fn copy_study(&self, study_id: &str) -> Result<Study> {
-        let study = self
-            .study(study_id)?
-            .with_context(|| format!("study {study_id} not found"))?;
-        let copy = self.create_study(&format!("{} (copy)", study.title), &study.description_md)?;
-        for chapter in self.chapters(study_id)? {
-            let old_primary = self.board(&chapter.primary_board_id)?;
-            let start_fen = old_primary
-                .as_ref()
-                .map(|board| board.start_fen.clone())
-                .unwrap_or_else(|| {
-                    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".into()
-                });
-            let (new_chapter, new_primary) =
-                self.add_chapter(&copy.id, &chapter.title, &start_fen, &chapter.notes_md)?;
-            if let Some(old) = old_primary {
-                let _ = self.update_board_content(
-                    &new_primary.id,
-                    1,
-                    &old.content_json,
-                    Some("copy_study"),
-                );
-            }
-            let boards = self.boards("study_chapter", &chapter.id)?;
-            for board in boards {
-                if board.id == chapter.primary_board_id {
-                    continue;
-                }
-                self.add_board_to_chapter(
-                    &copy.id,
-                    &new_chapter.id,
-                    &board.title,
-                    &board.start_fen,
-                    &board.content_json,
-                )?;
-            }
-        }
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let study = read_study(&tx, study_id)?.ok_or_else(|| not_found("study", study_id))?;
+        let chapters = study_content(&tx, study_id)?;
         let mut metadata: serde_json::Value =
             serde_json::from_str(&study.metadata_json).unwrap_or_else(|_| json!({}));
         if let Some(object) = metadata.as_object_mut() {
             object.insert("copied_from".into(), json!(study.id));
             object.insert("copied_version".into(), json!(study.current_version));
         }
-        {
-            let conn = self.conn();
-            conn.execute(
-                "UPDATE studies SET metadata_json = ?1 WHERE id = ?2",
-                params![metadata.to_string(), copy.id],
-            )?;
-        }
-        self.study(&copy.id)?.context("copied study just inserted")
+        let copy = clone_study(
+            &tx,
+            &format!("{} (copy)", study.title),
+            &study.description_md,
+            &metadata.to_string(),
+            &chapters,
+        )?;
+        tx.commit()?;
+        Ok(copy)
     }
 
     #[allow(clippy::too_many_arguments)]

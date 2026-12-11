@@ -149,9 +149,9 @@ fn every_kind_of_change_reaches_the_report() {
     let db = Db::open_memory().expect("db");
     let left = db.create_study("Left", "the original").expect("left");
     let right = db.create_study("Right", "the original").expect("right");
-    db.update_study(&left.id, Some("Left"), None, Some(&["a".into()]), None)
+    db.update_study(&left.id, Some("Left"), None, Some(&["a".into()]))
         .expect("tags");
-    db.update_study(&right.id, Some("Right"), None, Some(&["b".into()]), None)
+    db.update_study(&right.id, Some("Right"), None, Some(&["b".into()]))
         .expect("tags");
 
     let (lchap, lboard) = db

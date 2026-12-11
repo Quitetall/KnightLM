@@ -575,7 +575,7 @@ fn studies_copy_chapters_versions_and_progress() {
         .is_err()
     );
     assert!(
-        db.update_study(&study.id, Some("Rewritten"), None, None, None)
+        db.update_study(&study.id, Some("Rewritten"), None, None)
             .is_err()
     );
     assert!(
