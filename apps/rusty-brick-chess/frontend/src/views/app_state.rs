@@ -250,6 +250,9 @@ pub struct AppState {
     pub engine_dialog: RwSignal<Option<usize>>,
     pub engine_test: RwSignal<Option<EngineInfo>>,
     pub engine_test_busy: RwSignal<bool>,
+    /// The open engine dialog's test: an answer applies only while the dialog
+    /// that asked is still open on that engine.
+    pub engine_test_load: crate::latest::Latest,
     /// Library list loads and position searches: only the newest answer is shown.
     pub library_load: crate::latest::Latest,
     pub home_refresh: RwSignal<u64>,
@@ -270,8 +273,11 @@ pub struct AppState {
     /// Settings came from the server. Until they do, the signals hold
     /// defaults, and saving them would overwrite the saved settings.
     pub settings_loaded: RwSignal<bool>,
-    pub chat_request: RwSignal<u64>,
-    pub engine_reply_seq: RwSignal<u64>,
+    /// The Analysis chat: only the reply to the newest message is shown.
+    pub chat_reply: crate::latest::Latest,
+    /// The engine's reply move in a game against it: a newer position or a
+    /// stopped game makes an older reply stale.
+    pub engine_reply: crate::latest::Latest,
     /// The assistant session whose target the board strip marks.
     pub ai_session_id: RwSignal<Option<String>>,
     /// The board the assistant is writing to, when it is not the visible one.
@@ -507,6 +513,7 @@ impl AppState {
             engine_dialog: RwSignal::new(None::<usize>),
             engine_test: RwSignal::new(None::<api::EngineInfo>),
             engine_test_busy: RwSignal::new(false),
+            engine_test_load: crate::latest::Latest::new(),
             library_load: crate::latest::Latest::new(),
             home_refresh: RwSignal::new(0_u64),
             profile_request: RwSignal::new(0_u64),
@@ -519,8 +526,8 @@ impl AppState {
             pending_settings: RwSignal::new(None::<api::Settings>),
             saving_settings: RwSignal::new(false),
             settings_loaded: RwSignal::new(false),
-            chat_request: RwSignal::new(0_u64),
-            engine_reply_seq: RwSignal::new(0_u64),
+            chat_reply: crate::latest::Latest::new(),
+            engine_reply: crate::latest::Latest::new(),
             ai_session_id: RwSignal::new(read_active_ai_session()),
             ai_target_board: RwSignal::new(None::<String>),
         }
