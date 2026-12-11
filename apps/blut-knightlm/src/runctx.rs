@@ -136,7 +136,7 @@ pub fn last_json_line(stdout: &str) -> Result<Value, StageError> {
 /// Short revision of the blut-cookbook-standard checkout this crate is pinned
 /// to (the directory name cargo uses under `~/.cargo/git/checkouts`). A test
 /// keeps it equal to the `rev` in Cargo.toml.
-pub const STANDARD_REV_SHORT: &str = "081b685";
+pub const STANDARD_REV_SHORT: &str = "1c70065";
 
 /// cargo's checkouts of blut-cookbooks at the pinned rev. The binary is built
 /// from a git dependency, so the cookbooks' Python is read from there.
