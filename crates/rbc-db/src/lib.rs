@@ -663,6 +663,7 @@ struct PreparedImport {
 }
 
 fn prepare_import(game: knightlm_notation::pgn::PgnGame) -> Result<PreparedImport> {
+    check_variation_depth(&game.movetext)?;
     let tags = &game.tags;
     let variant = normalize_variant(tags.get("Variant").map(String::as_str));
     let replayable = matches!(
@@ -1241,66 +1242,6 @@ impl Db {
         let removed = tx.execute("DELETE FROM games WHERE id = ?1", params![id])?;
         tx.commit()?;
         Ok(removed > 0)
-    }
-
-    /// Replace a game's mainline with validated SAN moves. Positions, cached
-    /// evals and annotations are rebuilt/cleared because their plies changed.
-    pub fn update_moves(&self, id: i64, san_moves: &str) -> Result<bool> {
-        let Some(game) = self.get(id)? else {
-            return Ok(false);
-        };
-        let variant_name = game.variant.clone().unwrap_or_else(|| "standard".into());
-        let (mut pos, mode) = variant_start(&game.fen, Some(&variant_name))?;
-        let mut nodes: Vec<knightlm_notation::pgn::PgnNode> = Vec::new();
-        let mut ucis: Vec<String> = Vec::new();
-        let mut sans: Vec<String> = Vec::new();
-        for raw in san_moves.split_whitespace() {
-            let token = raw.trim();
-            if token.is_empty()
-                || token.chars().all(|c| c.is_ascii_digit() || c == '.')
-                || matches!(token, "1-0" | "0-1" | "1/2-1/2" | "*")
-            {
-                continue;
-            }
-            let parsed = SanPlus::from_ascii(token.as_bytes())
-                .with_context(|| format!("invalid SAN: {token}"))?;
-            let mv = parsed
-                .san
-                .to_move(&pos)
-                .with_context(|| format!("illegal move: {token}"))?;
-            ucis.push(UciMove::from_move(mv, mode).to_string());
-            sans.push(SanPlus::from_move(pos.clone(), mv).to_string());
-            nodes.push(knightlm_notation::pgn::PgnNode {
-                san: SanPlus::from_move(pos.clone(), mv).to_string(),
-                nags: Vec::new(),
-                pre_comment: None,
-                post_comment: None,
-                variations: Vec::new(),
-            });
-            pos = pos.play(mv)?;
-        }
-        let movetext = serde_json::to_string(&nodes)?;
-        let mut conn = self.conn();
-        let tx = conn.transaction()?;
-        tx.execute(
-            "UPDATE games SET moves = ?2, movetext = ?3, ply_count = ?4 WHERE id = ?1",
-            params![id, sans.join(" "), movetext, sans.len() as i64],
-        )?;
-        for table in ["positions", "evals", "game_reviews", "annotations"] {
-            tx.execute(
-                &format!("DELETE FROM {table} WHERE game_id = ?1"),
-                params![id],
-            )?;
-        }
-        index_positions(
-            &tx,
-            id,
-            &game.fen,
-            &ucis,
-            &game.variant.clone().unwrap_or_else(|| "standard".into()),
-        )?;
-        tx.commit()?;
-        Ok(true)
     }
 }
 

@@ -1,36 +1,32 @@
 //! PGN movetext tree editing and export.
 use super::*;
+use crate::refusal::invalid;
+use knightlm_notation::pgn::PgnNode;
+use shakmaty::variant::VariantPosition;
+
+/// The deepest variation nesting a stored tree can have and still be read back:
+/// serde_json refuses JSON nested past 127 levels, and a node at variation level
+/// k puts its own arrays at depth 3 + 3k.
+const MAX_VARIATION_DEPTH: usize = 41;
 
 impl Db {
     /// Replace the whole movetext tree from PGN text (variations allowed).
     pub fn update_pgn_tree(&self, id: i64, pgn: &str) -> Result<bool> {
-        let Some(game) = self.get(id)? else {
-            return Ok(false);
-        };
-        let games = knightlm_notation::pgn::parse_all(pgn.as_bytes())?;
+        let games = knightlm_notation::pgn::parse_all(pgn.as_bytes()).map_err(invalid)?;
         let Some(parsed) = games.into_iter().next() else {
-            anyhow::bail!("no movetext");
+            anyhow::bail!(Refusal::Invalid("no movetext".into()));
         };
-        let mut nodes = parsed.movetext;
-        let (start, mode) = variant_start(&game.fen, game.variant.as_deref())?;
-        let (sans, ucis) = validate_tree(&mut nodes, &start, mode)?;
-        self.apply_tree(id, &nodes, &sans, &ucis)?;
-        Ok(true)
+        let edited = self.edit_movetext(id, 0, |nodes, _| {
+            *nodes = parsed.movetext;
+            Ok(())
+        })?;
+        Ok(edited.is_some())
     }
 
     /// Remove a node and everything after it in its own line.
     pub fn delete_tree_node(&self, id: i64, path: &str) -> Result<bool> {
-        let Some(game) = self.get(id)? else {
-            return Ok(false);
-        };
-        let mut nodes: Vec<knightlm_notation::pgn::PgnNode> = game
-            .movetext
-            .as_deref()
-            .map(serde_json::from_str)
-            .transpose()?
-            .unwrap_or_default();
-        {
-            let (line, idx) = resolve_tree_path(&mut nodes, path)?;
+        let edited = self.edit_movetext(id, 0, |nodes, _| {
+            let (line, idx) = resolve_tree_path(nodes, path)?;
             let first_variation = line
                 .get_mut(idx)
                 .and_then(|node| (!node.variations.is_empty()).then(|| node.variations.remove(0)));
@@ -38,56 +34,40 @@ impl Db {
             if let Some(variation) = first_variation {
                 line.extend(variation);
             }
-        }
-        prune_tree(&mut nodes);
-        let (start, mode) = variant_start(&game.fen, game.variant.as_deref())?;
-        let (sans, ucis) = validate_tree(&mut nodes, &start, mode)?;
-        self.apply_tree(id, &nodes, &sans, &ucis)?;
-        Ok(true)
+            prune_tree(nodes);
+            Ok(())
+        })?;
+        Ok(edited.is_some())
     }
 
     /// Promote a variation to the mainline; the old line becomes a variation.
     pub fn promote_variation(&self, id: i64, path: &str) -> Result<bool> {
-        let Some(game) = self.get(id)? else {
-            return Ok(false);
-        };
-        let Some((prefix, variation)) = path.rsplit_once('~') else {
-            anyhow::bail!("not a variation");
-        };
-        let Some((j, _)) = variation.split_once('.') else {
-            anyhow::bail!("bad variation path");
-        };
-        let j: usize = j.parse()?;
-        let mut nodes: Vec<knightlm_notation::pgn::PgnNode> = game
-            .movetext
-            .as_deref()
-            .map(serde_json::from_str)
-            .transpose()?
-            .unwrap_or_default();
-        {
-            let (parent, at) = resolve_tree_path(&mut nodes, prefix)?;
-            let old_line = parent.split_off(at);
-            if old_line.is_empty() {
-                anyhow::bail!("empty line");
-            }
-            let promoted = old_line[0]
-                .variations
-                .get(j)
-                .cloned()
-                .context("variation not found")?;
-            let mut demoted = old_line;
-            demoted[0].variations.remove(j);
-            let mut promoted = promoted;
+        let edited = self.edit_movetext(id, 0, |nodes, _| {
+            let (prefix, variation) = path.rsplit_once('~').context("not a variation")?;
+            let (j, _) = variation.split_once('.').context("bad variation path")?;
+            let j: usize = j.parse().context("bad variation path")?;
+            let (parent, at) = resolve_tree_path(nodes, prefix)?;
+            let mut demoted = parent.split_off(at);
+            anyhow::ensure!(j < demoted[0].variations.len(), "variation not found");
+            let mut promoted = demoted[0].variations.remove(j);
             if let Some(first) = promoted.first_mut() {
                 first.variations.push(demoted);
             }
             parent.extend(promoted);
-        }
-        prune_tree(&mut nodes);
-        let (start, mode) = variant_start(&game.fen, game.variant.as_deref())?;
-        let (sans, ucis) = validate_tree(&mut nodes, &start, mode)?;
-        self.apply_tree(id, &nodes, &sans, &ucis)?;
-        Ok(true)
+            prune_tree(nodes);
+            Ok(())
+        })?;
+        Ok(edited.is_some())
+    }
+
+    /// Keep the first `ply` moves of the main line, with the variations,
+    /// comments and annotations on them, and drop everything after.
+    pub fn truncate_mainline(&self, id: i64, ply: usize) -> Result<bool> {
+        let edited = self.edit_movetext(id, ply, |nodes, _| {
+            nodes.truncate(ply);
+            Ok(())
+        })?;
+        Ok(edited.is_some())
     }
 
     /// Play a move after `parent_path` (empty = start). Reuses an existing
@@ -100,112 +80,97 @@ impl Db {
         san: &str,
         clock: Option<&str>,
     ) -> Result<(Game, String)> {
-        let Some(game) = self.get(id)? else {
-            anyhow::bail!("game not found");
-        };
-        let mut nodes: Vec<knightlm_notation::pgn::PgnNode> = game
-            .movetext
-            .as_deref()
-            .map(serde_json::from_str)
-            .transpose()?
-            .unwrap_or_default();
-        let (start, mode) = variant_start(&game.fen, game.variant.as_deref())?;
-        let line_sans = sans_along_path(&nodes, parent_path, &start, mode)?;
-        let position = play_sans(&start, &line_sans, mode)?;
-        let parsed = SanPlus::from_ascii(san.as_bytes())?;
-        let mv = parsed
-            .san
-            .to_move(&position)
-            .with_context(|| format!("illegal move: {san}"))?;
-        let canonical = SanPlus::from_move(position.clone(), mv).to_string();
-
-        let (new_path, existing) = if parent_path.is_empty() {
-            match nodes.first() {
-                Some(next) if next.san == canonical => ("0".to_owned(), true),
-                Some(_) => {
-                    let mut node = new_node(&canonical, clock);
-                    // A new first move is an alternative to the existing one.
-                    node.variations.clear();
-                    let branch = vec![node];
-                    let at = 0usize;
-                    let existing_node = &mut nodes[at];
-                    existing_node.variations.push(branch);
-                    let j = existing_node.variations.len() - 1;
-                    (format!("0~{j}.0"), false)
-                }
-                None => {
-                    nodes.push(new_node(&canonical, clock));
-                    ("0".to_owned(), false)
-                }
-            }
-        } else {
-            let (line, idx) = resolve_tree_path(&mut nodes, parent_path)?;
-            match line.get(idx + 1) {
-                Some(next) if next.san == canonical => {
-                    if let Some(clock) = clock {
-                        set_clock_comment(&mut line[idx + 1], clock);
+        let path = self
+            .edit_movetext(id, usize::MAX, |nodes, start| {
+                let position = position_after(nodes, parent_path, start)?;
+                let mv = SanPlus::from_ascii(san.as_bytes())?
+                    .san
+                    .to_move(&position)
+                    .with_context(|| format!("illegal move: {san}"))?;
+                let canonical = SanPlus::from_move(position, mv).to_string();
+                let (line, at) = if parent_path.is_empty() {
+                    (nodes, 0)
+                } else {
+                    let (line, parent) = resolve_tree_path(nodes, parent_path)?;
+                    (line, parent + 1)
+                };
+                let path = match parent_path.rsplit_once('.') {
+                    Some((variation, _)) => format!("{variation}.{at}"),
+                    None => at.to_string(),
+                };
+                match line.get_mut(at) {
+                    None => line.push(new_node(&canonical, clock)),
+                    Some(next) if next.san == canonical => {
+                        if let Some(clock) = clock {
+                            set_clock_comment(next, clock);
+                        }
                     }
-                    (next_child_path(parent_path, idx + 1), true)
+                    // Another move is recorded here: this one is an alternative to it.
+                    Some(next) => {
+                        next.variations.push(vec![new_node(&canonical, clock)]);
+                        return Ok(format!("{path}~{}.0", next.variations.len() - 1));
+                    }
                 }
-                Some(_) => {
-                    let next_path = next_child_path(parent_path, idx + 1);
-                    let mut node = new_node(&canonical, clock);
-                    node.variations.clear();
-                    let branch = vec![node];
-                    let next = &mut line[idx + 1];
-                    next.variations.push(branch);
-                    let j = next.variations.len() - 1;
-                    (format!("{next_path}~{j}.0"), false)
-                }
-                None => {
-                    line.push(new_node(&canonical, clock));
-                    (next_child_path(parent_path, idx + 1), false)
-                }
-            }
-        };
-        if let Some(clock) = clock.filter(|_| existing) {
-            let (line, idx) = resolve_tree_path(&mut nodes, &new_path)?;
-            set_clock_comment(&mut line[idx], clock);
-        }
-        prune_tree(&mut nodes);
-        let (sans, ucis) = validate_tree(&mut nodes, &start, mode)?;
-        self.apply_tree(id, &nodes, &sans, &ucis)?;
+                Ok(path)
+            })?
+            .ok_or_else(|| Refusal::NotFound("game not found".into()))?;
         let game = self.get(id)?.context("game")?;
-        Ok((game, new_path))
+        Ok((game, path))
     }
 
-    pub(crate) fn apply_tree(
+    /// Change a game's movetext and everything derived from it in one
+    /// transaction, so an edit made meanwhile is never overwritten. `None` when
+    /// there is no such game.
+    ///
+    /// Annotations name a node by its path, so the ones from main-line move
+    /// `stale_from` on go with the nodes the edit removes or renumbers.
+    fn edit_movetext<R>(
         &self,
         id: i64,
-        nodes: &[knightlm_notation::pgn::PgnNode],
-        sans: &[String],
-        ucis: &[String],
-    ) -> Result<()> {
-        let movetext = serde_json::to_string(nodes)?;
-        let Some(game) = self.get(id)? else {
-            anyhow::bail!("game not found");
-        };
+        stale_from: usize,
+        edit: impl FnOnce(&mut Vec<PgnNode>, &VariantPosition) -> Result<R>,
+    ) -> Result<Option<R>> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
+        let Some(game) = get_game(&tx, id)? else {
+            return Ok(None);
+        };
+        let mut nodes = stored_tree(&game)?;
+        let (start, mode) = variant_start(&game.fen, game.variant.as_deref())?;
+        // The stored game is sound, so what fails here is what the caller asked for.
+        let out = edit(&mut nodes, &start).map_err(invalid)?;
+        check_variation_depth(&nodes)?;
+        let (sans, ucis) = validate_tree(&mut nodes, &start, mode).map_err(invalid)?;
         tx.execute(
             "UPDATE games SET moves = ?2, movetext = ?3, ply_count = ?4 WHERE id = ?1",
-            params![id, sans.join(" "), movetext, sans.len() as i64],
+            params![
+                id,
+                sans.join(" "),
+                serde_json::to_string(&nodes)?,
+                sans.len() as i64
+            ],
         )?;
-        for table in ["positions", "evals", "game_reviews", "annotations"] {
+        for table in ["positions", "evals", "game_reviews"] {
             tx.execute(
                 &format!("DELETE FROM {table} WHERE game_id = ?1"),
                 params![id],
             )?;
         }
+        // A path starts with its main-line index, and the cast reads just that.
+        tx.execute(
+            "DELETE FROM annotations WHERE game_id = ?1
+             AND CASE WHEN COALESCE(path, '') = '' THEN ply ELSE CAST(path AS INTEGER) END >= ?2",
+            params![id, i64::try_from(stale_from).unwrap_or(i64::MAX)],
+        )?;
         index_positions(
             &tx,
             id,
             &game.fen,
-            ucis,
-            &game.variant.clone().unwrap_or_else(|| "standard".into()),
+            &ucis,
+            game.variant.as_deref().unwrap_or("standard"),
         )?;
         tx.commit()?;
-        Ok(())
+        Ok(Some(out))
     }
 
     /// Export one game as PGN, preserving variations, comments and NAGs.
@@ -239,7 +204,7 @@ impl Db {
         if let Some(elo) = game.black_elo {
             tags.insert("BlackElo".into(), elo.to_string());
         }
-        if game.fen != "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1" {
+        if game.fen != START_FEN {
             tags.insert("FEN".into(), game.fen.clone());
             tags.insert("SetUp".into(), "1".into());
         }
@@ -248,24 +213,7 @@ impl Db {
                 tags.insert(k.clone(), v.clone());
             }
         }
-        let mut movetext = game
-            .movetext
-            .as_deref()
-            .and_then(|json| {
-                serde_json::from_str::<Vec<knightlm_notation::pgn::PgnNode>>(json).ok()
-            })
-            .unwrap_or_else(|| {
-                game.moves
-                    .split_whitespace()
-                    .map(|san| knightlm_notation::pgn::PgnNode {
-                        san: san.to_owned(),
-                        nags: Vec::new(),
-                        pre_comment: None,
-                        post_comment: None,
-                        variations: Vec::new(),
-                    })
-                    .collect()
-            });
+        let mut movetext = stored_tree(&game).unwrap_or_else(|_| mainline_nodes(&game.moves));
         for annotation in annotations {
             let node = match annotation.path.as_deref().filter(|path| !path.is_empty()) {
                 Some(path) => resolve_tree_path(&mut movetext, path)
@@ -309,8 +257,24 @@ impl Db {
     }
 }
 
-pub(crate) fn new_node(san: &str, clock: Option<&str>) -> knightlm_notation::pgn::PgnNode {
-    knightlm_notation::pgn::PgnNode {
+/// A game's movetext tree. An archive game has only its main line.
+fn stored_tree(game: &Game) -> Result<Vec<PgnNode>> {
+    match game.movetext.as_deref() {
+        Some(json) => Ok(serde_json::from_str(json)?),
+        None => Ok(mainline_nodes(&game.moves)),
+    }
+}
+
+/// Space-separated SAN as a line with no variations or comments.
+pub(crate) fn mainline_nodes(moves: &str) -> Vec<PgnNode> {
+    moves
+        .split_whitespace()
+        .map(|san| new_node(san, None))
+        .collect()
+}
+
+fn new_node(san: &str, clock: Option<&str>) -> PgnNode {
+    PgnNode {
         san: san.to_owned(),
         nags: Vec::new(),
         pre_comment: None,
@@ -319,7 +283,7 @@ pub(crate) fn new_node(san: &str, clock: Option<&str>) -> knightlm_notation::pgn
     }
 }
 
-pub(crate) fn set_clock_comment(node: &mut knightlm_notation::pgn::PgnNode, clock: &str) {
+fn set_clock_comment(node: &mut PgnNode, clock: &str) {
     let tag = format!("[%clk {clock}]");
     let comment = node.post_comment.get_or_insert_with(String::new);
     if let Some(start) = comment.find("[%clk ")
@@ -334,67 +298,41 @@ pub(crate) fn set_clock_comment(node: &mut knightlm_notation::pgn::PgnNode, cloc
     comment.push_str(&tag);
 }
 
-pub(crate) fn next_child_path(parent: &str, index: usize) -> String {
-    if parent.is_empty() {
-        return index.to_string();
-    }
-    if let Some((base, last)) = parent.rsplit_once('.')
-        && let Ok(last) = last.parse::<usize>()
-    {
-        return format!("{base}.{}", last + 1);
-    }
-    parent
-        .parse::<usize>()
-        .map(|p| (p + 1).to_string())
-        .unwrap_or_else(|_| index.to_string())
-}
-
-pub(crate) fn sans_along_path(
-    nodes: &[knightlm_notation::pgn::PgnNode],
+/// The position after the node at `path` (empty = the start). A variation on a
+/// node replaces that node's move, so it continues from the moves before it.
+fn position_after(
+    nodes: &[PgnNode],
     path: &str,
-    start: &shakmaty::variant::VariantPosition,
-    mode: CastlingMode,
-) -> Result<Vec<String>> {
-    if path.is_empty() {
-        return Ok(Vec::new());
-    }
-    let (first, rest) = split_tree_path(path)?;
-    let mut out = Vec::new();
-    let mut line = nodes;
-    let mut idx = first;
-    let mut segments = rest.as_slice();
-    loop {
-        for node in line.iter().take(idx + 1) {
-            out.push(node.san.clone());
+    start: &VariantPosition,
+) -> Result<VariantPosition> {
+    let mut position = start.clone();
+    let mut play = |line: &[PgnNode]| -> Result<()> {
+        for node in line {
+            let mv = SanPlus::from_ascii(node.san.as_bytes())?
+                .san
+                .to_move(&position)?;
+            position.play_unchecked(mv);
         }
-        if segments.is_empty() {
-            break;
+        Ok(())
+    };
+    if !path.is_empty() {
+        let (mut idx, variations) = split_tree_path(path)?;
+        let mut line = nodes;
+        for (variation, node) in variations {
+            let replaced = line.get(idx).context("move not found")?;
+            play(&line[..idx])?;
+            line = replaced
+                .variations
+                .get(variation)
+                .context("variation not found")?;
+            idx = node;
         }
-        let (variation, node) = segments[0];
-        let owner = line.get(idx).context("move not found")?;
-        line = owner.variations.get(variation).context("variation")?;
-        idx = node;
-        segments = &segments[1..];
+        play(line.get(..=idx).context("move not found")?)?;
     }
-    // Validate on the way out so callers get a canonical position.
-    let _ = play_sans(start, &out, mode)?;
-    Ok(out)
+    Ok(position)
 }
 
-pub(crate) fn play_sans(
-    pos: &shakmaty::variant::VariantPosition,
-    sans: &[String],
-    _mode: CastlingMode,
-) -> Result<shakmaty::variant::VariantPosition> {
-    let mut pos = pos.clone();
-    for san in sans {
-        let mv = SanPlus::from_ascii(san.as_bytes())?.san.to_move(&pos)?;
-        pos = pos.play(mv)?;
-    }
-    Ok(pos)
-}
-
-pub(crate) fn split_tree_path(path: &str) -> Result<(usize, Vec<(usize, usize)>)> {
+fn split_tree_path(path: &str) -> Result<(usize, Vec<(usize, usize)>)> {
     let mut segments = path.split('~');
     let first = segments
         .next()
@@ -414,15 +352,15 @@ pub(crate) fn split_tree_path(path: &str) -> Result<(usize, Vec<(usize, usize)>)
     Ok((first, rest))
 }
 
-pub(crate) fn resolve_tree_path<'a>(
-    nodes: &'a mut Vec<knightlm_notation::pgn::PgnNode>,
+fn resolve_tree_path<'a>(
+    nodes: &'a mut Vec<PgnNode>,
     path: &str,
-) -> Result<(&'a mut Vec<knightlm_notation::pgn::PgnNode>, usize)> {
+) -> Result<(&'a mut Vec<PgnNode>, usize)> {
     fn walk<'a>(
-        line: &'a mut Vec<knightlm_notation::pgn::PgnNode>,
+        line: &'a mut Vec<PgnNode>,
         idx: usize,
         rest: &[(usize, usize)],
-    ) -> Result<(&'a mut Vec<knightlm_notation::pgn::PgnNode>, usize)> {
+    ) -> Result<(&'a mut Vec<PgnNode>, usize)> {
         if rest.is_empty() {
             anyhow::ensure!(idx < line.len(), "move not found");
             return Ok((line, idx));
@@ -439,7 +377,7 @@ pub(crate) fn resolve_tree_path<'a>(
     walk(nodes, first, &rest)
 }
 
-pub(crate) fn pgn_shape_comments(json: &str) -> Vec<String> {
+fn pgn_shape_comments(json: &str) -> Vec<String> {
     #[derive(Deserialize)]
     #[serde(tag = "kind", rename_all = "snake_case")]
     enum PgnShape {
@@ -491,7 +429,7 @@ pub(crate) fn pgn_shape_comments(json: &str) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn prune_tree(nodes: &mut [knightlm_notation::pgn::PgnNode]) {
+fn prune_tree(nodes: &mut [PgnNode]) {
     for node in nodes.iter_mut() {
         node.variations.retain(|line| !line.is_empty());
         for variation in &mut node.variations {
@@ -503,7 +441,7 @@ pub(crate) fn prune_tree(nodes: &mut [knightlm_notation::pgn::PgnNode]) {
 pub(crate) fn variant_start(
     fen: &str,
     variant: Option<&str>,
-) -> Result<(shakmaty::variant::VariantPosition, CastlingMode)> {
+) -> Result<(VariantPosition, CastlingMode)> {
     let name = variant.unwrap_or("standard");
     let variant = variant_for_name(name);
     let mode = if variant == shakmaty::variant::Variant::Chess {
@@ -518,16 +456,37 @@ pub(crate) fn variant_start(
     parse_variant_fen(fen, variant, mode)
 }
 
+/// Refuses a tree nested deeper than [`MAX_VARIATION_DEPTH`]. Iterative, so a
+/// deep tree cannot exhaust the stack here; ask before any recursive walk.
+pub(crate) fn check_variation_depth(nodes: &[PgnNode]) -> Result<()> {
+    let mut pending = vec![(nodes, 0)];
+    while let Some((line, depth)) = pending.pop() {
+        for variation in line.iter().flat_map(|node| &node.variations) {
+            anyhow::ensure!(
+                depth < MAX_VARIATION_DEPTH,
+                Refusal::Invalid(format!(
+                    "variations nested more than {MAX_VARIATION_DEPTH} levels deep are not supported"
+                ))
+            );
+            pending.push((variation, depth + 1));
+        }
+    }
+    Ok(())
+}
+
+/// Check every move of a tree, rewrite its SAN in canonical form, and return the
+/// main line as SAN and as UCI.
 pub(crate) fn validate_tree(
-    nodes: &mut [knightlm_notation::pgn::PgnNode],
-    start: &shakmaty::variant::VariantPosition,
+    nodes: &mut [PgnNode],
+    start: &VariantPosition,
     mode: CastlingMode,
 ) -> Result<(Vec<String>, Vec<String>)> {
     let mut position = start.clone();
     let mut sans = Vec::new();
     let mut ucis = Vec::new();
     for node in nodes.iter_mut() {
-        let mv = SanPlus::from_ascii(node.san.as_bytes())?
+        let mv = SanPlus::from_ascii(node.san.as_bytes())
+            .with_context(|| format!("invalid SAN: {}", node.san))?
             .san
             .to_move(&position)
             .with_context(|| format!("illegal move: {}", node.san))?;

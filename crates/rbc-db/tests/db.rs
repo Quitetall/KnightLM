@@ -378,14 +378,14 @@ fn collections_can_be_renamed_and_deleted() {
 }
 
 #[test]
-fn update_moves_validates_and_reindexes() {
+fn edited_moves_are_validated_and_reindexed() {
     let db = Db::open_memory().unwrap();
     let ids = db.import_pgn(PGN, None).unwrap();
     // invalid move: the game is left untouched
-    assert!(db.update_moves(ids[0], "e4 e5 Nf6 Nf6").is_err());
+    assert!(db.update_pgn_tree(ids[0], "1. e4 e5 2. Nf6 Nf6 *").is_err());
     assert_eq!(db.get(ids[0]).unwrap().unwrap().moves, "e4 e5 Nf3 Nc6");
 
-    assert!(db.update_moves(ids[0], "1. d4 d5 2. c4").unwrap());
+    assert!(db.update_pgn_tree(ids[0], "1. d4 d5 2. c4 *").unwrap());
     let g = db.get(ids[0]).unwrap().unwrap();
     assert_eq!(g.moves, "d4 d5 c4");
     assert_eq!(g.ply_count, 3);
@@ -793,7 +793,7 @@ fn a_review_is_kept_until_its_game_changes() {
     db.save_review(id, 8, "{}").unwrap();
     db.save_review(id, 12, r#"{"a":1}"#).unwrap();
     assert_eq!(db.review(id).unwrap().as_deref(), Some(r#"{"a":1}"#));
-    db.update_moves(id, "e4 e5").unwrap();
+    db.truncate_mainline(id, 2).unwrap();
     assert!(db.review(id).unwrap().is_none(), "the moves changed");
     db.save_review(id, 8, "{}").unwrap();
     db.delete_game(id).unwrap();
