@@ -117,16 +117,10 @@ pub fn toggle_shape(content: &mut Value, pos: usize, shape: Shape) {
     }
 }
 
-/// "12." for White's 12th move, "12…" for Black's, counted from the board's start.
+/// "12. e4" for White's move, "12… e5" for Black's, counted from the board's
+/// start FEN: its side to move and its move number.
 pub fn move_label(start_fen: &str, index: usize, san: &str) -> String {
-    let black_first = start_fen.split_whitespace().nth(1) == Some("b");
-    let half = index + usize::from(black_first);
-    let number = half / 2 + 1;
-    if half.is_multiple_of(2) {
-        format!("{number}. {san}")
-    } else {
-        format!("{number}… {san}")
-    }
+    format!("{} {san}", review::move_number(index, start_fen))
 }
 
 /// Whether a played move is the study's move (check marks may differ).
@@ -552,6 +546,9 @@ mod tests {
         let black = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
         assert_eq!(move_label(black, 0, "e5"), "1… e5");
         assert_eq!(move_label(black, 1, "Nf3"), "2. Nf3");
+        let late = "8/8/8/8/8/8/k7/K7 b - - 0 30";
+        assert_eq!(move_label(late, 0, "Kb1"), "30… Kb1");
+        assert_eq!(move_label(late, 1, "Ka3"), "31. Ka3");
     }
 
     #[test]

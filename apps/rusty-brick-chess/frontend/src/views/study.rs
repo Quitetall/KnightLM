@@ -12,6 +12,7 @@ use leptos::task::spawn_local;
 
 use crate::api::{self, ChapterInfo, StudyInfo};
 use crate::i18n;
+use crate::review;
 use crate::views::study_moves::{self, Notes};
 
 thread_local! {
@@ -683,44 +684,50 @@ pub fn StudyView(
                                 <ol class="move-tree">
                                     {move || {
                                         let moves = board_moves.get();
-                                        moves.chunks(2).enumerate().map(|(row, pair)| {
-                                            let number = row + 1;
-                                            let pair_len = pair.len();
-                                            let white = pair.first().cloned().unwrap_or_default();
-                                            let black = pair.get(1).cloned().unwrap_or_default();
-                                            let white_ply = idx_of(&moves, row * 2);
-                                            let black_ply = idx_of(&moves, row * 2 + 1);
-                                            let mark = move |index: usize| {
-                                                let (comment, nag) = move_notes.content.with(|c| study_moves::note(c, index));
-                                                view! {
-                                                    <span class="move-glyph" data-nag=nag.clone()>{nag.clone()}</span>
-                                                    <span class="move-has-comment" hidden=comment.is_empty() title=comment.clone()></span>
+                                        let start = board.with(|b| b.as_ref().map(|b| b.start_fen.clone()).unwrap_or_default());
+                                        let mark = move |index: usize| {
+                                            let (comment, nag) = move_notes.content.with(|c| study_moves::note(c, index));
+                                            view! {
+                                                <span class="move-glyph" data-nag=nag.clone()>{nag.clone()}</span>
+                                                <span class="move-has-comment" hidden=comment.is_empty() title=comment.clone()></span>
+                                            }
+                                        };
+                                        move_rows(&start, moves.len()).into_iter().map(|(number, pair)| {
+                                            let cell = |slot: Option<usize>| match slot {
+                                                None => view! { <span class="move-cell muted">"…"</span> }.into_any(),
+                                                Some(index) => {
+                                                    let san = moves.get(index).cloned().unwrap_or_default();
+                                                    let target = idx_of(&moves, index);
+                                                    view! {
+                                                        <span class="move-cell">
+                                                            <button
+                                                                class="move-san"
+                                                                data-move-index=index
+                                                                aria-current=move || (board_ply.get() == index + 1).then_some("true")
+                                                                on:click=move |_| goto_ply.set(Some(target))
+                                                            >{san}</button>
+                                                            {move || mark(index)}
+                                                        </span>
+                                                    }.into_any()
                                                 }
                                             };
-                                            let white_index = row * 2;
-                                            let black_index = row * 2 + 1;
+                                            let black = match pair[1] {
+                                                Some(index) => cell(Some(index)),
+                                                // A row White ends keeps an empty, disabled Black cell.
+                                                None => {
+                                                    let index = pair[0].map_or(0, |white| white + 1);
+                                                    view! {
+                                                        <span class="move-cell">
+                                                            <button class="move-san" data-move-index=index disabled=true></button>
+                                                        </span>
+                                                    }.into_any()
+                                                }
+                                            };
                                             view! {
                                                 <li class="move-row">
                                                     <span class="move-number">{format!("{number}.")}</span>
-                                                    <span class="move-cell">
-                                                        <button
-                                                            class="move-san"
-                                                            data-move-index=white_index
-                                                            aria-current=move || (board_ply.get() == white_index + 1).then_some("true")
-                                                            on:click=move |_| goto_ply.set(Some(white_ply))
-                                                        >{white}</button>
-                                                        {move || mark(white_index)}
-                                                    </span>
-                                                    <span class="move-cell">
-                                                        <button
-                                                            class="move-san"
-                                                            data-move-index=black_index
-                                                            aria-current=move || (board_ply.get() == black_index + 1).then_some("true")
-                                                            disabled=pair.len() == 1
-                                                            on:click=move |_| goto_ply.set(Some(black_ply))
-                                                        >{black}</button>
-                                                        {move || (pair_len == 2).then(|| mark(black_index))}
-                                                    </span>
+                                                    {cell(pair[0])}
+                                                    {black}
                                                 </li>
                                             }
                                         }).collect_view()
@@ -947,6 +954,24 @@ pub fn StudyView(
     }
 }
 
+/// The move tree's rows for `count` moves from `start_fen`: each row's move
+/// number and its White and Black move indexes. A board Black starts leaves
+/// White's first cell empty.
+fn move_rows(start_fen: &str, count: usize) -> Vec<(usize, [Option<usize>; 2])> {
+    let lead = usize::from(count > 0 && !crate::model::white_to_move(start_fen));
+    let cells: Vec<Option<usize>> = std::iter::repeat_n(None, lead)
+        .chain((0..count).map(Some))
+        .collect();
+    cells
+        .chunks(2)
+        .map(|pair| {
+            let first = pair.iter().flatten().next().copied().unwrap_or(0);
+            let (number, _) = review::numbered(first, start_fen);
+            (number, [pair[0], pair.get(1).copied().flatten()])
+        })
+        .collect()
+}
+
 /// A ply index for the move at `index`, as the board's `goto` expects.
 fn idx_of(moves: &[String], index: usize) -> usize {
     index.saturating_add(1).min(moves.len())
@@ -986,6 +1011,21 @@ mod tests {
             board_ids_json: "[]".to_owned(),
             notes_md: String::new(),
         }
+    }
+
+    #[test]
+    fn move_rows_follow_the_start_position() {
+        let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        assert_eq!(
+            move_rows(start, 3),
+            vec![(1, [Some(0), Some(1)]), (2, [Some(2), None])]
+        );
+        let black = "8/8/8/8/8/8/k7/K7 b - - 0 30";
+        assert_eq!(
+            move_rows(black, 3),
+            vec![(30, [None, Some(0)]), (31, [Some(1), Some(2)])]
+        );
+        assert!(move_rows(black, 0).is_empty());
     }
 
     #[test]
