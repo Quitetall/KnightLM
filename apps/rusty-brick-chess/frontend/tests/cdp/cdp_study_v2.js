@@ -6,7 +6,7 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, setField, destination, view, screenshot }) => {
+withBrowser(async ({ command, evaluate, click, setField, view, open, screenshot }) => {
   await view("home");
   const seeded = await evaluate(`(async () => {
     const json = (url, method, body) => fetch(url, {method, headers: {"content-type": "application/json"}, body: body && JSON.stringify(body)}).then(r => r.json());
@@ -22,10 +22,7 @@ withBrowser(async ({ command, evaluate, click, setField, destination, view, scre
   assert.ok(seeded, "the study was not seeded");
   const content = () => evaluate(`fetch("/api/boards/${seeded.board}").then(r => r.json()).then(b => JSON.parse(b.content_json || "{}"))`);
 
-  await destination("train");
-  await view("train");
-  await click('[data-open-view="study"]');
-  await view("study");
+  await open("train", "study");
   await waitFor(() => evaluate('[...document.querySelectorAll(".study-row")].some(r => r.textContent.includes("Ruy study"))'), "the study is not listed");
   await evaluate('[...document.querySelectorAll(".study-row")].find(r => r.textContent.includes("Ruy study")).click(); true');
   await waitFor(() => evaluate('document.querySelectorAll(".move-tree .move-san").length === 4'), "the chapter's moves did not load");

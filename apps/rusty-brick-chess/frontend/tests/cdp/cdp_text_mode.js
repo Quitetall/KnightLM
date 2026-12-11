@@ -5,7 +5,7 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ evaluate, click, setField, destination, view, screenshot, clickSquare }) => {
+withBrowser(async ({ evaluate, setField, destination, view, open, screenshot, clickSquare }) => {
   await view("home");
   assert.ok(!await evaluate('!!document.querySelector(".text-mode")'), "text mode is on before you chose it");
   await destination("settings");
@@ -13,10 +13,7 @@ withBrowser(async ({ evaluate, click, setField, destination, view, screenshot, c
   await evaluate('document.querySelector(".text-mode-toggle input").click(); true');
   await waitFor(() => evaluate('localStorage.getItem("rbc.text_mode") === "1"'), "the choice was not kept");
 
-  await destination("workbench");
-  await view("workbench");
-  await click('[data-open-view="analysis"]');
-  await view("analysis");
+  await open("workbench", "analysis");
   await waitFor(() => evaluate('!!document.querySelector(".text-mode #text-move")'), "no text board on Analysis");
   assert.ok(await evaluate('[...document.querySelectorAll(".skip-link")].some(a => a.getAttribute("href") === "#text-move")'), "no skip link to the text board");
   assert.equal(await evaluate('document.querySelector(".text-log").getAttribute("aria-live")'), "polite");

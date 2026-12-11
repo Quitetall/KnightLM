@@ -1,7 +1,7 @@
 // RBCUI-LIB-03. Check catalog, filter, sort, exact/partial positions and preview-only games.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ evaluate, click, clickText, setField, destination, view, clickSquare }) => {
+withBrowser(async ({ evaluate, click, clickText, setField, view, open, clickSquare }) => {
   await view("home");
   const specs = [
     ["Zephyr","Basil","2024.04.01",2100,"1-0","","Shared fixture","1. e4 e5 2. Nf3 Nc6"],
@@ -20,9 +20,7 @@ withBrowser(async ({ evaluate, click, clickText, setField, destination, view, cl
   })()`);
   if (ids?.length !== 4) throw new Error("filter fixtures did not import");
   const [a,b,c,d] = ids;
-  await destination("workbench");
-  await click('[data-open-view="database"]');
-  await view("database");
+  await open("workbench", "database");
   await click(".lib-search button");
 
   const rows = () => evaluate('[...document.querySelectorAll("[data-game-id]")].map(row=>Number(row.dataset.gameId))');

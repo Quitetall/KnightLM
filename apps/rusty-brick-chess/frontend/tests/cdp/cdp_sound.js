@@ -9,7 +9,7 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ base, command, evaluate, click, clickText, setField, destination, view }) => {
+withBrowser(async ({ base, command, evaluate, click, clickText, setField, destination, view, open }) => {
   {
     await view("home");
     await evaluate(`(() => {
@@ -47,9 +47,7 @@ withBrowser(async ({ base, command, evaluate, click, clickText, setField, destin
     for (const name of ["sfx", "piano", "nes", "futuristic", "custom"]) assert.ok(themes.includes(name), "theme missing: " + name);
 
     // Board helpers (same pointer path as cdp_board_gestures).
-    await destination("workbench");
-    await click('[data-open-view="analysis"]');
-    await view("analysis");
+    await open("workbench", "analysis");
     await click('[data-analysis-view="detailed"]');
     const board = ".recorded-board";
     const fen = () => evaluate(`document.querySelector("${board} .fen-line code")?.textContent`);
@@ -91,9 +89,7 @@ withBrowser(async ({ base, command, evaluate, click, clickText, setField, destin
       await view("settings");
     };
     const analysis = async () => {
-      await destination("workbench");
-      await click('[data-open-view="analysis"]');
-      await view("analysis");
+      await open("workbench", "analysis");
       await click('[data-analysis-view="detailed"]');
     };
 

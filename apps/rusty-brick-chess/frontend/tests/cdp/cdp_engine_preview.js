@@ -1,7 +1,7 @@
 // Exercise real engine lines, recorded position preservation, and stale responses.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ evaluate, click, clickText, setField, destination, view, screenshot }) => {
+withBrowser(async ({ evaluate, click, clickText, setField, view, open, screenshot }) => {
   await view("home");
   const engine = process.env.STOCKFISH_PATH;
   if (!engine) throw new Error("Set STOCKFISH_PATH to a local UCI engine for this suite");
@@ -28,9 +28,7 @@ withBrowser(async ({ evaluate, click, clickText, setField, destination, view, sc
   // Reload loads the fixture depth and engine settings through the app's normal path.
   await evaluate("location.reload(); true");
   await view("home");
-  await destination("workbench");
-  await click('[data-open-view="database"]');
-  await view("database");
+  await open("workbench", "database");
   await waitFor(() => evaluate(`!!document.querySelector('[data-game-id="${game}"]')`), "game not listed");
   await click(`[data-game-id="${game}"]`);
   await view("analysis");
@@ -158,9 +156,7 @@ withBrowser(async ({ evaluate, click, clickText, setField, destination, view, sc
     return (await response.json()).imported?.[0];
   })()`);
   if (!variantId) throw new Error("could not seed Chess960 game");
-  await destination("workbench");
-  await click('[data-open-view="database"]');
-  await view("database");
+  await open("workbench", "database");
   await click(".lib-search button");
   await waitFor(() => evaluate(`!!document.querySelector('[data-game-id="${variantId}"]')`), "variant game missing");
   await click(`[data-game-id="${variantId}"]`);
