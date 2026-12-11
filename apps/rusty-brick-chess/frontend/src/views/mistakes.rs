@@ -10,7 +10,7 @@ use leptos::prelude::*;
 
 use crate::api::{self, You, YourMistake};
 use crate::i18n;
-use crate::latest::spawn_in_view;
+use crate::latest::{Latest, Ticket, spawn_in_view};
 use crate::review;
 use crate::views::AppCtx;
 
@@ -131,13 +131,16 @@ impl Try {
 /// One mistake being solved: the position on the board and how the try goes.
 #[derive(Clone, Copy)]
 pub(crate) struct Solver {
-    ctx: AppCtx,
+    language: RwSignal<String>,
     solved: RwSignal<Solved>,
     /// The mistake on the board, if any.
     pub current: RwSignal<Option<YourMistake>>,
     pub state: RwSignal<Try>,
     /// The position to show; loading it again takes a wrong move back.
     pub load: RwSignal<String>,
+    /// The engine's check of a move. Another mistake, closing or giving up
+    /// leaves its answer with nothing to apply to.
+    check: Latest,
 }
 
 impl Solver {
@@ -147,15 +150,17 @@ impl Solver {
         current: RwSignal<Option<YourMistake>>,
     ) -> Self {
         Self {
-            ctx,
+            language: ctx.state.language,
             solved,
             current,
             state: RwSignal::new(Try::Waiting),
             load: RwSignal::new(String::new()),
+            check: Latest::new(),
         }
     }
 
     pub(crate) fn start(self, mistake: YourMistake) {
+        self.check.cancel();
         self.load.set(mistake.fen.clone());
         self.state.set(Try::Waiting);
         self.current.set(Some(mistake));
@@ -187,42 +192,42 @@ impl Solver {
         let best = review::san_of(&mistake.fen, &mistake.best, "standard").unwrap_or_default();
         // The check and mate marks may differ between the two spellings.
         let plain = |s: &str| s.trim_end_matches(['+', '#']).to_owned();
-        let key = (mistake.game_id, mistake.ply);
-        let solve = move |state: Try| {
-            self.state.set(state);
-            self.solved.update(|solved| {
-                solved.insert(key);
-            });
-            self.solved.with_untracked(save_solved);
-        };
         if plain(&san) == plain(&best) {
             self.load.set(after);
-            solve(Try::Found);
+            self.solve(&mistake, Try::Found);
         } else if plain(&san) == plain(&mistake.played) {
             // The move you made in the game is the one this puzzle is about.
-            self.missed(mistake.fen.clone());
+            self.missed(mistake.fen);
         } else {
             // Another move may be as good: ask the engine.
             self.state.set(Try::Checking);
-            let root = mistake.fen.clone();
+            let ticket = self.check.ticket();
             spawn_in_view(async move {
-                let close = near_best(&root, &after).await;
-                let still = self
-                    .current
-                    .try_get_untracked()
-                    .flatten()
-                    .is_some_and(|m| (m.game_id, m.ply) == key);
-                if !still {
-                    return;
-                }
-                if close {
-                    self.load.set(after);
-                    solve(Try::Close);
-                } else {
-                    self.missed(root);
-                }
+                let close = near_best(&mistake.fen, &after).await;
+                self.checked(ticket, mistake, after, close);
             });
         }
+    }
+
+    /// The engine's word on the move that led to `after`.
+    fn checked(self, ticket: Ticket, mistake: YourMistake, after: String, close: bool) {
+        if !ticket.current() {
+            return;
+        }
+        if close {
+            self.load.set(after);
+            self.solve(&mistake, Try::Close);
+        } else {
+            self.missed(mistake.fen);
+        }
+    }
+
+    fn solve(self, mistake: &YourMistake, state: Try) {
+        self.state.set(state);
+        self.solved.update(|solved| {
+            solved.insert((mistake.game_id, mistake.ply));
+        });
+        self.solved.with_untracked(save_solved);
     }
 
     /// A wrong move: say so, then put the puzzle back.
@@ -240,8 +245,15 @@ impl Solver {
 
     /// Give up: the position again, with the engine's move drawn on it.
     pub(crate) fn show(self) {
+        self.check.cancel();
         self.load.notify();
         self.state.set(Try::Shown);
+    }
+
+    /// Put the mistake away, back to the list.
+    pub(crate) fn close(self) {
+        self.check.cancel();
+        self.current.set(None);
     }
 
     /// The engine's move as a green arrow once shown, or, with `hint`, a
@@ -269,7 +281,7 @@ impl Solver {
 
     /// What the page says about the try; `shown` is the move you played.
     pub(crate) fn said(self, shown: &str) -> String {
-        let lang = self.ctx.state.language.get();
+        let lang = self.language.get();
         let answer = || self.best().map(|(_, answer)| answer).unwrap_or_default();
         match self.state.get() {
             Try::Waiting => i18n::tf(&lang, "you.puzzle_ask", &[("move", shown.to_owned())]),
@@ -330,5 +342,50 @@ mod tests {
             .collect();
         assert_eq!(left, [(3, 10), (2, 7)]);
         assert!(unsolved(&None, &solved).is_empty());
+    }
+
+    #[test]
+    fn an_engine_answer_after_giving_up_or_starting_over_is_dropped() {
+        let owner = Owner::new();
+        owner.with(|| {
+            let mistake = YourMistake {
+                game_id: 1,
+                ply: 4,
+                fen: "rnbqkbnr/pppp1ppp/8/4p3/8/5P2/PPPPP1PP/RNBQKBNR w KQkq - 0 2".into(),
+                as_white: true,
+                opponent: String::new(),
+                played: "g4".into(),
+                best: "e2e3".into(),
+            };
+            let after = "rnbqkbnr/pppp1ppp/8/4p3/8/5P1P/PPPPP1P1/RNBQKBNR b KQkq - 0 2";
+            let solver = Solver {
+                language: RwSignal::new("en".into()),
+                solved: RwSignal::new(Solved::new()),
+                current: RwSignal::new(None),
+                state: RwSignal::new(Try::Waiting),
+                load: RwSignal::new(String::new()),
+                check: Latest::new(),
+            };
+            let checking = || {
+                solver.state.set(Try::Checking);
+                solver.check.ticket()
+            };
+
+            solver.start(mistake.clone());
+            let ticket = checking();
+            solver.show();
+            solver.checked(ticket, mistake.clone(), after.into(), true);
+            assert!(solver.state.get_untracked() == Try::Shown);
+            assert!(solver.load.get_untracked() == mistake.fen);
+
+            solver.start(mistake.clone());
+            let ticket = checking();
+            solver.close();
+            solver.start(mistake.clone());
+            solver.checked(ticket, mistake.clone(), after.into(), true);
+            assert!(solver.state.get_untracked() == Try::Waiting);
+
+            assert!(solver.solved.with_untracked(Solved::is_empty));
+        });
     }
 }

@@ -573,7 +573,7 @@ fn solver(page: Page, mistake: YourMistake, left: Memo<Vec<YourMistake>>) -> imp
                     }>
                         {move || page.tr("review.open")}
                     </button>
-                    <button class="btn" data-home="close" on:click=move |_| solver.current.set(None)>
+                    <button class="btn" data-home="close" on:click=move |_| solver.close()>
                         {move || page.tr("you.close")}
                     </button>
                 </div>
