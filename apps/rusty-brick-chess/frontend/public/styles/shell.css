@@ -190,7 +190,6 @@ kbd {
 .review-graph-wrap { margin-top: .7rem; }
 .review-graph { position: relative; height: 80px; border-radius: var(--radius-s); background: var(--sunk); cursor: pointer; overflow: hidden; }
 .review-graph svg { display: block; width: 100%; height: 100%; }
-.review-area { display: none; }
 .review-curve { fill: none; stroke: var(--ink-2); stroke-width: 2; }
 .review-mid { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; opacity: .6; }
 .review-dot { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; border: 1.5px solid var(--sunk); pointer-events: none; }

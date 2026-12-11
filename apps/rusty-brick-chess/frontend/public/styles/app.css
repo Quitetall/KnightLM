@@ -283,7 +283,6 @@ nav { display: flex; flex-direction: column; gap: .25rem; }
 .account-actions input { width: 5rem; padding: .3rem .4rem; border-radius: 6px; background: var(--sunk); color: var(--text); border: 1px solid var(--line); }
 .home .row { grid-template-columns: 2.4rem minmax(0, 1fr) minmax(0, 1fr) 4.5rem minmax(0, 1.1fr); }
 .home .row span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.home .hidden-title { display: none; }
 .profile-card { display: flex; flex-direction: column; gap: .15rem; margin-top: .6rem; padding: .7rem .8rem; background: var(--sunk); border: 1px solid var(--line); border-radius: 9px; }
 .profile-name { font-weight: 700; }
 .profile-record { color: var(--good); font-size: .95rem; }
