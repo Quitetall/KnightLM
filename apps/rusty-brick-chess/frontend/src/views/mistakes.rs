@@ -94,9 +94,13 @@ fn mover_win(a: &api::Analysis) -> f64 {
 /// engine failed.
 fn mover_win_after(after: api::AnalyzeReply) -> Option<f64> {
     if after.engines.is_empty() {
-        return after
-            .game_over
-            .map(|over| if over == "checkmate" { 100.0 } else { 50.0 });
+        return after.game_over.map(|over| {
+            if over == api::GameOver::Checkmate {
+                100.0
+            } else {
+                50.0
+            }
+        });
     }
     let reply = after.lines().ok()?.into_iter().next()?;
     Some(100.0 - mover_win(&reply))
@@ -106,10 +110,10 @@ fn mover_win_after(after: api::AnalyzeReply) -> Option<f64> {
 /// engine's best in `root`. An engine failure counts as no.
 async fn near_best(root: &str, after: &str) -> bool {
     let body = api::AnalyzeBody {
-        fen: after,
-        variant: "standard",
-        depth: 12,
-        lines: 1,
+        fen: after.into(),
+        variant: Some("standard".into()),
+        depth: Some(12),
+        lines: Some(1),
         engines: api::Engines::Default,
     };
     let (Ok(best), Ok(after)) = (
@@ -339,12 +343,12 @@ mod tests {
 
     #[test]
     fn a_move_that_mates_is_won_and_one_that_stalemates_is_drawn() {
-        let over = |reason: &str| api::AnalyzeReply {
-            game_over: Some(reason.into()),
+        let over = |reason| api::AnalyzeReply {
+            game_over: Some(reason),
             engines: Vec::new(),
         };
-        assert_eq!(mover_win_after(over("checkmate")), Some(100.0));
-        assert_eq!(mover_win_after(over("stalemate")), Some(50.0));
+        assert_eq!(mover_win_after(over(api::GameOver::Checkmate)), Some(100.0));
+        assert_eq!(mover_win_after(over(api::GameOver::Stalemate)), Some(50.0));
     }
 
     #[test]
@@ -353,13 +357,18 @@ mod tests {
             game_over: None,
             engines: vec![api::EngineAnalysis {
                 name: "Engine".into(),
+                path: "/engine".into(),
                 lines: vec![api::Analysis {
+                    engine: "Engine".into(),
+                    version: "Engine".into(),
                     best_move: "d8h4".into(),
                     score_cp: None,
                     mate: Some(1),
                     depth: 12,
                     pv: vec!["d8h4".into()],
                     nodes: None,
+                    nps: None,
+                    multipv: None,
                 }],
                 error: error.map(Into::into),
             }],

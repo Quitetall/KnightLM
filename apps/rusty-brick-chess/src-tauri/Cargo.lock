@@ -3998,6 +3998,7 @@ dependencies = [
  "rbc-ai",
  "rbc-context",
  "rbc-db",
+ "rbc-wire",
  "serde",
  "serde_json",
  "sha2 0.11.1",

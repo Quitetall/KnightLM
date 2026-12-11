@@ -627,11 +627,11 @@ pub(crate) fn request_match_move(s: AppState) -> impl Fn(String, u32) + Copy + '
         ));
         spawn_detached(async move {
             let body = api::AnalyzeBody {
-                fen: &board_fen,
-                variant: "standard",
-                depth,
-                lines: 1,
-                engines: api::Engines::Named(&entry.path),
+                fen: board_fen.clone(),
+                variant: Some("standard".into()),
+                depth: Some(depth),
+                lines: Some(1),
+                engines: api::Engines::Named(entry.path.clone()),
             };
             let reply = api::ask_engines(&body).await;
             if !match_running.get_untracked() || match_epoch.get_untracked() != epoch {
@@ -642,7 +642,7 @@ pub(crate) fn request_match_move(s: AppState) -> impl Fn(String, u32) + Copy + '
                 ..
             }) = &reply
             {
-                let result = if over == "checkmate" {
+                let result = if *over == api::GameOver::Checkmate {
                     if white_moves { "0-1" } else { "1-0" }
                 } else {
                     "1/2-1/2"
@@ -651,7 +651,7 @@ pub(crate) fn request_match_move(s: AppState) -> impl Fn(String, u32) + Copy + '
                 match_status.set(i18n::tf(
                     &language.get(),
                     "status.d25",
-                    &[("result", result.to_string()), ("over", over.clone())],
+                    &[("result", result.to_string()), ("over", over.to_string())],
                 ));
                 match_running.set(false);
                 return;

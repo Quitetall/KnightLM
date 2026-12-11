@@ -1,50 +1,5 @@
 use super::*;
-
-/// Which engines answer.
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum Engines {
-    /// The default engine, or the variant engine for a variant.
-    #[default]
-    Default,
-    /// Every configured engine, or the variant engine alone for a variant.
-    All,
-    /// One configured engine, by its name or its path.
-    Named(String),
-}
-
-/// A position, and what to ask the engines about it.
-#[derive(Deserialize)]
-pub struct AnalyzeBody {
-    pub fen: String,
-    #[serde(default)]
-    pub variant: Option<String>,
-    /// The saved depth when absent.
-    #[serde(default)]
-    pub depth: Option<u32>,
-    /// One line when absent.
-    #[serde(default)]
-    pub lines: Option<u32>,
-    #[serde(default)]
-    pub engines: Engines,
-}
-
-#[derive(Serialize)]
-pub struct AnalyzeReply {
-    /// Why the game is over, in standard chess and Chess960. With no move
-    /// left no engine is asked; with too little material to mate, they are.
-    pub game_over: Option<String>,
-    /// One entry per engine asked, in the order of the settings.
-    pub engines: Vec<EngineAnalysis>,
-}
-
-#[derive(Serialize)]
-pub struct EngineAnalysis {
-    pub name: String,
-    pub path: String,
-    pub lines: Vec<knightlm_engine::Analysis>,
-    pub error: Option<String>,
-}
+use rbc_wire::{AnalyzeBody, AnalyzeReply, EngineAnalysis, EngineLine, Engines, GameOver};
 
 /// What the engines say about a position.
 pub async fn analyze(
@@ -189,7 +144,7 @@ async fn answers(
             let answer = EngineAnalysis {
                 name: engine.name,
                 path: engine.path,
-                lines,
+                lines: lines.into_iter().map(wire_line).collect(),
                 error,
             };
             (index, answer)
@@ -204,17 +159,46 @@ async fn answers(
 }
 
 /// Why the game is over in `pos`, if it is.
-fn game_over(pos: &Chess) -> Option<String> {
+fn game_over(pos: &Chess) -> Option<GameOver> {
     if pos.is_checkmate() {
-        Some("checkmate".into())
+        Some(GameOver::Checkmate)
     } else if pos.is_stalemate() {
-        Some("stalemate".into())
+        Some(GameOver::Stalemate)
     } else if pos.is_insufficient_material() {
-        Some("insufficient material".into())
+        Some(GameOver::InsufficientMaterial)
     } else if pos.legal_moves().is_empty() {
-        Some("no legal moves".into())
+        Some(GameOver::NoLegalMoves)
     } else {
         None
+    }
+}
+
+/// An engine's line as the reply carries it. Every field is named, so a field
+/// the engine gains does not compile until it is sent or left out on purpose.
+fn wire_line(line: knightlm_engine::Analysis) -> EngineLine {
+    let knightlm_engine::Analysis {
+        engine,
+        version,
+        depth,
+        best_move,
+        score_cp,
+        mate,
+        pv,
+        nodes,
+        nps,
+        multipv,
+    } = line;
+    EngineLine {
+        engine,
+        version,
+        depth,
+        best_move,
+        score_cp,
+        mate,
+        pv,
+        nodes,
+        nps,
+        multipv,
     }
 }
 

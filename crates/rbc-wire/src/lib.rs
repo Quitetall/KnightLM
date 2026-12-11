@@ -6,12 +6,14 @@
 //! networking or an async runtime.
 
 mod ai;
+mod analysis;
 mod boards;
 mod games;
 mod studies;
 mod training;
 
 pub use ai::{AiMatch, AiSession, AiTurn};
+pub use analysis::{AnalyzeBody, AnalyzeReply, EngineAnalysis, EngineLine, Engines, GameOver};
 pub use boards::{Board, Workspace};
 pub use games::{
     Annotation, Collection, Continuation, EvalRow, EventRow, Explorer, Game, PlayerRow,

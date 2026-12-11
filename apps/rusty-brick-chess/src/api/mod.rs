@@ -428,6 +428,7 @@ fn negate(e: Eval) -> Eval {
 mod tests {
     use super::*;
     use rbc_db::Refusal;
+    use rbc_wire::{AnalyzeBody, Engines};
 
     /// A refusal keeps its kind through added context, and only a refusal does.
     #[test]

@@ -334,10 +334,10 @@ pub(crate) fn fetch_lines(
         }
         spawn_detached(async move {
             let body = api::AnalyzeBody {
-                fen: &position.fen,
-                variant: &position.variant,
-                depth: settings_depth.get_untracked(),
-                lines: 3,
+                fen: position.fen.clone(),
+                variant: Some(position.variant.clone()),
+                depth: Some(settings_depth.get_untracked()),
+                lines: Some(3),
                 engines: api::Engines::Default,
             };
             let reply = api::ask_engines(&body).await;
@@ -368,10 +368,10 @@ pub(crate) fn fetch_engine_lines(
         engine_results.set(Vec::new());
         spawn_detached(async move {
             let body = api::AnalyzeBody {
-                fen: &position.fen,
-                variant: &position.variant,
-                depth: settings_depth.get_untracked(),
-                lines: 3,
+                fen: position.fen.clone(),
+                variant: Some(position.variant.clone()),
+                depth: Some(settings_depth.get_untracked()),
+                lines: Some(3),
                 engines: api::Engines::All,
             };
             let reply = api::ask_engines(&body).await;
