@@ -521,16 +521,67 @@ fn locked_or_published_boards_require_a_copy() {
             .unwrap_err(),
         rbc_db::BoardWriteError::CopyRequired
     );
+    let copy = db.copy_board(&board.id, None, None, None).unwrap();
+    assert_eq!(copy.mutability, "mutable");
+    db.update_board_content(&copy.id, 1, "{}", None)
+        .expect("the copy takes the write");
+
+    // A board with the column set itself, then one frozen by its study.
     db.set_board_mutability(&board.id, "mutable").unwrap();
-    db.set_board_lifecycle(&board.id, "published").unwrap();
+    db.connection_for_test()
+        .execute(
+            "UPDATE boards SET lifecycle = 'published' WHERE id = ?1",
+            [&board.id],
+        )
+        .unwrap();
     assert_eq!(
         db.update_board_content(&board.id, 1, "{}", None)
             .unwrap_err(),
         rbc_db::BoardWriteError::CopyRequired
     );
     let copy = db.copy_board(&board.id, None, None, None).unwrap();
-    assert_eq!(copy.mutability, "mutable");
     assert_eq!(copy.lifecycle, "draft");
+
+    let study = db.create_study("Frozen", "").unwrap();
+    let (chapter, primary) = db.add_chapter(&study.id, "One", START, "").unwrap();
+    db.publish_study(&study.id, 1).unwrap();
+    assert_eq!(
+        db.update_board_content(&primary.id, 1, "{}", None)
+            .unwrap_err(),
+        rbc_db::BoardWriteError::CopyRequired
+    );
+    assert!(db.set_board_mutability(&primary.id, "locked").is_err());
+    assert_eq!(
+        db.reparent_board(&copy.id, "study_chapter", &chapter.id, 1)
+            .unwrap_err(),
+        rbc_db::BoardWriteError::CopyRequired,
+        "a board cannot move into a published chapter"
+    );
+}
+
+#[test]
+fn moving_a_board_is_checked_against_the_revision_the_caller_read() {
+    let db = Db::open_memory().unwrap();
+    let from = db.create_workspace("From", "analysis").unwrap();
+    let to = db.create_workspace("To", "analysis").unwrap();
+    let board = db
+        .create_board("workspace", &from.id, "analysis", "Board", START, "{}")
+        .unwrap();
+    assert_eq!(
+        db.reparent_board("nosuch", "workspace", &to.id, 1)
+            .unwrap_err(),
+        rbc_db::BoardWriteError::NotFound("nosuch".into())
+    );
+    let moved = db
+        .reparent_board(&board.id, "workspace", &to.id, 1)
+        .unwrap();
+    assert_eq!((moved.parent_id.as_str(), moved.revision), (&*to.id, 2));
+    assert_eq!(
+        db.reparent_board(&board.id, "workspace", &from.id, 1)
+            .unwrap_err(),
+        rbc_db::BoardWriteError::Conflict { current: 2 }
+    );
+    assert!(db.boards("workspace", &from.id).unwrap().is_empty());
 }
 
 #[test]

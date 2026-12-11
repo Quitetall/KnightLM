@@ -20,7 +20,6 @@ pub enum BoardWriteError {
     NotFound(String),
     Conflict { current: i64 },
     CopyRequired,
-    Invalid(String),
     Db(String),
 }
 
@@ -32,7 +31,6 @@ impl fmt::Display for BoardWriteError {
                 write!(f, "board revision conflict (current {current})")
             }
             Self::CopyRequired => write!(f, "board is locked or published; copy it to edit"),
-            Self::Invalid(message) => write!(f, "{message}"),
             Self::Db(message) => write!(f, "{message}"),
         }
     }
@@ -498,22 +496,28 @@ fn published_chapter(
     )
 }
 
-fn ensure_board_parent_editable(conn: &Connection, id: &str) -> Result<()> {
-    let parent: Option<(String, String)> = conn
-        .query_row(
-            "SELECT parent_kind, parent_id FROM boards WHERE id = ?1",
-            params![id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    if let Some((kind, parent)) = parent
-        && published_chapter(conn, &kind, &parent)?
+/// The board, if the caller may write to it: it exists, nothing freezes it or the
+/// parent it is moving to, and it is still at the revision the caller read.
+fn writable_board(
+    conn: &Connection,
+    id: &str,
+    expected_revision: i64,
+    new_parent: Option<(&str, &str)>,
+) -> std::result::Result<Board, BoardWriteError> {
+    let board = read_board(conn, id)?.ok_or_else(|| BoardWriteError::NotFound(id.to_owned()))?;
+    if board.mutability == "locked"
+        || board.lifecycle == "published"
+        || published_chapter(conn, &board.parent_kind, &board.parent_id)?
+        || new_parent.map_or(Ok(false), |(kind, id)| published_chapter(conn, kind, id))?
     {
-        anyhow::bail!(Refusal::Invalid(
-            "published study is read-only; copy the board to edit it".into()
-        ));
+        return Err(BoardWriteError::CopyRequired);
     }
-    Ok(())
+    if board.revision != expected_revision {
+        return Err(BoardWriteError::Conflict {
+            current: board.revision,
+        });
+    }
+    Ok(board)
 }
 
 impl Db {
@@ -570,46 +574,6 @@ impl Db {
         Ok(rows)
     }
 
-    pub fn update_workspace(
-        &self,
-        id: &str,
-        title: Option<&str>,
-        active_board_id: Option<Option<&str>>,
-    ) -> Result<Workspace> {
-        {
-            let guard = self.conn();
-            // One transaction: these writes land together or not at all.
-            let conn = guard.unchecked_transaction()?;
-            if let Some(title) = title {
-                conn.execute(
-                    "UPDATE workspaces SET title = ?1, updated = CAST(strftime('%s','now') AS INTEGER)
-                     WHERE id = ?2",
-                    params![title, id],
-                )?;
-            }
-            if let Some(active) = active_board_id {
-                conn.execute(
-                    "UPDATE workspaces SET active_board_id = ?1,
-                     updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?2",
-                    params![active, id],
-                )?;
-            }
-            conn.commit()?;
-        }
-        self.workspace(id)?
-            .with_context(|| format!("workspace {id} not found"))
-    }
-
-    pub fn archive_workspace(&self, id: &str) -> Result<()> {
-        let conn = self.conn();
-        conn.execute(
-            "UPDATE workspaces SET archived = 1,
-             updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?1",
-            params![id],
-        )?;
-        Ok(())
-    }
-
     // ------------------------------------------------------------------
     // Boards
     // ------------------------------------------------------------------
@@ -655,46 +619,22 @@ impl Db {
         content_json: &str,
         actor: Option<&str>,
     ) -> std::result::Result<Board, BoardWriteError> {
-        let next;
-        {
-            let guard = self.conn();
-            // One transaction: these writes land together or not at all.
-            let conn = guard.unchecked_transaction()?;
-            let board = conn
-                .query_row(
-                    &format!("SELECT {BOARD_COLUMNS} FROM boards WHERE id = ?1"),
-                    params![id],
-                    board_row,
-                )
-                .optional()?
-                .ok_or_else(|| BoardWriteError::NotFound(id.to_owned()))?;
-            if board.mutability == "locked"
-                || board.lifecycle == "published"
-                || published_chapter(&conn, &board.parent_kind, &board.parent_id)?
-            {
-                return Err(BoardWriteError::CopyRequired);
-            }
-            if board.revision != expected_revision {
-                return Err(BoardWriteError::Conflict {
-                    current: board.revision,
-                });
-            }
-            next = board.revision + 1;
-            conn.execute(
-                "UPDATE boards SET content_json = ?1, revision = ?2,
-                 updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?3",
-                params![content_json, next, id],
-            )?;
-            conn.execute(
-                "INSERT INTO board_revisions (board_id, revision, content_json, actor, created)
-                 VALUES (?1, ?2, ?3, ?4, CAST(strftime('%s','now') AS INTEGER))",
-                params![id, next, content_json, actor],
-            )?;
-            conn.commit()?;
-        }
-        self.board(id)
-            .map_err(BoardWriteError::from)?
-            .ok_or_else(|| BoardWriteError::NotFound(id.to_owned()))
+        let mut guard = self.conn();
+        let tx = guard.transaction()?;
+        let next = writable_board(&tx, id, expected_revision, None)?.revision + 1;
+        tx.execute(
+            "UPDATE boards SET content_json = ?1, revision = ?2,
+             updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?3",
+            params![content_json, next, id],
+        )?;
+        tx.execute(
+            "INSERT INTO board_revisions (board_id, revision, content_json, actor, created)
+             VALUES (?1, ?2, ?3, ?4, CAST(strftime('%s','now') AS INTEGER))",
+            params![id, next, content_json, actor],
+        )?;
+        let board = read_board(&tx, id)?.ok_or_else(|| BoardWriteError::NotFound(id.to_owned()))?;
+        tx.commit()?;
+        Ok(board)
     }
 
     pub fn copy_board(
@@ -747,72 +687,22 @@ impl Db {
     }
 
     pub fn set_board_mutability(&self, id: &str, mutability: &str) -> Result<Board> {
-        if !matches!(mutability, "mutable" | "locked") {
-            anyhow::bail!(Refusal::Invalid(
-                "mutability must be mutable or locked".into()
-            ));
-        }
-        {
-            let conn = self.conn();
-            ensure_board_parent_editable(&conn, id)?;
-            conn.execute(
-                "UPDATE boards SET mutability = ?1,
-                 updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?2",
-                params![mutability, id],
-            )?;
-        }
-        self.board(id)?.ok_or_else(|| not_found("board", id).into())
-    }
-
-    pub fn set_board_lifecycle(&self, id: &str, lifecycle: &str) -> Result<Board> {
-        if !matches!(lifecycle, "draft" | "published" | "archived") {
-            anyhow::bail!("lifecycle must be draft, published or archived");
-        }
-        {
-            let conn = self.conn();
-            ensure_board_parent_editable(&conn, id)?;
-            conn.execute(
-                "UPDATE boards SET lifecycle = ?1,
-                 updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?2",
-                params![lifecycle, id],
-            )?;
-        }
-        self.board(id)?.ok_or_else(|| not_found("board", id).into())
-    }
-
-    pub fn archive_board(&self, id: &str) -> Result<()> {
+        anyhow::ensure!(
+            matches!(mutability, "mutable" | "locked"),
+            Refusal::Invalid("mutability must be mutable or locked".into())
+        );
         let conn = self.conn();
-        ensure_board_parent_editable(&conn, id)?;
+        let board = read_board(&conn, id)?.ok_or_else(|| not_found("board", id))?;
+        anyhow::ensure!(
+            !published_chapter(&conn, &board.parent_kind, &board.parent_id)?,
+            Refusal::Invalid("published study is read-only; copy the board to edit it".into())
+        );
         conn.execute(
-            "UPDATE boards SET lifecycle = 'archived',
-             updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?1",
-            params![id],
+            "UPDATE boards SET mutability = ?1,
+             updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?2",
+            params![mutability, id],
         )?;
-        Ok(())
-    }
-
-    /// Delete a board and its revisions. A chapter's primary board is refused;
-    /// the chapter must be removed or repointed first.
-    pub fn delete_board(&self, id: &str) -> Result<()> {
-        let guard = self.conn();
-        // One transaction: these writes land together or not at all.
-        let conn = guard.unchecked_transaction()?;
-        ensure_board_parent_editable(&conn, id)?;
-        let primary: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM study_chapters WHERE primary_board_id = ?1",
-            params![id],
-            |row| row.get(0),
-        )?;
-        if primary > 0 {
-            anyhow::bail!("board {id} is a chapter primary; remove the chapter first");
-        }
-        conn.execute(
-            "DELETE FROM board_revisions WHERE board_id = ?1",
-            params![id],
-        )?;
-        conn.execute("DELETE FROM boards WHERE id = ?1", params![id])?;
-        conn.commit()?;
-        Ok(())
+        read_board(&conn, id)?.context("board just updated")
     }
 
     pub fn reparent_board(
@@ -822,37 +712,14 @@ impl Db {
         parent_id: &str,
         expected_revision: i64,
     ) -> std::result::Result<Board, BoardWriteError> {
-        {
-            let conn = self.conn();
-            let board = conn
-                .query_row(
-                    &format!("SELECT {BOARD_COLUMNS} FROM boards WHERE id = ?1"),
-                    params![id],
-                    board_row,
-                )
-                .optional()?
-                .ok_or_else(|| BoardWriteError::NotFound(id.to_owned()))?;
-            if board.mutability == "locked"
-                || board.lifecycle == "published"
-                || published_chapter(&conn, &board.parent_kind, &board.parent_id)?
-                || published_chapter(&conn, parent_kind, parent_id)?
-            {
-                return Err(BoardWriteError::CopyRequired);
-            }
-            if board.revision != expected_revision {
-                return Err(BoardWriteError::Conflict {
-                    current: board.revision,
-                });
-            }
-            conn.execute(
-                "UPDATE boards SET parent_kind = ?1, parent_id = ?2, revision = ?3,
-                 updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?4",
-                params![parent_kind, parent_id, board.revision + 1, id],
-            )?;
-        }
-        self.board(id)
-            .map_err(BoardWriteError::from)?
-            .ok_or_else(|| BoardWriteError::NotFound(id.to_owned()))
+        let conn = self.conn();
+        let board = writable_board(&conn, id, expected_revision, Some((parent_kind, parent_id)))?;
+        conn.execute(
+            "UPDATE boards SET parent_kind = ?1, parent_id = ?2, revision = ?3,
+             updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?4",
+            params![parent_kind, parent_id, board.revision + 1, id],
+        )?;
+        read_board(&conn, id)?.ok_or_else(|| BoardWriteError::NotFound(id.to_owned()))
     }
 
     // ------------------------------------------------------------------
