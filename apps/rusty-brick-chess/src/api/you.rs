@@ -196,7 +196,9 @@ pub async fn you(
     State(state): State<AppState>,
     Query(q): Query<YouQuery>,
 ) -> Result<Json<You>, ApiError> {
-    Ok(Json(state.with_db(move |db| your_chess(db, q.player)).await?))
+    Ok(Json(
+        state.with_db(move |db| your_chess(db, q.player)).await?,
+    ))
 }
 
 fn your_chess(db: &Db, player: Option<String>) -> anyhow::Result<You> {

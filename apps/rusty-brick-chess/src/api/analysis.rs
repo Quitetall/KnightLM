@@ -82,9 +82,9 @@ pub async fn analyze_engines(
                 .map(|(handle, (name, path, _))| {
                     // A panicking engine thread (a UCI line the parser cannot
                     // hold) costs only its own entry, not the others' lines.
-                    let result = handle
-                        .join()
-                        .unwrap_or_else(|_| Err(anyhow::anyhow!("the engine stopped unexpectedly")));
+                    let result = handle.join().unwrap_or_else(|_| {
+                        Err(anyhow::anyhow!("the engine stopped unexpectedly"))
+                    });
                     let (lines, error) = match result {
                         Ok(lines) => (lines, None),
                         Err(e) => (Vec::new(), Some(e.to_string())),

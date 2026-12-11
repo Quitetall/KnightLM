@@ -82,7 +82,10 @@ fn legal_moves_san(fen: &str) -> anyhow::Result<Vec<(String, String)>> {
 
 /// The engine a chat request analyses with: started on first use, in an engine
 /// slot held until the request ends.
-type ChatEngine = Option<(tokio::sync::SemaphorePermit<'static>, knightlm_engine::Engine)>;
+type ChatEngine = Option<(
+    tokio::sync::SemaphorePermit<'static>,
+    knightlm_engine::Engine,
+)>;
 
 fn chat_engine<'a>(
     slot: &'a mut ChatEngine,
@@ -352,8 +355,9 @@ pub async fn chat(
         .unwrap_or_else(|| knightlm_core::state::START_FEN.to_owned());
     let depth = body.depth.unwrap_or(settings.depth).clamp(1, 30);
     let message = body.message;
-    let reply =
-        tokio::task::spawn_blocking(move || chat_with_tools(&url, &message, &fen, depth, &settings))
-            .await??;
+    let reply = tokio::task::spawn_blocking(move || {
+        chat_with_tools(&url, &message, &fen, depth, &settings)
+    })
+    .await??;
     Ok(Json(reply))
 }

@@ -164,7 +164,11 @@ pub async fn import_account_games(
     let (username, token) = state
         .with_db(move |db| {
             let stored = db.settings()?;
-            let user_key = if lichess { "lichess_user" } else { "chesscom_user" };
+            let user_key = if lichess {
+                "lichess_user"
+            } else {
+                "chesscom_user"
+            };
             let username = stored.get(user_key).map(|u| u.trim().to_owned());
             let token = lichess
                 .then(|| crate::accounts::resolve_lichess_token(&stored))

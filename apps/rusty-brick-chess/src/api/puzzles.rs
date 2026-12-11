@@ -15,7 +15,9 @@ pub async fn puzzle_attempts(
     Query(q): Query<LimitQuery>,
 ) -> Result<Json<Vec<rbc_db::PuzzleAttempt>>, ApiError> {
     let limit = q.limit.unwrap_or(10).min(100);
-    Ok(Json(state.with_db(move |db| db.puzzle_attempts(limit)).await?))
+    Ok(Json(
+        state.with_db(move |db| db.puzzle_attempts(limit)).await?,
+    ))
 }
 
 #[derive(Deserialize)]

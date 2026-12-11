@@ -206,7 +206,10 @@ pub async fn put_settings(
         ("animate_last_move", flag(body.animate_last_move)),
         ("sound_enabled", flag(body.sound_enabled)),
         ("sound_theme", text(body.sound_theme)),
-        ("sound_volume", number(body.sound_volume.map(|v| v.min(100)))),
+        (
+            "sound_volume",
+            number(body.sound_volume.map(|v| v.min(100))),
+        ),
         (
             "piece_animation_ms",
             number(body.piece_animation_ms.map(|v| v.min(1000))),
@@ -221,7 +224,10 @@ pub async fn put_settings(
     .collect();
     state
         .with_db(move |db| {
-            let changes: Vec<_> = changes.iter().map(|(k, v)| (*k, Some(v.as_str()))).collect();
+            let changes: Vec<_> = changes
+                .iter()
+                .map(|(k, v)| (*k, Some(v.as_str())))
+                .collect();
             db.set_settings(&changes)
         })
         .await?;

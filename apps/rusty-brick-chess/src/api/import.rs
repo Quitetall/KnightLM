@@ -44,7 +44,9 @@ pub async fn import_game(
     State(state): State<AppState>,
     Json(body): Json<ImportBody>,
 ) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
-    let ids = state.with_db(move |db| db.import_pgn(&body.pgn, None)).await?;
+    let ids = state
+        .with_db(move |db| db.import_pgn(&body.pgn, None))
+        .await?;
     Ok((
         StatusCode::CREATED,
         Json(serde_json::json!({ "imported": ids })),
