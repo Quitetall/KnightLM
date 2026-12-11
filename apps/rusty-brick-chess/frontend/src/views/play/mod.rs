@@ -754,7 +754,7 @@ impl Play {
         let Some(payload) = self.detail.get_untracked() else {
             return;
         };
-        let pgn = seats::with_seat_names(payload["pgn"].as_str().unwrap_or(""), &payload);
+        let pgn = named_pgn(&payload);
         let ply = self
             .replay_ply
             .get_untracked()
@@ -1884,11 +1884,12 @@ fn game_panel(play: Play, payload: Value) -> impl IntoView {
             <h2>{title}</h2>
             <div class="match-status" role="status">{status}</div>
             {move || play.vote.get().map(|vote| {
-                let summary = i18n::t(&language.get(), "play.knightlm_vote")
-                    .replace("{votes}", &vote["winning_votes"].to_string())
-                    .replace("{legal}", &vote["legal_samples"].to_string())
-                    .replace("{samples}", &vote["samples"].to_string())
-                    .replace("{direct}", vote["direct_move"].as_str().unwrap_or(""));
+                let summary = i18n::tf(&language.get(), "play.knightlm_vote", &[
+                    ("votes", vote["winning_votes"].to_string()),
+                    ("legal", vote["legal_samples"].to_string()),
+                    ("samples", vote["samples"].to_string()),
+                    ("direct", vote["direct_move"].as_str().unwrap_or("").to_string()),
+                ]);
                 view! { <p class="hint">{summary}</p> }
             })}
             {scoresheet(play, &payload)}
@@ -1990,7 +1991,8 @@ fn result_panel(play: Play, payload: Value) -> impl IntoView {
     let t = move |key: &'static str| move || i18n::t(&language.get(), key);
     let (head, why) = result_keys(&payload).unwrap_or(("play.result_over", "play.game_over"));
     let plies = payload["moves"].as_array().map_or(0, Vec::len);
-    let pgn = payload["pgn"].as_str().unwrap_or("").to_string();
+    // The names the screen shows, as in the Library copy.
+    let pgn = named_pgn(&payload);
     let tournament = payload["tournament"] == true;
     // A finished game goes to the Library by itself; tournament games are kept
     // by the tournament.
