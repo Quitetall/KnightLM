@@ -991,7 +991,7 @@ impl Db {
                  WHERE study_id = ?1 AND ordinal >= ?2",
             params![study_id, ordinal],
         )?;
-        let id = uuid::Uuid::new_v4().to_string();
+        let id = Uuid::new_v4().to_string();
         let board_ids_json = original.board_ids_json.clone();
         tx.execute(
                 "INSERT INTO study_chapters
@@ -1991,16 +1991,24 @@ pub struct ProviderRow {
     pub base_url: String,
     pub key_ref: Option<String>,
     pub models_json: String,
-    pub caps_json: String,
     pub created: i64,
     pub updated: i64,
+}
+
+/// Labels are unique; the person is told which one is taken.
+fn label_taken(error: rusqlite::Error, label: &str) -> anyhow::Error {
+    if error.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) {
+        Refusal::Conflict(format!("a provider labelled `{label}` already exists")).into()
+    } else {
+        error.into()
+    }
 }
 
 impl Db {
     pub fn list_providers(&self) -> Result<Vec<ProviderRow>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT id, label, kind, base_url, key_ref, models_json, caps_json, created, updated
+            "SELECT id, label, kind, base_url, key_ref, models_json, created, updated
              FROM providers ORDER BY label COLLATE NOCASE",
         )?;
         let rows = stmt
@@ -2012,9 +2020,8 @@ impl Db {
                     base_url: row.get(3)?,
                     key_ref: row.get(4)?,
                     models_json: row.get(5)?,
-                    caps_json: row.get(6)?,
-                    created: row.get(7)?,
-                    updated: row.get(8)?,
+                    created: row.get(6)?,
+                    updated: row.get(7)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -2032,18 +2039,18 @@ impl Db {
         base_url: &str,
         key_ref: Option<&str>,
     ) -> Result<ProviderRow> {
-        let id = uuid::Uuid::new_v4().to_string();
+        let id = Uuid::new_v4().to_string();
         {
             let conn = self.conn();
             conn.execute(
                 "INSERT INTO providers (id, label, kind, base_url, key_ref, created, updated)
                  VALUES (?1, ?2, ?3, ?4, ?5, CAST(strftime('%s','now') AS INTEGER),
                          CAST(strftime('%s','now') AS INTEGER))",
-                rusqlite::params![id, label, kind, base_url, key_ref],
-            )?;
+                params![id, label, kind, base_url, key_ref],
+            )
+            .map_err(|e| label_taken(e, label))?;
         }
-        self.provider(&id)?
-            .ok_or_else(|| anyhow::anyhow!("provider vanished"))
+        self.provider(&id)?.context("provider just inserted")
     }
 
     pub fn update_provider(
@@ -2069,19 +2076,20 @@ impl Db {
                 "UPDATE providers SET label = ?2, base_url = ?3, key_ref = ?4,
                         updated = CAST(strftime('%s','now') AS INTEGER)
                  WHERE id = ?1",
-                rusqlite::params![id, label, base_url, key_ref],
-            )?;
+                params![id, label, base_url, key_ref],
+            )
+            .map_err(|e| label_taken(e, label))?;
         }
         self.provider(id)
     }
 
-    /// Store the models an endpoint reported, and the capabilities read off them.
-    pub fn set_provider_models(&self, id: &str, models_json: &str, caps_json: &str) -> Result<()> {
+    /// Store the cards of the models an endpoint reported.
+    pub fn set_provider_models(&self, id: &str, models_json: &str) -> Result<()> {
         let conn = self.conn();
         conn.execute(
-            "UPDATE providers SET models_json = ?2, caps_json = ?3,
+            "UPDATE providers SET models_json = ?2,
                     updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?1",
-            rusqlite::params![id, models_json, caps_json],
+            params![id, models_json],
         )?;
         Ok(())
     }
@@ -2093,7 +2101,7 @@ impl Db {
         conn.execute(
             "UPDATE providers SET kind = ?2,
                     updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?1",
-            rusqlite::params![id, kind],
+            params![id, kind],
         )?;
         Ok(())
     }

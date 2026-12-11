@@ -910,6 +910,31 @@ fn an_ai_match_save_from_a_stale_read_is_refused() {
     assert_eq!(now.termination.as_deref(), Some("resignation"));
 }
 
+#[test]
+fn a_second_provider_with_the_same_label_is_refused_by_name() {
+    let db = Db::open_memory().unwrap();
+    let url = "http://127.0.0.1:9/v1";
+    db.add_provider("One", "openai_compatible", url, None)
+        .unwrap();
+    let two = db
+        .add_provider("Two", "openai_compatible", url, None)
+        .unwrap();
+    for error in [
+        db.add_provider("One", "openai_compatible", url, None)
+            .map(drop)
+            .unwrap_err(),
+        db.update_provider(&two.id, Some("One"), None, None)
+            .map(drop)
+            .unwrap_err(),
+    ] {
+        assert!(
+            matches!(error.downcast_ref(), Some(Refusal::Conflict(why)) if why.contains("`One`")),
+            "{error}"
+        );
+    }
+    assert_eq!(db.list_providers().unwrap().len(), 2);
+}
+
 /// Standings are a projection of the state, so one never lands without the other.
 #[test]
 fn a_tournament_is_saved_with_its_standings_or_not_at_all() {

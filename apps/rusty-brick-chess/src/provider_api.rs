@@ -206,7 +206,6 @@ pub async fn refresh_models(
         .set_provider_models(
             &id,
             &serde_json::to_string(&caps).unwrap_or_else(|_| "[]".into()),
-            &serde_json::to_string(&json!({ "count": caps.len() })).unwrap_or_else(|_| "{}".into()),
         )
         .map_err(ApiError::from)?;
     Ok(Json(json!({
