@@ -1,8 +1,9 @@
 # Corpus v3: one pipeline for every source
 
 Status: draft spec, with two measured pilots (evidence:
-`artifacts/KnightLM/keep/corpus-v3-pilots-2026-11/`). Run 1 trains on the
-`knightlm-lichess-v2` corpus; nothing here changes it.
+`artifacts/KnightLM/keep/corpus-v3-pilots-2026-11/`). Run 1 trained on the
+`knightlm-lichess-v2` corpus; nothing here changes it. The [current design](one-model.md) starts from Lichess's scored
+positions instead, and returns to books and commentary when it adds talking.
 
 ## Why
 
@@ -112,7 +113,7 @@ Every source carries a licence string that a person verified from a cited page;
 
 1. Lichess studies by explicit study id with licence check (needs the licence
    decision above), plus Lichess broadcasts under CC BY-SA if accepted.
-2. Diagram to FEN for book pages (the vision slot): unlocks about 85% of the
+2. Diagram to FEN for book pages, with an existing image tool: unlocks about 85% of the
    book plies that are now `no_start_position`. Until then use only passages
    linked from a game start.
 3. PDF text (PyMuPDF or Docling) feeding the same book adapter, with OCR error

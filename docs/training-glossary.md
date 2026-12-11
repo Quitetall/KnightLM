@@ -22,8 +22,8 @@ text -> tokenizer -> token IDs -> embeddings -> transformer -> next-token probab
 - A **chat template** adds marker tokens that separate system, user and
   assistant turns. Training data must use the same template as inference.
 - BPE tokenizers cut FENs and UCI strings into uneven pieces, so `e2e4` is not
-  one clean unit. KnightLM keeps the stock tokenizer and constrains decoding to
-  legal moves at inference.
+  one clean unit. Run 1 kept the stock tokenizer; the [current design](one-model.md) adds one
+  token per square and one per move. Illegal moves are masked when the model plays.
 
 ## How data is stored
 
@@ -35,19 +35,19 @@ text -> tokenizer -> token IDs -> embeddings -> transformer -> next-token probab
 | WebDataset (tar) | Streaming shards for multimodal data. |
 
 **Streaming** reads shards as it trains instead of loading the set, which is how
-the trainer handles 210,000 rows at flat memory.
+the Run 1 trainer handled 210,000 rows at flat memory.
 
 ## Training stages
 
 | Stage | What it is | KnightLM |
 | --- | --- | --- |
-| Pretraining | Learn language from trillions of tokens | Not done; we start from SmolVLM |
-| Continued pretraining / mid-training | Keep training on a new domain | Planned: chess text mix |
-| SFT | Train on prompt to answer examples, loss masked to the answer | Run 1 |
-| LoRA / PEFT | Train small adapter matrices, base untouched | r=8 on q/v |
+| Pretraining | Learn language from trillions of tokens | Not done; we start from a model someone else pretrained |
+| Continued pretraining / mid-training | Keep training on a new domain | Planned: millions of scored positions, then chess text |
+| SFT | Train on prompt to answer examples, loss masked to the answer | Run 1; explanations later |
+| LoRA / PEFT | Train small adapter matrices, base untouched | Run 1 (r=8 on q/v); to be compared with training every weight |
 | Preference tuning (DPO and relatives) | Train on better-versus-worse answers | Possible later, for coach style |
-| RL with verifiable rewards | Reward checkable outcomes | Not planned; see engine-zero below |
-| Distillation / synthetic data | A stronger model writes the data | Limited by engine-zero |
+| RL with verifiable rewards | Reward checkable outcomes | Not planned |
+| Distillation / synthetic data | A stronger model writes the data | Planned: Stockfish scores teach it moves; code writes the first explanations |
 
 ## Data-quality terms
 
@@ -101,8 +101,8 @@ The survey does not cover PDFs, scans or chess-specific data.
 
 ## KnightLM constraints to keep in mind
 
-- **Engine-zero (WAR-0005):** Stockfish never reaches the model or its
-  serving path. It is used only by the evaluator after the model commits.
+- **Engines teach, they do not play.** Stockfish scores may be training data and may score a move after the
+  model has chosen it. No engine runs while the model plays. [One model](one-model.md) covers coach mode.
 - **One prompt source:** `model/prompt.py`; training rows and serving must
   render identically.
 - **Splits:** by time and opening family; the audit refuses any

@@ -1,5 +1,8 @@
 # Reasoning v2: short, compiler-grounded reasoning
 
+Dropped on 2026-12-10 without training: explanations now start from a code-written coach ([one model](one-model.md)). The
+claim checks described here are still used.
+
 Status: spec and builder (`model/corpus/reasoning2.py`), rejection-sampling loop
 (`model/corpus/rejection.py`), and a 20,000 / 1,000 pilot of both variants. No training has run.
 
