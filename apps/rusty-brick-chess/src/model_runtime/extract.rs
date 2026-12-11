@@ -1,14 +1,30 @@
 //! Unpacking the archives the runtime downloads. Each is hash-checked before it gets here; the
 //! unpackers still refuse any entry that could land outside its destination.
 
+use std::ffi::OsStr;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Component, Path};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 
 use super::{AdapterSet, verify_file};
 
 const MAX_ADAPTER_FILE: u64 = 64 * 1024 * 1024;
+
+/// The names along an archive entry's path. Only plain names (and `.`) may appear: a `..`, a
+/// root or a drive prefix anywhere refuses the whole archive.
+fn entry_names<'a>(raw: &'a Path, archive: &str) -> Result<Vec<&'a OsStr>> {
+    raw.components()
+        .filter_map(|component| match component {
+            Component::Normal(name) => Some(Ok(name)),
+            Component::CurDir => None,
+            _ => Some(Err(anyhow!(
+                "the {archive} archive has an unsafe path: {}",
+                raw.display()
+            ))),
+        })
+        .collect()
+}
 
 /// Unpack the adapter tarball into `dest` (which must be empty or new). Every entry must be a
 /// plain file or directory inside `<dir>/`, with a name the manifest lists; anything else (a
@@ -24,18 +40,13 @@ pub fn extract_adapter(tgz: &Path, dest: &Path, set: &AdapterSet) -> Result<()> 
         let mut entry = entry?;
         let kind = entry.header().entry_type();
         let raw = entry.path()?.into_owned();
-        let mut parts = Vec::new();
-        for component in raw.components() {
-            match component {
-                std::path::Component::Normal(part) => parts.push(
-                    part.to_str()
-                        .context("non-UTF-8 name in the adapter archive")?
-                        .to_owned(),
-                ),
-                std::path::Component::CurDir => {}
-                _ => bail!("the adapter archive has an unsafe path: {}", raw.display()),
-            }
-        }
+        let parts = entry_names(&raw, "adapter")?
+            .into_iter()
+            .map(|name| {
+                name.to_str()
+                    .context("non-UTF-8 name in the adapter archive")
+            })
+            .collect::<Result<Vec<_>>>()?;
         if parts.is_empty() {
             continue;
         }
@@ -57,9 +68,9 @@ pub fn extract_adapter(tgz: &Path, dest: &Path, set: &AdapterSet) -> Result<()> 
             "the adapter archive has an entry that is not a plain file: {}",
             raw.display()
         );
-        let name = &parts[1];
+        let name = parts[1];
         ensure!(
-            set.files.iter().any(|f| &f.name == name),
+            set.files.iter().any(|f| f.name == name),
             "the adapter archive has an unlisted file: {name}"
         );
         ensure!(
@@ -72,7 +83,7 @@ pub fn extract_adapter(tgz: &Path, dest: &Path, set: &AdapterSet) -> Result<()> 
             copied <= MAX_ADAPTER_FILE,
             "{name} is larger than an adapter file may be"
         );
-        seen.push(name.clone());
+        seen.push(name.to_owned());
     }
     for file in &set.files {
         ensure!(
@@ -97,26 +108,14 @@ pub(super) fn extract_python(tgz: &Path, dest: &Path) -> Result<()> {
     for entry in archive.entries()? {
         let mut entry = entry?;
         let raw = entry.path()?.into_owned();
-        let mut first = true;
-        for component in raw.components() {
-            match component {
-                std::path::Component::Normal(part) => {
-                    if first {
-                        ensure!(
-                            part == "python",
-                            "the Python archive has an entry outside python/: {}",
-                            raw.display()
-                        );
-                        first = false;
-                    }
-                }
-                std::path::Component::CurDir => {}
-                _ => bail!("the Python archive has an unsafe path: {}", raw.display()),
-            }
-        }
-        if first {
+        let Some(first) = entry_names(&raw, "Python")?.first().copied() else {
             continue; // "." or an empty name
-        }
+        };
+        ensure!(
+            first == "python",
+            "the Python archive has an entry outside python/: {}",
+            raw.display()
+        );
         ensure!(
             entry.unpack_in(dest)?,
             "the Python archive has an unsafe path: {}",
@@ -131,6 +130,36 @@ pub(super) fn extract_python(tgz: &Path, dest: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use crate::model_runtime::python::python_exe_in;
+
+    #[test]
+    fn an_entry_path_is_plain_names_or_refused() {
+        let names = |path: &str| {
+            entry_names(Path::new(path), "test").map(|names| {
+                names
+                    .iter()
+                    .map(|name| name.to_str().unwrap().to_owned())
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(
+            names("python/bin/python3").unwrap(),
+            ["python", "bin", "python3"]
+        );
+        assert_eq!(names("./python/lib").unwrap(), ["python", "lib"]);
+        assert!(names(".").unwrap().is_empty());
+        for unsafe_path in [
+            "../evil",
+            "python/../../evil",
+            "/etc/passwd",
+            "python/bin/..",
+        ] {
+            let error = names(unsafe_path).unwrap_err();
+            assert!(
+                error.to_string().contains("unsafe path"),
+                "{unsafe_path}: {error}"
+            );
+        }
+    }
 
     fn tgz_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
         let mut tar_bytes = Vec::new();
