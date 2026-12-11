@@ -3,8 +3,8 @@
 use super::*;
 
 pub use rbc_wire::{
-    Chapter as ChapterInfo, Study as StudyInfo, StudyProgress as StudyProgressInfo,
-    StudyVersion as StudyVersionInfo,
+    BoardDiff, Chapter as ChapterInfo, DiffReport, Study as StudyInfo,
+    StudyProgress as StudyProgressInfo, StudyVersion as StudyVersionInfo,
 };
 use rbc_wire::{
     CompareMarkdown, CompareScope, CreateChapter, CreateStudy, NewChapterBoard, PrimaryBoard,
@@ -241,7 +241,7 @@ fn compare_url(left: &str, right: &str) -> String {
 }
 
 /// The structural diff of two studies.
-pub async fn compare(left: &str, right: &str) -> Result<Value, String> {
+pub async fn compare(left: &str, right: &str) -> Result<DiffReport, String> {
     get(&compare_url(left, right)).json().await
 }
 
