@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use rbc_ai::game::{Match, MatchConfig, Player};
 use rbc_ai::model_turn::{ChatLine, ChatRole};
-use rbc_ai::play::{CoachContext, MoveHarness, PlayPolicy, request_move_with_harness};
+use rbc_ai::play::{CoachContext, MoveHarness, PlayPolicy, request_move_with_harness, served_chat};
 use rbc_ai::protocol::{ErrorInfo, ModelRef, StopReason, ToolCall};
 use rbc_ai::provider::{
     Cancellation, CompletionRequest, CompletionResponse, Provider, ProviderEvent,
@@ -289,6 +289,55 @@ fn the_coach_request_carries_the_chat_and_the_packet_and_no_prompt() {
     let text = last_message(request);
     assert!(!text.contains("Mode:") && !text.contains("Tools:"));
     let packet: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(packet["legal_moves"].as_array().unwrap().len(), 20);
+}
+
+#[test]
+fn a_chat_message_goes_out_as_a_coach_turn_that_plays_nothing() {
+    let game = game();
+    let server = Server::new(vec![coach_reply(
+        "Provisional: g1f3\nIt blocks the f-pawn.",
+        Some("g1f3"),
+        false,
+        vec![],
+    )]);
+    let context = CoachContext {
+        summary: Some("We discussed the Ruy Lopez.".into()),
+        recent: vec![
+            ChatLine::new(ChatRole::User, "Hello"),
+            ChatLine::new(ChatRole::Assistant, "Hi."),
+        ],
+    };
+    let reply = served_chat(
+        &game,
+        &server,
+        &model(),
+        &PlayPolicy::casual(),
+        &context,
+        "Why not Nf3?",
+        &Cancellation::new(),
+    )
+    .unwrap();
+    assert_eq!(reply, "It blocks the f-pawn.");
+
+    let request = &server.requests()[0];
+    assert_eq!(
+        request.knightlm,
+        Some(json!({"turn": "coach", "mode": "raw",
+                    "summary": "We discussed the Ruy Lopez."}))
+    );
+    assert_eq!(request.max_tokens, Some(1024));
+    assert!(!request.stream);
+    let sent: Vec<(String, &str)> = request
+        .messages
+        .iter()
+        .map(|m| (format!("{:?}", m.role), m.content.as_deref().unwrap()))
+        .collect();
+    assert_eq!(sent.len(), 4);
+    assert_eq!(sent[0], ("User".into(), "Hello"));
+    assert_eq!(sent[1], ("Assistant".into(), "Hi."));
+    assert_eq!(sent[2], ("User".into(), "Why not Nf3?"));
+    let packet: Value = serde_json::from_str(sent[3].1).unwrap();
     assert_eq!(packet["legal_moves"].as_array().unwrap().len(), 20);
 }
 
