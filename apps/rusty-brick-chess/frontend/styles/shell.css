@@ -171,7 +171,6 @@ kbd {
 .review-busy { height: 4px; margin-top: .6rem; border-radius: 2px; background: var(--sunk); overflow: hidden; position: relative; }
 .review-busy::after { content: ""; position: absolute; inset: 0 70% 0 0; background: var(--act); border-radius: 2px; animation: review-busy 1.4s ease-in-out infinite alternate; }
 @keyframes review-busy { to { transform: translateX(233%); } }
-@media (prefers-reduced-motion: reduce) { .review-busy::after { animation: none; } }
 .review-failed .row { display: flex; gap: .4rem; margin-top: .6rem; }
 .review-move { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; font-size: 1.05rem; }
 .review-side p.review-move { margin-top: 0; }
@@ -314,9 +313,6 @@ kbd {
   .cmd-hint { width: auto; margin-top: 0; }
   .cmd-hint span:not(.ico) { display: none; }
   .side-foot { display: none; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ws-icon { transition: none; }
 }
 
 /* ---- Home: your chess ---- */
@@ -707,9 +703,7 @@ kbd {
 
 /* ---- Everywhere: a visible focus ring for the keyboard, in the look's live
    colour, and no motion when the system asks for less. ---- */
-:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
-  outline: 2px solid var(--live); outline-offset: 2px;
-}
+:focus-visible { outline: 2px solid var(--live); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: .01ms !important; animation-iteration-count: 1 !important;
@@ -771,4 +765,3 @@ kbd {
 .app-notice-close:hover { background: var(--surface); color: var(--ink); }
 .app-notice-close svg { width: 16px; height: 16px; }
 @keyframes app-notice-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .app-notice { animation: none; } }

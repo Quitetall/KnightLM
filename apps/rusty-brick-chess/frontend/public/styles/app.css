@@ -3,7 +3,6 @@
 button, input, select, textarea { font-family: inherit; }
 .skip-link { position: absolute; left: -9999px; top: 0; z-index: 200; background: var(--act); color: var(--act-ink); padding: .5rem .8rem; border-radius: 0 0 8px 0; }
 .skip-link:focus { left: 0; }
-:focus-visible { outline: 2px solid var(--act); outline-offset: 2px; }
 body {
   font-family: var(--body);
   margin: 0; min-height: 100vh; overflow: hidden;
@@ -453,7 +452,6 @@ html, body { height: 100%; }
   gap: 28px; align-items: start; justify-content: center;
   color: var(--pl-chalk); font: 15px/1.45 var(--pl-ui);
 }
-.play-screen :focus-visible { outline: 2px solid var(--pl-brass); outline-offset: 2px; }
 .play-stage { min-width: 0; display: grid; gap: 4px; }
 .play-board .layout { margin-inline: auto; }
 /* Play has no drop pieces, so the pocket rows never show. */
@@ -587,9 +585,6 @@ html, body { height: 100%; }
   .play-stage { width: min(100%, calc(100dvh - var(--board-reserve))); margin-inline: auto; }
   .play-panel { max-height: none; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .play-screen * { transition: none !important; }
-}
 
 /* ---- v2 board: "look" follows the active look; highlights fill the square on every theme ---- */
 .board.look { border: var(--board-edge); }
@@ -632,7 +627,6 @@ html, body { height: 100%; }
 }
 .board-wrap:hover .board-resize, .board-resize:focus-visible { opacity: 1; }
 .board-resize:focus-visible { outline: 2px solid var(--act); outline-offset: 1px; border-radius: 3px; }
-@media (prefers-reduced-motion: reduce) { .eval-fill { transition: none; } }
 
 /* The board's own panel (Analysis, Study): as quiet as the mockup's. */
 .panel .cap-row.none { display: none; }
