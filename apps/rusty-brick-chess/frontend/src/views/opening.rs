@@ -169,6 +169,8 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
     };
 
     let card_load = Latest::new();
+    // The next card is on its way: the graded one on the board takes no move.
+    let card_loading = RwSignal::new(false);
     // The card whose review is on its way: a second move on it is not graded.
     let reviewing = StoredValue::new(None::<i64>);
     let load_card = move |id: i64| {
@@ -178,14 +180,16 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
             rep_card.set(None);
         }
         rep_id.set(id);
-        rep_feedback.set(String::new());
+        card_loading.set(true);
         spawn_in_view(async move {
             let result = api::next_repertoire_card(id).await;
             if !ticket.current() {
                 return;
             }
+            card_loading.set(false);
             match result {
                 Ok(Some(card)) => {
+                    rep_feedback.set(String::new());
                     rep_board.set(line_pgn(&card.fen, &[], "standard"));
                     rep_card.set(Some(card));
                 }
@@ -272,7 +276,10 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
         let Some(card) = rep_card.get_untracked() else {
             return;
         };
-        if !rep_feedback.get_untracked().is_empty() || reviewing.get_value() == Some(card.id) {
+        if card_loading.get_untracked()
+            || !rep_feedback.get_untracked().is_empty()
+            || reviewing.get_value() == Some(card.id)
+        {
             return;
         }
         reviewing.set_value(Some(card.id));
@@ -333,7 +340,7 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
                                                 .unwrap_or_else(|| "white".into())
                                         })
                                         on_move=Callback::new(on_rep_move)
-                                        interaction_disabled=Signal::derive(move || !rep_feedback.get().is_empty())
+                                        interaction_disabled=Signal::derive(move || card_loading.get() || !rep_feedback.get().is_empty())
                                     />
                                 </div>
                                 <aside class="engine-pane">
