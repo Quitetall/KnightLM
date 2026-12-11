@@ -131,6 +131,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
         tb_result,
         tb_status,
         thinking,
+        tree_current,
         tree_ply,
         variant_only,
         vision_msg,
@@ -1277,7 +1278,12 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                             i18n::t(&language.get(), "analysis.edit_moves")
                         }}
                     </button>
-                    <button on:click=truncate_moves disabled=move || variant_only.get()>{move || i18n::t(&language.get(), "analysis.keep_up")}</button>
+                    // The cut is made on the main line at the board's ply, which
+                    // inside a variation names another move.
+                    <button on:click=truncate_moves
+                        disabled=move || variant_only.get() || tree_current.get().contains('~')>
+                        {move || i18n::t(&language.get(), "analysis.keep_up")}
+                    </button>
                 </div>
                 {move || {
                     edit_moves_open
