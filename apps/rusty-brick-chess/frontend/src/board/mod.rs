@@ -1393,7 +1393,7 @@ pub fn Board(
                         title
                             .as_ref()
                             .map(|t| t.get())
-                            .unwrap_or_else(|| "Board".to_owned())
+                            .unwrap_or_else(|| crate::i18n::t(&lang(), "board.title").to_owned())
                     }}
                 </div>
                 {captured}
