@@ -466,12 +466,8 @@ fn plan(mode: SessionMode, permissions: PermissionProfile) -> TurnPlan {
         ModelRef::new("scripted", "m"),
         TurnContext {
             system: "ask before writing".into(),
-            context_json: "{}".into(),
             context_sha256: "sha256:test".into(),
             spec_version: "chat-v1@1".into(),
-            template_version: "1".into(),
-            tool_schema_version: "1".into(),
-            engine_fingerprint: None,
             tokens_estimate: 1,
         },
         "play e4",

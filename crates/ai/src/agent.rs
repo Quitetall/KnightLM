@@ -27,8 +27,8 @@ use serde_json::Value;
 
 use crate::policy::{Origin, PermissionProfile, PolicyDecision};
 use crate::protocol::{
-    AiEventPayload, AiTurn, ErrorInfo, ModelRef, SessionMode, StopReason, ToolCall, ToolResult,
-    TurnRole, Usage, result_code,
+    AiEventPayload, ErrorInfo, ModelRef, SessionMode, StopReason, ToolCall, ToolResult, TurnRole,
+    Usage, result_code,
 };
 use crate::provider::{
     Cancellation, ChatMessage, CompletionRequest, Provider, ProviderEvent, ToolDefinition,
@@ -45,23 +45,15 @@ pub mod loop_code {
     pub const UNKNOWN_TOOL: &str = "agent_unknown_tool";
 }
 
-/// The compiled context for one turn.
-///
-/// Produced by the context compiler and carried through to the stored turn, so
-/// a transcript can be replayed and its hash compared byte for byte.
+/// What one turn needs of its compiled context: the system message and what
+/// `ContextReady` announces. The host stores the context itself with the turn.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TurnContext {
     /// The context as the system message the model reads.
     pub system: String,
-    /// Canonical JSON of the compiled context.
-    pub context_json: String,
-    /// SHA-256 of [`TurnContext::context_json`].
+    /// SHA-256 of the compiled context.
     pub context_sha256: String,
     pub spec_version: String,
-    pub template_version: String,
-    pub tool_schema_version: String,
-    /// Engine binary fingerprint when analysis contributed to the context.
-    pub engine_fingerprint: Option<String>,
     /// Estimated tokens of the compiled context.
     pub tokens_estimate: u32,
 }
@@ -166,36 +158,9 @@ pub struct TurnDraft {
     pub error: Option<ErrorInfo>,
 }
 
-impl TurnDraft {
-    /// The stored-turn shape. The store assigns the id and sequence.
-    pub fn to_turn(&self, plan: &TurnPlan) -> AiTurn {
-        AiTurn {
-            id: String::new(),
-            session_id: plan.session_id.clone(),
-            seq: plan.seq,
-            role: TurnRole::Assistant,
-            content: self.content.clone(),
-            reasoning: self.reasoning.clone(),
-            tool_calls: self.tool_calls.clone(),
-            tool_results: self.tool_results.clone(),
-            context_json: plan.context.context_json.clone(),
-            context_sha256: plan.context.context_sha256.clone(),
-            spec_version: plan.context.spec_version.clone(),
-            template_version: plan.context.template_version.clone(),
-            tool_schema_version: plan.context.tool_schema_version.clone(),
-            engine_fingerprint: plan.context.engine_fingerprint.clone(),
-            model: plan.model.clone(),
-            usage: self.usage,
-            error: self.error.clone(),
-            created_at: 0,
-        }
-    }
-}
-
 /// What one turn produced.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentOutcome {
-    pub turn_id: String,
     /// The assistant turns, in the order they were produced. Usually one; a
     /// round that calls tools closes its own draft and the next round starts
     /// another.
@@ -208,7 +173,6 @@ pub struct AgentOutcome {
     pub error: Option<ErrorInfo>,
     /// How many provider rounds ran.
     pub rounds: u32,
-    pub context: TurnContext,
 }
 
 impl AgentOutcome {
@@ -266,14 +230,12 @@ impl<'a> AgentLoop<'a> {
         events: &mut dyn FnMut(AiEventPayload),
     ) -> AgentOutcome {
         let mut outcome = AgentOutcome {
-            turn_id: plan.turn_id.clone(),
             drafts: Vec::new(),
             tool_results: Vec::new(),
             usage: Usage::default(),
             stop_reason: StopReason::EndTurn,
             error: None,
             rounds: 0,
-            context: plan.context.clone(),
         };
 
         events(AiEventPayload::TurnStarted {

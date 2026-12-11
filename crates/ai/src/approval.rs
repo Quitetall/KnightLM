@@ -25,7 +25,8 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::board::BoardContent;
-use crate::protocol::{ApprovalRequest, ApprovalStatus, Origin, ToolCall};
+use crate::policy::Origin;
+use crate::protocol::{ApprovalRequest, ApprovalStatus, ToolCall};
 use rbc_db::{AiApproval, AiApprovalInput, Db};
 
 /// How long an untouched request stays actionable: fifteen minutes.

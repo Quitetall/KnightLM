@@ -2,8 +2,8 @@
 //!
 //! A scripted provider stands in for the model and a recording host stands in
 //! for the board repository, so each behaviour the loop promises — context
-//! hash, tool rounds, retries, refusal, approval, cancellation, usage and error
-//! persistence — is checked on its own.
+//! hash, tool rounds, retries, refusal, approval, cancellation, usage and
+//! errors — is checked on its own.
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -190,12 +190,8 @@ const CONTEXT_SHA: &str = "sha256:context-under-test";
 fn context() -> TurnContext {
     TurnContext {
         system: "You are the KnightLM chess assistant.".into(),
-        context_json: "{\"section\":\"position\"}".into(),
         context_sha256: CONTEXT_SHA.into(),
         spec_version: "chat-v1".into(),
-        template_version: "1".into(),
-        tool_schema_version: "1".into(),
-        engine_fingerprint: None,
         tokens_estimate: 42,
     }
 }
@@ -274,12 +270,6 @@ fn agent_loop_announces_context_hash_and_finishes_cleanly() {
         events.last(),
         Some(AiEventPayload::TurnDone { turn_id, stop_reason: StopReason::EndTurn }) if turn_id == "turn-1"
     ));
-
-    // The stored turn carries the context hash that was announced.
-    let stored = outcome.drafts[0].to_turn(&plan);
-    assert_eq!(stored.context_sha256, CONTEXT_SHA);
-    assert_eq!(stored.spec_version, "chat-v1");
-    assert_eq!(stored.role, TurnRole::Assistant);
 }
 
 #[test]
@@ -652,114 +642,4 @@ fn agent_loop_ends_the_turn_when_the_provider_fails() {
     let draft = outcome.drafts.last().expect("a draft for the failure");
     assert_eq!(draft.error.as_ref().expect("draft error").code, error.code);
     assert!(draft.content.is_empty());
-}
-
-// --- persistence -----------------------------------------------------------
-
-#[test]
-fn agent_loop_persists_usage_context_and_errors() {
-    let store = rbc_ai::store::Store::in_memory().expect("in-memory store");
-    let session = store
-        .create_session(
-            "Turn loop",
-            SessionMode::Chat,
-            None,
-            None,
-            rbc_ai::store::SessionTalk {
-                model: &ModelRef::new("scripted", "model"),
-                context_spec: &rbc_ai::protocol::ContextSpecRef::new("chat-v1", "1"),
-                permissions: &PermissionProfile::default(),
-            },
-        )
-        .expect("session");
-
-    // A good turn.
-    let provider = ScriptedProvider::new(vec![text(20, 8, "Play e4.")]);
-    let mut host = FakeHost::new();
-    let plan = TurnPlan::chat(
-        session.id.clone(),
-        "turn-1",
-        ModelRef::new("scripted", "model"),
-        context(),
-        "what is the best move?",
-    );
-    let (outcome, _events) = run(&provider, &mut host, &plan, &Cancellation::new());
-
-    let user = store
-        .append_turn(
-            &session.id,
-            &rbc_ai::protocol::AiTurn {
-                role: TurnRole::User,
-                content: plan.user_message.clone(),
-                context_sha256: CONTEXT_SHA.into(),
-                model: plan.model.clone(),
-                ..empty_turn(&session.id)
-            },
-        )
-        .expect("user turn");
-    assert_eq!(user.seq, 1);
-
-    let assistant = store
-        .append_turn(&session.id, &outcome.drafts[0].to_turn(&plan))
-        .expect("assistant turn");
-    assert_eq!(assistant.seq, 2);
-    assert_eq!(assistant.usage.tokens_in, 20);
-    assert_eq!(assistant.usage.tokens_out, 8);
-    assert_eq!(assistant.context_sha256, CONTEXT_SHA);
-    assert!(assistant.tool_calls.is_empty());
-
-    // A failing turn against the same session.
-    let failing = ScriptedProvider::new(vec![Err(ErrorInfo {
-        code: rbc_ai::provider::error_code::AUTH.into(),
-        message: "the model provider rejected the credentials".into(),
-        retryable: false,
-        provider_code: None,
-    })]);
-    let mut host = FakeHost::new();
-    let failed_plan = TurnPlan::chat(
-        session.id.clone(),
-        "turn-2",
-        ModelRef::new("scripted", "model"),
-        context(),
-        "try again",
-    );
-    let (failed, _events) = run(&failing, &mut host, &failed_plan, &Cancellation::new());
-    let stored = store
-        .append_turn(&session.id, &failed.drafts[0].to_turn(&failed_plan))
-        .expect("failed turn");
-    assert_eq!(
-        stored.error.as_ref().expect("error row").code,
-        rbc_ai::provider::error_code::AUTH
-    );
-
-    // Everything reads back from disk in order.
-    let turns = store.turns(&session.id).expect("turns");
-    assert_eq!(turns.len(), 3);
-    assert_eq!(turns[1].content, "Play e4.");
-    assert_eq!(turns[1].context_sha256, CONTEXT_SHA);
-    assert!(turns[2].error.is_some());
-}
-
-/// A turn row with every field defaulted, for building test rows.
-fn empty_turn(session: &str) -> rbc_ai::protocol::AiTurn {
-    rbc_ai::protocol::AiTurn {
-        id: String::new(),
-        session_id: session.to_string(),
-        seq: 0,
-        role: TurnRole::User,
-        content: String::new(),
-        reasoning: None,
-        tool_calls: Vec::new(),
-        tool_results: Vec::new(),
-        context_json: String::new(),
-        context_sha256: String::new(),
-        spec_version: String::new(),
-        template_version: String::new(),
-        tool_schema_version: String::new(),
-        engine_fingerprint: None,
-        model: ModelRef::new("test", "test"),
-        usage: Usage::default(),
-        error: None,
-        created_at: 0,
-    }
 }

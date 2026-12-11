@@ -382,12 +382,8 @@ async fn run_ai_turn(
         model.clone(),
         TurnContext {
             system: compiled.prompt.clone(),
-            context_json: serde_json::to_string(&compiled.data).unwrap_or_default(),
             context_sha256: compiled.sha256.clone(),
             spec_version: format!("{}@{}", compiled.spec_id, compiled.spec_version),
-            template_version: "rbc-prompt-v1".into(),
-            tool_schema_version: "1".into(),
-            engine_fingerprint: None,
             tokens_estimate: compiled.tokens,
         },
         body.message.clone(),

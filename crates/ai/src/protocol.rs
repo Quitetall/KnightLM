@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use crate::policy::{Origin, PermissionProfile, PermissionScope};
+use crate::policy::Origin;
 
 /// The interaction mode of an assistant session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -85,29 +85,6 @@ impl ModelRef {
             provider: provider.into(),
             model: model.into(),
             display_name: None,
-        }
-    }
-}
-
-/// A stable reference to a context specification and template revision.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct ContextSpecRef {
-    /// Specification id, for example `chat-v1`.
-    pub id: String,
-    /// Specification revision, recorded on every turn.
-    pub version: String,
-    /// Optional prompt-template revision.
-    #[serde(default)]
-    pub template_version: Option<String>,
-}
-
-impl ContextSpecRef {
-    /// Build a reference without a template revision.
-    pub fn new(id: impl Into<String>, version: impl Into<String>) -> Self {
-        Self {
-            id: id.into(),
-            version: version.into(),
-            template_version: None,
         }
     }
 }
@@ -200,71 +177,6 @@ pub mod result_code {
     pub const INTERNAL: &str = "internal";
     /// The tool exists but the service behind it is not configured here.
     pub const UNAVAILABLE: &str = "unavailable";
-}
-
-/// A named assistant conversation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct AiSession {
-    pub id: String,
-    pub title: String,
-    pub mode: SessionMode,
-    /// The board the session started from, when it has one.
-    #[serde(default)]
-    pub home_board_id: Option<String>,
-    /// The board tools currently target by default.
-    #[serde(default)]
-    pub target_board_id: Option<String>,
-    pub model: ModelRef,
-    pub context_spec: ContextSpecRef,
-    #[serde(default)]
-    pub permissions: PermissionProfile,
-    #[serde(default)]
-    pub created_at: i64,
-    #[serde(default)]
-    pub updated_at: i64,
-    #[serde(default)]
-    pub archived: bool,
-}
-
-/// One append-only entry in a session transcript.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct AiTurn {
-    pub id: String,
-    pub session_id: String,
-    /// Monotonic sequence number within the session.
-    pub seq: u64,
-    pub role: TurnRole,
-    pub content: String,
-    /// Optional model reasoning, kept separately from user-visible content.
-    #[serde(default)]
-    pub reasoning: Option<String>,
-    #[serde(default)]
-    pub tool_calls: Vec<ToolCall>,
-    #[serde(default)]
-    pub tool_results: Vec<ToolResult>,
-    /// The exact compiled context JSON sent to the provider.
-    #[serde(default)]
-    pub context_json: String,
-    /// SHA-256 of `context_json`, used for replay comparison.
-    #[serde(default)]
-    pub context_sha256: String,
-    #[serde(default)]
-    pub spec_version: String,
-    #[serde(default)]
-    pub template_version: String,
-    #[serde(default)]
-    pub tool_schema_version: String,
-    /// Engine binary/build fingerprint when analysis contributed to context.
-    #[serde(default)]
-    pub engine_fingerprint: Option<String>,
-    pub model: ModelRef,
-    #[serde(default)]
-    pub usage: Usage,
-    /// Terminal turn error, if any.
-    #[serde(default)]
-    pub error: Option<ErrorInfo>,
-    #[serde(default)]
-    pub created_at: i64,
 }
 
 /// Lifecycle of an approval job.
@@ -396,74 +308,6 @@ impl AiEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-
-    fn model() -> ModelRef {
-        ModelRef::new("openai", "gpt-4.1")
-    }
-
-    #[test]
-    fn session_round_trips() {
-        let session = AiSession {
-            id: "s1".into(),
-            title: "Analysis".into(),
-            mode: SessionMode::Chat,
-            home_board_id: Some("b1".into()),
-            target_board_id: Some("b2".into()),
-            model: model(),
-            context_spec: ContextSpecRef::new("chat-v1", "1"),
-            permissions: PermissionProfile::default(),
-            created_at: 10,
-            updated_at: 20,
-            archived: false,
-        };
-        let encoded = serde_json::to_string(&session).unwrap();
-        let decoded: AiSession = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(decoded, session);
-        assert!(encoded.contains("\"mode\":\"chat\""));
-    }
-
-    #[test]
-    fn turn_round_trips() {
-        let turn = AiTurn {
-            id: "t1".into(),
-            session_id: "s1".into(),
-            seq: 1,
-            role: TurnRole::Assistant,
-            content: "Nf3".into(),
-            reasoning: Some("developing".into()),
-            tool_calls: vec![ToolCall::new("c1", "play_move", json!({"move": "Nf3"}))],
-            tool_results: vec![ToolResult {
-                call_id: "c1".into(),
-                tool: "play_move".into(),
-                ok: true,
-                code: result_code::APPLIED.into(),
-                summary: "played Nf3".into(),
-                data: None,
-                revision: Some(2),
-                audit_id: Some("a1".into()),
-                error: None,
-            }],
-            context_json: "{}".into(),
-            context_sha256: "abc".into(),
-            spec_version: "1".into(),
-            template_version: "1".into(),
-            tool_schema_version: "1.0.0".into(),
-            engine_fingerprint: None,
-            model: model(),
-            usage: Usage {
-                tokens_in: 12,
-                tokens_out: 4,
-                latency_ms: 30,
-            },
-            error: None,
-            created_at: 30,
-        };
-        let encoded = serde_json::to_string(&turn).unwrap();
-        let decoded: AiTurn = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(decoded, turn);
-        assert_eq!(decoded.usage.tokens_in, 12);
-    }
 
     #[test]
     fn event_wire_shape_and_round_trip() {

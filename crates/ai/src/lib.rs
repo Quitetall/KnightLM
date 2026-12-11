@@ -24,7 +24,6 @@ pub mod provider;
 pub mod ratings;
 pub mod reads;
 pub mod result;
-pub mod store;
 pub mod study_bundle;
 pub mod tools;
 pub mod tournament;
