@@ -363,8 +363,9 @@ struct Play {
     live: RwSignal<Option<String>>,
     /// Wall-clock time, refreshed while a timed game runs.
     now: RwSignal<i64>,
-    /// The game and ply a timeout was already reported for.
-    flagged: RwSignal<Option<(String, usize)>>,
+    /// The game and ply a timeout was reported for, and the time (ms) before
+    /// which it is not reported again.
+    flagged: RwSignal<Option<(String, usize, i64)>>,
 }
 
 impl Play {
@@ -846,7 +847,8 @@ impl Play {
         if !payload["result"].is_null() {
             return;
         }
-        let Some((white, black)) = live_clocks(&payload, now_ms()) else {
+        let now = now_ms();
+        let Some((white, black)) = live_clocks(&payload, now) else {
             return;
         };
         let out = if payload["turn"] == "black" {
@@ -858,15 +860,41 @@ impl Play {
             return;
         };
         let plies = payload["moves"].as_array().map_or(0, Vec::len);
-        if out > 0 || self.flagged.get_untracked() == Some((id.clone(), plies)) {
+        let due = self
+            .flagged
+            .with_untracked(|flagged| flag_due(flagged.as_ref(), &id, plies, now));
+        if out > 0 || !due {
             return;
         }
-        self.flagged.set(Some((id.clone(), plies)));
+        // In flight: the 200 ms timer must not send a second report meanwhile.
+        self.flagged.set(Some((id.clone(), plies, i64::MAX)));
         // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
-            if let Ok(value) = ai_api::match_action(&id, "tick", json!({})).await {
-                self.show(&id, value);
-                self.reload_list();
+            let reply = ai_api::match_action(&id, "tick", json!({})).await;
+            if !self.alive.current() {
+                return;
+            }
+            let over = reply.as_ref().is_ok_and(|value| !value["result"].is_null());
+            if !over {
+                // Again in a second: the report failed, or the server's clock
+                // still had time left.
+                self.flagged
+                    .set(Some((id.clone(), plies, now_ms() + 1_000)));
+            }
+            match reply {
+                Ok(value) => {
+                    // Over on time: an error the live game showed is moot now.
+                    if over && self.on_board(&id) {
+                        self.message.set(String::new());
+                    }
+                    self.show(&id, value);
+                    self.reload_list();
+                }
+                Err(error) => {
+                    if self.on_board(&id) {
+                        self.message.set(plain(&error));
+                    }
+                }
             }
         });
     }
@@ -1002,6 +1030,14 @@ pub fn play(ctx: AppCtx) -> impl IntoView {
             </aside>
         </section>
     }
+}
+
+/// Whether a flag at `plies` in game `id` is to be reported at `now`: not
+/// while an earlier report for it is in flight or waits out its retry delay.
+fn flag_due(flagged: Option<&(String, usize, i64)>, id: &str, plies: usize, now: i64) -> bool {
+    !flagged.is_some_and(|(flagged_id, flagged_plies, not_before)| {
+        flagged_id == id && *flagged_plies == plies && now < *not_before
+    })
 }
 
 fn other(color: &'static str) -> &'static str {
@@ -1996,7 +2032,7 @@ enum Then {
 
 #[cfg(test)]
 mod tests {
-    use super::{premove_board, premove_fen, premove_legal, premove_shown};
+    use super::{flag_due, premove_board, premove_fen, premove_legal, premove_shown};
 
     const AFTER_E4: &str = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1";
 
@@ -2075,5 +2111,21 @@ mod tests {
             "{board}"
         );
         assert!(more);
+    }
+
+    #[test]
+    fn a_flag_is_reported_again_until_the_game_ends() {
+        let id = "m1";
+        assert!(flag_due(None, id, 10, 5_000));
+        // In flight: not again until it answers.
+        let sent = (id.to_string(), 10, i64::MAX);
+        assert!(!flag_due(Some(&sent), id, 10, 5_000));
+        // It failed, or came too early: again once the delay is over.
+        let retry = (id.to_string(), 10, 6_000);
+        assert!(!flag_due(Some(&retry), id, 10, 5_999));
+        assert!(flag_due(Some(&retry), id, 10, 6_000));
+        // Another ply or another game is a new flag.
+        assert!(flag_due(Some(&sent), id, 11, 5_000));
+        assert!(flag_due(Some(&sent), "m2", 10, 5_000));
     }
 }
