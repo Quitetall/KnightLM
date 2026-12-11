@@ -13,10 +13,10 @@ use crate::latest::spawn_in_view;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use crate::api::{self, EvalRow, GameReport};
+use crate::api::{self, EvalRow, GameReport, MoveLabel};
 use crate::board::Board;
 use crate::i18n;
-use crate::model::{Tab, eval_bar};
+use crate::model::{Tab, WorkspaceKind, eval_bar};
 use crate::review::{self, Step};
 use crate::views::icons::icon;
 use crate::views::{AppCtx, AppState};
@@ -91,7 +91,7 @@ pub fn review(ctx: AppCtx) -> impl IntoView {
         let active = active_ws.get();
         workspaces.with(|list| {
             list.iter()
-                .find(|w| w.key == active && w.kind == "review")
+                .find(|w| w.key == active && w.kind == WorkspaceKind::Review)
                 .and_then(|w| w.game_id)
         })
     });
@@ -216,7 +216,7 @@ impl Review {
                         black: d.black.clone(),
                         result: d.result.clone(),
                         event: d.event.clone().unwrap_or_default(),
-                        white_first: review::white_first(&d.fen),
+                        white_first: crate::model::white_to_move(&d.fen),
                         steps: review::replay(&d.fen, &sans, &variant),
                         start_fen: d.fen.clone(),
                         variant,
@@ -460,7 +460,7 @@ fn stage(rv: Review) -> impl IntoView {
                 .with_report(|(r, _)| {
                     r.moves
                         .get(pos - 1)
-                        .filter(|m| m.lichess != "best")
+                        .filter(|m| m.lichess != MoveLabel::Best)
                         .and_then(|m| m.best_move.clone())
                 })
                 .flatten();
@@ -503,7 +503,7 @@ fn stage(rv: Review) -> impl IntoView {
             pgn=Signal::derive(String::new)
             load_fen=Signal::derive(move || {
                 shown.get().map(|fen| {
-                    (0, fen, rv.with_game(|g| g.variant.clone()).unwrap_or_default())
+                    (fen, rv.with_game(|g| g.variant.clone()).unwrap_or_default())
                 })
             })
             orientation=Signal::derive(move || {
@@ -580,7 +580,7 @@ fn coach(rv: Review) -> impl IntoView {
                             <h3>{tr("review.moments")}</h3>
                             <div class="review-moments">
                                 {moments.into_iter().map(|ply| {
-                                    let label = report.moves[ply].lichess.clone();
+                                    let label = report.moves[ply].lichess;
                                     let name = rv.with_game(|g| g.named(ply)).unwrap_or_default();
                                     view! {
                                         <button
@@ -589,7 +589,7 @@ fn coach(rv: Review) -> impl IntoView {
                                             data-moment=ply.to_string()
                                             on:click=move |_| rv.go(ply + 1)
                                         >
-                                            {name}<span class="review-glyph">{review::glyph(&label)}</span>
+                                            {name}<span class="review-glyph">{review::glyph(label)}</span>
                                         </button>
                                     }
                                 }).collect_view()}
@@ -620,7 +620,7 @@ fn explain_prompt(rv: Review, ply: usize) -> Option<(String, String, String)> {
             .as_deref()
             .filter(|best| *best != mv.uci)
             .and_then(|best| review::san_of(&before, best, &g.variant));
-        let label = i18n::t(&lang, &format!("review.label.{}", mv.lichess)).to_owned();
+        let label = i18n::t(&lang, review::label_key(mv.lichess)).to_owned();
         let mut prompt = i18n::tf(
             &lang,
             "review.ai_explain_prompt",
@@ -693,7 +693,7 @@ fn ai(rv: Review) -> impl IntoView {
                             format!("Review: {} – {}", g.name(true, "en"), g.name(false, "en"))
                         })
                         .unwrap_or_else(|| "Review".into());
-                    crate::ai_api::create_ai_session(&title, "chat", None, None)
+                    crate::ai_api::create_ai_session(&title, "chat")
                         .await
                         .map(|s| {
                             session.set_value(Some(s.id.clone()));
@@ -860,23 +860,23 @@ fn now(rv: Review) -> impl IntoView {
                     return view! { <p class="review-move"><b>{name}</b></p> }.into_any();
                 };
                 let better = m.best_move.as_deref()
-                    .filter(|_| m.lichess != "best")
+                    .filter(|_| m.lichess != MoveLabel::Best)
                     .and_then(|uci| rv.with_game(|g| review::san_of(&fen, uci, &g.variant)).flatten());
-                let words = match m.lichess.as_str() {
-                    "best" => i18n::t(&lang, "review.engine_choice").to_string(),
-                    "inaccuracy" | "mistake" | "blunder" => i18n::tf(&lang, "review.fell", &[
+                let words = match m.lichess {
+                    MoveLabel::Best => i18n::t(&lang, "review.engine_choice").to_string(),
+                    label if label.is_error() => i18n::tf(&lang, "review.fell", &[
                         ("side", side),
                         ("from", review::pct(m.win_before)),
                         ("to", review::pct(m.win_after)),
                     ]),
                     _ => i18n::tf(&lang, "review.kept", &[("side", side), ("to", review::pct(m.win_after))]),
                 };
-                let label = m.lichess.clone();
+                let label = m.lichess;
                 view! {
                     <p class="review-move">
                         <b>{name}</b>
                         <span class=format!("review-badge {label}")>
-                            {review::glyph(&label)}" "{i18n::t(&lang, label_key(&label))}
+                            {review::glyph(label)}" "{i18n::t(&lang, review::label_key(label))}
                         </span>
                     </p>
                     <p>
@@ -904,16 +904,6 @@ fn now(rv: Review) -> impl IntoView {
     }
 }
 
-fn label_key(label: &str) -> &'static str {
-    match label {
-        "best" => "review.label.best",
-        "inaccuracy" => "review.label.inaccuracy",
-        "mistake" => "review.label.mistake",
-        "blunder" => "review.label.blunder",
-        _ => "review.label.good",
-    }
-}
-
 /// The winning-chances graph, both accuracies and the count of each label.
 /// The win-chance graph under the board; a click jumps to that move.
 fn graph(rv: Review) -> impl IntoView {
@@ -935,7 +925,7 @@ fn graph(rv: Review) -> impl IntoView {
             .moves
             .iter()
             .enumerate()
-            .filter(|(_, m)| matches!(m.lichess.as_str(), "inaccuracy" | "mistake" | "blunder"))
+            .filter(|(_, m)| m.lichess.is_error())
             .map(|(ply, m)| {
                 let w = series.get(ply + 1).copied().unwrap_or(50.0);
                 let style = format!("left:{:.2}%;top:{:.2}%", x(ply + 1), 100.0 - w);
@@ -1000,11 +990,11 @@ fn numbers(rv: Review) -> impl IntoView {
                         <tr><td></td><th scope="col">{white}</th><th scope="col">{black}</th></tr>
                     </thead>
                     <tbody>
-                        {review::LABELS.iter().enumerate().map(|(i, label)| view! {
-                            <tr data-label=*label>
+                        {review::LABELS.into_iter().enumerate().map(|(i, label)| view! {
+                            <tr data-label=label.to_string()>
                                 <th scope="row">
                                     <span class=format!("review-badge {label}")>{review::glyph(label)}</span>
-                                    {tr(label_key(label))}
+                                    {tr(review::label_key(label))}
                                 </th>
                                 <td>{w_counts[i]}</td>
                                 <td>{b_counts[i]}</td>
@@ -1088,7 +1078,7 @@ fn sheet(rv: Review) -> impl IntoView {
                                 None => view! { <span class="review-gap">"…"</span> }.into_any(),
                                 Some((ply, san)) => {
                                     let label = Memo::new(move |_| {
-                                        rv.with_report(|(r, _)| r.moves.get(ply).map(|m| m.lichess.clone()))
+                                        rv.with_report(|(r, _)| r.moves.get(ply).map(|m| m.lichess))
                                             .flatten()
                                             .unwrap_or_default()
                                     });
@@ -1104,7 +1094,7 @@ fn sheet(rv: Review) -> impl IntoView {
                                             <span class="review-glyph">{move || {
                                                 // "Best" is most moves; the sheet marks only the errors.
                                                 let label = label.get();
-                                                if matches!(label.as_str(), "best" | "good") { "" } else { review::glyph(&label) }
+                                                if label.is_error() { review::glyph(label) } else { "" }
                                             }}</span>
                                         </button>
                                     }.into_any()

@@ -6,7 +6,6 @@ use super::*;
 pub struct GameSummary {
     pub id: i64,
     pub event: Option<String>,
-    pub site: Option<String>,
     pub date: Option<String>,
     pub white: String,
     pub black: String,
@@ -33,35 +32,22 @@ pub struct GameDetail {
     pub fen: String,
     pub moves: String,
     pub movetext: Option<String>,
-    pub ply_count: i64,
     pub time_control: Option<String>,
-    pub other: Option<serde_json::Value>,
     #[serde(default)]
     pub variant: Option<String>,
 }
 
 pub async fn get_game(id: i64) -> Result<GameDetail, String> {
-    game_by_id(id).await
+    get(&format!("/api/games/{id}")).json().await
 }
 
 pub async fn get_game_summary(id: i64) -> Result<GameSummary, String> {
-    game_by_id(id).await
-}
-
-async fn game_by_id<T: serde::de::DeserializeOwned>(id: i64) -> Result<T, String> {
-    let resp = Request::get(&format!("/api/games/{id}"))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
-    resp.json().await.map_err(|e| e.to_string())
+    get(&format!("/api/games/{id}")).json().await
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct PgnNode {
     pub san: String,
-    #[serde(default)]
-    pub nags: Vec<u32>,
     #[serde(default)]
     pub pre_comment: Option<String>,
     #[serde(default)]
@@ -79,17 +65,12 @@ pub fn game_pgn_url(id: i64) -> String {
 }
 
 pub async fn delete_game(id: i64) -> Result<(), String> {
-    let resp = Request::delete(&format!("/api/games/{id}"))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    checked(resp).await.map(|_| ())
+    delete(&format!("/api/games/{id}")).done().await
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct EvalRow {
     pub ply: i64,
-    pub depth: u32,
     pub cp: Option<i32>,
     pub mate: Option<i32>,
 }
@@ -99,9 +80,7 @@ pub async fn evals(id: i64, depth: Option<u32>) -> Result<Vec<EvalRow>, String> 
         Some(d) => format!("/api/games/{id}/evals?depth={d}"),
         None => format!("/api/games/{id}/evals"),
     };
-    let resp = Request::get(&url).send().await.map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
-    resp.json().await.map_err(|e| e.to_string())
+    get(&url).json().await
 }
 
 #[derive(Deserialize)]
@@ -156,9 +135,7 @@ pub async fn list_games(filters: &Filters) -> Result<(Vec<GameSummary>, i64), St
     if !filters.sort.trim().is_empty() && filters.sort != "newest" {
         url.push_str(&format!("&sort={}", encode(filters.sort.trim())));
     }
-    let resp = Request::get(&url).send().await.map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
-    let r: QueryResponse = resp.json().await.map_err(|e| e.to_string())?;
+    let r: QueryResponse = get(&url).json().await?;
     Ok((r.games, r.total))
 }
 
@@ -171,21 +148,12 @@ pub async fn import_pgn_ids(pgn: &str) -> Result<Vec<i64>, String> {
     struct Imported {
         imported: Vec<i64>,
     }
-    let resp = Request::post("/api/games")
-        .json(&serde_json::json!({ "pgn": pgn }))
-        .map_err(|e| e.to_string())?
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
-    let result: Imported = resp.json().await.map_err(|e| e.to_string())?;
+    let result: Imported = post("/api/games", &json!({ "pgn": pgn })).json().await?;
     Ok(result.imported)
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Annotation {
-    pub id: i64,
-    pub game_id: i64,
     pub ply: i64,
     pub path: Option<String>,
     pub comment: Option<String>,
@@ -194,12 +162,9 @@ pub struct Annotation {
 }
 
 pub async fn annotations(game_id: i64) -> Result<Vec<Annotation>, String> {
-    let resp = Request::get(&format!("/api/games/{game_id}/annotations"))
-        .send()
+    get(&format!("/api/games/{game_id}/annotations"))
+        .json()
         .await
-        .map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
-    resp.json().await.map_err(|e| e.to_string())
 }
 
 pub async fn add_annotation(
@@ -210,21 +175,17 @@ pub async fn add_annotation(
     nag: Option<i64>,
     shapes: Option<String>,
 ) -> Result<(), String> {
-    let resp = Request::post(&format!("/api/games/{game_id}/annotations"))
-        .json(&serde_json::json!({
-            "game_id": game_id,
-            "ply": ply,
-            "path": path,
-            "comment": comment,
-            "nag": nag,
-            "shapes": shapes,
-        }))
-        .map_err(|e| e.to_string())?
-        .send()
+    let body = json!({
+        "game_id": game_id,
+        "ply": ply,
+        "path": path,
+        "comment": comment,
+        "nag": nag,
+        "shapes": shapes,
+    });
+    post(&format!("/api/games/{game_id}/annotations"), &body)
+        .done()
         .await
-        .map_err(|e| e.to_string())?;
-    checked(resp).await?;
-    Ok(())
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -241,21 +202,11 @@ pub struct EventRow {
 }
 
 pub async fn players() -> Result<Vec<PlayerRow>, String> {
-    let resp = Request::get("/api/players")
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
-    resp.json().await.map_err(|e| e.to_string())
+    get("/api/players").json().await
 }
 
 pub async fn events() -> Result<Vec<EventRow>, String> {
-    let resp = Request::get("/api/events")
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
-    resp.json().await.map_err(|e| e.to_string())
+    get("/api/events").json().await
 }
 
 pub async fn search_position(
@@ -263,91 +214,54 @@ pub async fn search_position(
     partial: bool,
     variant: &str,
 ) -> Result<Vec<GameSummary>, String> {
-    let resp = Request::get(&format!(
+    get(&format!(
         "/api/positions?fen={}&partial={partial}&variant={}",
         encode(fen),
         encode(variant)
     ))
-    .send()
+    .json()
     .await
-    .map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
-    resp.json().await.map_err(|e| e.to_string())
 }
 
-pub async fn save_tags(id: i64, tags: serde_json::Value) -> Result<GameDetail, String> {
-    let resp = Request::patch(&format!("/api/games/{id}"))
-        .json(&tags)
-        .map_err(|e| e.to_string())?
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
-    resp.json().await.map_err(|e| e.to_string())
-}
-
-pub async fn update_moves(id: i64, moves: &str) -> Result<GameDetail, String> {
-    let resp = Request::post(&format!("/api/games/{id}/moves"))
-        .json(&serde_json::json!({ "moves": moves }))
-        .map_err(|e| e.to_string())?
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
-    resp.json().await.map_err(|e| e.to_string())
+pub async fn save_tags(id: i64, tags: Value) -> Result<GameDetail, String> {
+    patch(&format!("/api/games/{id}"), &tags).json().await
 }
 
 pub async fn truncate_moves(id: i64, ply: usize) -> Result<GameDetail, String> {
-    let resp = Request::post(&format!("/api/games/{id}/moves/truncate"))
-        .json(&serde_json::json!({ "ply": ply }))
-        .map_err(|e| e.to_string())?
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
-    resp.json().await.map_err(|e| e.to_string())
+    post(
+        &format!("/api/games/{id}/moves/truncate"),
+        &json!({ "ply": ply }),
+    )
+    .json()
+    .await
 }
 
 pub async fn game_pgn_text(id: i64) -> Result<String, String> {
-    let resp = Request::get(&format!("/api/games/{id}/pgn"))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
-    resp.text().await.map_err(|e| e.to_string())
+    get(&game_pgn_url(id)).text().await
 }
 
 pub async fn update_tree(id: i64, pgn: &str) -> Result<GameDetail, String> {
-    let resp = Request::put(&format!("/api/games/{id}/tree"))
-        .json(&serde_json::json!({ "pgn": pgn }))
-        .map_err(|e| e.to_string())?
-        .send()
+    put(&format!("/api/games/{id}/tree"), &json!({ "pgn": pgn }))
+        .json()
         .await
-        .map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
-    resp.json().await.map_err(|e| e.to_string())
 }
 
 pub async fn delete_tree_node(id: i64, path: &str) -> Result<GameDetail, String> {
-    let resp = Request::post(&format!("/api/games/{id}/tree/delete"))
-        .json(&serde_json::json!({ "path": path }))
-        .map_err(|e| e.to_string())?
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
-    resp.json().await.map_err(|e| e.to_string())
+    post(
+        &format!("/api/games/{id}/tree/delete"),
+        &json!({ "path": path }),
+    )
+    .json()
+    .await
 }
 
 pub async fn promote_variation(id: i64, path: &str) -> Result<GameDetail, String> {
-    let resp = Request::post(&format!("/api/games/{id}/tree/promote"))
-        .json(&serde_json::json!({ "path": path }))
-        .map_err(|e| e.to_string())?
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
-    resp.json().await.map_err(|e| e.to_string())
+    post(
+        &format!("/api/games/{id}/tree/promote"),
+        &json!({ "path": path }),
+    )
+    .json()
+    .await
 }
 
 pub async fn add_tree_move(
@@ -356,14 +270,17 @@ pub async fn add_tree_move(
     san: &str,
     clock: Option<&str>,
 ) -> Result<(GameDetail, String), String> {
-    let resp = Request::post(&format!("/api/games/{id}/tree/add"))
-        .json(&serde_json::json!({ "parent": parent, "san": san, "clock": clock }))
-        .map_err(|e| e.to_string())?
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let resp = checked(resp).await?;
-    let v: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-    let game: GameDetail = serde_json::from_value(v["game"].clone()).map_err(|e| e.to_string())?;
-    Ok((game, v["path"].as_str().unwrap_or_default().to_owned()))
+    #[derive(Deserialize)]
+    struct Added {
+        game: GameDetail,
+        #[serde(default)]
+        path: String,
+    }
+    let added: Added = post(
+        &format!("/api/games/{id}/tree/add"),
+        &json!({ "parent": parent, "san": san, "clock": clock }),
+    )
+    .json()
+    .await?;
+    Ok((added.game, added.path))
 }

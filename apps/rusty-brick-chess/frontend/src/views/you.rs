@@ -11,7 +11,7 @@ use serde_json::Value;
 use wasm_bindgen::JsCast;
 
 use crate::ai_api;
-use crate::api::{self, Counts, You, YourGame, YourMistake};
+use crate::api::{self, LabelCounts, You, YourGame, YourMistake};
 use crate::board::Board;
 use crate::i18n;
 use crate::model::Tab;
@@ -313,7 +313,7 @@ fn last_hero(page: Page, game: YourGame) -> impl IntoView {
 }
 
 /// "3 best moves, 1 inaccuracy, 0 mistakes, 0 blunders" for your moves.
-fn counts_line(page: Page, counts: &Counts) -> String {
+fn counts_line(page: Page, counts: &LabelCounts) -> String {
     let part = |n: usize, one: &'static str, many: &'static str| {
         page.tf(if n == 1 { one } else { many }, &[("n", n.to_string())])
     };
@@ -332,7 +332,7 @@ fn still_board(page: Page, fen: String, side: &'static str) -> impl IntoView {
         <div class="home-still" aria-hidden="true" prop:inert=true>
             <Board
                 pgn=Signal::derive(String::new)
-                load_fen=Signal::derive(move || Some((0, fen.clone(), "standard".to_owned())))
+                load_fen=Signal::derive(move || Some((fen.clone(), "standard".to_owned())))
                 orientation=Signal::derive(move || side.to_owned())
                 board_only=true
                 read_only=true
@@ -564,7 +564,11 @@ pub(crate) fn played(m: &YourMistake) -> String {
 /// The number of the move about to be made in a position: "18." or "18…".
 pub(crate) fn number(fen: &str) -> String {
     let n = fen.split_whitespace().nth(5).unwrap_or("1");
-    let dots = if review::white_first(fen) { "." } else { "…" };
+    let dots = if crate::model::white_to_move(fen) {
+        "."
+    } else {
+        "…"
+    };
     format!("{n}{dots}")
 }
 
@@ -598,7 +602,7 @@ enum Try {
 fn solver(page: Page, mistake: YourMistake, left: Memo<Vec<YourMistake>>) -> impl IntoView {
     let state = RwSignal::new(Try::Waiting);
     // Loading the position again takes a wrong move back.
-    let load = RwSignal::new((0u32, mistake.fen.clone()));
+    let load = RwSignal::new(mistake.fen.clone());
     let best = review::san_of(&mistake.fen, &mistake.best, "standard").unwrap_or_default();
     let answer = format!("{}{best}", number(&mistake.fen));
     let shown = played(&mistake);
@@ -612,7 +616,7 @@ fn solver(page: Page, mistake: YourMistake, left: Memo<Vec<YourMistake>>) -> imp
         // The check and mate marks may differ between the two spellings.
         let plain = |s: &str| s.trim_end_matches(['+', '#']).to_owned();
         if plain(&san) == plain(&best) {
-            load.update(|l| l.1 = after);
+            load.set(after);
             state.set(Try::Found);
             page.solved.update(|solved| {
                 solved.insert(key);
@@ -624,7 +628,7 @@ fn solver(page: Page, mistake: YourMistake, left: Memo<Vec<YourMistake>>) -> imp
             set_timeout(
                 move || {
                     if state.try_get_untracked() == Some(Try::Wrong) {
-                        load.set((load.get_untracked().0 + 1, fen));
+                        load.set(fen);
                     }
                 },
                 std::time::Duration::from_millis(500),
@@ -666,10 +670,7 @@ fn solver(page: Page, mistake: YourMistake, left: Memo<Vec<YourMistake>>) -> imp
             <div class="home-solver-board">
                 <Board
                     pgn=Signal::derive(String::new)
-                    load_fen=Signal::derive(move || {
-                        let (n, fen) = load.get();
-                        Some((n, fen, "standard".to_owned()))
-                    })
+                    load_fen=Signal::derive(move || Some((load.get(), "standard".to_owned())))
                     orientation=Signal::derive(move || face.to_owned())
                     board_only=true
                     interaction_disabled=Signal::derive(done)
@@ -684,7 +685,7 @@ fn solver(page: Page, mistake: YourMistake, left: Memo<Vec<YourMistake>>) -> imp
                 <div class="home-actions">
                     <Show when=move || !done()>
                         <button class="btn" data-home="show" on:click=move |_| {
-                            load.update(|l| l.0 += 1);
+                            load.notify();
                             state.set(Try::Shown);
                         }>{move || page.tr("you.show")}</button>
                     </Show>

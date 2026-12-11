@@ -476,11 +476,7 @@ pub(crate) fn import_online(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Co
         let max = online_max.get_untracked();
         status.set(i18n::t(&language.get(), "status.m11").into());
         spawn_local(async move {
-            let result = match provider.as_str() {
-                "chesscom" => api::import_chesscom(user.trim(), max).await,
-                _ => api::import_lichess(user.trim(), max).await,
-            };
-            match result {
+            match api::import_online(&provider, user.trim(), max).await {
                 Ok((n, skipped)) => {
                     status.set(if skipped > 0 {
                         i18n::tf(
@@ -809,7 +805,7 @@ pub(crate) fn export_report(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Co
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
             .collect();
-        download_text(&format!("{name}-report.md"), &text);
+        download(&format!("{name}-report.md"), &text);
         status.set(i18n::t(&language.get(), "status.m22").into());
     }
 }
@@ -838,17 +834,9 @@ pub(crate) fn annotate_game(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Co
         spawn_local(async move {
             let mut written = 0usize;
             for m in &report.moves {
-                let nag = match m.lichess.as_str() {
-                    "brilliant" => 3,
-                    "great" => 1,
-                    "inaccuracy" => 5,
-                    "mistake" => 2,
-                    "blunder" => 4,
-                    _ => 0,
-                };
-                if nag == 0 {
+                let Some(nag) = crate::review::nag(m.lichess) else {
                     continue;
-                }
+                };
                 let comment = format!("{} · {:.0}% accuracy", m.lichess, m.accuracy);
                 if api::add_annotation(
                     game_id,

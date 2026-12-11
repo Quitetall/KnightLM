@@ -32,7 +32,6 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
         practice_pick,
         practice_query,
         practice_sans,
-        practice_seq,
         practice_step,
         selected_game_id,
         settings_coords,
@@ -64,37 +63,37 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
                 <div class="row-btns practice-modes" role="tablist" aria-label=move || i18n::t(&language.get(), "nav.practice")>
                     <button
                         class=move || {
-                            if practice_mode.get() == "guess" { "mode active" } else { "mode" }
+                            if practice_mode.get() == PracticeMode::Guess { "mode active" } else { "mode" }
                         }
                         role="tab"
-                        aria-selected=move || if practice_mode.get() == "guess" { "true" } else { "false" }
-                        on:click=move |_| practice_mode.set("guess".into())
+                        aria-selected=move || if practice_mode.get() == PracticeMode::Guess { "true" } else { "false" }
+                        on:click=move |_| practice_mode.set(PracticeMode::Guess)
                     >
                         {move || i18n::t(&language.get(), "practice.guess")}
                     </button>
                     <button
                         class=move || {
-                            if practice_mode.get() == "spar" { "mode active" } else { "mode" }
+                            if practice_mode.get() == PracticeMode::Spar { "mode active" } else { "mode" }
                         }
                         role="tab"
-                        aria-selected=move || if practice_mode.get() == "spar" { "true" } else { "false" }
-                        on:click=move |_| practice_mode.set("spar".into())
+                        aria-selected=move || if practice_mode.get() == PracticeMode::Spar { "true" } else { "false" }
+                        on:click=move |_| practice_mode.set(PracticeMode::Spar)
                     >
                         {move || i18n::t(&language.get(), "practice.spar")}
                     </button>
                     <button
                         class=move || {
-                            if practice_mode.get() == "engine" { "mode active" } else { "mode" }
+                            if practice_mode.get() == PracticeMode::Engine { "mode active" } else { "mode" }
                         }
                         role="tab"
-                        aria-selected=move || if practice_mode.get() == "engine" { "true" } else { "false" }
-                        on:click=move |_| practice_mode.set("engine".into())
+                        aria-selected=move || if practice_mode.get() == PracticeMode::Engine { "true" } else { "false" }
+                        on:click=move |_| practice_mode.set(PracticeMode::Engine)
                     >
                         {move || i18n::t(&language.get(), "practice.match")}
                     </button>
                 </div>
                 {move || {
-                    if practice_mode.get() == "guess" {
+                    if practice_mode.get() == PracticeMode::Guess {
                         view! {
                             <div class="practice-row">
                                 <input
@@ -141,7 +140,7 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
                             </div>
                         }
                             .into_any()
-                    } else if practice_mode.get() == "spar" {
+                    } else if practice_mode.get() == PracticeMode::Spar {
                         view! {
                             <div class="practice-row">
                                 <input
@@ -237,7 +236,7 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
             <div class="analysis practice-board">
                 <div class="board-pane">
                     {move || {
-                        if practice_mode.get() == "guess" {
+                        if practice_mode.get() == PracticeMode::Guess {
                             let side = practice_game
                                 .get()
                                 .map(|g| format!("{} vs {}", g.white, g.black))
@@ -259,7 +258,7 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
                                 />
                             }
                                 .into_any()
-                        } else if practice_mode.get() == "spar" {
+                        } else if practice_mode.get() == PracticeMode::Spar {
                             view! {
                                 <Board
                                     pgn=spar_pgn
@@ -309,7 +308,7 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
                 <aside class="engine-pane">
                     <div class="panel-head"><h2>{move || i18n::t(&language.get(), "nav.practice")}</h2></div>
                     {move || {
-                        if practice_mode.get() == "guess" {
+                        if practice_mode.get() == PracticeMode::Guess {
                             let total = practice_sans.get().len();
                             let step = practice_step.get();
                             view! {
@@ -333,9 +332,7 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
                                                 practice_hits.set(0);
                                                 practice_misses.set(0);
                                                 practice_feedback.set(String::new());
-                                                let seq = practice_seq.get_untracked() + 1;
-                                                practice_seq.set(seq);
-                                                practice_goto.set(Some((seq, 0)));
+                                                practice_goto.set(Some(0));
                                                 if let Some(game) = practice_game.get_untracked() {
                                                     let variant = game
                                                         .variant
@@ -363,7 +360,7 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
                                 </div>
                             }
                                 .into_any()
-                        } else if practice_mode.get() == "spar" {
+                        } else if practice_mode.get() == PracticeMode::Spar {
                             view! {
                                 <div class="engine-body">
                                     <div class="best">{move || spar_status.get()}</div>

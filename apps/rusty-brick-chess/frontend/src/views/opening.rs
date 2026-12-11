@@ -62,16 +62,13 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
     // The explorer's own board: playing a move on it (or clicking one in the
     // table) explores the new position; exploring a typed FEN sets it up there.
     let explore_pgn = RwSignal::new(String::new());
-    let explore_seq = RwSignal::new(1_u32);
     let explore_load = RwSignal::new({
         let start = opening_fen.get_untracked();
-        (!start.trim().is_empty()).then(|| (1_u32, start, "standard".to_owned()))
+        (!start.trim().is_empty()).then(|| (start, "standard".to_owned()))
     });
-    let explore_play = RwSignal::new(None::<(u32, String)>);
+    let explore_play = RwSignal::new(None::<String>);
     let show_fen = move |f: String| {
-        let n = explore_seq.get_untracked() + 1;
-        explore_seq.set(n);
-        explore_load.set(Some((n, f, "standard".to_owned())));
+        explore_load.set(Some((f, "standard".to_owned())));
     };
     // The board reports only real changes of position (a refused FEN leaves
     // it where it was and reports nothing), so a report is a new position.
@@ -82,9 +79,7 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
         }
     };
     let play_continuation = move |uci: String| {
-        let n = explore_seq.get_untracked() + 1;
-        explore_seq.set(n);
-        explore_play.set(Some((n, uci)));
+        explore_play.set(Some(uci));
     };
     // Open on what the board shows: the position you came with, or the start.
     {
@@ -350,8 +345,8 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
                         }
                     })
             }}
-            <div class="opening-layout" data-mode=move || opening_mode.get()>
-            <div class="opening-board" hidden=move || opening_mode.get() != "explorer" || rep_card.with(Option::is_some)>
+            <div class="opening-layout" data-mode=move || opening_mode.get().as_str()>
+            <div class="opening-board" hidden=move || opening_mode.get() != OpeningMode::Explorer || rep_card.with(Option::is_some)>
                 <Board
                     pgn=explore_pgn
                     title=Signal::derive(move || i18n::t(&language.get(), "openings.explorer").to_string())
@@ -372,21 +367,21 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
                     <h2>{move || i18n::t(&language.get(), "nav.openings")}</h2>
                     <div class="row-btns">
                         <button
-                            class=move || if opening_mode.get() == "explorer" { "chip active" } else { "chip" }
-                            on:click=move |_| opening_mode.set("explorer".into())
+                            class=move || if opening_mode.get() == OpeningMode::Explorer { "chip active" } else { "chip" }
+                            on:click=move |_| opening_mode.set(OpeningMode::Explorer)
                         >
                             {move || i18n::t(&language.get(), "openings.explorer")}
                         </button>
                         <button
-                            class=move || if opening_mode.get() == "repertoire" { "chip active" } else { "chip" }
-                            on:click=move |_| opening_mode.set("repertoire".into())
+                            class=move || if opening_mode.get() == OpeningMode::Repertoire { "chip active" } else { "chip" }
+                            on:click=move |_| opening_mode.set(OpeningMode::Repertoire)
                         >
                             {move || i18n::t(&language.get(), "openings.repertoires")}
                         </button>
                     </div>
                 </div>
                 {move || {
-                    if opening_mode.get() == "explorer" {
+                    if opening_mode.get() == OpeningMode::Explorer {
                         view! {
                             <div class="load">
                                 <select

@@ -12,7 +12,6 @@ use leptos::ev::MouseEvent;
 pub(crate) fn apply_ai_action(s: AppState) -> impl Fn(serde_json::Value) + Copy + 'static {
     let AppState {
         ai_shapes,
-        play_seq,
         play_uci,
         ..
     } = s;
@@ -67,9 +66,7 @@ pub(crate) fn apply_ai_action(s: AppState) -> impl Fn(serde_json::Value) + Copy 
         Some("clear") => ai_shapes.set(Vec::new()),
         Some("move") => {
             if let Some(uci) = action.get("uci").and_then(|v| v.as_str()) {
-                let seq = play_seq.get_untracked() + 1;
-                play_seq.set(seq);
-                play_uci.set(Some((seq, uci.to_owned())));
+                play_uci.set(Some(uci.to_owned()));
             }
         }
         _ => {}
@@ -143,7 +140,6 @@ pub(crate) fn ask_engine(s: AppState) -> impl Fn(String) + Copy + 'static {
         engine_reply_seq,
         fen,
         play_as,
-        play_seq,
         play_uci,
         selected_game_id,
         settings_depth,
@@ -180,9 +176,7 @@ pub(crate) fn ask_engine(s: AppState) -> impl Fn(String) + Copy + 'static {
             }
             match reply {
                 Ok(a) => {
-                    let seq = play_seq.get_untracked() + 1;
-                    play_seq.set(seq);
-                    play_uci.set(Some((seq, a.best_move)));
+                    play_uci.set(Some(a.best_move));
                 }
                 Err(error) => status.set(error),
             }
@@ -287,7 +281,7 @@ pub(crate) fn on_engine_play(s: AppState) -> impl Fn((String, String, String)) +
     } = s;
     let record_played_move = crate::handlers::record_played_move(s);
     move |(uci, san, fen_after): (String, String, String)| {
-        if !play_uci.with_untracked(|pending| pending.as_ref().is_some_and(|(_, mv)| *mv == uci)) {
+        if !play_uci.with_untracked(|pending| pending.as_deref() == Some(uci.as_str())) {
             return;
         }
         play_uci.set(None);
@@ -376,7 +370,6 @@ pub(crate) fn start_guess(s: AppState) -> impl Fn(i64) + Copy + 'static {
         practice_misses,
         practice_pgn,
         practice_sans,
-        practice_seq,
         practice_step,
         ..
     } = s;
@@ -405,9 +398,7 @@ pub(crate) fn start_guess(s: AppState) -> impl Fn(i64) + Copy + 'static {
                         &[("n", sans.len().to_string())],
                     ));
                     practice_pgn.set(line_pgn(&detail.fen, &[], &variant));
-                    let seq = practice_seq.get_untracked() + 1;
-                    practice_seq.set(seq);
-                    practice_goto.set(Some((seq, 0)));
+                    practice_goto.set(Some(0));
                     practice_game.set(Some(detail));
                 }
                 Err(e) => practice_feedback.set(e),
@@ -424,7 +415,6 @@ pub(crate) fn on_practice_move(s: AppState) -> impl Fn((String, String, String))
         practice_hits,
         practice_misses,
         practice_sans,
-        practice_seq,
         practice_step,
         ..
     } = s;
@@ -462,9 +452,7 @@ pub(crate) fn on_practice_move(s: AppState) -> impl Fn((String, String, String))
                 "status.d41",
                 &[("mv", sans[step].clone())],
             ));
-            let seq = practice_seq.get_untracked() + 1;
-            practice_seq.set(seq);
-            practice_goto.set(Some((seq, step)));
+            practice_goto.set(Some(step));
         }
     }
 }
@@ -477,7 +465,6 @@ pub(crate) fn advance_spar(s: AppState) -> impl Fn(String) + Copy + 'static {
         spar_finished,
         spar_play,
         spar_player,
-        spar_seq,
         spar_status,
         spar_thinking,
         ..
@@ -524,9 +511,7 @@ pub(crate) fn advance_spar(s: AppState) -> impl Fn(String) + Copy + 'static {
             }
             match reply {
                 Ok(a) if board.current().is_legal(&a.best_move) => {
-                    let seq = spar_seq.get_untracked() + 1;
-                    spar_seq.set(seq);
-                    spar_play.set(Some((seq, a.best_move)));
+                    spar_play.set(Some(a.best_move));
                 }
                 Ok(_) => {
                     spar_thinking.set(false);
@@ -593,7 +578,6 @@ pub(crate) fn request_match_move(s: AppState) -> impl Fn(String, u32) + Copy + '
         match_play,
         match_result,
         match_running,
-        match_seq,
         match_status,
         match_white,
         ..
@@ -650,9 +634,7 @@ pub(crate) fn request_match_move(s: AppState) -> impl Fn(String, u32) + Copy + '
                         match_running.set(false);
                         return;
                     }
-                    let seq = match_seq.get_untracked() + 1;
-                    match_seq.set(seq);
-                    match_play.set(Some((seq, mv.best_move)));
+                    match_play.set(Some(mv.best_move));
                 }
                 Err(error) => {
                     match_status.set(error);
@@ -706,7 +688,6 @@ pub(crate) fn start_match(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy
         match_play,
         match_result,
         match_running,
-        match_seq,
         match_start_fen,
         match_status,
         ..
@@ -733,8 +714,6 @@ pub(crate) fn start_match(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy
         match_result.set(String::new());
         match_status.set(i18n::t(&language.get(), "status.m27").into());
         match_play.set(None);
-        let seq = match_seq.get_untracked() + 1;
-        match_seq.set(seq);
         match_running.set(true);
         spawn_local(async move {
             for _ in 0..20 {
@@ -780,7 +759,6 @@ pub(crate) fn reset_match(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy
         match_play,
         match_result,
         match_running,
-        match_seq,
         match_start_fen,
         match_status,
         ..
@@ -792,8 +770,6 @@ pub(crate) fn reset_match(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy
         match_moves.set(Vec::new());
         match_result.set(String::new());
         match_status.set(String::new());
-        let seq = match_seq.get_untracked() + 1;
-        match_seq.set(seq);
         let start = if match_start_fen.get_untracked().trim().is_empty() {
             "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_owned()
         } else {

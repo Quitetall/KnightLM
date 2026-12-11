@@ -98,8 +98,15 @@ pub(super) fn candidates(w: &Widget, from: usize, to: usize) -> Vec<String> {
     w.current()
         .legal_moves()
         .into_iter()
-        .filter(|m| m.len() >= 4 && m[0..2] == f && m[2..4] == t)
+        .filter(|m| uci_squares(m) == Some((&f, &t)))
         .collect()
+}
+
+/// The squares a UCI move goes from and to. `None` for a drop (`P@e4`), which
+/// has no square it comes from, and for anything that is not a move.
+pub fn uci_squares(uci: &str) -> Option<(&str, &str)> {
+    let squares = (uci.get(0..2)?, uci.get(2..4)?);
+    (name_to_index(squares.0).is_some() && name_to_index(squares.1).is_some()).then_some(squares)
 }
 
 /// The move a premove from `from` to `to` would be, as Chess.com and Lichess
@@ -160,10 +167,10 @@ pub(super) fn is_promotion(cands: &[String]) -> bool {
 }
 
 pub(super) fn turn_color(w: &Widget) -> Color {
-    if w.fen().split_whitespace().nth(1) == Some("b") {
-        Color::Black
-    } else {
+    if white_to_move(&w.fen()) {
         Color::White
+    } else {
+        Color::Black
     }
 }
 
@@ -183,14 +190,42 @@ pub(super) fn describe(events: &[brick_chess::Event]) -> String {
     String::new()
 }
 
-pub(super) fn apply_play(w: &RwSignal<Widget>, uci: &str) -> Vec<brick_chess::Event> {
-    let mut widget = w.get();
-    let events = widget.apply(Command::Play {
-        san: None,
-        uci: Some(uci.to_owned()),
-    });
-    w.set(widget);
+/// Plays `uci` and sounds the result. Does not subscribe the caller: the
+/// `play` Effect runs this too.
+pub(super) fn play_uci(w: RwSignal<Widget>, uci: &str) -> Vec<brick_chess::Event> {
+    let events = w
+        .try_update(|widget| {
+            widget.apply(Command::Play {
+                san: None,
+                uci: Some(uci.to_owned()),
+            })
+        })
+        .unwrap_or_default();
+    if let Some(sound) = sound_for(&events) {
+        sound::play(sound);
+    }
     events
+}
+
+/// Tells `cb` about every move in `events`, as (uci, san, fen).
+pub(super) fn report_moves(
+    cb: Option<Callback<(String, String, String)>>,
+    events: &[brick_chess::Event],
+) {
+    let Some(cb) = cb else { return };
+    for event in events {
+        if let brick_chess::Event::Move { uci, san, fen } = event {
+            cb.run((uci.clone(), san.clone(), fen.clone()));
+        }
+    }
+}
+
+/// The result and the reason, when `events` end the game.
+pub(super) fn game_over(events: &[brick_chess::Event]) -> Option<(String, String)> {
+    events.iter().find_map(|event| match event {
+        brick_chess::Event::GameOver { result, reason } => Some((result.clone(), reason.clone())),
+        _ => None,
+    })
 }
 
 /// The CSS colour of a shape brush: a variable, so Settings can change it.
@@ -214,9 +249,35 @@ pub(super) fn display_xy(square: &str, orientation: Orientation) -> Option<(f64,
 }
 
 #[cfg(test)]
-mod premove_tests {
-    use super::premove_uci;
+mod tests {
+    use super::{game_over, premove_uci, uci_squares};
     use brick_chess::scene::{Color, Kind, PlacedPiece, name_to_index};
+
+    #[test]
+    fn the_board_ends_a_game_on_the_75_move_rule() {
+        let mut board = brick_chess::Widget::new();
+        board.apply(brick_chess::Command::LoadFen {
+            fen: "8/8/8/8/8/k7/8/K6R w - - 148 120".into(),
+        });
+        let mut play = |uci: &str| {
+            game_over(&board.apply(brick_chess::Command::Play {
+                san: None,
+                uci: Some(uci.into()),
+            }))
+        };
+        assert_eq!(play("h1h2"), None);
+        let (result, _) = play("a3b3").expect("150 moves without a capture or a pawn move");
+        assert_eq!(result, "1/2-1/2");
+    }
+
+    #[test]
+    fn only_a_move_between_two_squares_has_squares() {
+        assert_eq!(uci_squares("e2e4"), Some(("e2", "e4")));
+        assert_eq!(uci_squares("b7b8q"), Some(("b7", "b8")));
+        for not_squares in ["P@e4", "e2", "e2z9", "é2e4", ""] {
+            assert_eq!(uci_squares(not_squares), None, "{not_squares}");
+        }
+    }
 
     fn board(pieces: &[(&str, Color, Kind)]) -> [Option<PlacedPiece>; 64] {
         let mut board = [None; 64];

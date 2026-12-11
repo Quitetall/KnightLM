@@ -292,9 +292,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                                                 <td>
                                                     <button type="button" class="explorer-move" aria-label=label
                                                         on:click=move |_| {
-                                                            let seq = ctx.state.play_seq.get_untracked() + 1;
-                                                            ctx.state.play_seq.set(seq);
-                                                            play_uci.set(Some((seq, uci.clone())));
+                                                            play_uci.set(Some(uci.clone()));
                                                         }>{c.san}</button>
                                                 </td>
                                                 <td class="num">{c.games}</td>
@@ -565,7 +563,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                             load_fen=Signal::derive(move || preview.with(|line| {
                                 let line = line.as_ref()?;
                                 let ply = preview_ply.get();
-                                Some((ply as u32, line.fens.get(ply)?.clone(), line.position.variant.clone()))
+                                Some((line.fens.get(ply)?.clone(), line.position.variant.clone()))
                             }))
                             theme=Signal::derive(move || settings_theme.get())
                             pieces=Signal::derive(move || settings_pieces.get())
@@ -588,7 +586,10 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                             .into_any();
                         }
                         let n = rows.len().max(2) as f64;
-                        let pts: Vec<(f64, f64)> = rows.iter().map(eval_point).collect();
+                        let white_first = game_detail
+                            .with(|d| d.as_ref().is_none_or(|d| white_to_move(&d.fen)));
+                        let pts: Vec<(f64, f64)> =
+                            rows.iter().map(|row| eval_point(row, white_first)).collect();
                         let poly = pts
                             .iter()
                             .map(|(ply, y)| {
@@ -784,7 +785,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                     </button>
                     <button on:click=move |_| {
                         ctx.spar_fen.set(fen.get_untracked());
-                        ctx.practice_mode.set("spar".into());
+                        ctx.practice_mode.set(PracticeMode::Spar);
                         ctx.switch_tab.run(Tab::Practice);
                     }>{move || i18n::t(&language.get(), "practice.spar_from_here")}</button>
                     <button on:click=fetch_lines disabled=move || variant_only.get()>
@@ -798,7 +799,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                     </button>
                     <button on:click=move |_| {
                         ctx.opening_fen.set(fen.get_untracked());
-                        ctx.opening_mode.set("explorer".into());
+                        ctx.opening_mode.set(OpeningMode::Explorer);
                         ctx.switch_tab.run(Tab::Openings);
                     }>{move || i18n::t(&language.get(), "analysis.open_openings")}</button>
                 </div>
@@ -1003,7 +1004,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                             let n = r.moves.len().max(2) as f64;
                             // White's chances after each move, so the line reads one way.
                             let white_first = game_detail
-                                .with(|d| d.as_ref().is_none_or(|d| crate::review::white_first(&d.fen)));
+                                .with(|d| d.as_ref().is_none_or(|d| white_to_move(&d.fen)));
                             let points = crate::review::white_series(&r, white_first)
                                 .into_iter()
                                 .skip(1)

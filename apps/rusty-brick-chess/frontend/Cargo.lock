@@ -188,6 +188,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "brick-chess-analysis"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "btoi"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1246,6 +1253,7 @@ name = "rbc-frontend"
 version = "0.1.0"
 dependencies = [
  "brick-chess",
+ "brick-chess-analysis",
  "console_error_panic_hook",
  "gloo-net",
  "gloo-timers",

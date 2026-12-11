@@ -27,19 +27,7 @@ pub struct YourGame {
     pub fen: Option<String>,
     /// The review's labels for your moves, once reviewed.
     #[serde(default)]
-    pub counts: Option<Counts>,
-}
-
-/// How many of your moves the review gave each label.
-#[derive(Debug, Clone, PartialEq, Deserialize, Default)]
-#[serde(default)]
-pub struct Counts {
-    pub best: usize,
-    pub excellent: usize,
-    pub good: usize,
-    pub inaccuracy: usize,
-    pub mistake: usize,
-    pub blunder: usize,
+    pub counts: Option<LabelCounts>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -68,5 +56,5 @@ pub async fn you(player: &str) -> Result<You, String> {
     } else {
         format!("/api/you?player={}", encode(player))
     };
-    json_or_error(Request::get(&url).send().await.map_err(|e| e.to_string())?).await
+    get(&url).json().await
 }

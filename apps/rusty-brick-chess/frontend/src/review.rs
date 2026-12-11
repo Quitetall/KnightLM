@@ -7,10 +7,18 @@
 //! labels (a drop in winning chances of 10 points is an inaccuracy, 20 a
 //! mistake, 30 a blunder) and Lichess game accuracy.
 
-use crate::api::{AnalyzedMove, GameReport, LabelCounts};
+use crate::api::{AnalyzedMove, GameReport, LabelCounts, MoveLabel};
+use crate::model::white_to_move;
+use brick_chess::{Command, Event, Widget};
 
-/// The labels the review counts, best first, as the report names them.
-pub const LABELS: [&str; 5] = ["best", "good", "inaccuracy", "mistake", "blunder"];
+/// The labels the review counts, best first.
+pub const LABELS: [MoveLabel; 5] = [
+    MoveLabel::Best,
+    MoveLabel::Good,
+    MoveLabel::Inaccuracy,
+    MoveLabel::Mistake,
+    MoveLabel::Blunder,
+];
 
 /// One position of the game: its FEN and the move that led to it.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,70 +34,73 @@ pub struct Played {
     pub uci: String,
 }
 
-/// Replay `sans` from `fen`. Stops at the first move that does not play, so
-/// the result always holds the start position.
-pub fn replay(fen: &str, sans: &[String], variant: &str) -> Vec<Step> {
-    let mut board = brick_chess::Widget::new();
+/// A board at `fen`, or `None` when the FEN does not load (the board would
+/// still show the start position). A refused variant is not an error: horde and
+/// racing kings cannot be set on the start position `SetVariant` is tried on.
+fn board_at(fen: &str, variant: &str) -> Option<Widget> {
+    let mut board = Widget::new();
     if variant != "standard" && !variant.is_empty() {
-        board.apply(brick_chess::Command::SetVariant {
+        board.apply(Command::SetVariant {
             variant: variant.to_owned(),
         });
     }
-    board.apply(brick_chess::Command::LoadFen {
+    let loaded = board.apply(Command::LoadFen {
         fen: fen.to_owned(),
     });
+    let refused = loaded.iter().any(|e| matches!(e, Event::Error { .. }));
+    (!refused).then_some(board)
+}
+
+/// Plays one move, given as SAN or as UCI: the move and the FEN after it, if it
+/// is legal.
+fn play(board: &mut Widget, san: Option<String>, uci: Option<String>) -> Option<(Played, String)> {
+    board
+        .apply(Command::Play { san, uci })
+        .into_iter()
+        .find_map(|event| match event {
+            Event::Move { uci, san, fen } => Some((Played { san, uci }, fen)),
+            _ => None,
+        })
+}
+
+/// Replay `sans` from `fen`. Stops at the first move that does not play, so
+/// the result always holds the start position.
+pub fn replay(fen: &str, sans: &[String], variant: &str) -> Vec<Step> {
+    let Some(mut board) = board_at(fen, variant) else {
+        return vec![Step {
+            fen: fen.to_owned(),
+            played: None,
+        }];
+    };
     let mut steps = vec![Step {
         fen: board.fen(),
         played: None,
     }];
     for san in sans {
-        let moved = board
-            .apply(brick_chess::Command::Play {
-                san: Some(san.clone()),
-                uci: None,
-            })
-            .into_iter()
-            .find_map(|event| match event {
-                brick_chess::Event::Move { uci, san, fen } => Some((uci, san, fen)),
-                _ => None,
-            });
-        let Some((uci, san, fen)) = moved else {
+        let Some((played, fen)) = play(&mut board, Some(san.clone()), None) else {
             break;
         };
         steps.push(Step {
             fen,
-            played: Some(Played { san, uci }),
+            played: Some(played),
         });
     }
     steps
 }
 
-/// The SAN of `uci` in `fen`, if it is legal there.
-pub fn san_of(fen: &str, uci: &str, variant: &str) -> Option<String> {
-    let mut board = brick_chess::Widget::new();
-    if variant != "standard" && !variant.is_empty() {
-        board.apply(brick_chess::Command::SetVariant {
-            variant: variant.to_owned(),
-        });
-    }
-    board.apply(brick_chess::Command::LoadFen {
-        fen: fen.to_owned(),
-    });
-    board
-        .apply(brick_chess::Command::Play {
-            san: None,
-            uci: Some(uci.to_owned()),
-        })
-        .into_iter()
-        .find_map(|event| match event {
-            brick_chess::Event::Move { san, .. } => Some(san),
-            _ => None,
-        })
+/// The moves of an engine line (UCI from `fen`), each with the FEN after it.
+/// `None` when one is not legal where it is played.
+pub fn play_line(fen: &str, uci: &[String], variant: &str) -> Option<Vec<(Played, String)>> {
+    let mut board = board_at(fen, variant)?;
+    uci.iter()
+        .map(|mv| play(&mut board, None, Some(mv.clone())))
+        .collect()
 }
 
-/// Whether White makes the first move of a game starting at `fen`.
-pub fn white_first(fen: &str) -> bool {
-    fen.split_whitespace().nth(1) != Some("b")
+/// The SAN of `uci` in `fen`, if it is legal there.
+pub fn san_of(fen: &str, uci: &str, variant: &str) -> Option<String> {
+    let line = play_line(fen, &[uci.to_owned()], variant)?;
+    line.into_iter().next().map(|(played, _)| played.san)
 }
 
 /// Whether the move at `ply` (0 = the first move) is White's.
@@ -122,12 +133,12 @@ pub fn drop(m: &AnalyzedMove) -> f64 {
 /// the costliest first, at most `limit`, then in game order. With none, the
 /// costliest inaccuracies stand in.
 pub fn key_moments(report: &GameReport, limit: usize) -> Vec<usize> {
-    let pick = |labels: &[&str]| {
+    let pick = |wanted: fn(MoveLabel) -> bool| {
         let mut plies: Vec<usize> = report
             .moves
             .iter()
             .enumerate()
-            .filter(|(_, m)| labels.contains(&m.lichess.as_str()))
+            .filter(|(_, m)| wanted(m.lichess))
             .map(|(ply, _)| ply)
             .collect();
         plies.sort_by(|a, b| drop(&report.moves[*b]).total_cmp(&drop(&report.moves[*a])));
@@ -135,9 +146,9 @@ pub fn key_moments(report: &GameReport, limit: usize) -> Vec<usize> {
         plies.sort_unstable();
         plies
     };
-    let serious = pick(&["mistake", "blunder"]);
+    let serious = pick(MoveLabel::is_serious);
     if serious.is_empty() {
-        pick(&["inaccuracy"])
+        pick(MoveLabel::is_error)
     } else {
         serious
     }
@@ -156,65 +167,70 @@ pub fn tally(counts: &LabelCounts) -> [usize; 5] {
 }
 
 /// The annotation glyph for a label ("" for one that needs none).
-pub fn glyph(label: &str) -> &'static str {
+pub fn glyph(label: MoveLabel) -> &'static str {
     match label {
-        "inaccuracy" => "?!",
-        "mistake" => "?",
-        "blunder" => "??",
-        "best" => "★",
-        "good" => "✓",
-        _ => "",
+        MoveLabel::Inaccuracy => "?!",
+        MoveLabel::Mistake => "?",
+        MoveLabel::Blunder => "??",
+        MoveLabel::Best => "★",
+        MoveLabel::Good => "✓",
+        MoveLabel::Excellent | MoveLabel::Unknown => "",
     }
+}
+
+/// The PGN code (NAG) of an error's glyph: 6 is "?!", 2 is "?", 4 is "??".
+pub fn nag(label: MoveLabel) -> Option<i64> {
+    match label {
+        MoveLabel::Inaccuracy => Some(6),
+        MoveLabel::Mistake => Some(2),
+        MoveLabel::Blunder => Some(4),
+        _ => None,
+    }
+}
+
+/// The translation key of a label's name.
+pub fn label_key(label: MoveLabel) -> &'static str {
+    match label {
+        MoveLabel::Best => "review.label.best",
+        MoveLabel::Inaccuracy => "review.label.inaccuracy",
+        MoveLabel::Mistake => "review.label.mistake",
+        MoveLabel::Blunder => "review.label.blunder",
+        MoveLabel::Excellent | MoveLabel::Good | MoveLabel::Unknown => "review.label.good",
+    }
+}
+
+/// The number of the move at `ply` (0 = the first move) in a game starting at
+/// `start_fen`, and whether it is White's. The FEN may come from an imported
+/// game, so its own number can be anything.
+pub fn numbered(ply: usize, start_fen: &str) -> (usize, bool) {
+    let first = start_fen
+        .split_whitespace()
+        .nth(5)
+        .and_then(|n| n.parse::<usize>().ok())
+        .unwrap_or(1)
+        .max(1);
+    // Plies counted as if the game had started with White.
+    let offset = ply + usize::from(!white_to_move(start_fen));
+    (first.saturating_add(offset / 2), offset.is_multiple_of(2))
 }
 
 /// "12." for White's move, "12…" for Black's, counting from the start FEN's
 /// move number.
 pub fn move_number(ply: usize, start_fen: &str) -> String {
-    let first = start_fen
-        .split_whitespace()
-        .nth(5)
-        .and_then(|n| n.parse::<usize>().ok())
-        .unwrap_or(1);
-    let wf = white_first(start_fen);
-    // Plies counted as if the game had started with White.
-    let offset = ply + usize::from(!wf);
-    let number = first + offset / 2;
-    if offset.is_multiple_of(2) {
-        format!("{number}.")
-    } else {
-        format!("{number}…")
-    }
+    let (number, white) = numbered(ply, start_fen);
+    format!("{number}{}", if white { "." } else { "…" })
 }
 
 /// An engine line (UCI moves from `fen`) as numbered SAN: "3… a6 4. Ba4 Nf6".
 /// `None` when a move is not legal where it is played.
 pub fn line_text(fen: &str, uci: &[String], variant: &str) -> Option<String> {
-    let mut board = brick_chess::Widget::new();
-    if variant != "standard" && !variant.is_empty() {
-        board.apply(brick_chess::Command::SetVariant {
-            variant: variant.to_owned(),
-        });
-    }
-    board.apply(brick_chess::Command::LoadFen {
-        fen: fen.to_owned(),
-    });
     let mut out = Vec::with_capacity(uci.len());
-    for (ply, mv) in uci.iter().enumerate() {
-        let san = board
-            .apply(brick_chess::Command::Play {
-                san: None,
-                uci: Some(mv.clone()),
-            })
-            .into_iter()
-            .find_map(|event| match event {
-                brick_chess::Event::Move { san, .. } => Some(san),
-                _ => None,
-            })?;
-        let number = move_number(ply, fen);
-        if ply == 0 || number.ends_with('.') {
-            out.push(format!("{number} {san}"));
+    for (ply, (played, _)) in play_line(fen, uci, variant)?.into_iter().enumerate() {
+        let (_, white) = numbered(ply, fen);
+        if ply == 0 || white {
+            out.push(format!("{} {}", move_number(ply, fen), played.san));
         } else {
-            out.push(san);
+            out.push(played.san);
         }
     }
     Some(out.join(" "))
@@ -231,7 +247,7 @@ pub fn turning_point(report: &GameReport) -> Option<usize> {
         .moves
         .iter()
         .enumerate()
-        .filter(|(_, m)| m.lichess == "mistake" || m.lichess == "blunder")
+        .filter(|(_, m)| m.lichess.is_serious())
         .max_by(|a, b| drop(a.1).total_cmp(&drop(b.1)))
         .map(|(ply, _)| ply)
 }
@@ -257,15 +273,15 @@ mod tests {
     }
 
     use super::*;
-    use crate::api::{AnalyzedMove, GameReport, LabelCounts};
+    use crate::api::{AnalyzedMove, GameReport, LabelCounts, MoveLabel};
+    use MoveLabel::{Best, Blunder, Good, Inaccuracy, Mistake};
 
-    fn mv(san: &str, label: &str, before: f64, after: f64) -> AnalyzedMove {
+    fn mv(san: &str, label: MoveLabel, before: f64, after: f64) -> AnalyzedMove {
         AnalyzedMove {
             ply: 0,
             san: san.into(),
             uci: String::new(),
-            lichess: label.into(),
-            expected_points: label.into(),
+            lichess: label,
             win_before: before,
             win_after: after,
             accuracy: 0.0,
@@ -313,8 +329,8 @@ mod tests {
     fn the_series_is_from_whites_side_throughout() {
         // White keeps 55%; Black's reply leaves Black on 30%, i.e. White on 70%.
         let r = report(vec![
-            mv("e4", "best", 52.0, 55.0),
-            mv("f6", "mistake", 45.0, 30.0),
+            mv("e4", Best, 52.0, 55.0),
+            mv("f6", Mistake, 45.0, 30.0),
         ]);
         assert_eq!(white_series(&r, true), vec![52.0, 55.0, 70.0]);
         // With Black to move first, the first entry is Black's view turned.
@@ -324,19 +340,62 @@ mod tests {
     #[test]
     fn key_moments_are_the_costliest_serious_errors_in_game_order() {
         let r = report(vec![
-            mv("a", "mistake", 50.0, 28.0),
-            mv("b", "inaccuracy", 50.0, 38.0),
-            mv("c", "blunder", 60.0, 10.0),
-            mv("d", "mistake", 50.0, 29.0),
+            mv("a", Mistake, 50.0, 28.0),
+            mv("b", Inaccuracy, 50.0, 38.0),
+            mv("c", Blunder, 60.0, 10.0),
+            mv("d", Mistake, 50.0, 29.0),
         ]);
         assert_eq!(key_moments(&r, 2), vec![0, 2]);
         assert_eq!(turning_point(&r), Some(2));
         let calm = report(vec![
-            mv("a", "good", 50.0, 49.0),
-            mv("b", "inaccuracy", 50.0, 38.0),
+            mv("a", Good, 50.0, 49.0),
+            mv("b", Inaccuracy, 50.0, 38.0),
         ]);
         assert_eq!(key_moments(&calm, 3), vec![1]);
         assert_eq!(turning_point(&calm), None);
+    }
+
+    #[test]
+    fn every_error_has_its_glyph_and_the_nag_of_that_glyph() {
+        // NAG 5 is "!?": an inaccuracy must not be saved as an interesting move.
+        let marked: Vec<_> = LABELS.map(|l| (glyph(l), nag(l))).into_iter().collect();
+        assert_eq!(
+            marked,
+            [
+                ("★", None),
+                ("✓", None),
+                ("?!", Some(6)),
+                ("?", Some(2)),
+                ("??", Some(4)),
+            ]
+        );
+        assert!(LABELS.iter().all(|l| l.is_error() == nag(*l).is_some()));
+    }
+
+    #[test]
+    fn a_label_reads_and_shows_under_the_same_name() {
+        let read = |name: &str| {
+            serde_json::from_value::<MoveLabel>(name.into()).expect("any label name loads")
+        };
+        for label in LABELS {
+            assert_eq!(read(&label.to_string()), label);
+        }
+        assert_eq!(read("brilliant"), MoveLabel::Unknown);
+    }
+
+    #[test]
+    fn a_position_that_does_not_load_is_not_played_from_the_start_position() {
+        let bad = "not a fen";
+        let e4: Vec<String> = vec!["e2e4".into()];
+        assert_eq!(
+            replay(bad, &["e4".into()], "standard"),
+            vec![Step {
+                fen: bad.into(),
+                played: None
+            }]
+        );
+        assert_eq!(san_of(bad, "e2e4", "standard"), None);
+        assert_eq!(line_text(bad, &e4, "standard"), None);
     }
 
     #[test]
@@ -360,5 +419,7 @@ mod tests {
         let black_first = "8/8/8/8/8/8/k7/K7 b - - 0 30";
         assert_eq!(move_number(0, black_first), "30…");
         assert_eq!(move_number(1, black_first), "31.");
+        let huge = format!("8/8/8/8/8/8/k7/K7 b - - 0 {}", usize::MAX);
+        assert_eq!(move_number(1, &huge), format!("{}.", usize::MAX));
     }
 }

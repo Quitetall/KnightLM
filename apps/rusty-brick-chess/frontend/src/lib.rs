@@ -1,12 +1,24 @@
 //! RustyBrickChess frontend — a Leptos, En-Croissant-shaped app.
 
-pub mod ai_api;
-pub mod api;
-pub mod board;
+// A panic anywhere stops the whole app until a reload.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo
+    )
+)]
+
+mod ai_api;
+mod api;
+mod board;
 mod handlers;
-pub mod i18n;
-pub mod markdown;
-pub mod sound;
+mod i18n;
+mod markdown;
+mod sound;
 mod views;
 
 use gloo_timers::future::TimeoutFuture;
@@ -18,19 +30,28 @@ use wasm_bindgen::closure::Closure;
 use board::Keybinds;
 
 mod colors;
+mod focus;
 mod latest;
 mod look;
 mod model;
 mod review;
 #[cfg(test)]
 mod source_rules;
+mod store;
 use model::*;
 use views::AppState;
 
 #[component]
 pub fn App() -> impl IntoView {
     let state = AppState::new();
-    provide_context(board::DefaultTheme(state.settings_theme.into()));
+    provide_context(board::BoardLook {
+        theme: state.settings_theme.into(),
+        pieces: state.settings_pieces.into(),
+        light: state.settings_light.into(),
+        dark: state.settings_dark.into(),
+        coords: state.settings_coords.into(),
+        lang: state.language.into(),
+    });
     let AppState {
         tab,
         workspaces,
@@ -49,7 +70,6 @@ pub fn App() -> impl IntoView {
         tree_current,
         ann_ply,
         shapes,
-        goto_seq,
         settings_theme,
         settings_pieces,
         settings_light,
@@ -62,7 +82,6 @@ pub fn App() -> impl IntoView {
         settings_hash,
         settings_syzygy,
         settings_variant_engine,
-        settings_online,
         animate_last_move,
         sound_enabled,
         sound_theme,
@@ -166,7 +185,6 @@ pub fn App() -> impl IntoView {
                 settings_hash.set(s.hash_mb);
                 settings_syzygy.set(s.syzygy_path.unwrap_or_default());
                 settings_variant_engine.set(s.variant_engine_path.unwrap_or_default());
-                settings_online.set(s.online_explorer);
                 animate_last_move.set(s.animate_last_move);
                 sound_enabled.set(s.sound_enabled);
                 sound_theme.set(s.sound_theme);
@@ -390,13 +408,7 @@ pub fn App() -> impl IntoView {
         if restored_tab == Some(Tab::Analysis) {
             activate_workspace(active);
         } else {
-            let page_kind = match restored_tab {
-                Some(Tab::Database) => Some("database"),
-                Some(Tab::Openings) => Some("openings"),
-                Some(Tab::Puzzles) => Some("puzzles"),
-                _ => None,
-            };
-            if let Some(kind) = page_kind {
+            if let Some(kind) = restored_tab.and_then(WorkspaceKind::of_page) {
                 if let Some(key) = session
                     .workspaces
                     .iter()
@@ -418,7 +430,7 @@ pub fn App() -> impl IntoView {
                 board_variant.set(ws.variant.clone());
                 variant_only.set(ws.preview_only);
                 tree_ply.set(ws.ply);
-                goto_sig.set(Some((goto_seq.get_untracked() + 1, ws.ply)));
+                goto_sig.set(Some(ws.ply));
             }
             if let Some(t) = restored_tab {
                 tab.set(t);
@@ -580,6 +592,7 @@ pub fn App() -> impl IntoView {
     Effect::new(move |_| {
         let detail = game_detail.get();
         if let Some(d) = detail {
+            selected_title.set(d.title());
             tag_event.set(d.event.unwrap_or_default());
             tag_site.set(d.site.unwrap_or_default());
             tag_date.set(d.date.unwrap_or_default());
@@ -606,7 +619,6 @@ pub fn App() -> impl IntoView {
                     record_moves.set(false);
                 }
             }
-            selected_title.set(format!("{} vs {} · {}", d.white, d.black, d.result));
         }
     });
 
@@ -1040,7 +1052,7 @@ pub fn App() -> impl IntoView {
                                     {move || i18n::t(&language.get(), "settings.configure")}
                                 </button>
                                 <button on:click=move |_| {
-                                    practice_mode.set("engine".into());
+                                    practice_mode.set(PracticeMode::Engine);
                                     switch_tab(Tab::Practice);
                                 }>{move || i18n::t(&language.get(), "practice.match")}</button>
                                 <button on:click=move |_| switch_tab(Tab::Play)>
@@ -1092,13 +1104,7 @@ fn global_keys(state: AppState) {
         let key = ev.key();
         let ctrl = ev.ctrl_key() || ev.meta_key();
         let alt = ev.alt_key();
-        let typing = ev
-            .target()
-            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-            .is_some_and(|el| {
-                matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT")
-                    || el.closest("[contenteditable]").ok().flatten().is_some()
-            });
+        let typing = focus::typing(&ev);
         if state.palette_open.get_untracked() || state.keys_open.get_untracked() {
             if key == "Escape" {
                 ev.prevent_default();

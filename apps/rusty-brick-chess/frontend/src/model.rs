@@ -1,7 +1,33 @@
 //! Pure data types and helpers shared by the app (no reactive state).
 
-use crate::api;
+use crate::{api, store};
+use brick_chess_analysis::Eval;
+
 use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
+
+/// The standard starting position.
+pub const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+/// The variants a board plays: the value the server knows and the label shown,
+/// in the order the variant pickers list them.
+pub const VARIANTS: [(&str, &str); 9] = [
+    ("standard", "Standard"),
+    ("chess960", "Chess960"),
+    ("atomic", "Atomic"),
+    ("antichess", "Antichess"),
+    ("kingofthehill", "King of the Hill"),
+    ("3check", "Three-check"),
+    ("crazyhouse", "Crazyhouse"),
+    ("racingkings", "Racing Kings"),
+    ("horde", "Horde"),
+];
+
+/// Whether White is to move at `fen`; a FEN without a side field counts as
+/// White's move.
+pub fn white_to_move(fen: &str) -> bool {
+    fen.split_whitespace().nth(1) != Some("b")
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -77,8 +103,128 @@ pub struct AnalysisPosition {
     pub node: String,
 }
 
-pub fn default_workspace_kind() -> String {
-    "analysis".into()
+/// What the Practice page trains.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PracticeMode {
+    Guess,
+    Spar,
+    Engine,
+}
+
+/// What the Openings page shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum OpeningMode {
+    Explorer,
+    Repertoire,
+}
+
+impl OpeningMode {
+    /// The name the stylesheet knows it by.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Explorer => "explorer",
+            Self::Repertoire => "repertoire",
+        }
+    }
+}
+
+/// How the puzzle on the board is going.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PuzzleState {
+    Waiting,
+    Correct,
+    Wrong,
+    Solved,
+}
+
+impl PuzzleState {
+    /// The name the stylesheet knows it by.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Waiting => "",
+            Self::Correct => "correct",
+            Self::Wrong => "wrong",
+            Self::Solved => "solved",
+        }
+    }
+}
+
+/// What a workspace tab shows. Saved in the session, and sent to the server,
+/// as `as_str`; a name this version does not know is an analysis tab.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(from = "String", into = "&'static str")]
+pub enum WorkspaceKind {
+    #[default]
+    Analysis,
+    /// A blank tab showing the New tab page.
+    New,
+    Database,
+    Openings,
+    Puzzles,
+    Review,
+    Assistant,
+}
+
+impl WorkspaceKind {
+    const ALL: [Self; 7] = [
+        Self::Analysis,
+        Self::New,
+        Self::Database,
+        Self::Openings,
+        Self::Puzzles,
+        Self::Review,
+        Self::Assistant,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Analysis => "analysis",
+            Self::New => "new",
+            Self::Database => "database",
+            Self::Openings => "openings",
+            Self::Puzzles => "puzzles",
+            Self::Review => "review",
+            Self::Assistant => "assistant",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == name)
+    }
+
+    /// The page a tab of this kind shows.
+    pub fn tab(self) -> Tab {
+        match self {
+            Self::Analysis => Tab::Analysis,
+            Self::New => Tab::Blank,
+            Self::Database => Tab::Database,
+            Self::Openings => Tab::Openings,
+            Self::Puzzles => Tab::Puzzles,
+            Self::Review => Tab::Review,
+            Self::Assistant => Tab::Assistant,
+        }
+    }
+
+    /// The kind of tab that holds `page`, for the pages that have one tab each.
+    pub fn of_page(page: Tab) -> Option<Self> {
+        [Self::Database, Self::Openings, Self::Puzzles]
+            .into_iter()
+            .find(|kind| kind.tab() == page)
+    }
+}
+
+impl From<String> for WorkspaceKind {
+    fn from(name: String) -> Self {
+        Self::parse(&name).unwrap_or_default()
+    }
+}
+
+impl From<WorkspaceKind> for &'static str {
+    fn from(kind: WorkspaceKind) -> Self {
+        kind.as_str()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -125,7 +271,7 @@ impl BoardRef {
     /// The position the board starts from.
     pub fn start(&self) -> &str {
         if self.start_fen.is_empty() {
-            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+            START_FEN
         } else {
             &self.start_fen
         }
@@ -133,6 +279,25 @@ impl BoardRef {
 }
 
 impl Workspace {
+    /// A tab with nothing in it yet.
+    pub fn new(key: u32, kind: WorkspaceKind, title: String) -> Self {
+        Self {
+            key,
+            kind,
+            game_id: None,
+            title,
+            pgn: String::new(),
+            ply: 0,
+            variant: default_variant(),
+            preview_only: false,
+            moves: Vec::new(),
+            boards: Vec::new(),
+            active_board: 0,
+            server_id: None,
+            session_id: None,
+        }
+    }
+
     /// The board this workspace is looking at, if it has any.
     pub fn active_board_ref(&self) -> Option<&BoardRef> {
         self.boards.get(self.active_board)
@@ -163,8 +328,8 @@ fn default_draft() -> String {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Workspace {
     pub key: u32,
-    #[serde(default = "default_workspace_kind")]
-    pub kind: String,
+    #[serde(default)]
+    pub kind: WorkspaceKind,
     pub game_id: Option<i64>,
     // Saved sessions outlive the code that wrote them: every field but the
     // key has a default, so a session from an older version restores.
@@ -241,21 +406,14 @@ fn remember_cookie(id: &str) {
 /// of them; holding both means "clear localStorage and reload" still finds the
 /// session the server is holding, which is the whole point of storing it.
 pub fn client_id() -> String {
-    let storage = web_sys::window().and_then(|w| w.local_storage().ok().flatten());
-    if let Some(id) = storage
-        .as_ref()
-        .and_then(|storage| storage.get_item(CLIENT_KEY).ok().flatten())
-        .filter(|id| id.len() >= 8)
-    {
+    if let Some(id) = store::get(CLIENT_KEY).filter(|id| id.len() >= 8) {
         remember_cookie(&id);
         return id;
     }
     if let Some(id) = cookie_client_id() {
         // Restore the id the browser forgot, so the server session is reused
         // rather than abandoned under a new name.
-        if let Some(storage) = storage.as_ref() {
-            let _ = storage.set_item(CLIENT_KEY, &id);
-        }
+        store::set(CLIENT_KEY, &id);
         return id;
     }
     let id = format!(
@@ -263,9 +421,7 @@ pub fn client_id() -> String {
         js_sys::Date::now() as u64,
         (js_sys::Math::random() * 1_000_000_000.0) as u64
     );
-    if let Some(storage) = storage.as_ref() {
-        let _ = storage.set_item(CLIENT_KEY, &id);
-    }
+    store::set(CLIENT_KEY, &id);
     remember_cookie(&id);
     id
 }
@@ -320,39 +476,19 @@ pub fn tab_from_name(name: &str) -> Option<Tab> {
 }
 
 pub fn read_session() -> Option<Session> {
-    let storage = web_sys::window()?.local_storage().ok().flatten()?;
-    let raw = storage.get_item(SESSION_KEY).ok().flatten()?;
-    serde_json::from_str(&raw).ok()
+    store::get_json(SESSION_KEY)
 }
 
 pub fn read_recent_files() -> Vec<(String, usize)> {
-    let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
-        return Vec::new();
-    };
-    storage
-        .get_item(RECENT_FILES_KEY)
-        .ok()
-        .flatten()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default()
+    store::get_json(RECENT_FILES_KEY).unwrap_or_default()
 }
 
 pub fn write_recent_files(files: &[(String, usize)]) {
-    let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
-        return;
-    };
-    if let Ok(raw) = serde_json::to_string(files) {
-        let _ = storage.set_item(RECENT_FILES_KEY, &raw);
-    }
+    store::set_json(RECENT_FILES_KEY, files);
 }
 
 pub fn write_session(session: &Session) {
-    let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
-        return;
-    };
-    if let Ok(raw) = serde_json::to_string(session) {
-        let _ = storage.set_item(SESSION_KEY, &raw);
-    }
+    store::set_json(SESSION_KEY, session);
 }
 
 #[derive(Clone, Debug)]
@@ -365,12 +501,12 @@ pub struct TreeItem {
     pub clock: Option<String>,
 }
 
-/// Save a PGN as a file the browser downloads (a Blob, so large games are fine).
-pub fn download_pgn(name: &str, pgn: &str) {
+/// Saves text as a file the browser downloads (a Blob, so large files are fine).
+pub fn download(name: &str, text: &str) {
     let Some(document) = web_sys::window().and_then(|window| window.document()) else {
         return;
     };
-    let parts = js_sys::Array::of1(&wasm_bindgen::JsValue::from_str(pgn));
+    let parts = js_sys::Array::of1(&wasm_bindgen::JsValue::from_str(text));
     let Ok(blob) = web_sys::Blob::new_with_str_sequence(&parts) else {
         return;
     };
@@ -384,25 +520,41 @@ pub fn download_pgn(name: &str, pgn: &str) {
         anchor.set_download(name);
         anchor.click();
     }
-    let _ = web_sys::Url::revoke_object_url(&url);
+    // Later, not now: a desktop webview may still be reading it.
+    gloo_timers::callback::Timeout::new(60_000, move || {
+        let _ = web_sys::Url::revoke_object_url(&url);
+    })
+    .forget();
 }
 
-pub fn download_text(name: &str, text: &str) {
-    let Some(window) = web_sys::window() else {
+/// How `read_file_as` reads a file.
+#[derive(Clone, Copy)]
+pub enum ReadAs {
+    Text,
+    DataUrl,
+}
+
+/// Reads a picked or dropped file and calls `done` with its contents, or with
+/// `None` when the browser could not read it (a folder, a file that is gone).
+pub fn read_file_as(
+    file: &web_sys::File,
+    how: ReadAs,
+    done: impl FnOnce(Option<String>) + 'static,
+) {
+    let Ok(reader) = web_sys::FileReader::new() else {
+        done(None);
         return;
     };
-    let Some(document) = window.document() else {
-        return;
+    let finished = reader.clone();
+    // `loadend` comes after a failed read too; `load` only after a good one.
+    let on_end = Closure::once_into_js(move || {
+        done(finished.result().ok().and_then(|value| value.as_string()));
+    });
+    reader.set_onloadend(Some(on_end.unchecked_ref()));
+    let _ = match how {
+        ReadAs::Text => reader.read_as_text(file),
+        ReadAs::DataUrl => reader.read_as_data_url(file),
     };
-    let encoded = js_sys::encode_uri_component(text);
-    let href = format!("data:text/markdown;charset=utf-8,{encoded}");
-    if let Ok(anchor) = document.create_element("a") {
-        let _ = anchor.set_attribute("href", &href);
-        let _ = anchor.set_attribute("download", name);
-        if let Ok(element) = anchor.dyn_into::<web_sys::HtmlElement>() {
-            element.click();
-        }
-    }
 }
 
 pub fn clock_of(node: &api::PgnNode) -> Option<String> {
@@ -479,32 +631,65 @@ pub fn plain_items(sans: &[String]) -> Vec<TreeItem> {
 }
 
 pub fn line_pgn(fen: &str, sans: &[String], variant: &str) -> String {
-    let standard = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-    let black_start = fen.split_whitespace().nth(1) == Some("b");
     let mut out = String::new();
     let mut has_tags = false;
     if !variant.is_empty() && variant != "standard" {
         out.push_str(&format!("[Variant \"{variant}\"]\n"));
         has_tags = true;
     }
-    if fen != standard && !fen.is_empty() {
+    if fen != START_FEN && !fen.is_empty() {
         out.push_str(&format!("[SetUp \"1\"]\n[FEN \"{fen}\"]\n"));
         has_tags = true;
     }
     if has_tags {
         out.push('\n');
     }
-    for (i, san) in sans.iter().enumerate() {
-        if i == 0 && black_start {
-            out.push_str("1... ");
-        } else if i % 2 == 0 {
-            out.push_str(&format!("{}. ", i / 2 + 1));
+    for (ply, san) in sans.iter().enumerate() {
+        let (number, white) = crate::review::numbered(ply, fen);
+        if white {
+            out.push_str(&format!("{number}. "));
+        } else if ply == 0 {
+            out.push_str(&format!("{number}... "));
         }
         out.push_str(san);
         out.push(' ');
     }
     out.push('*');
     out
+}
+
+/// "White vs Black · 1-0", and the variant when it is not standard chess.
+pub fn game_title(white: &str, black: &str, result: &str, variant: Option<&str>) -> String {
+    let title = format!("{white} vs {black} · {result}");
+    match variant.filter(|variant| *variant != "standard") {
+        Some(variant) => format!("{title} · {variant}"),
+        None => title,
+    }
+}
+
+impl api::GameDetail {
+    /// The main line.
+    pub fn sans(&self) -> Vec<String> {
+        self.moves.split_whitespace().map(str::to_owned).collect()
+    }
+
+    pub fn variant_name(&self) -> &str {
+        self.variant.as_deref().unwrap_or("standard")
+    }
+
+    /// The main line as a PGN for a board.
+    pub fn pgn(&self) -> String {
+        line_pgn(&self.fen, &self.sans(), self.variant_name())
+    }
+
+    pub fn title(&self) -> String {
+        game_title(
+            &self.white,
+            &self.black,
+            &self.result,
+            self.variant.as_deref(),
+        )
+    }
 }
 
 pub fn find_annotation<'a>(
@@ -557,12 +742,8 @@ pub fn pieces_from_fen(fen: &str) -> [Option<char>; 64] {
     out
 }
 
-pub fn fen_from_editor(
-    pieces: &[Option<char>; 64],
-    turn: &str,
-    castling: &str,
-    ep: &str,
-) -> String {
+/// The placement field of a FEN, the reverse of `pieces_from_fen`.
+pub fn placement_from_pieces(pieces: &[Option<char>; 64]) -> String {
     let mut placement = String::new();
     for rank in (0..8).rev() {
         let mut empty = 0;
@@ -585,6 +766,16 @@ pub fn fen_from_editor(
             placement.push('/');
         }
     }
+    placement
+}
+
+pub fn fen_from_editor(
+    pieces: &[Option<char>; 64],
+    turn: &str,
+    castling: &str,
+    ep: &str,
+) -> String {
+    let placement = placement_from_pieces(pieces);
     let castling = if castling.is_empty() { "-" } else { castling };
     let ep = if ep.trim().is_empty() { "-" } else { ep.trim() };
     format!("{placement} {turn} {castling} {ep} 0 1")
@@ -615,7 +806,12 @@ pub fn parse_time_control(value: &str) -> Option<(i64, i64)> {
     }
     let (base, inc) = value.split_once('+').unwrap_or((value, "0"));
     let base = base.parse::<i64>().ok()?;
-    let inc = inc.parse::<i64>().unwrap_or(0);
+    // Both come from an imported PGN tag: a day at most, so clocks never overflow.
+    let inc = inc
+        .parse::<i64>()
+        .ok()
+        .filter(|inc| (0..=86_400).contains(inc))
+        .unwrap_or(0);
     (base > 0 && base <= 86_400).then_some((base, inc))
 }
 
@@ -641,18 +837,22 @@ pub fn format_clock(seconds: i64) -> String {
     }
 }
 
-pub fn eval_text(row: &api::EvalRow) -> String {
-    if let Some(mate) = row.mate {
-        format!("M{mate}")
-    } else {
-        format!("{:+.2}", row.cp.unwrap_or(0) as f64 / 100.0)
+/// An engine score as shown: "M3", "+0.35", or "—" when there is none.
+pub fn score_text(cp: Option<i32>, mate: Option<i32>) -> String {
+    match (mate, cp) {
+        (Some(mate), _) => format!("M{mate}"),
+        (None, Some(cp)) => format!("{:+.2}", f64::from(cp) / 100.0),
+        (None, None) => "—".to_owned(),
     }
+}
+
+pub fn eval_text(row: &api::EvalRow) -> String {
+    score_text(Some(row.cp.unwrap_or(0)), row.mate)
 }
 
 /// Win chance (0 to 100) for a centipawn score, on the Lichess curve.
 pub fn win_pct(cp: i32) -> f64 {
-    let cp = f64::from(cp.clamp(-1000, 1000));
-    50.0 + 50.0 * (2.0 / (1.0 + (-0.003_682_08 * cp).exp()) - 1.0)
+    Eval::Cp(cp).win_percent()
 }
 
 /// White's share of the eval bar (0 to 100) and its label, from an engine score
@@ -674,41 +874,120 @@ pub fn eval_bar(cp: Option<i32>, mate: Option<i32>, white_to_move: bool) -> Opti
     ))
 }
 
-pub fn eval_point(row: &api::EvalRow) -> (f64, f64) {
-    // Engine scores are from the side to move; the graph is White's POV.
-    let white = if row.ply % 2 == 1 {
-        -eval_value(row)
-    } else {
-        eval_value(row)
-    };
-    // Plotted as White's winning chances, so a 6-pawn swing in a lost
-    // position looks as small as it is (the Lichess curve).
+/// A stored eval as a graph point: the ply, and White's winning chances
+/// measured down from the top. `white_first`: White made the game's first move.
+pub fn eval_point(row: &api::EvalRow, white_first: bool) -> (f64, f64) {
+    // Row `ply` is the position after `ply` moves, scored for the side to
+    // move, who is the one to make move `ply`.
+    let white_moves = crate::review::is_white(row.ply as usize, white_first);
+    let value = eval_value(row);
+    let white = if white_moves { value } else { -value };
+    // Winning chances, so a 6-pawn swing in a lost position looks as small as
+    // it is (the Lichess curve).
     (row.ply as f64, 100.0 - win_pct(white as i32))
 }
 
 /// The assistant session the tab was last showing, if any.
 pub fn read_active_ai_session() -> Option<String> {
-    let storage = web_sys::window()?.local_storage().ok().flatten()?;
-    storage.get_item(ACTIVE_AI_SESSION_KEY).ok().flatten()
+    store::get(ACTIVE_AI_SESSION_KEY)
 }
 
 /// Remember which assistant session is open, so a reload returns to it.
 pub fn write_active_ai_session(id: Option<&str>) {
-    let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
-        return;
-    };
     match id {
-        Some(id) => {
-            let _ = storage.set_item(ACTIVE_AI_SESSION_KEY, id);
-        }
-        None => {
-            let _ = storage.remove_item(ACTIVE_AI_SESSION_KEY);
-        }
+        Some(id) => store::set(ACTIVE_AI_SESSION_KEY, id),
+        None => store::remove(ACTIVE_AI_SESSION_KEY),
     }
 }
 
 #[cfg(test)]
-mod eval_bar_tests {
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tab_kind_is_saved_by_name_and_an_unknown_one_is_an_analysis() {
+        for kind in WorkspaceKind::ALL {
+            let saved = serde_json::to_string(&kind).expect("a name");
+            assert_eq!(saved, format!("\"{}\"", kind.as_str()));
+            assert_eq!(
+                serde_json::from_str::<WorkspaceKind>(&saved).expect("a kind"),
+                kind
+            );
+        }
+        assert_eq!(
+            serde_json::from_str::<WorkspaceKind>("\"play\"").expect("a kind"),
+            WorkspaceKind::Analysis
+        );
+        assert_eq!(WorkspaceKind::parse(""), None);
+    }
+
+    #[test]
+    fn a_line_is_numbered_from_its_start_position() {
+        let sans = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            line_pgn(START_FEN, &sans(&["e4", "e5", "Nf3"]), "standard"),
+            "1. e4 e5 2. Nf3 *"
+        );
+        let black = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 23";
+        let pgn = line_pgn(black, &sans(&["e5", "Nf3", "Nc6"]), "standard");
+        assert!(pgn.starts_with("[SetUp \"1\"]\n[FEN \""), "{pgn}");
+        assert!(pgn.ends_with("\n23... e5 24. Nf3 Nc6 *"), "{pgn}");
+    }
+
+    #[test]
+    fn a_game_is_titled_with_its_variant_unless_it_is_standard() {
+        let title = |variant| game_title("A", "B", "1-0", variant);
+        assert_eq!(title(None), "A vs B · 1-0");
+        assert_eq!(title(Some("standard")), "A vs B · 1-0");
+        assert_eq!(title(Some("atomic")), "A vs B · 1-0 · atomic");
+    }
+
+    #[test]
+    fn a_time_control_from_a_pgn_is_at_most_a_day() {
+        assert_eq!(parse_time_control("300+2"), Some((300, 2)));
+        assert_eq!(parse_time_control("600"), Some((600, 0)));
+        assert_eq!(
+            parse_time_control("300+9000000000000000000"),
+            Some((300, 0))
+        );
+        assert_eq!(parse_time_control("300+-5"), Some((300, 0)));
+        assert_eq!(parse_time_control("90000+0"), None);
+    }
+
+    #[test]
+    fn a_placement_survives_being_taken_apart() {
+        for placement in [
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+            "r3k2r/1p4p1/8/3Pp3/7b/P6q/8/4K3",
+        ] {
+            assert_eq!(
+                placement_from_pieces(&pieces_from_fen(placement)),
+                placement
+            );
+        }
+    }
+
+    #[test]
+    fn scores_read_as_pawns_or_mate() {
+        assert_eq!(score_text(Some(35), None), "+0.35");
+        assert_eq!(score_text(Some(-120), None), "-1.20");
+        assert_eq!(score_text(Some(10), Some(3)), "M3");
+        assert_eq!(score_text(None, None), "—");
+    }
+
+    #[test]
+    fn an_eval_is_plotted_for_white_whoever_moved_first() {
+        let row = |ply| api::EvalRow {
+            ply,
+            cp: Some(100),
+            mate: None,
+        };
+        // +1 for the side to move; y is measured down, so under 50 is White ahead.
+        assert!(eval_point(&row(0), true).1 < 50.0);
+        assert!(eval_point(&row(1), true).1 > 50.0);
+        assert!(eval_point(&row(0), false).1 > 50.0);
+        assert!(eval_point(&row(1), false).1 < 50.0);
+    }
 
     #[test]
     fn saved_data_from_an_older_version_still_loads() {
@@ -723,8 +1002,6 @@ mod eval_bar_tests {
         assert_eq!(keys.flip, "x");
         assert_eq!(keys.next, crate::board::Keybinds::default().next);
     }
-
-    use super::{eval_bar, win_pct};
 
     #[test]
     fn the_curve_is_even_at_zero_and_symmetric() {

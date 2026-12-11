@@ -59,7 +59,7 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
                     puzzle_solution.set(ucis);
                     puzzle_san.set(sans.clone());
                     puzzle_step.set(start_ply);
-                    puzzle_state.set(String::new());
+                    puzzle_state.set(PuzzleState::Waiting);
                     puzzle_recorded.set(false);
                     puzzle_delta.set(None);
                     show_solution.set(false);
@@ -81,7 +81,7 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
         let ucis = puzzle_solution.get_untracked();
         let has_setup = ucis.len() > 1;
         puzzle_step.set(usize::from(has_setup));
-        puzzle_state.set(String::new());
+        puzzle_state.set(PuzzleState::Waiting);
         puzzle_recorded.set(false);
         puzzle_delta.set(None);
         let upto = if has_setup { 1 } else { 0 };
@@ -108,7 +108,7 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
             }
             puzzle_step.set(next);
             if next >= solution.len() {
-                puzzle_state.set("solved".into());
+                puzzle_state.set(PuzzleState::Solved);
                 let id = p.id.clone();
                 let rating = p.rating;
                 if !puzzle_recorded.get_untracked() {
@@ -125,10 +125,10 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
                     });
                 }
             } else {
-                puzzle_state.set("correct".into());
+                puzzle_state.set(PuzzleState::Correct);
             }
         } else {
-            puzzle_state.set("wrong".into());
+            puzzle_state.set(PuzzleState::Wrong);
             let id = p.id.clone();
             let rating = p.rating;
             if !puzzle_recorded.get_untracked() {
@@ -147,14 +147,14 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
         }
     };
 
-    let feedback = move || match puzzle_state.get().as_str() {
-        "correct" => i18n::t(&language.get(), "puzzles.correct").to_owned(),
-        "wrong" => i18n::tf(
+    let feedback = move || match puzzle_state.get() {
+        PuzzleState::Correct => i18n::t(&language.get(), "puzzles.correct").to_owned(),
+        PuzzleState::Wrong => i18n::tf(
             &language.get(),
             "puzzles.wrong",
             &[("line", puzzle_san.get().join(" "))],
         ),
-        "solved" => match puzzle_delta.get() {
+        PuzzleState::Solved => match puzzle_delta.get() {
             Some((before, after)) => i18n::tf(
                 &language.get(),
                 "puzzles.solved_rating",
@@ -162,7 +162,7 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
             ),
             None => i18n::t(&language.get(), "puzzles.solved").to_owned(),
         },
-        _ => String::new(),
+        PuzzleState::Waiting => String::new(),
     };
     // A hint marks the piece that moves next in the solution.
     let hint = RwSignal::new(false);
@@ -276,12 +276,12 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
                                         (!msg.is_empty()).then(|| view! {
                                             <div role="status" class=format!(
                                                 "puzzle-feedback {}",
-                                                puzzle_state.get(),
+                                                puzzle_state.get().as_str(),
                                             )>{msg}</div>
                                         })
                                     }}
                                     <div class="row-btns">
-                                        <button class="hint" disabled=move || puzzle_state.get() == "solved"
+                                        <button class="hint" disabled=move || puzzle_state.get() == PuzzleState::Solved
                                             on:click=move |_| hint.set(true)>{move || tr("puzzles.hint")}</button>
                                         <button on:click=move |_| show_solution.update(|v| *v = !*v)>
                                             {move || {
@@ -455,7 +455,7 @@ struct Mine {
     state: RwSignal<Try>,
     hint: RwSignal<bool>,
     /// Loading the position again takes a wrong move back.
-    load: RwSignal<(u32, String)>,
+    load: RwSignal<String>,
 }
 
 impl Mine {
@@ -482,7 +482,7 @@ impl Mine {
             current: RwSignal::new(None),
             state: RwSignal::new(Try::Waiting),
             hint: RwSignal::new(false),
-            load: RwSignal::new((0, String::new())),
+            load: RwSignal::new(String::new()),
         };
         let asked = StoredValue::new(0u32);
         Effect::new(move |_| {
@@ -517,8 +517,7 @@ impl Mine {
     }
 
     fn start(self, mistake: api::YourMistake) {
-        self.load
-            .update(|(n, fen)| (*n, *fen) = (*n + 1, mistake.fen.clone()));
+        self.load.set(mistake.fen.clone());
         self.state.set(Try::Waiting);
         self.hint.set(false);
         self.current.set(Some(mistake));
@@ -575,7 +574,7 @@ impl Mine {
             self.solved.with_untracked(save_solved);
         };
         if plain(&san) == plain(&best) {
-            self.load.update(|l| l.1 = after);
+            self.load.set(after);
             solve(Try::Found);
         } else if plain(&san) == plain(&mistake.played) {
             // The move you made in the game is the one this puzzle is about.
@@ -595,7 +594,7 @@ impl Mine {
                     return;
                 }
                 if close {
-                    self.load.update(|l| l.1 = after);
+                    self.load.set(after);
                     solve(Try::Close);
                 } else {
                     self.missed(root);
@@ -610,7 +609,7 @@ impl Mine {
         set_timeout(
             move || {
                 if self.state.try_get_untracked() == Some(Try::Wrong) {
-                    self.load.update(|l| *l = (l.0 + 1, fen));
+                    self.load.set(fen);
                 }
             },
             std::time::Duration::from_millis(500),
@@ -644,8 +643,8 @@ impl Mine {
                 board_only=true
                 resize_key="puzzles"
                 load_fen=Signal::derive(move || {
-                    let (n, fen) = self.load.get();
-                    (!fen.is_empty()).then(|| (n, fen, "standard".to_owned()))
+                    let fen = self.load.get();
+                    (!fen.is_empty()).then(|| (fen, "standard".to_owned()))
                 })
                 orientation=Signal::derive(move || {
                     self.current.with(|m| side(m.as_ref().is_none_or(|m| m.as_white)).to_owned())
@@ -722,7 +721,7 @@ impl Mine {
                                     {move || self.tr("puzzles.hint")}
                                 </button>
                                 <button data-mine="show" on:click=move |_| {
-                                    self.load.update(|l| l.0 += 1);
+                                    self.load.notify();
                                     self.state.set(Try::Shown);
                                 }>{move || self.tr("you.show")}</button>
                             </Show>
