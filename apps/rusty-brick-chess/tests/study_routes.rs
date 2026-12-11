@@ -170,6 +170,7 @@ async fn a_comparison_needs_two_studies_that_exist() {
     assert_eq!(body["error"], "a study cannot be compared with itself");
     let (status, body) = call(&state, "PUT", "/api/compare/scope", Some(put("gone"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["error"], "not found");
     let (_, body) = call(&state, "GET", "/api/compare/scope", None).await;
     assert_eq!(body, json!({"active": false}));
 }

@@ -5,7 +5,6 @@ use anyhow::{Result, bail};
 use rbc_wire::CompareScope;
 use rusqlite::{Connection, params};
 
-use crate::refusal::not_found;
 use crate::settings::read_setting;
 use crate::studies::read_study;
 use crate::{Db, Refusal};
@@ -32,7 +31,7 @@ impl Db {
         self.write(|tx| {
             for id in [&scope.left, &scope.right] {
                 if read_study(tx, id)?.is_none() {
-                    bail!(not_found("study", id));
+                    bail!(Refusal::NotFound("not found".into()));
                 }
             }
             tx.execute(
