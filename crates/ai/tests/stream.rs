@@ -108,6 +108,7 @@ fn stream_ids_do_not_repeat_after_a_restart() {
     let path = std::env::temp_dir().join(format!("rbc_stream_test_{}.db", std::process::id()));
     let path = path.to_str().expect("a utf-8 temp dir");
     let _ = std::fs::remove_file(path);
+    let _removed = RemovedOnDrop(path);
 
     {
         let db = Db::open(path).expect("file database");
@@ -125,8 +126,15 @@ fn stream_ids_do_not_repeat_after_a_restart() {
         assert_eq!(next.event_id, 3, "the cursor keeps counting up");
         assert_eq!(log.replay(SESSION, 0).expect("replay").events.len(), 3);
     }
+}
 
-    let _ = std::fs::remove_file(path);
+/// Removes the database file when the test ends, also when an assertion fails.
+struct RemovedOnDrop<'a>(&'a str);
+
+impl Drop for RemovedOnDrop<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.0);
+    }
 }
 
 #[test]
