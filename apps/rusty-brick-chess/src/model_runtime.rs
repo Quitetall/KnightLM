@@ -27,7 +27,7 @@ use std::io::{Read, Write};
 use std::panic::UnwindSafe;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -37,8 +37,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::api::blocking;
-use crate::api::{ApiError, AppState};
+use crate::api::{ApiError, AppState, blocking, lock};
 use crate::py_runtime::{self, Candidate, Kind};
 
 const EMBEDDED_MANIFEST: &str = include_str!("knightlm_manifest.json");
@@ -482,12 +481,6 @@ pub struct Runtime {
     inner: Mutex<Inner>,
     /// Held for the whole of a start, so a second one waits and then finds the server running.
     starting: Mutex<()>,
-}
-
-/// Lock, taking the data back if an earlier holder panicked: it is replaced whole, never left
-/// half-changed.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 type Registry = Mutex<HashMap<PathBuf, Arc<Runtime>>>;

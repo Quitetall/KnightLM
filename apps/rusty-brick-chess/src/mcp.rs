@@ -14,10 +14,8 @@ use axum::{
     },
 };
 use serde_json::{Value, json};
-use std::sync::PoisonError;
 
-use crate::api::blocking;
-use crate::api::{ApiError, AppState};
+use crate::api::{ApiError, AppState, blocking, lock};
 
 /// The setting the token lives under. Generated on first use.
 const TOKEN_KEY: &str = "mcp_token";
@@ -101,7 +99,7 @@ impl RateLimiter {
     /// Whether this client may make another call now.
     pub fn allow(&self, client: &str) -> bool {
         let now = std::time::Instant::now();
-        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut seen = lock(&self.seen);
         // Forget clients that have been quiet for a window, so the map does
         // not grow with every client that ever connected.
         seen.retain(|_, (started, _)| now.duration_since(*started) < self.window);
@@ -118,10 +116,7 @@ impl RateLimiter {
 
     /// How many clients are inside the current window.
     pub fn connections(&self) -> usize {
-        self.seen
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len()
+        lock(&self.seen).len()
     }
 }
 
