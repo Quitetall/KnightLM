@@ -19,7 +19,7 @@ pub(super) struct Setup {
     pub(super) elo: RwSignal<u32>,
     pub(super) time: RwSignal<&'static str>,
     /// "white", "random" or "black".
-    pub(super) color: RwSignal<&'static str>,
+    color: RwSignal<&'static str>,
     /// In a game between two people, turn the board to face the side to move.
     pub(super) turn_board: RwSignal<bool>,
     /// The AI model, as a key from `Models::ai_options`.

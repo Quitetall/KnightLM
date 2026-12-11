@@ -15,22 +15,22 @@ use crate::i18n;
 /// The models on offer, and how an AI game talks.
 #[derive(Clone, Copy)]
 pub(super) struct Models {
-    pub(super) tasks: Tasks,
+    tasks: Tasks,
     /// Models of responding local endpoints: (endpoint label, model).
-    pub(super) local: RwSignal<Vec<(String, String)>>,
+    local: RwSignal<Vec<(String, String)>>,
     /// Models of registered providers: (provider reference, provider label, model).
-    pub(super) registered: RwSignal<Vec<(String, String, String)>>,
-    pub(super) lamu_up: RwSignal<bool>,
-    pub(super) scanning: RwSignal<bool>,
+    registered: RwSignal<Vec<(String, String, String)>>,
+    lamu_up: RwSignal<bool>,
+    scanning: RwSignal<bool>,
     pub(super) runtime: Runtime,
     /// Chat on is a coach turn (the model may talk and draw on the board).
     pub(super) chat_on: RwSignal<bool>,
     /// The coach model as (provider, model); None is the opponent itself.
-    pub(super) coach: RwSignal<Option<(String, String)>>,
-    pub(super) thinking: RwSignal<bool>,
-    pub(super) samples: RwSignal<u8>,
-    pub(super) temperature: RwSignal<f32>,
-    pub(super) lamu_status: RwSignal<String>,
+    coach: RwSignal<Option<(String, String)>>,
+    thinking: RwSignal<bool>,
+    samples: RwSignal<u8>,
+    temperature: RwSignal<f32>,
+    lamu_status: RwSignal<String>,
 }
 
 impl Models {
