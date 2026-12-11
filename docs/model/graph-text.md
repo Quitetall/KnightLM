@@ -1,5 +1,9 @@
 # Chess Graph Text (`cgt/1`)
 
+As a prompt it did not beat plain FEN on the rules questions ([results](training-gate.md)), and the
+[current design](one-model.md) does not show the model this text. The renderer stays useful: it is a tested source of
+attacks, defences, pins and hanging pieces. Arms T1, T3 and T5 below are dropped.
+
 Status: specification and reference implementation (`crates/notation/src/cgt.rs`).
 `model/prompt.py` renders it into the play prompt as the prompt kinds `play-cgt` (cgt-lite)
 and `play-cgt-full` (arm T2); the FEN packet prompt `play` stays the control (T0). The S0
@@ -20,7 +24,7 @@ exactly as trustworthy as the rules oracle.
 
 - **One state.** Everything comes from the current position and the packet's own
   facts. Nothing from earlier plies appears except the packet's repetition count.
-- **Engine-zero.** CGT carries no engine evaluation, no score, no best move, no
+- **Rules facts only.** CGT carries no engine evaluation, no score, no best move, no
   threat ranking, no "good/bad" label. Every edge is a rules fact computed by
   shakmaty. A parser refuses text with any line it cannot reproduce.
 - **Unknown stays unknown.** An unknown repetition count is `rep ?`. A FEN with
@@ -158,7 +162,7 @@ about squares, not a judgement of king safety.
 
 ## What it deliberately omits
 
-- Any evaluation, search, threat ranking, or strategic label (engine-zero).
+- Any evaluation, search, threat ranking, or strategic label.
 - History: no move list, no last move, no earlier positions. Only the packet's
   repetition count and clocks.
 - Attacks on empty squares, x-ray and discovered-attack edges, relative pins,

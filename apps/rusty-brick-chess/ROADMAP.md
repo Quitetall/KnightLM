@@ -1,6 +1,6 @@
 # RustyBrickChess and KnightLM roadmap
 
-Last reviewed against `main` at the merge of PR #94 (2026-12-05).
+Last reviewed against `main` at the merge of PR #191 (2026-12-10).
 
 ## Vision
 
@@ -10,12 +10,11 @@ This repository holds two products that meet at one wire contract.
   play a person on the same device, an engine or an AI model; import and search games; analyse
   with Stockfish; build studies and run tournaments. It reaches models only through an
   OpenAI-compatible API, so it works with no KnightLM present and with any provider.
-- **KnightLM** is the research path: a small language model that plays and explains chess from
-  the position in front of it. Every claim it makes about the board is checked by the rules
-  compiler, and no engine is reachable while it plays; engines serve only as teachers for
-  labelled training arms and as post-decision scorers. The open question is how the model should
-  see the board: FEN text, graph text, board-native tokens or a board encoder. Each is trained at
-  a matched budget and scored on one scorecard against the FEN text control.
+- **KnightLM** is the research path: one plain language model that learns to play chess and to talk
+  about it. Engines label its training data, and no engine is reachable while it plays. No chess
+  network is connected to it. The rules compiler checks what it claims about a board. The open
+  question is whether one small model can do both well. [One model](../../docs/model/one-model.md)
+  has the design.
 
 The two meet at `/v1/chat/completions` ([the seam](../../docs/model/seam.md)) and share only
 `crates/contract`. A new checkpoint reaches the app by a manifest edit, with no app change
@@ -31,7 +30,7 @@ inside an RBC that people already use for its own sake.
 | Playing an AI | Built-in test bot works at once; the KnightLM model is opt-in (**Get the model**, about 1.4 GB). The published adapter plays at about random strength and does not chat. | [Playing an AI](../../docs/app/models.md#playing-an-ai-one-click-opponent) |
 | KnightLM serving | `/v1/chat/completions` (play and coach, raw or constrained), `/v1/move`, `/v1/play`, and `knightlm-uci`. | [Seam](../../docs/model/seam.md) |
 | KnightLM evaluation | Scorecard with separate axes and no composite score. | [Scorecard](../../docs/model/scorecard.md) |
-| KnightLM training | Run 1 short: format learned, random strength, false board claims. S0 rules-QA probes: FEN text and graph text (lite and full) tie at about 44% exact. S1 move-head warm-up: passed its stop rule (top-1 15% against a 3.7% random floor). P0 board-encoder pretrain: pieces and material exact, legal-move set exact only 0.42, so it fails its gate. Every other arm is prepared and waits for the owner's go. No strength claim. | [Training gate](../../docs/model/training-gate.md) |
+| KnightLM training | Nothing has trained under the new design. Before it, Run 1 short learned the format but plays at random strength with false board claims; FEN text and graph text tied at about 44% on rules questions; a separate board encoder failed its gate and was dropped. | [One model](../../docs/model/one-model.md), [past results](../../docs/model/training-gate.md) |
 
 ## RBC: next
 
@@ -43,39 +42,27 @@ inside an RBC that people already use for its own sake.
 
 ## KnightLM: next
 
-Every GPU launch needs the owner's explicit go on a named command. The order and stop rules are
-in the [training gate](../../docs/model/training-gate.md).
+Every GPU launch needs the owner's explicit go on a named command. [One model](../../docs/model/one-model.md#order-of-work-and-gates)
+has the gate each step must pass.
 
-1. **Board-grounded arms.** T4 and T5 (board encoder, alone and with graph text): does a
-   grounded model stop false piece claims? Open choice first: retrain P0 for legal moves, or
-   run T4 on it as is.
-2. **Grounded reasoning.** Reasoning v2a (short compiler-grounded reasoning) and v2b (quoting
-   read-tool results), against Run 1 short.
-3. **Board-native tokens.** T1 and T3 on the extended `ctok/1` base.
-4. **Move policy.** S1 joint (adapter plus move head), then the 200,000-game pass.
-5. **Perceiver.** Image to piece placement, a separate model with its own scorecard.
-6. **First real game in RBC** against a served checkpoint
-   ([t-8021](../../docs/work/t-8021/t-8021-playtester-try-the-first-knightlm-game-in-rbc.md)),
-   published with `scripts/publish_checkpoint.py`.
-7. **Scale.** Larger Qwen-class bases (only a 5-step smoke so far), the Burn backend
-   ([Track B study](../../docs/model/trackb-smolvlm-study.md)) and more sources
-   ([corpus v3](../../docs/model/corpus-v3.md)).
-
-Corpus and evaluation tickets behind these: [t-3458](../../docs/tickets/t-3458.md) (Run 1
-corpus, awaiting a signature),
-[t-a475](../../docs/work/t-a475/t-a475-data-engineer-inventory-sources-for-run-1.md),
-[t-f724](../../docs/work/t-f724/t-f724-data-engineer-build-a-repeatable-chess-etl-loop.md),
-[t-5cd8](../../docs/work/t-5cd8/t-5cd8-representation-evaluation-engineer-agree-on-the.md),
-[t-ab7d](../../docs/work/t-ab7d/t-ab7d-mlops-cv-engineer-test-the-joined-source-to.md),
-[t-c199](../../docs/work/t-c199/t-c199-representation-evaluation-engineer-implement-the.md).
+1. **A thin coach, with no training.** The [facts command](../../crates/cli/src/position_facts.rs) is done: who attacks,
+   defends and pins what, and what each move of a line does. Next are the writer and a blind test of 50 explanations.
+2. **Data.** Lichess's Stockfish-scored positions and puzzles, balanced from opening to endgame.
+3. **A trainer and a speed test**, one token per square.
+4. **Short runs** of five arms, about an hour each.
+5. **One night** on the best one, then games against known opponents.
+6. **Talking**, mixed in without losing strength.
+7. **A larger base model**, and a first real game in RBC
+   ([t-8021](../../docs/work/t-8021/t-8021-playtester-try-the-first-knightlm-game-in-rbc.md)).
 
 ## Owner decisions
 
-- Each training launch, starting with P0 retrain versus T4 first.
-- Coach design: strictly engine-free, or allowed to quote engine facts.
-- Licences: the Leela network; Lichess studies and broadcasts.
+- Each training launch.
+- The engine rule in SPEC, the SAS and the Warrants: [proposed wording](../../docs/model/one-model.md#the-engine-rule-wording-waiting-for-the-owner).
+- Licences: whether share-alike text (Wikipedia, Wikibooks) may be trained on; the Leela network, for scoring; Lichess
+  studies and broadcasts.
+- Whether to close the Run 1 tickets the new design replaced: t-a475, t-f724, t-5cd8, t-ab7d, t-c199.
 - Sign-offs: SPEC and ADR acceptance, SAS 0.2.1, KLM-WAR-0001, RBCUI-LIB-09, t-3458.
-- The RUSTSEC-2026-0459 waiver re-check, due 2026-12-13.
 - Release tags.
 
 [`docs/ROADMAP.md`](../../docs/ROADMAP.md) is the generated index of Warrants and tickets; it

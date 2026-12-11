@@ -1,6 +1,7 @@
 # One model: KnightLM plays chess and talks about it
 
-Status: the owner's direction since 2026-12-10. Nothing on this page has trained. It replaces the arms that gave the
+Status: the owner's direction since 2026-12-10. Nothing on this page has trained. Step 1 is under way: the facts
+command is done, the writer is next. The direction replaces the arms that gave the
 LLM help from a second network (T4, T5, the move head) and the text arms that had not run (T1, T3, reasoning v2).
 
 KnightLM is **one plain language model** that learns chess itself and talks about it. No chess network is built into it
@@ -33,7 +34,7 @@ or connected to it: not Leela, not our own board encoder.
 
 | Part | What it is |
 | --- | --- |
-| Base | Qwen3.5-0.8B first, a 2B to 4B model once the recipe works |
+| Base | A small general model of about 0.5B to 1B first, then a 2B to 4B one once the recipe works. Qwen3.5-0.8B was the first choice, but see [speed](#known-weak-points) |
 | Board in | `ctok/2`: [`ctok/1`](tokenizer.md) plus 64 win-chance tokens and "unknown clock" tokens (Lichess evaluations carry no clocks) |
 | Move out | a win-chance token, then a move token; illegal moves are masked when playing, and the unmasked legal rate is always reported |
 | Lines out | candidate lines as move tokens, each ending in a win-chance token; the rules code replays each one and rejects a broken one |
@@ -56,7 +57,7 @@ Yardsticks, never parts of KnightLM: DeepMind's 9M searchless model, Stockfish a
 
 ## Order of work and gates
 
-1. **Thin coach, no training.** Facts from the rules code, the engine's line and the refutation of a tempting move,
+1. **Thin coach, no training.** Facts from the rules code (`knightlm position-facts`), the engine's line and the refutation of a tempting move,
    written out by code. *Gate:* in 50 blind comparisons with a plain engine readout, at least 30 for ours. What the model
    later learns to say comes from here.
 2. **Data.** Lichess evaluations and puzzles (CC0), balanced across openings, middlegames and endgames, whole positions
@@ -74,7 +75,9 @@ Every GPU run needs the owner's go on a named command.
 
 ## Known weak points
 
-- Speed. One night may cover a few million positions against ChessLFM's 126M; step 3 measures it.
+- Speed. One night may cover a few million positions against ChessLFM's 126M; step 3 measures it. Qwen3.5-0.8B ran at
+  about 300 tokens a second here, because two packages its layers need for speed are not installed (`model/train/bases.py`);
+  the 500M model of Run 1 reached about 29,000. Either the packages go in or the base changes before any run.
 - General chess talk. A claim about a board can be checked; most claims about openings or history cannot.
 - Playing and talking in one set of weights may cost each other strength. No published model we know of does both.
 

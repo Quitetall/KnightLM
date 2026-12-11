@@ -17,7 +17,8 @@ average of axes. The protocol that fixes the settings is in [strength-baseline.m
   only the predictor manifest. `model/eval/compare.py` prints a `NOT COMPARABLE` note for a pair that differs in rows, Stockfish depth or binary, tactical set, modes, or lc0/Maia settings and weights, and exits 3 for different prompt kinds; it does not check every item listed here, so read `inputs.json` yourself.
 - **Post-decision oracles only.** Stockfish, lc0 and Maia run after the model has committed to
   a move. Nothing in `model/serve`, `model/prompt.py` or a crate reachable from inference
-  imports them (tested), so the model never sees an engine.
+  imports them (tested), so a scored move never had an engine's help. Engine scores in training
+  data are a separate matter ([one model](one-model.md)).
 - **Raw and constrained are separate.** Constrained decoding cannot be illegal, so its legality
   is a check of the decoder, not of the model. Never compare a raw number with a constrained one.
 - **Prompt kinds are separate scorecards.** `move` (packet in, UCI move out), `play` (FEN packet,

@@ -1,8 +1,12 @@
 # Arms: one folder per training experiment
 
-Status: the format and `just arm` (list, show, check, new) are in place. Running an arm from its spec,
-the queue on the owner's GPU and the Weights & Biases feed come next; until then `just arm show NAME`
-prints the commands and a person runs them, with the owner's go for every GPU step.
+New here? [Add an experiment](../CONTRIBUTING.md#add-an-experiment) is the short version, with an example. This page
+is the reference.
+
+Status: the format and `just arm` (list, show, check, new) are in place. Nothing runs an arm for you yet:
+`just arm show NAME` prints the commands and a person runs them, with the owner's go for every GPU step.
+**`main` is still the old recipe, Run 1 short.** The arms of the [current design](../docs/model/one-model.md#arms) wait for
+their board format and trainer, and `just arm check` refuses them until then.
 
 **`main` is the current best arm** and the template of every other arm: its `arm.toml` is the full
 recipe. **Every other arm is an experiment**: it `extends` main (or another arm) and lists only what it
@@ -12,18 +16,18 @@ experiment is.
 ```
 arms/
   main/arm.toml           the full recipe of the best arm; changes only by promotion
-  t4-encoder/arm.toml     extends = "main"; only the changes
-  t5-encoder-cgt/arm.toml extends = "t4-encoder"; one more change
+  s0-t0/arm.toml          extends = "main"; only the changes
+  s0-t2/arm.toml          extends = "s0-t0"; one more change
   <arm>/*.py              arm-specific code, when an arm needs some (not yet wired in)
 ```
 
 ```bash
 just arms                           # browse them in the terminal (j/k arm, 1-4 view, q quit)
 just arm list                       # every arm: status, parent, evaluation suite, hypothesis
-just arm show t4-encoder            # resolved recipe, the diff against its parent, the commands it stands for
+just arm show s0-t2                 # resolved recipe, the diff against its parent, the commands it stands for
 just arm check                      # validate every arm (also part of `just check`)
 just arm new lower-lr               # arms/lower-lr/ from main, on a new branch arm/lower-lr
-just arm new t4-wider --from t4-encoder
+just arm new s0-t2-lr --from s0-t2
 ```
 
 ## An arm, stage by stage
@@ -34,8 +38,8 @@ by changing its fields.
 | Stage | Table | What it decides |
 | --- | --- | --- |
 | Data | `[data]` | `corpus` (a corpus under `$C`), `rows`, and `[[data.build]]` steps that build it. Every corpus passes the audit; CC0 sources only. |
-| View | `[view]` | `kind`: how the board is shown to the model, a prompt kind from `model/prompt.py` (`play`, `play-cgt`, `play-t1`, `play-enc`, ...). |
-| Model | `[model]` | `base` (from `model/train/bases.py`) and `modules` it adds (encoder, projector, move head, new embeddings). |
+| View | `[view]` | `kind`: how the board is shown to the model, a prompt kind from `model/prompt.py` (`play` is the FEN as text; `just arm check` lists the rest). |
+| Model | `[model]` | `base` (from `model/train/bases.py`) and `modules`, a note of any part it adds to the base. |
 | Train | `[train.hp]`, `[[train.steps]]` | The hyperparameters and budget (main: 625 steps x 32 rows), and the steps that train. |
 | Evaluate | `[eval]` | `suite` (a suite main defines), the `predictor` and its `env`, `extra` flags; or `suite = "none"` with its own `[[eval.steps]]`. |
 | Results | `[results]` | Filled in after a run: `scorecard` (under `keep/`), `run`, a one-line `summary`. Never inherited. |
@@ -61,7 +65,7 @@ note = "shown beside the command"
 ```
 
 Placeholders: `{a.b}` is any field of the resolved arm, `{run}` its run name, `{run:ARM}` another arm's
-run name (t4 reads `{run:p0-encoder}`'s encoder), `{scorecard:ARM}` another arm's recorded scorecard.
+run name, `{scorecard:ARM}` another arm's recorded scorecard.
 `$C`, `$R`, `$K`, `$BASE`, `$PY` and `$KNIGHTLM_BIN` are the training gate's shell variables.
 
 ### Inheritance
@@ -99,15 +103,14 @@ replaces main's steps.
 
 Status values: `main`, `proposed`, `queued`, `running`, `done`, `promoted`, `rejected`.
 
-## Today's arms
+## The arms so far
 
 **The arms below predate [one model](../docs/model/one-model.md) (2026-12-10).** Those that had not run are `rejected`,
 each with its reason; the new arms are added when their trainer exists.
 
-`just arm list` prints them. Main is Run 1 short. The S0 probes (`s0-*`) are scored on the `s0` suite
-against `s0-t0`; the play arms (`s1-head`, `t4-encoder`, `t5-encoder-cgt`, `r2a`, `r2b`) on the `play`
-suite against main; `p0-encoder` and `perceiver` score themselves. The [training gate](../docs/model/training-gate.md)
-keeps the run order, the stop rules, the measured costs and the results.
+`just arm list` prints them. `main` is Run 1 short. The finished ones are the rules-question probes `s0-t0`, `s0-t2` and
+`s0-t2-full`, read against `s0-t0`, and `p0-encoder`, which scored itself. The [training gate](../docs/model/training-gate.md)
+keeps their results, what they cost and the resource rules.
 
 Two differences from the gate's commands: arms train with main's budget flags spelled out (batch 4 x 8,
 625 steps) where the gate left trainer defaults, and the S0 arms train with `--no-eval` and are scored
