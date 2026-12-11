@@ -1,14 +1,15 @@
 const { spawn } = require("node:child_process");
 const { once } = require("node:events");
 const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
+const { createServer } = require("node:net");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 
 const base = process.env.RBC_CDP_URL || "http://127.0.0.1:8090/";
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
-async function waitFor(check, label) {
-  const deadline = Date.now() + 45000;
+async function waitFor(check, label, timeout = 45000) {
+  const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     try { if (await check()) return; } catch (error) {
       if (!error.message.startsWith("Runtime.evaluate failed")) throw error;
@@ -18,11 +19,45 @@ async function waitFor(check, label) {
   throw new Error(label);
 }
 
-async function withBrowser(test) {
+// A port nobody is listening on, for a suite that starts its own server.
+const freePort = () => new Promise((resolve, reject) => {
+  const probe = createServer().on("error", reject).listen(0, "127.0.0.1", () => {
+    const { port } = probe.address();
+    probe.close(() => resolve(port));
+  });
+});
+
+// An app server of the suite's own, with a fresh database, for a check that needs
+// settings the shared one cannot have.
+async function withServer(env, test) {
+  const port = await freePort();
+  const url = `http://127.0.0.1:${port}/`;
+  const folder = mkdtempSync(join(tmpdir(), "rbc-server-"));
+  const bin = process.env.RBC_BIN || join(__dirname, "../../../target/debug/rusty-brick-chess");
+  const server = spawn(bin, [], { stdio: "ignore", env: {
+    ...process.env, RBC_ADDR: `127.0.0.1:${port}`, RBC_DB: join(folder, "rbc.db"), RBC_DATA: join(folder, "data"),
+    RBC_STATIC: process.env.RBC_STATIC || join(__dirname, "../../public"), ...env,
+  } });
+  try {
+    await waitFor(async () => {
+      if (server.exitCode !== null) throw new Error("the app server exited with " + server.exitCode);
+      try { return (await fetch(url + "api/health", { signal: AbortSignal.timeout(1000) })).ok; } catch { return false; }
+    }, "the app server did not start");
+    return await test(url);
+  } finally {
+    if (server.exitCode === null && server.signalCode === null) {
+      const exited = once(server, "exit");
+      if (server.kill()) await exited;
+    }
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+async function withBrowser(test, { url = base, width = 1400, height = 900 } = {}) {
   const profile = mkdtempSync(join(tmpdir(), "rbc-cdp-"));
   const browser = spawn("google-chrome", [
     "--headless=new", "--disable-gpu", "--no-sandbox", "--remote-debugging-port=0",
-    "--remote-allow-origins=*", "--window-size=1400,900", "--user-data-dir=" + profile, base,
+    "--remote-allow-origins=*", `--window-size=${width},${height}`, "--user-data-dir=" + profile, url,
   ], { stdio: "ignore" });
   let ws;
   try {
@@ -31,7 +66,7 @@ async function withBrowser(test) {
       try {
         const [port] = readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n");
         const response = await fetch("http://127.0.0.1:" + port + "/json/list", { signal: AbortSignal.timeout(1000) });
-        target = (await response.json()).find(page => page.type === "page" && page.url === base);
+        target = (await response.json()).find(page => page.type === "page" && page.url === url);
         return !!target;
       } catch { return false; }
     }, "browser did not open the app");
@@ -39,10 +74,14 @@ async function withBrowser(test) {
     await once(ws, "open");
     let id = 0;
     const pending = new Map();
+    const listeners = [];
     ws.onmessage = ({ data }) => {
       const message = JSON.parse(data);
-      pending.get(message.id)?.(message);
+      if (message.id) pending.get(message.id)?.(message);
+      else for (const [method, listener] of listeners) if (method === message.method) listener(message.params);
     };
+    // Calls `listener` with each CDP event named `method`; its domain must be enabled.
+    const on = (method, listener) => listeners.push([method, listener]);
     const command = (method, params = {}) => new Promise((resolve, reject) => {
       const request = ++id;
       const timer = setTimeout(() => {
@@ -77,6 +116,12 @@ async function withBrowser(test) {
       })()`);
       if (!found) throw new Error("missing enabled control: " + text);
     };
+    // Waits for the control to be there and enabled, then clicks it.
+    const press = async (selector, text) => {
+      await waitFor(() => evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})]
+        .some(item => item.textContent.trim() === ${JSON.stringify(text)} && !item.disabled)`), "control not ready: " + text);
+      await clickText(selector, text);
+    };
     const setField = (selector, value, event = "input") => evaluate(`(() => {
       const field = document.querySelector(${JSON.stringify(selector)});
       if (!field) throw new Error(${JSON.stringify("field missing: " + selector)});
@@ -88,13 +133,67 @@ async function withBrowser(test) {
       "view did not open: " + name,
     );
     const destination = name => click(`[data-destination="${name}"]`);
+    // A view through its hub, the way a person gets there.
+    const open = async (group, name) => {
+      await destination(group);
+      await waitFor(() => evaluate(`!!document.querySelector('[data-open-view="${name}"]')`), "no way to open " + name);
+      await click(`[data-open-view="${name}"]`);
+      await view(name);
+    };
+    const squareCenter = async (scope, name) => {
+      const point = await evaluate(`(() => {
+        const square = document.querySelector(${JSON.stringify(`${scope} [data-square="${name}"]`)});
+        if (!square) return null;
+        square.scrollIntoView({block: "nearest"});
+        const r = square.getBoundingClientRect();
+        return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+      })()`);
+      if (!point) throw new Error(`missing square: ${scope} ${name}`);
+      return point;
+    };
+    // A real left click on a board square, as a mouse makes it.
+    const clickSquare = async (scope, name) => {
+      const point = await squareCenter(scope, name);
+      for (const type of ["mousePressed", "mouseReleased"]) {
+        await command("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1 });
+      }
+    };
+    // Records each fetch the page makes to a path containing `part`: the request
+    // body and the answer, parsed as JSON when they are. It stays across reloads.
+    const watchFetch = async part => {
+      const source = `(() => {
+        (window.rbcWatched ||= []).push(${JSON.stringify(part)});
+        if (window.rbcFetched) return;
+        window.rbcFetched = [];
+        const parse = text => { try { return JSON.parse(text); } catch { return text; } };
+        const original = window.fetch.bind(window);
+        window.fetch = async (...args) => {
+          const path = new URL(args[0] instanceof Request ? args[0].url : String(args[0]), location.href).pathname;
+          if (!window.rbcWatched.some(watched => path.includes(watched))) return original(...args);
+          const request = new Request(...args);
+          const entry = {path, method: request.method, request: parse(await request.clone().text())};
+          window.rbcFetched.push(entry);
+          const response = await original(request);
+          entry.status = response.status;
+          response.clone().text().then(text => { entry.response = parse(text); });
+          return response;
+        };
+      })()`;
+      await command("Page.enable");
+      await command("Page.addScriptToEvaluateOnNewDocument", { source });
+      await evaluate(source);
+    };
+    const fetched = part => evaluate(`(window.rbcFetched || []).filter(entry => entry.path.includes(${JSON.stringify(part)}))`);
     const screenshot = async name => {
       const evidence = process.env.RBC_CDP_EVIDENCE;
       if (!evidence) return;
       const { data } = await command("Page.captureScreenshot", { format:"png" });
       writeFileSync(join(evidence, name + ".png"), Buffer.from(data, "base64"));
     };
-    await test({ base, command, evaluate, click, clickText, setField, view, destination, screenshot });
+    await test({
+      base: url, command, on, evaluate, click, clickText, press, setField, view, destination, open,
+      squareCenter, clickSquare, watchFetch, fetched, screenshot,
+    });
   } finally {
     ws?.close();
     if (browser.exitCode === null && browser.signalCode === null) {
@@ -105,4 +204,4 @@ async function withBrowser(test) {
   }
 }
 
-module.exports = { withBrowser, waitFor };
+module.exports = { withBrowser, withServer, waitFor };
