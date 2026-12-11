@@ -381,3 +381,11 @@ async fn database_refusals_reach_the_caller_as_4xx() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_model_that_cannot_be_reached_is_a_bad_gateway() {
+    let mut state = state();
+    state.model_url = Some("http://127.0.0.1:1/v1/chat/completions".into());
+    let (status, body) = call(&state, "POST", "/api/chat", Some(json!({"message": "hi"}))).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+}

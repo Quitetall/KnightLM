@@ -358,6 +358,9 @@ pub async fn chat(
     let reply = tokio::task::spawn_blocking(move || {
         chat_with_tools(&url, &message, &fen, depth, &settings)
     })
-    .await??;
+    .await?
+    // Every failure here is the model server's: unreachable, or an answer
+    // that is not a chat reply.
+    .map_err(|e| ApiError::Upstream(format!("the model did not answer: {e:#}")))?;
     Ok(Json(reply))
 }
