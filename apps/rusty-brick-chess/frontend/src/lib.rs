@@ -60,7 +60,6 @@ pub fn App() -> impl IntoView {
         session_restored,
         profile_name,
         profile_player,
-        profile,
         keybinds,
         home_recent,
         accounts,
@@ -130,7 +129,6 @@ pub fn App() -> impl IntoView {
         ann_nag,
         lines,
         home_refresh,
-        profile_load,
         reset_notice,
         session_save,
         ..
@@ -250,25 +248,6 @@ pub fn App() -> impl IntoView {
                 }
             });
         }
-    });
-
-    // Only Home shows the profile: switching between other tabs asks nothing.
-    let on_home = Memo::new(move |_| tab.get() == Tab::Home);
-    Effect::new(move |_| {
-        let home = on_home.get();
-        // Tracked directly: choosing the same player again refreshes the card.
-        let player = profile_player.get();
-        let ticket = profile_load.ticket();
-        profile.set(None);
-        if !home || player.trim().is_empty() {
-            return;
-        }
-        spawn_local(async move {
-            let result = api::profile(player.trim()).await;
-            if ticket.current() {
-                profile.set(result.ok());
-            }
-        });
     });
 
     let select_board = handlers::select_board(state);

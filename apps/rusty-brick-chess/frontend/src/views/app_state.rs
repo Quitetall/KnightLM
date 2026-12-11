@@ -34,7 +34,6 @@ pub struct AppState {
     pub session_restored: RwSignal<bool>,
     pub profile_name: RwSignal<String>,
     pub profile_player: RwSignal<String>,
-    pub profile: RwSignal<Option<Profile>>,
     pub keybinds: RwSignal<Keybinds>,
     pub home_recent: RwSignal<Vec<GameSummary>>,
     pub accounts: RwSignal<Vec<AccountState>>,
@@ -254,9 +253,6 @@ pub struct AppState {
     /// Library list loads and position searches: only the newest answer is shown.
     pub library_load: crate::latest::Latest,
     pub home_refresh: RwSignal<u64>,
-    /// Home's profile card: leaving Home or choosing another player makes an
-    /// answer in flight stale.
-    pub profile_load: crate::latest::Latest,
     /// The last board error, shown in the strip.
     pub boards_msg: RwSignal<String>,
     /// Whether a board request is in flight.
@@ -310,7 +306,6 @@ impl AppState {
             session_restored: RwSignal::new(false),
             profile_name: RwSignal::new("Player".to_string()),
             profile_player: RwSignal::new(String::new()),
-            profile: RwSignal::new(None::<api::Profile>),
             keybinds: RwSignal::new(Keybinds::default()),
             home_recent: RwSignal::new(Vec::<api::GameSummary>::new()),
             accounts: RwSignal::new(Vec::<api::AccountState>::new()),
@@ -522,7 +517,6 @@ impl AppState {
             engine_test_load: crate::latest::Latest::new(),
             library_load: crate::latest::Latest::new(),
             home_refresh: RwSignal::new(0_u64),
-            profile_load: crate::latest::Latest::new(),
             boards_msg: RwSignal::new(String::new()),
             boards_busy: RwSignal::new(false),
             board_move_target: RwSignal::new(String::new()),
