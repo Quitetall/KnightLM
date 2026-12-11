@@ -22,8 +22,18 @@ pub enum Reply {
     Json(String),
     /// A JSON body with a chosen status.
     Status(u16, String),
-    /// A chunked `text/event-stream` body of complete `data:` frames.
+    /// A chunked `text/event-stream` body: these `data:` payloads, then `[DONE]`.
     Sse(Vec<String>),
+    /// [`Reply::Sse`] with a wait before the status line and before each frame.
+    SlowSse {
+        frames: Vec<String>,
+        before: Duration,
+        gap: Duration,
+    },
+    /// [`Reply::Sse`] whose connection dies before the terminator.
+    BrokenSse(Vec<String>),
+    /// This raw event-stream text, then an open, silent socket.
+    Stalled(String),
     /// Accept the request and never answer, so the client's timeout fires.
     Hang,
     /// Accept the request and close the socket without a response.
@@ -53,14 +63,6 @@ impl Reply {
         Self::Status(
             429,
             r#"{"error":{"message":"slow down","type":"rate_limit_exceeded"}}"#.to_string(),
-        )
-    }
-
-    /// A 500 with a provider-shaped error body.
-    pub fn server_error() -> Self {
-        Self::Status(
-            500,
-            r#"{"error":{"message":"upstream exploded","type":"server_error"}}"#.to_string(),
         )
     }
 
@@ -180,27 +182,56 @@ fn serve(mut stream: TcpStream, reply: Reply, seen: Arc<Mutex<Vec<Recorded>>>) {
         }
         Reply::Json(body) => write_response(&mut stream, 200, "application/json", &body),
         Reply::Status(code, body) => write_response(&mut stream, code, "application/json", &body),
+        // A real model trickles; the pause makes sure nothing in the client
+        // depends on the whole body arriving at once.
         Reply::Sse(frames) => {
-            let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\
-                        transfer-encoding: chunked\r\nconnection: close\r\n\r\n";
-            if stream.write_all(head.as_bytes()).is_err() {
-                return;
-            }
-            for frame in frames {
-                let payload = format!("data: {frame}\n\n");
-                let chunk = format!("{:x}\r\n{payload}\r\n", payload.len());
-                if stream.write_all(chunk.as_bytes()).is_err() {
-                    return;
-                }
-                let _ = stream.flush();
-            }
-            let done = "data: [DONE]\n\n";
-            let chunk = format!("{:x}\r\n{done}\r\n", done.len());
-            let _ = stream.write_all(chunk.as_bytes());
-            let _ = stream.write_all(b"0\r\n\r\n");
-            let _ = stream.flush();
+            let _ = write_sse(&mut stream, &frames, Duration::from_millis(2), true);
+        }
+        Reply::SlowSse {
+            frames,
+            before,
+            gap,
+        } => {
+            std::thread::sleep(before);
+            let _ = write_sse(&mut stream, &frames, gap, true);
+        }
+        Reply::BrokenSse(frames) => {
+            let _ = write_sse(&mut stream, &frames, Duration::ZERO, false);
+        }
+        Reply::Stalled(text) => {
+            let _ = stream.write_all(SSE_HEAD);
+            let _ = write_chunk(&mut stream, &text);
+            // The client hangs up first; the bound only frees the thread.
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+            let _ = stream.read(&mut [0]);
         }
     }
+}
+
+const SSE_HEAD: &[u8] = b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\
+transfer-encoding: chunked\r\nconnection: close\r\n\r\n";
+
+fn write_sse(
+    stream: &mut TcpStream,
+    frames: &[String],
+    gap: Duration,
+    complete: bool,
+) -> std::io::Result<()> {
+    stream.write_all(SSE_HEAD)?;
+    for frame in frames {
+        std::thread::sleep(gap);
+        write_chunk(stream, &format!("data: {frame}\n\n"))?;
+    }
+    if complete {
+        write_chunk(stream, "data: [DONE]\n\n")?;
+        stream.write_all(b"0\r\n\r\n")?;
+    }
+    stream.flush()
+}
+
+fn write_chunk(stream: &mut TcpStream, text: &str) -> std::io::Result<()> {
+    write!(stream, "{:x}\r\n{text}\r\n", text.len())?;
+    stream.flush()
 }
 
 fn read_request(stream: &mut TcpStream) -> Option<Recorded> {
