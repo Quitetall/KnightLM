@@ -144,6 +144,9 @@ pub struct Notes {
     pub message: RwSignal<String>,
     saving: StoredValue<bool>,
     again: StoredValue<bool>,
+    /// Bumped by every `load`: a save's answer applies only to the load it was
+    /// sent from.
+    loads: StoredValue<u64>,
 }
 
 impl Notes {
@@ -155,27 +158,32 @@ impl Notes {
             message,
             saving: StoredValue::new(false),
             again: StoredValue::new(false),
+            loads: StoredValue::new(0),
         }
     }
 
     /// Takes a freshly loaded board as the one being written to.
     pub fn load(self, board: &api::BoardInfo, content: Value) {
+        // A change still waiting to be sent belonged to the content this replaces.
+        self.again.set_value(false);
+        self.loads.update_value(|n| *n = n.wrapping_add(1));
         self.board_id.set(Some(board.id.clone()));
         self.revision.set(board.revision);
         self.content.set(content);
     }
 
     /// Changes the content and saves it. Saves run one at a time; a change
-    /// made while one is on its way is sent when it lands, at the new revision.
+    /// made while one is on its way is sent when it lands, to the board then
+    /// open, at that board's revision.
     pub fn change(self, edit: impl FnOnce(&mut Value)) {
         self.content.update(edit);
         if self.saving.get_value() {
             self.again.set_value(true);
             return;
         }
-        let Some(id) = self.board_id.get_untracked() else {
+        if self.board_id.with_untracked(Option::is_none) {
             return;
-        };
+        }
         self.saving.set_value(true);
         // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
@@ -183,22 +191,29 @@ impl Notes {
             // may be gone by then, so every read is a try_ read.
             loop {
                 let _ = self.again.try_set_value(false);
-                let (Some(body), Some(revision)) = (
+                // `load` sets the board, its revision and its content at once,
+                // so reading them together always gives one board's values.
+                let (Some(Some(id)), Some(body), Some(revision), Some(load)) = (
+                    self.board_id.try_get_untracked(),
                     self.content.try_with_untracked(Value::to_string),
                     self.revision.try_get_untracked(),
+                    self.loads.try_get_value(),
                 ) else {
                     break;
                 };
                 match api::update_board(&id, revision, &body).await {
-                    Ok(saved) => self.revision.set(saved.revision),
+                    // A board loaded meanwhile (another one, or this one again)
+                    // keeps its own revision.
+                    Ok(saved) if self.loads.try_get_value() == Some(load) => {
+                        self.revision.set(saved.revision)
+                    }
+                    Ok(_) => {}
                     Err(error) => {
                         self.message.set(error);
                         break;
                     }
                 }
-                if !self.again.try_get_value().unwrap_or(false)
-                    || self.board_id.try_get_untracked().flatten().as_deref() != Some(&id)
-                {
+                if !self.again.try_get_value().unwrap_or(false) {
                     break;
                 }
             }
@@ -303,7 +318,7 @@ pub fn practice(
     let steps =
         Memo::new(move |_| moves.with(|m| review::replay(&start_fen.get(), m, &variant.get())));
     // Which side you play: the side that makes the first move, unless you pick.
-    let first_white = move || start_fen.with(|f| f.split_whitespace().nth(1) != Some("b"));
+    let first_white = move || start_fen.with(|f| crate::model::white_to_move(f));
     let as_white = RwSignal::new(first_white());
     // The position you are to move in, and how the attempt is going.
     let at = RwSignal::new(0usize);
@@ -404,17 +419,20 @@ pub fn practice(
         let Some(want) = wanted() else {
             return Vec::new();
         };
-        if state.get() == Guess::Done || want.uci.len() < 4 {
+        if state.get() == Guess::Done {
             return Vec::new();
         }
+        let Some((from, to)) = crate::board::uci_squares(&want.uci) else {
+            return Vec::new();
+        };
         match hint.get() {
             1 => vec![Shape::Circle {
-                square: want.uci[0..2].to_owned(),
+                square: from.to_owned(),
                 color: "yellow".into(),
             }],
             2 => vec![Shape::Arrow {
-                from: want.uci[0..2].to_owned(),
-                to: want.uci[2..4].to_owned(),
+                from: from.to_owned(),
+                to: to.to_owned(),
                 color: "green".into(),
             }],
             _ => Vec::new(),
@@ -439,7 +457,6 @@ pub fn practice(
                 interaction_disabled=Signal::derive(move || matches!(state.get(), Guess::Done | Guess::Right))
                 shapes=shapes
                 on_move=Callback::new(move |(_, san, _): (String, String, String)| on_move(san))
-                lang=language.into()
             />
             <div class="practice-side">
                 <h3 class="practice-turn">{move || {
