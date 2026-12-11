@@ -1,5 +1,5 @@
 //! Stage `materialize_corpus`: audited knightlm-lichess-v2 corpus ->
-//! `{"prompt","completion"}` JSONL.
+//! `{"prompt","completion"}` JSONL (or the rows [`Rows`] names).
 //!
 //! The work is `python3 -m knightlm_blut.materialize`: it runs the corpus
 //! audit (a failure refuses the stage), then converts every train shard, in
@@ -33,6 +33,40 @@ use crate::runctx::{io_err, last_json_line, ledger_append, payload_dir, repo_roo
 pub struct MaterializeCorpus;
 impl Compatible<HfTrainerBackend> for MaterializeCorpus {}
 
+/// What a converted row holds: which trainer reads it.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Rows {
+    /// `{"prompt","completion"}`.
+    #[default]
+    Completion,
+    /// The same, and the loss spans (`segments`) of a row that has them: text
+    /// the model reads but is not trained to write, such as a tool's result.
+    Segments,
+    /// The corpus row's own fields that the move head trains on (the packet,
+    /// the played move, the reasoning); `model.policy_head.joint` renders the
+    /// prompts itself.
+    Head,
+}
+
+impl Rows {
+    /// The value of the converter's `--rows`.
+    pub fn flag(self) -> &'static str {
+        match self {
+            Self::Completion => "completion",
+            Self::Segments => "segments",
+            Self::Head => "head",
+        }
+    }
+
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Args {
     pub corpus_dir: PathBuf,
@@ -42,6 +76,10 @@ pub struct Args {
     pub corpus_manifest_sha256: String,
     /// Run directory whose `ledger.jsonl` receives the per-shard hashes.
     pub run_dir: PathBuf,
+    /// What a converted row holds. Left out of the arguments when it is the
+    /// default, so the cache keys of earlier plans do not move.
+    #[serde(default, skip_serializing_if = "Rows::is_default")]
+    pub rows: Rows,
 }
 
 /// The bytes that decide what this stage produces besides its arguments.
@@ -99,6 +137,8 @@ impl Stage for MaterializeCorpus {
                 ctx.stage_dir.display().to_string(),
                 "--expect-manifest-sha256".into(),
                 args.corpus_manifest_sha256.clone(),
+                "--rows".into(),
+                args.rows.flag().into(),
             ],
         )
         .await?;

@@ -13,8 +13,12 @@
 //! the stage records `skipped` with the reason and passes the checkpoint on, so
 //! training and registration still work. A harness that is present and fails
 //! fails the stage.
+//!
+//! The adapter is the checkpoint directory itself after `hf_sft_train`; after
+//! `train_model` it is in the checkpoint's `export/` ([`Layout`]). A move head
+//! is scored with the `play-head` prompt and the harness's `--move-head` axis.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use blut::artifacts::HfCheckpoint;
@@ -23,19 +27,55 @@ use blut::framework::error::StageError;
 use blut::framework::resource::Resource;
 use blut::framework::stage::{Stage, StageContext};
 use blut_backends::HfTrainerBackend;
-use blut_backends::backends::hf_trainer::venv::{IMAGE_TEXT_PROFILE, profile_root, python_path};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::runctx::{ledger_append, run_python};
+use crate::runctx::{image_text_python, ledger_append, run_python};
 
 pub struct EvaluateCheckpoint;
 impl Compatible<HfTrainerBackend> for EvaluateCheckpoint {}
 
+/// Where the trained weights are in the checkpoint.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Layout {
+    /// The checkpoint directory is the adapter (`hf_sft_train`).
+    #[default]
+    Adapter,
+    /// `export/` is the adapter (`train_model` with the `save_adapter` export).
+    ExportedAdapter,
+    /// `export/head/` is a move head and `export/adapter/` the adapter it was
+    /// trained with (`knightlm_blut.joint:build_export`, joint mode).
+    ExportedHead,
+    /// `export/head/` is a move head trained on the base without an adapter.
+    ExportedHeadOnly,
+}
+
+impl Layout {
+    /// The adapter and the move head under `checkpoint`.
+    fn dirs(self, checkpoint: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
+        let export = checkpoint.join("export");
+        match self {
+            Self::Adapter => (Some(checkpoint.to_path_buf()), None),
+            Self::ExportedAdapter => (Some(export), None),
+            Self::ExportedHead => (Some(export.join("adapter")), Some(export.join("head"))),
+            Self::ExportedHeadOnly => (None, Some(export.join("head"))),
+        }
+    }
+
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Args {
     pub run_dir: PathBuf,
-    /// False for a base the serving predictor cannot load: record `skipped`.
+    /// False to record `skipped`: evaluation was turned off, or the serving
+    /// predictor cannot load the base or speak the corpus's prompt kind.
     pub enabled: bool,
     pub base_dir: PathBuf,
     pub corpus_dir: PathBuf,
@@ -54,13 +94,15 @@ pub struct Args {
     /// Extra `model.eval.run` flags, e.g. `["--no-stockfish", "--no-tactics"]`.
     #[serde(default)]
     pub extra: Vec<String>,
+    /// Where the trained weights are in the checkpoint. Left out of the
+    /// arguments when it is the default, so earlier plans' cache keys do not
+    /// move.
+    #[serde(default, skip_serializing_if = "Layout::is_default")]
+    pub layout: Layout,
 }
 
 pub fn eval_python() -> PathBuf {
-    std::env::var_os("KNIGHTLM_EVAL_PYTHON").map_or_else(
-        || python_path(&profile_root(&IMAGE_TEXT_PROFILE)),
-        PathBuf::from,
-    )
+    std::env::var_os("KNIGHTLM_EVAL_PYTHON").map_or_else(image_text_python, PathBuf::from)
 }
 
 #[async_trait]
@@ -84,15 +126,14 @@ impl Stage for EvaluateCheckpoint {
                 &args.run_dir,
                 "evaluate_checkpoint",
                 "skipped",
-                json!({"reason": "evaluation disabled for this base (the serving predictor cannot load it)"}),
+                json!({"reason": "evaluation is off for this run: it was turned off, or the serving \
+                                  predictor cannot load the base or speak the corpus's prompt kind"}),
             )?;
             return Ok(input);
         }
         let mut cmd = vec![
             "--base-dir".to_string(),
             args.base_dir.display().to_string(),
-            "--adapter".into(),
-            input.path.display().to_string(),
             "--corpus".into(),
             args.corpus_dir.display().to_string(),
             "--label".into(),
@@ -100,6 +141,12 @@ impl Stage for EvaluateCheckpoint {
             "--rows".into(),
             args.rows.to_string(),
         ];
+        let (adapter, head) = args.layout.dirs(&input.path);
+        for (flag, dir) in [("--adapter", adapter), ("--head", head)] {
+            if let Some(dir) = dir {
+                cmd.extend([flag.into(), dir.display().to_string()]);
+            }
+        }
         if let Some(b) = &args.baseline {
             cmd.extend(["--compare".into(), b.display().to_string()]);
         }
