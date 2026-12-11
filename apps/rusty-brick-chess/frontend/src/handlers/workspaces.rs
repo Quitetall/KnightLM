@@ -684,9 +684,9 @@ pub(crate) fn new_workspace(s: AppState) -> impl Fn() + Copy + 'static {
 
 pub(crate) fn open_study_board(
     s: AppState,
-) -> impl Fn((api::BoardInfo, Vec<String>, usize)) + Copy + 'static {
+) -> impl Fn(api::BoardInfo, Vec<String>, usize) + Copy + 'static {
     let create_analysis_workspace = crate::handlers::create_analysis_workspace(s);
-    move |(board, moves, ply): (api::BoardInfo, Vec<String>, usize)| {
+    move |board: api::BoardInfo, moves: Vec<String>, ply: usize| {
         let pgn = crate::board::pgn_for(&board, &moves);
         let ply = ply.min(moves.len());
         create_analysis_workspace(board.title, pgn, moves, board.variant, ply);

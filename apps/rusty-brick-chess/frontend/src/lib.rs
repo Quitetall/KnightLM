@@ -212,7 +212,6 @@ pub fn App() -> impl IntoView {
 
     let select_board = handlers::select_board(state);
     let activate_workspace = handlers::activate_workspace(state);
-    let open_study_board = handlers::open_study_board(state);
     let switch_tab = handlers::switch_tab(state);
 
     // Tell a person, once, that the v4 reset moved their old tabs aside.
@@ -574,9 +573,7 @@ pub fn App() -> impl IntoView {
     let play_view = move || views::play::play(state);
 
     let practice_view = move || views::practice::practice(state);
-    let study_view = move || {
-        view! { <views::study::StudyView language=language message=status open_in_analysis=UnsyncCallback::new(open_study_board) /> }
-    };
+    let study_view = move || views::study::study(state);
     let compare_view = move || {
         view! { <views::compare::CompareView ctx=state /> }
     };
