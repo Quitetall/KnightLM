@@ -374,23 +374,9 @@ pub(crate) async fn engine_seat_move(
     Ok(analysis.best_move)
 }
 
-#[derive(Deserialize)]
-pub struct ReportBody {
-    pub moves: Vec<brick_chess_analysis::MoveInput>,
-    #[serde(default)]
-    pub config: Option<brick_chess_analysis::AnalysisConfig>,
-}
-
 #[derive(Serialize)]
 pub struct ReportResponse {
     pub report: brick_chess_analysis::GameReport,
-}
-
-pub async fn report(Json(body): Json<ReportBody>) -> Json<ReportResponse> {
-    let config = body.config.unwrap_or_default();
-    Json(ReportResponse {
-        report: brick_chess_analysis::analyze(&body.moves, &config),
-    })
 }
 
 /// The open tablebase, with the path it was opened from so a changed path
@@ -575,22 +561,4 @@ pub async fn console_stop(
     .await
     .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?;
     Ok(Json(serde_json::json!({ "running": false })))
-}
-
-pub async fn console_status(
-    State(state): State<AppState>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    // A console command holds the lock for up to 30 s on a blocking thread;
-    // waiting for it here would stall an async worker. Busy means running.
-    let (running, name) = match state.console.try_lock() {
-        Ok(guard) => match guard.as_ref() {
-            Some(console) => (true, console.name.clone()),
-            None => (false, String::new()),
-        },
-        Err(std::sync::TryLockError::WouldBlock) => (true, String::new()),
-        Err(std::sync::TryLockError::Poisoned(_)) => (false, String::new()),
-    };
-    Ok(Json(
-        serde_json::json!({ "running": running, "name": name }),
-    ))
 }

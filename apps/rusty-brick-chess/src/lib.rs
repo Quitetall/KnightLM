@@ -102,7 +102,6 @@ pub fn router(state: api::AppState) -> Router {
             "/api/workspaces",
             get(domain_api::list_workspaces).post(domain_api::create_workspace),
         )
-        .route("/api/workspaces/{id}", get(domain_api::get_workspace))
         .route("/api/workspaces/{id}/boards", get(domain_api::list_boards))
         .route("/api/boards", post(domain_api::create_board))
         .route(
@@ -154,9 +153,7 @@ pub fn router(state: api::AppState) -> Router {
         )
         .route(
             "/api/studies/{id}",
-            get(domain_api::get_study)
-                .put(domain_api::update_study)
-                .delete(domain_api::delete_study),
+            axum::routing::put(domain_api::update_study).delete(domain_api::delete_study),
         )
         .route(
             "/api/studies/{id}/chapters/{chapter_id}",
@@ -287,7 +284,6 @@ pub fn router(state: api::AppState) -> Router {
             "/api/ai/matches/{id}/resign",
             post(domain_api::resign_match),
         )
-        .route("/api/ai/matches/{id}/pgn", get(domain_api::match_pgn))
         .route("/api/ai/context/compile", post(domain_api::compile_context))
         .route(
             "/api/pieces",
@@ -306,7 +302,6 @@ pub fn router(state: api::AppState) -> Router {
         .route("/api/engine/console/start", post(api::console_start))
         .route("/api/engine/console/command", post(api::console_command))
         .route("/api/engine/console/stop", post(api::console_stop))
-        .route("/api/engine/console/status", get(api::console_status))
         .route("/api/knightlm/runtime", get(model_runtime::get_status))
         .route(
             "/api/knightlm/runtime/install",
@@ -401,7 +396,6 @@ pub fn router(state: api::AppState) -> Router {
         .route("/api/games/{id}/report", get(api::game_report))
         .route("/api/analyze", post(api::analyze))
         .route("/api/analyze/engine", post(api::analyze_engine))
-        .route("/api/report", post(api::report))
         .route("/api/chat", post(api::chat))
         .fallback_service(ServeDir::new(static_dir).fallback(ServeFile::new(index)))
         .with_state(state)
