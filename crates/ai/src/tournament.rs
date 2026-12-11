@@ -15,6 +15,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::game::pgn_tag;
+
 /// Which tournament this is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Format {
@@ -35,23 +37,6 @@ impl Format {
         // ceil(log2 n) + 2
         let log = (players as f64).log2().ceil() as u32;
         log + 2
-    }
-}
-
-/// One side of a pairing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum Colour {
-    White,
-    Black,
-}
-
-impl Colour {
-    /// The other colour.
-    pub const fn flip(self) -> Self {
-        match self {
-            Self::White => Self::Black,
-            Self::Black => Self::White,
-        }
     }
 }
 
@@ -85,7 +70,7 @@ pub struct Pairing {
 }
 
 /// The result of a game, from white's side.
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Outcome {
     White,
     Black,
@@ -106,6 +91,22 @@ impl Outcome {
     pub const fn black_score(self) -> f64 {
         1.0 - self.white_score()
     }
+
+    /// The PGN result token.
+    pub const fn pgn(self) -> &'static str {
+        match self {
+            Self::White => "1-0",
+            Self::Black => "0-1",
+            Self::Draw => "1/2-1/2",
+        }
+    }
+
+    /// The outcome a PGN result token names; `None` for `*` and anything else.
+    pub fn from_pgn(token: &str) -> Option<Self> {
+        [Self::White, Self::Black, Self::Draw]
+            .into_iter()
+            .find(|outcome| outcome.pgn() == token)
+    }
 }
 
 /// A finished or pending game.
@@ -121,7 +122,8 @@ pub struct Game {
 pub struct Round {
     pub number: u32,
     pub games: Vec<Game>,
-    /// The player who sat out; a bye scores 1 and counts as a win for Buchholz.
+    /// Swiss only: the player who sat out, which scores 1 and counts as a win.
+    /// A knockout seed with a bye advances without scoring, so it is not here.
     pub bye: Option<String>,
 }
 
@@ -175,25 +177,6 @@ impl Tournament {
         }
     }
 
-    /// The rounds this format will play in total.
-    pub fn planned_rounds(&self) -> u32 {
-        match self.format {
-            Format::Swiss { rounds } => rounds,
-            Format::Knockout => {
-                // ceil(log2 n) rounds to a champion.
-                let n = self.entrants.len().max(2);
-                (n as f64).log2().ceil() as u32
-            }
-            Format::DoubleRoundRobin => {
-                // The circle method pads an odd field with a phantom, so a cycle
-                // is `n` rounds for odd n and `n - 1` for even n.
-                let n = self.entrants.len().max(2) as u32;
-                let cycle = if n.is_multiple_of(2) { n - 1 } else { n };
-                cycle * 2
-            }
-        }
-    }
-
     /// The standings after the rounds played so far.
     pub fn standings(&self) -> Vec<Standing> {
         standings(&self.entrants, &self.rounds)
@@ -223,12 +206,7 @@ impl Tournament {
                 {
                     return None;
                 }
-                Some(swiss_round(
-                    number,
-                    &self.entrants,
-                    &self.rounds,
-                    self.entrants.len(),
-                ))
+                Some(swiss_round(&self.entrants, &self.rounds))
             }
             Format::Knockout => {
                 // A drawn tie is replayed, colours swapped, before the bracket
@@ -285,9 +263,7 @@ impl Tournament {
     /// once every tie has been decided.
     pub fn start_round(&mut self) -> Option<Round> {
         let round = self.next_round()?;
-        if !self.rematches.is_empty() {
-            self.rematches.clear();
-        }
+        self.rematches.clear();
         self.rounds.push(round.clone());
         Some(round)
     }
@@ -462,7 +438,7 @@ pub fn standings(entrants: &[Entrant], rounds: &[Round]) -> Vec<Standing> {
 }
 
 /// A Swiss round: score groups, no repeats, a bye for whoever needs one.
-pub fn swiss_round(_number: u32, entrants: &[Entrant], played: &[Round], field: usize) -> Round {
+fn swiss_round(entrants: &[Entrant], played: &[Round]) -> Round {
     let mut round = Round::new(played.len() as u32 + 1);
 
     // Odd field: the lowest-placed player who has not had a bye sits out.
@@ -472,7 +448,7 @@ pub fn swiss_round(_number: u32, entrants: &[Entrant], played: &[Round], field: 
         .collect();
     let mut available: Vec<String> = entrants.iter().map(|entrant| entrant.id.clone()).collect();
 
-    if !field.is_multiple_of(2) {
+    if !entrants.len().is_multiple_of(2) {
         let table = standings(entrants, played);
         let bye = table
             .iter()
@@ -548,53 +524,8 @@ fn assign_colours(first: &str, second: &str, played: &[Round]) -> (String, Strin
     }
 }
 
-/// Everyone who is through after a knockout round.
-/// Winners advance; a draw is replayed with colours swapped, and only then does
-/// the seed decide.
-pub fn knockout_advance(round: &Round, entrants: &[Entrant]) -> Vec<Entrant> {
-    let seed_of = |id: &String| -> u32 {
-        entrants
-            .iter()
-            .find(|entrant| &entrant.id == id)
-            .map(|entrant| entrant.seed)
-            .unwrap_or(u32::MAX)
-    };
-    let mut through: Vec<Entrant> = Vec::new();
-    for game in &round.games {
-        match game.outcome {
-            Some(Outcome::White) => through.push(clone_entrant(entrants, &game.white)),
-            Some(Outcome::Black) => through.push(clone_entrant(entrants, &game.black)),
-            Some(Outcome::Draw) => {
-                // The rematch is next round's job: both survive for now, and the
-                // better seed is carried so the pairing can swap colours.
-                through.push(clone_entrant(entrants, &game.white));
-                through.push(clone_entrant(entrants, &game.black));
-            }
-            None => {
-                through.push(clone_entrant(entrants, &game.white));
-                through.push(clone_entrant(entrants, &game.black));
-            }
-        }
-    }
-    let _ = seed_of;
-    through.sort_by_key(|entrant| entrant.seed);
-    through
-}
-
-fn clone_entrant(entrants: &[Entrant], id: &String) -> Entrant {
-    entrants
-        .iter()
-        .find(|entrant| &entrant.id == id)
-        .cloned()
-        .unwrap_or_else(|| Entrant {
-            id: id.clone(),
-            seed: u32::MAX,
-            competitor: None,
-        })
-}
-
 /// Seeded pairings: 1 meets the lowest seed, and the top seeds take the byes.
-pub fn knockout_round(number: u32, entrants: &[Entrant]) -> Round {
+fn knockout_round(number: u32, entrants: &[Entrant]) -> Round {
     let mut round = Round::new(number);
     let mut field: Vec<Entrant> = entrants.to_vec();
     field.sort_by_key(|entrant| entrant.seed);
@@ -606,27 +537,16 @@ pub fn knockout_round(number: u32, entrants: &[Entrant]) -> Round {
     }
     let byes = size - field.len();
 
-    // The top `byes` seeds go through without playing.
-    let playing: Vec<Entrant> = field.split_off(byes);
-    round.bye = field.first().map(|entrant| entrant.id.clone());
-    // More than one bye is abstracted as a list instead of one name.
-    if field.len() > 1 {
-        round.bye = None;
-    }
-
-    let mut pool = playing;
-    while pool.len() > 1 {
-        let top = pool.remove(0);
-        let bottom = pool.pop().expect("paired");
-        // The better seed takes black for balance in the first round.
+    // The top `byes` seeds sit this round out. They need no record: the next
+    // field is everyone who has not lost.
+    let mut pool = field.split_off(byes).into_iter();
+    // The better seed takes black for balance in the first round.
+    while let (Some(top), Some(bottom)) = (pool.next(), pool.next_back()) {
         round.games.push(Game {
             white: bottom.id,
             black: top.id,
             outcome: None,
         });
-    }
-    if let Some(left) = pool.pop() {
-        round.bye = Some(left.id);
     }
     round
 }
@@ -699,8 +619,7 @@ fn single_round_robin(ids: &[String]) -> Vec<Vec<Pairing>> {
     rounds
 }
 
-/// Models that share a context or weights should not meet twice in a row; this
-/// is the helper a scheduler uses to keep rounds independent.
+/// Whether every game in the round has a result.
 pub fn round_is_complete(round: &Round) -> bool {
     round.games.iter().all(|game| game.outcome.is_some())
 }
@@ -722,15 +641,6 @@ impl Status {
             Self::Running => "running",
             Self::Paused => "paused",
             Self::Finished => "finished",
-        }
-    }
-
-    /// Parse the stored spelling.
-    pub fn parse(text: &str) -> Self {
-        match text {
-            "paused" => Self::Paused,
-            "finished" => Self::Finished,
-            _ => Self::Running,
         }
     }
 }
@@ -798,7 +708,7 @@ impl Running {
             name: name.into(),
             schedule,
             status: Status::Running,
-            concurrency: concurrency.max(1),
+            concurrency,
             budget: Budget::unlimited(),
         }
     }
@@ -907,22 +817,15 @@ impl Running {
 /// combined file can be split back apart by a reader.
 pub fn combined_pgn(name: &str, rounds: &[Round], games_by_round: &[Vec<String>]) -> String {
     let mut out = String::new();
-    let mut index = 0usize;
     for (round_index, round) in rounds.iter().enumerate() {
         let games = games_by_round.get(round_index).cloned().unwrap_or_default();
         for (game_index, game) in round.games.iter().enumerate() {
-            index += 1;
-            let result = match game.outcome {
-                Some(Outcome::White) => "1-0",
-                Some(Outcome::Black) => "0-1",
-                Some(Outcome::Draw) => "1/2-1/2",
-                None => "*",
-            };
-            out.push_str(&format!("[Event \"{name}\"]\n"));
+            let result = game.outcome.map_or("*", Outcome::pgn);
+            out.push_str(&pgn_tag("Event", name));
             out.push_str(&format!("[Round \"{}\"]\n", round.number));
             out.push_str(&format!("[Board \"{}\"]\n", game_index + 1));
-            out.push_str(&format!("[White \"{}\"]\n", game.white));
-            out.push_str(&format!("[Black \"{}\"]\n", game.black));
+            out.push_str(&pgn_tag("White", &game.white));
+            out.push_str(&pgn_tag("Black", &game.black));
             out.push_str(&format!("[Result \"{result}\"]\n\n"));
             if let Some(moves) = games.get(game_index) {
                 out.push_str(moves);
@@ -933,6 +836,5 @@ pub fn combined_pgn(name: &str, rounds: &[Round], games_by_round: &[Vec<String>]
             out.push('\n');
         }
     }
-    let _ = index;
     out
 }

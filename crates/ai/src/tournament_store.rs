@@ -7,7 +7,7 @@
 use anyhow::Result;
 use rbc_db::tournament::{StandingRow, TournamentRow};
 
-use crate::tournament::{Running, Status};
+use crate::tournament::Running;
 
 /// What a `tournaments` row says a schedule format is.
 fn format_name(running: &Running) -> &'static str {
@@ -50,19 +50,20 @@ pub fn load(db: &rbc_db::Db, id: &str) -> Result<Option<Running>> {
     let Some(row) = db.tournament(id)? else {
         return Ok(None);
     };
-    let mut running: Running = serde_json::from_str(&row.state_json)?;
-    // The stored status is the authority: a pause survives a restart.
-    running.status = Status::parse(&row.status);
-    Ok(Some(running))
+    Ok(Some(serde_json::from_str(&row.state_json)?))
 }
 
-/// Every stored tournament.
+/// Every stored tournament. One whose state cannot be read is left out, so it
+/// does not hide the others, and named on stderr.
 pub fn all(db: &rbc_db::Db) -> Result<Vec<Running>> {
     let mut out = Vec::new();
     for row in db.tournaments()? {
-        if let Ok(mut running) = serde_json::from_str::<Running>(&row.state_json) {
-            running.status = Status::parse(&row.status);
-            out.push(running);
+        match serde_json::from_str(&row.state_json) {
+            Ok(running) => out.push(running),
+            Err(error) => eprintln!(
+                "RustyBrickChess WARNING: tournament {} cannot be read and is not listed: {error}",
+                row.id
+            ),
         }
     }
     Ok(out)

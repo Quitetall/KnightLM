@@ -92,13 +92,6 @@ impl Game {
         }
     }
 
-    pub const fn draw(opponent: Rating) -> Self {
-        Self {
-            opponent,
-            score: 0.5,
-        }
-    }
-
     pub const fn loss(opponent: Rating) -> Self {
         Self {
             opponent,

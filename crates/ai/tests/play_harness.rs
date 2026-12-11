@@ -3,89 +3,18 @@
 //! the constrained-decoding fallback, and an unchanged default path.
 #![cfg(feature = "provider")]
 
-use std::sync::Mutex;
+#[path = "common/scripted.rs"]
+mod scripted;
 
 use rbc_ai::game::{Match, MatchConfig, Player};
-use rbc_ai::model_turn::{ChatLine, READ_BUDGET, format_play_completion};
+use rbc_ai::model_turn::{ChatLine, ChatRole, READ_BUDGET, format_play_completion};
 use rbc_ai::play::{
     CoachContext, MoveHarness, PlayPolicy, request_move, request_move_with_harness,
+    request_sampled_knightlm_move,
 };
-use rbc_ai::protocol::{ErrorInfo, ModelRef, StopReason};
-use rbc_ai::provider::{
-    Cancellation, CompletionRequest, CompletionResponse, Provider, ProviderEvent, error_code,
-};
-
-enum Step {
-    Say(String),
-    /// Stream this text, then fail as a timeout would.
-    CutOff(String),
-    /// Reply that stopped because the token limit was reached.
-    Truncated(String),
-}
-
-struct Scripted {
-    steps: Mutex<Vec<Step>>,
-    seen: Mutex<Vec<CompletionRequest>>,
-}
-
-impl Scripted {
-    fn new(steps: Vec<Step>) -> Self {
-        Self {
-            steps: Mutex::new(steps),
-            seen: Mutex::new(Vec::new()),
-        }
-    }
-    fn says(texts: &[&str]) -> Self {
-        Self::new(texts.iter().map(|t| Step::Say((*t).into())).collect())
-    }
-    fn requests(&self) -> Vec<CompletionRequest> {
-        self.seen.lock().unwrap().clone()
-    }
-}
-
-fn response(content: String, stop_reason: StopReason) -> CompletionResponse {
-    CompletionResponse {
-        content,
-        reasoning: None,
-        tool_calls: Vec::new(),
-        usage: Default::default(),
-        stop_reason,
-        provider_request_id: None,
-        knightlm: None,
-    }
-}
-
-impl Provider for Scripted {
-    fn name(&self) -> &str {
-        "scripted"
-    }
-    fn complete(
-        &self,
-        request: &CompletionRequest,
-        _cancel: &Cancellation,
-        on_event: &mut dyn FnMut(ProviderEvent),
-    ) -> Result<CompletionResponse, ErrorInfo> {
-        self.seen.lock().unwrap().push(request.clone());
-        let mut steps = self.steps.lock().unwrap();
-        assert!(
-            !steps.is_empty(),
-            "the harness asked for more replies than scripted"
-        );
-        match steps.remove(0) {
-            Step::Say(text) => Ok(response(text, StopReason::EndTurn)),
-            Step::Truncated(text) => Ok(response(text, StopReason::MaxTokens)),
-            Step::CutOff(text) => {
-                on_event(ProviderEvent::ContentDelta(text));
-                Err(ErrorInfo {
-                    code: error_code::TIMEOUT.into(),
-                    message: "too slow".into(),
-                    retryable: true,
-                    provider_code: None,
-                })
-            }
-        }
-    }
-}
+use rbc_ai::protocol::{ModelRef, StopReason};
+use rbc_ai::provider::{Cancellation, CompletionRequest, CompletionResponse};
+use scripted::{Scripted, Step, reply};
 
 fn game() -> Match {
     Match::new(MatchConfig {
@@ -177,6 +106,31 @@ fn the_default_harness_is_the_existing_request_move() {
     // And it still sent the old prompt, with no tool schema in it.
     let sent = &text(&provider.requests()[0], 0);
     assert!(!sent.contains("submit_move"));
+}
+
+#[test]
+fn a_finished_game_is_refused_the_same_way_however_the_move_is_asked_for() {
+    let mut game = game();
+    assert!(game.resign(shakmaty::Color::Black));
+    assert!(!game.legal_moves().is_empty(), "only the result ends it");
+    let provider = Scripted::says(&[]);
+    let cancel = Cancellation::new();
+    for harness in [
+        MoveHarness::Default,
+        MoveHarness::Play,
+        coach(),
+        MoveHarness::ServedPlay,
+        MoveHarness::ServedCoach(CoachContext::default()),
+    ] {
+        let policy = PlayPolicy::casual();
+        let refused =
+            request_move_with_harness(&mut game, &provider, &model(), &policy, &harness, &cancel)
+                .expect_err("the game is over");
+        assert_eq!(refused.message, "the game is over", "{harness:?}");
+    }
+    let refused = request_sampled_knightlm_move(&mut game, &provider, &model(), &cancel, 2, 0.6)
+        .expect_err("the game is over");
+    assert_eq!(refused.message, "the game is over");
 }
 
 #[test]
@@ -280,7 +234,7 @@ fn coach_last_valid_provisional_wins_and_the_reply_is_clean() {
     ]);
     let ctx = CoachContext {
         summary: Some("We talked openings.".into()),
-        recent: vec![ChatLine::new("user", "What now?")],
+        recent: vec![ChatLine::new(ChatRole::User, "What now?")],
     };
     let out = run(
         &mut game(),
@@ -351,15 +305,16 @@ fn coach_commits_what_arrived_when_time_or_tokens_run_out() {
     let out = run(&mut game(), &provider, &coach(), &PlayPolicy::casual());
     assert_eq!((out.played.mv.uci.as_str(), out.fallback), ("e2e4", false));
     // Out of tokens after a complete second line: the revision stands.
-    let provider = Scripted::new(vec![Step::Truncated(
-        "Provisional: e2e4\nProvisional: d2d4\nbecause".into(),
-    )]);
+    let provider = Scripted::new(vec![Step::Reply(CompletionResponse {
+        stop_reason: StopReason::MaxTokens,
+        ..reply("Provisional: e2e4\nProvisional: d2d4\nbecause")
+    })]);
     let out = run(&mut game(), &provider, &coach(), &PlayPolicy::casual());
     assert_eq!(out.played.mv.uci, "d2d4");
     // Out of time before anything legal: constrained fallback.
     let provider = Scripted::new(vec![
         Step::CutOff("Let me think".into()),
-        Step::Say(FALLBACK_MOVE.into()),
+        Step::Reply(reply(FALLBACK_MOVE)),
     ]);
     let out = run(&mut game(), &provider, &coach(), &PlayPolicy::casual());
     assert!(out.fallback);
@@ -401,7 +356,6 @@ fn oversized_chat_context_fails_before_any_model_call() {
 // --- coach tools end to end, with a scripted (no-model) provider ---------------
 
 use rbc_ai::coach::{Mark, MarkColor, UiEffect};
-use rbc_ai::play::select_harness;
 
 #[test]
 fn coach_turn_end_to_end_provisional_tools_marks_and_a_committed_move() {
@@ -488,40 +442,4 @@ fn coach_marks_are_withheld_after_a_fallback_and_the_real_game_is_untouched() {
     assert!(out.fallback && out.marks.is_empty() && out.ui.is_empty() && out.reply.is_none());
     assert_eq!(out.coach_calls, 1);
     assert_eq!(g.moves().len(), 1, "only the fallback move was played");
-}
-
-#[test]
-fn the_harness_is_chosen_by_mode_for_knightlm_seats_only() {
-    let knight = ModelRef::new("local:knightlm-serve", "knightlm");
-    let other = ModelRef::new("openai", "gpt");
-    let ctx = || {
-        Some(CoachContext {
-            summary: Some("s".into()),
-            recent: vec![],
-        })
-    };
-    // Competitive: play tools. Casual: coach with the chat context.
-    assert_eq!(
-        select_harness(&PlayPolicy::competitive(), &knight, None, true),
-        MoveHarness::Play
-    );
-    assert_eq!(
-        select_harness(&PlayPolicy::casual(), &knight, ctx(), true),
-        MoveHarness::Coach(ctx().unwrap())
-    );
-    assert_eq!(
-        select_harness(&PlayPolicy::casual(), &knight, None, true),
-        MoveHarness::Coach(CoachContext::default())
-    );
-    // Not enabled, or not a KnightLM seat: the existing path, in either mode.
-    for policy in [PlayPolicy::competitive(), PlayPolicy::casual()] {
-        assert_eq!(
-            select_harness(&policy, &knight, None, false),
-            MoveHarness::Default
-        );
-        assert_eq!(
-            select_harness(&policy, &other, None, true),
-            MoveHarness::Default
-        );
-    }
 }

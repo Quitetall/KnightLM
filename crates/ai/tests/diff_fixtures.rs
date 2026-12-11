@@ -45,7 +45,6 @@ fn chapters_align_by_id_before_anything_else() {
     // wins even when the ordinal and the title have both moved.
     let db = Db::open_memory().expect("db");
     let left = db.create_study("Left", "").expect("left");
-    let right = db.create_study("Right", "").expect("right");
     let (chapter, _) = db
         .add_chapter(&left.id, "Original", START, "")
         .expect("chapter");
@@ -65,7 +64,6 @@ fn chapters_align_by_id_before_anything_else() {
         Change::Unchanged,
         "a copy is a copy"
     );
-    let _ = right;
 }
 
 #[test]
@@ -80,6 +78,31 @@ fn chapters_fall_back_to_ordinal_when_the_id_is_new() {
         report.chapters[0].fields.iter().any(|f| f.field == "title"),
         "and the rename is what it reports"
     );
+}
+
+#[test]
+fn another_primary_board_is_a_change_to_the_chapter() {
+    let db = Db::open_memory().expect("db");
+    let with_two_boards = || {
+        let study = db.create_study("Same", "").expect("study").id;
+        let (chapter, _) = db.add_chapter(&study, "One", START, "").expect("chapter");
+        let alt = db
+            .add_board_to_chapter(&study, &chapter.id, "Alt", START, "{}")
+            .expect("board");
+        (study, chapter.id, alt.id)
+    };
+    let (left, _, _) = with_two_boards();
+    let (right, chapter, alt) = with_two_boards();
+    let report = compare(&db, &left, &right);
+    assert!(report.identical, "{:?}", report.chapters);
+    assert!(to_markdown(&report).contains("No differences."));
+
+    db.set_chapter_primary_board(&right, &chapter, &alt)
+        .expect("primary");
+    let report = compare(&db, &left, &right);
+    assert!(!report.identical);
+    assert_eq!(report.chapters[0].change, Change::Changed);
+    assert!(to_markdown(&report).contains("- primary board: `One` → `Alt`"));
 }
 
 #[test]
@@ -244,7 +267,7 @@ fn comparing_touches_no_table_it_does_not_read() {
     let db = Db::open_memory().expect("db");
     let left = db.create_study("Left", "").expect("left");
     let right = db.create_study("Right", "").expect("right");
-    let (lchap, lboard) = db.add_chapter(&left.id, "One", START, "").expect("l");
+    let (_lchap, lboard) = db.add_chapter(&left.id, "One", START, "").expect("l");
     let (_rchap, rboard) = db.add_chapter(&right.id, "One", START, "").expect("r");
     db.update_board_content(
         &lboard.id,
@@ -287,7 +310,6 @@ fn comparing_touches_no_table_it_does_not_read() {
     assert_eq!(before.3.revision, after.3.revision, "right board untouched");
     assert_eq!(before.4, after.4, "no version was written");
     assert_eq!(before.5, after.5, "no audit row was written");
-    let _ = lchap;
 }
 
 #[test]

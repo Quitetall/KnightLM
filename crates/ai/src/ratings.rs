@@ -153,11 +153,6 @@ pub fn rebuild(db: &rbc_db::Db) -> Result<Vec<CurrentRating>> {
     db.current_ratings()
 }
 
-/// The current ratings, best conservative rank first.
-pub fn leaderboard(db: &rbc_db::Db) -> Result<Vec<CurrentRating>> {
-    db.current_ratings()
-}
-
 // --- the leaderboard and its metrics ---------------------------------------
 
 /// One row of the leaderboard: a rating plus what it took to get it.

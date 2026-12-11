@@ -135,9 +135,8 @@ fn swiss_the_same_player_does_not_get_two_byes() {
     assert!(play(&mut tournament, &[Outcome::White]));
 
     let second = tournament.start_round().expect("round 2");
-    if let Some(bye) = second.bye.clone() {
-        assert_ne!(bye, first_bye, "someone else sits out this time");
-    }
+    let second_bye = second.bye.expect("three players: someone sits out");
+    assert_ne!(second_bye, first_bye, "someone else sits out this time");
 }
 
 // --- standings -------------------------------------------------------------
@@ -222,6 +221,29 @@ fn knockout_seeds_the_bracket_and_byes_the_top_seeds() {
 }
 
 #[test]
+fn knockout_a_bye_advances_a_seed_without_scoring() {
+    // One bye, then several: the standings treat them alike.
+    for players in [3, 5, 6, 7] {
+        let mut tournament = Tournament::new(Format::Knockout, field(players));
+        let round = tournament.start_round().expect("round 1");
+        assert_eq!(round.bye, None, "{players} players");
+        assert!(play(
+            &mut tournament,
+            &vec![Outcome::Black; round.games.len()]
+        ));
+        let table = tournament.standings();
+        let top = table.iter().find(|row| row.id == "llm:m1:v1").unwrap();
+        assert_eq!((top.points, top.played), (0.0, 0), "{players} players");
+
+        let next = tournament.start_round().expect("round 2");
+        assert!(
+            next.games.iter().any(|game| game.black == "llm:m1:v1"),
+            "{players} players: seed 1 is still in"
+        );
+    }
+}
+
+#[test]
 fn knockout_four_players_pair_one_with_four() {
     let entrants = field(4);
     let tournament = Tournament::new(Format::Knockout, entrants);
@@ -251,19 +273,6 @@ fn knockout_advances_winners_and_ends_at_a_champion() {
         "one survivor, the tournament is over"
     );
     assert!(tournament.next_round().is_none());
-}
-
-#[test]
-fn knockout_a_draw_keeps_both_players_for_a_rematch() {
-    let entrants = field(4);
-    let mut tournament = Tournament::new(Format::Knockout, entrants);
-    tournament.start_round().expect("round 1");
-    assert!(play(&mut tournament, &[Outcome::Draw, Outcome::White]));
-
-    // A draw does not eliminate: both come through to the next round.
-    let advanced =
-        rbc_ai::tournament::knockout_advance(&tournament.rounds[0], &tournament.entrants);
-    assert_eq!(advanced.len(), 3, "two drew, one won");
 }
 
 // --- double round robin ----------------------------------------------------
@@ -321,16 +330,6 @@ fn tournament_records_results_only_for_its_open_round() {
 }
 
 #[test]
-fn tournament_planned_rounds_match_each_format() {
-    let swiss = Tournament::new(Format::Swiss { rounds: 5 }, field(8));
-    assert_eq!(swiss.planned_rounds(), 5);
-    let knockout = Tournament::new(Format::Knockout, field(8));
-    assert_eq!(knockout.planned_rounds(), 3, "quarter, semi, final");
-    let robin = Tournament::new(Format::DoubleRoundRobin, field(4));
-    assert_eq!(robin.planned_rounds(), 6);
-}
-
-#[test]
 fn knockout_a_draw_schedules_a_colour_swapped_rematch() {
     let entrants = field(4);
     let mut tournament = Tournament::new(Format::Knockout, entrants);
@@ -370,23 +369,11 @@ fn knockout_a_second_draw_advances_by_seed() {
         &replay.games[0].black,
         Outcome::Draw,
     );
-    let advanced = rbc_ai::tournament::knockout_advance(
-        tournament.rounds.last().expect("round"),
-        &tournament.entrants,
-    );
-    // `advanced` still carries both drawn players for a third game; the seed is
-    // what the bracket ultimately uses, so at most one of them may remain here.
-    assert!(!advanced.is_empty());
-    let seeds: Vec<u32> = advanced.iter().map(|e| e.seed).collect();
-    assert_eq!(
-        seeds,
-        {
-            let mut sorted = seeds.clone();
-            sorted.sort();
-            sorted
-        },
-        "advanced players come out in seed order"
-    );
+    let last = tournament.start_round().expect("final");
+    assert_eq!(last.games.len(), 1, "the tie is decided");
+    let players = [last.games[0].white.as_str(), last.games[0].black.as_str()];
+    assert!(players.contains(&"llm:m1:v1"), "{players:?}");
+    assert!(!players.contains(&"llm:m4:v1"), "{players:?}");
 }
 
 // --- running, persisting and resuming -------------------------------------
@@ -562,6 +549,22 @@ mod running {
             "a pause is a decision, not a cache"
         );
         assert!(!resumed.can_start());
+    }
+
+    #[test]
+    fn an_unreadable_tournament_does_not_hide_the_others() {
+        let db = rbc_db::Db::open_memory().expect("db");
+        tournament_store::save(&db, &running(2)).expect("saved");
+        // JSON has no NaN: it is written as null, which is not a cost to read back.
+        let mut broken = running(2);
+        broken.id = "t2".into();
+        broken.budget.spent_cost = f64::NAN;
+        tournament_store::save(&db, &broken).expect("saved");
+
+        let listed = tournament_store::all(&db).expect("list");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "t1");
+        assert!(tournament_store::load(&db, "t2").is_err(), "not a 404");
     }
 
     #[test]
