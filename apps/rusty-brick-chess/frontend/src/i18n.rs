@@ -1240,7 +1240,7 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     ("db.import_games", "Import games", "Importar partidas"),
     (
-        "db.manage",
+        "db.manage_section",
         "Databases and collections",
         "Bases de datos y colecciones",
     ),
