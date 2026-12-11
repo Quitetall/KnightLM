@@ -32,7 +32,14 @@ use views::AppState;
 #[component]
 pub fn App() -> impl IntoView {
     let state = AppState::new();
-    provide_context(board::DefaultTheme(state.settings_theme.into()));
+    provide_context(board::BoardLook {
+        theme: state.settings_theme.into(),
+        pieces: state.settings_pieces.into(),
+        light: state.settings_light.into(),
+        dark: state.settings_dark.into(),
+        coords: state.settings_coords.into(),
+        lang: state.language.into(),
+    });
     let AppState {
         tab,
         workspaces,

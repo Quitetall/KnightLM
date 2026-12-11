@@ -28,9 +28,17 @@ pub use shapes::*;
 
 // ---------------------------------------------------------------------------
 
-/// The board theme a board uses when its caller passes none (the Settings choice).
+/// The look chosen in Settings, which a board follows for every part of it the
+/// caller does not set.
 #[derive(Clone, Copy)]
-pub struct DefaultTheme(pub Signal<String>);
+pub struct BoardLook {
+    pub theme: Signal<String>,
+    pub pieces: Signal<String>,
+    pub light: Signal<String>,
+    pub dark: Signal<String>,
+    pub coords: Signal<bool>,
+    pub lang: Signal<String>,
+}
 
 #[component]
 pub fn Board(
@@ -84,6 +92,13 @@ pub fn Board(
     #[prop(optional)]
     resize_key: Option<&'static str>,
 ) -> impl IntoView {
+    let look = use_context::<BoardLook>();
+    let theme = theme.or_else(|| look.map(|l| l.theme));
+    let pieces = pieces.or_else(|| look.map(|l| l.pieces));
+    let light_color = light_color.or_else(|| look.map(|l| l.light));
+    let dark_color = dark_color.or_else(|| look.map(|l| l.dark));
+    let coords = coords.or_else(|| look.map(|l| l.coords));
+    let lang = lang.or_else(|| look.map(|l| l.lang));
     let widget = RwSignal::new(Widget::new());
     let alive = crate::latest::alive();
     let lang = move || {
@@ -187,9 +202,7 @@ pub fn Board(
         });
     }
 
-    // Saved appearance (Settings) and forced orientation (puzzles). A board given
-    // no theme follows the app's board-theme setting.
-    let theme = theme.or_else(|| use_context::<DefaultTheme>().map(|d| d.0));
+    // Saved appearance (Settings) and forced orientation (puzzles).
     if let Some(theme) = theme {
         Effect::new(move |_| {
             let value = theme.get();
