@@ -575,6 +575,7 @@ pub(crate) fn upload_sound(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + '
                             "status.d31",
                             &[("name", stem.clone())],
                         ));
+                        crate::sound::forget("custom");
                         sound_theme.set("custom".into());
                     }
                     Err(e) => sound_msg.set(e),
