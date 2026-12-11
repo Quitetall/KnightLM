@@ -121,7 +121,15 @@ uv venv /mnt/4tb/venvs/blut-hf-image-text --python 3.12
 uv pip install --python /mnt/4tb/venvs/blut-hf-image-text/bin/python \
   transformers==5.5.3 peft==0.21.2 "accelerate>=1.0,<2" "safetensors>=0.4,<1" \
   "torch>=2.4,<3" torchvision "pillow>=10" num2words
-echo -n 1 > /mnt/4tb/venvs/blut-hf-image-text/.blut_hf_venv_version
+# The stamp must equal IMAGE_TEXT_VENV_VERSION in the pinned standard cookbook
+# (src/backends/hf_trainer/venv.rs), or BLUT re-provisions the venv.
+echo -n 2 > /mnt/4tb/venvs/blut-hf-image-text/.blut_hf_venv_version
+# Qwen3.5 only: the Gated DeltaNet kernels; model.train.run refuses a Qwen3.5 launch without them.
+# fla-core, not flash-linear-attention (which wants transformers>=5.6.2). causal-conv1d has no
+# prebuilt wheel for this torch, so it is compiled (needs nvcc, CUDA_HOME and the build tools).
+uv pip install --python /mnt/4tb/venvs/blut-hf-image-text/bin/python "fla-core[cuda]==0.6.1" ninja setuptools wheel
+CUDA_HOME=/opt/cuda CAUSAL_CONV1D_FORCE_BUILD=TRUE MAX_JOBS=6 oneoff uv pip install \
+  --python /mnt/4tb/venvs/blut-hf-image-text/bin/python --no-build-isolation causal-conv1d==1.7.0
 hf download HuggingFaceTB/SmolVLM-500M-Instruct config.json generation_config.json processor_config.json \
   preprocessor_config.json chat_template.json tokenizer.json tokenizer_config.json special_tokens_map.json \
   model.safetensors --revision a7da5b986cb59b408707209984f360a5f4ad7e47 --local-dir $BASE
@@ -165,9 +173,12 @@ timeout 1500 $PY -m model.run_pipeline --work /mnt/4tb/tmp/knightlm-smoke --gpu 
 with the run-to-run noise, not for identity.
 
 **Qwen 3.5.** `--base qwen3_5-0.8b` (local snapshot in `/mnt/4tb/models`) uses the same recipe; `--lora-target-regex`
-overrides the default targets. Only a 5-step smoke has run: without `flash-linear-attention` and `causal-conv1d` the Gated
-DeltaNet layers use the slow torch fallback (460 to 1,000 tokens/s at batch 2), VRAM peaked at 10.6 GB at batch 2, and
-evaluation is skipped because the serving predictor pins SmolVLM.
+overrides the default targets. Its Gated DeltaNet layers need `fla-core` and `causal-conv1d` in the venv (install steps
+above); `model.train.run` refuses a Qwen 3.5 launch without them. Only a 5-step smoke has run through the trainer, before
+they were installed: 460 to 1,000 tokens/s at batch 2, VRAM peak 10.6 GB. With them, a forward and backward micro-benchmark
+gave 5,740 tokens/s at 2 x 512 tokens against 2,638 on the fallback, 13,396 at 4 x 512, and 7,951 at 1 x 2,048, where the
+fallback runs out of memory; loss and gradients agree with the fallback (`keep/qwen-fast-kernels-2026-12-11`). The trainer's
+own speed is still to be measured. Evaluation is skipped because the serving predictor pins SmolVLM.
 
 ## Run order and stop rules
 

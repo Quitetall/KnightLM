@@ -75,9 +75,11 @@ Every GPU run needs the owner's go on a named command.
 
 ## Known weak points
 
-- Speed. One night may cover a few million positions against ChessLFM's 126M; step 3 measures it. Qwen3.5-0.8B ran at
-  about 300 tokens a second here, because two packages its layers need for speed are not installed (`model/train/bases.py`);
-  the 500M model of Run 1 reached about 29,000. Either the packages go in or the base changes before any run.
+- Speed. One night may cover a few million positions against ChessLFM's 126M; step 3 measures it. The two packages
+  Qwen3.5-0.8B's layers need for speed are now installed: a micro-benchmark gave 5,700 to 13,400 tokens a second, against
+  about 2,600 without them, and without them the larger batches do not fit in memory
+  (`keep/qwen-fast-kernels-2026-12-11`). Run 1's 500M model reached about 29,000 in the trainer; Qwen's trainer speed is
+  not yet measured.
 - General chess talk. A claim about a board can be checked; most claims about openings or history cannot.
 - Playing and talking in one set of weights may cost each other strength. No published model we know of does both.
 

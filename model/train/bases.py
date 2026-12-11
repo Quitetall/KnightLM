@@ -26,9 +26,13 @@ BASES = {
         "weights_file": "model.safetensors-00001-of-00001.safetensors",
         "weights_sha256": "c2b1e5a17d9c1e27685d92ed9b382911ebb99955ecd89052d1721241adfbab6c",
         "evaluable": False,
-        # flash-linear-attention / causal-conv1d are not installed, so the Gated
-        # DeltaNet layers use the slow torch fallback: about 300 tokens/s.
-        "tokens_per_second": 300,
+        # The image-text venv must hold these, or the Gated DeltaNet layers use
+        # the slow torch fallback; model.train.run refuses to launch without
+        # them. Install steps: docs/model/training-gate.md.
+        "fast_kernels": ["fla-core", "causal-conv1d"],
+        # No tokens_per_second: the trainer has not run with the fast kernels
+        # (a micro-benchmark gave 5.7k-13.4k, keep/qwen-fast-kernels-2026-12-11),
+        # so a plan asks for --tokens-per-second until a smoke measures it.
     },
 }
 
