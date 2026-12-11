@@ -23,4 +23,6 @@ pub mod text_mode;
 pub mod tournaments;
 pub mod workspaces;
 pub mod you;
-pub use app_state::{AccountsState, AppState, LibraryState, PracticeState, SettingsState};
+pub use app_state::{
+    AccountsState, AppState, LibraryState, PracticeState, PuzzlesState, SettingsState,
+};

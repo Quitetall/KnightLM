@@ -39,6 +39,7 @@ mod store;
 use crate::views::AccountsState;
 use crate::views::LibraryState;
 use crate::views::PracticeState;
+use crate::views::PuzzlesState;
 use crate::views::SettingsState;
 use model::*;
 use views::AppState;
@@ -68,7 +69,6 @@ pub fn App() -> impl IntoView {
         ann_ply,
         shapes,
         cloud,
-        puzzle_themes,
         tag_event,
         tag_site,
         tag_date,
@@ -107,6 +107,7 @@ pub fn App() -> impl IntoView {
         session_save,
         ..
     } = state;
+    let PuzzlesState { puzzle_themes, .. } = state.puzzles;
     let PracticeState { practice_mode, .. } = state.practice;
     let AccountsState { accounts, .. } = state.accounts;
     let LibraryState {

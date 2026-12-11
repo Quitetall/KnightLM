@@ -8,6 +8,7 @@ use crate::model::*;
 use crate::views::AccountsState;
 use crate::views::AppState;
 use crate::views::LibraryState;
+use crate::views::PuzzlesState;
 use crate::views::SettingsState;
 use crate::{api, i18n};
 use leptos::ev::MouseEvent;
@@ -15,12 +16,8 @@ use leptos::ev::MouseEvent;
 /// Reloads the Library list and its catalogs. Reads the filters untracked:
 /// every control that changes one calls reload itself.
 pub(crate) fn reload(s: AppState) -> impl Fn() + Copy + 'static {
-    let AppState {
-        attempts,
-        reps,
-        status,
-        ..
-    } = s;
+    let AppState { reps, status, .. } = s;
+    let PuzzlesState { attempts, .. } = s.puzzles;
     let LibraryState {
         active_collection,
         collections,

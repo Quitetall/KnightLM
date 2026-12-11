@@ -4,6 +4,7 @@ use crate::i18n;
 use crate::latest::{Latest, Tasks, spawn_detached};
 use crate::model::*;
 use crate::views::AppState;
+use crate::views::PuzzlesState;
 use crate::views::SettingsState;
 use crate::views::mistakes::{Solver, fetch_you, played, read_solved, unsolved};
 use crate::views::number_input::{on_number_commit, on_number_input};
@@ -11,7 +12,8 @@ use crate::views::you::side;
 use leptos::prelude::*;
 
 pub fn puzzle(ctx: AppState) -> impl IntoView {
-    let AppState {
+    let AppState { status, .. } = ctx;
+    let PuzzlesState {
         attempts,
         puzzle,
         puzzle_csv,
@@ -26,9 +28,8 @@ pub fn puzzle(ctx: AppState) -> impl IntoView {
         puzzle_theme,
         puzzle_themes,
         show_solution,
-        status,
         ..
-    } = ctx;
+    } = ctx.puzzles;
     let SettingsState {
         language,
         puzzle_rating,

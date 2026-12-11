@@ -42,16 +42,6 @@ pub struct AppState {
     pub shapes: RwSignal<Vec<Shape>>,
     pub cloud: RwSignal<Option<CloudEval>>,
     pub annotating: RwSignal<bool>,
-    pub puzzle_theme: RwSignal<String>,
-    pub puzzle_themes: RwSignal<Vec<ThemeCount>>,
-    pub puzzle_pgn: RwSignal<String>,
-    pub puzzle_orientation: RwSignal<String>,
-    pub puzzle_solution: RwSignal<Vec<String>>,
-    pub puzzle_san: RwSignal<Vec<String>>,
-    pub puzzle_step: RwSignal<usize>,
-    pub puzzle_state: RwSignal<PuzzleState>,
-    pub puzzle_recorded: RwSignal<bool>,
-    pub puzzle_delta: RwSignal<Option<(i32, i32)>>,
     pub show_tags: RwSignal<bool>,
     pub tag_event: RwSignal<String>,
     pub tag_site: RwSignal<String>,
@@ -88,7 +78,6 @@ pub struct AppState {
     pub editor_variant: RwSignal<String>,
     pub record_moves: RwSignal<bool>,
     pub opening_source: RwSignal<String>,
-    pub attempts: RwSignal<Vec<PuzzleAttempt>>,
     pub engine_results: RwSignal<Vec<EngineAnalysis>>,
     pub opening_mode: RwSignal<OpeningMode>,
     pub reps: RwSignal<Vec<Repertoire>>,
@@ -112,9 +101,6 @@ pub struct AppState {
     pub report: RwSignal<Option<GameReport>>,
     pub reporting: RwSignal<bool>,
     pub opening: RwSignal<Option<Explorer>>,
-    pub puzzle: RwSignal<Option<Puzzle>>,
-    pub show_solution: RwSignal<bool>,
-    pub puzzle_csv: RwSignal<String>,
     pub selected_moves: RwSignal<Vec<String>>,
     pub selected_title: RwSignal<String>,
     pub tree_ply: RwSignal<usize>,
@@ -168,6 +154,7 @@ pub struct AppState {
     pub library: LibraryState,
     pub accounts: AccountsState,
     pub practice: PracticeState,
+    pub puzzles: PuzzlesState,
 }
 
 impl AppState {
@@ -219,16 +206,6 @@ impl AppState {
             shapes: RwSignal::new(Vec::<brick_chess::Shape>::new()),
             cloud: RwSignal::new(None::<api::CloudEval>),
             annotating: RwSignal::new(false),
-            puzzle_theme: RwSignal::new(String::new()),
-            puzzle_themes: RwSignal::new(Vec::<api::ThemeCount>::new()),
-            puzzle_pgn: RwSignal::new(String::new()),
-            puzzle_orientation: RwSignal::new("white".to_string()),
-            puzzle_solution: RwSignal::new(Vec::<String>::new()),
-            puzzle_san: RwSignal::new(Vec::<String>::new()),
-            puzzle_step: RwSignal::new(0usize),
-            puzzle_state: RwSignal::new(PuzzleState::Waiting),
-            puzzle_recorded: RwSignal::new(false),
-            puzzle_delta: RwSignal::new(None::<(i32, i32)>),
             show_tags: RwSignal::new(false),
             tag_event: RwSignal::new(String::new()),
             tag_site: RwSignal::new(String::new()),
@@ -265,7 +242,6 @@ impl AppState {
             editor_variant: RwSignal::new("standard".to_string()),
             record_moves: RwSignal::new(false),
             opening_source: RwSignal::new("local".to_string()),
-            attempts: RwSignal::new(Vec::<api::PuzzleAttempt>::new()),
             engine_results: RwSignal::new(Vec::<api::EngineAnalysis>::new()),
             opening_mode: RwSignal::new(OpeningMode::Explorer),
             reps: RwSignal::new(Vec::<api::Repertoire>::new()),
@@ -287,9 +263,6 @@ impl AppState {
             report: RwSignal::new(None::<api::GameReport>),
             reporting: RwSignal::new(false),
             opening: RwSignal::new(None::<api::Explorer>),
-            puzzle: RwSignal::new(None::<api::Puzzle>),
-            show_solution: RwSignal::new(false),
-            puzzle_csv: RwSignal::new(String::new()),
             selected_moves: RwSignal::new(Vec::<String>::new()),
             selected_title: RwSignal::new(String::new()),
             tree_ply,
@@ -327,6 +300,7 @@ impl AppState {
             library: LibraryState::new(),
             accounts: AccountsState::new(),
             practice: PracticeState::new(),
+            puzzles: PuzzlesState::new(),
         }
     }
 }
@@ -767,6 +741,46 @@ impl PracticeState {
             spar_finished: RwSignal::new(false),
             spar_thinking: RwSignal::new(false),
             spar_status: RwSignal::new(String::new()),
+        }
+    }
+}
+
+/// The Puzzles page: the puzzle on the board, its themes and your attempts.
+#[derive(Clone, Copy)]
+pub struct PuzzlesState {
+    pub puzzle_theme: RwSignal<String>,
+    pub puzzle_themes: RwSignal<Vec<ThemeCount>>,
+    pub puzzle_pgn: RwSignal<String>,
+    pub puzzle_orientation: RwSignal<String>,
+    pub puzzle_solution: RwSignal<Vec<String>>,
+    pub puzzle_san: RwSignal<Vec<String>>,
+    pub puzzle_step: RwSignal<usize>,
+    pub puzzle_state: RwSignal<PuzzleState>,
+    pub puzzle_recorded: RwSignal<bool>,
+    pub puzzle_delta: RwSignal<Option<(i32, i32)>>,
+    pub attempts: RwSignal<Vec<PuzzleAttempt>>,
+    pub puzzle: RwSignal<Option<Puzzle>>,
+    pub show_solution: RwSignal<bool>,
+    pub puzzle_csv: RwSignal<String>,
+}
+
+impl PuzzlesState {
+    fn new() -> Self {
+        Self {
+            puzzle_theme: RwSignal::new(String::new()),
+            puzzle_themes: RwSignal::new(Vec::<api::ThemeCount>::new()),
+            puzzle_pgn: RwSignal::new(String::new()),
+            puzzle_orientation: RwSignal::new("white".to_string()),
+            puzzle_solution: RwSignal::new(Vec::<String>::new()),
+            puzzle_san: RwSignal::new(Vec::<String>::new()),
+            puzzle_step: RwSignal::new(0usize),
+            puzzle_state: RwSignal::new(PuzzleState::Waiting),
+            puzzle_recorded: RwSignal::new(false),
+            puzzle_delta: RwSignal::new(None::<(i32, i32)>),
+            attempts: RwSignal::new(Vec::<api::PuzzleAttempt>::new()),
+            puzzle: RwSignal::new(None::<api::Puzzle>),
+            show_solution: RwSignal::new(false),
+            puzzle_csv: RwSignal::new(String::new()),
         }
     }
 }
