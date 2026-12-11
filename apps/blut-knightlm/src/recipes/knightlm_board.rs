@@ -128,8 +128,10 @@ pub fn nodes(args: &Args) -> Result<Nodes, RecipeError> {
         layout: Layout::ExportedAdapter,
         servable,
         flags: vec!["--prompt-kind".into(), kind],
+        corpus_dir: None,
+        encoder_dir: None,
     };
-    run.nodes(Rows::Segments, training, evaluation)
+    run.nodes(Rows::Segments, None, training, evaluation)
 }
 
 impl Recipe for KnightlmBoard {

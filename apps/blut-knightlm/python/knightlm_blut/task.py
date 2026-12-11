@@ -18,16 +18,20 @@ loop body is the one the standalone loop runs (`model/blut_train/task.py`), so t
   adapter.
 - collate, `collate`: `task.make_batch`, masks and board planes included. A micro-batch with a row over `seq_len` is
   returned as None, which the trainer skips and counts, as the loop drops it whole.
+- export, `build_export`: `task.write_outputs`, the `adapter/`, `projector/` and `task.json` the server loads (the
+  board forms; the recipe is `knightlm_encoder`).
 - optimizer and scheduler are stock: `adamw` at torch's default weight decay with the projector's `lr_mult` as a
   `param_groups` rule, and `per_step`.
 
 Rows are the ones the standalone entries train on: `rows/train-00000.jsonl` of `model.train.masked`, or the rows
 `model.encoder.rows` converts for a board-encoder arm. `train_model_args` turns a loop config (`config_of` of either
-entry) into the stage's arguments. The trainer writes `model.pt`; the adapter/ and projector/ layout the server loads
-is still `task.write_outputs`.
+entry) into the stage's arguments. The masked form has no recipe or export of its own: `knightlm_board` trains the same
+adapter on the same loss spans through stock ingredients.
 
 Imports torch at import time: the trainer's interpreter has it.
 """
+
+from pathlib import Path
 
 import torch
 
@@ -43,6 +47,7 @@ TARGETS = {
     "loss": "knightlm_blut.task:build_loss",
     "step": "knightlm_blut.task:build_step",
     "collate": "knightlm_blut.task:collate",
+    "export": "knightlm_blut.task:build_export",
 }
 
 
@@ -144,6 +149,7 @@ def build_model(
     dtype="bfloat16",
     base_sha256=None,
     encoder_sha256=None,
+    projector_sha256=None,
     lora_rank=8,
     lora_alpha=16,
     lora_target_regex=None,
@@ -151,8 +157,8 @@ def build_model(
     deterministic=False,
 ):
     """The model ingredient, built in the order the standalone runs build it (host, adapter, encoder, projector), so
-    the same seed gives the same initial weights. Also sets up `collate`. `base_sha256` and `encoder_sha256` pin the
-    files the run starts from; `deterministic` is the parity runs' (see `knightlm_blut.joint.build_model`)."""
+    the same seed gives the same initial weights. Also sets up `collate`. The `*_sha256` arguments pin the files the
+    run starts from; `deterministic` is the parity runs' (see `knightlm_blut.joint.build_model`)."""
     global _COLLATE
     if form not in FORMS:
         raise ValueError(f"form must be one of {FORMS}, got {form!r}")
@@ -167,12 +173,14 @@ def build_model(
     host = shared.load_host(base_dir, loop_mode, dtype, base_sha256, lora_rank, lora_alpha, lora_target_regex)
     encoder = projector = None
     if encoder_dir:
-        from pathlib import Path
-
-        if encoder_sha256:
-            got = task.sha256_file(Path(encoder_dir) / "encoder.pt")
-            if got != encoder_sha256:
-                raise ValueError(f"encoder sha256 {got} != expected {encoder_sha256}")
+        for directory, name, want in (
+            (encoder_dir, "encoder", encoder_sha256),
+            (projector_dir, "projector", projector_sha256),
+        ):
+            if want:
+                got = task.sha256_file(Path(directory) / f"{name}.pt")
+                if got != want:
+                    raise ValueError(f"{name} sha256 {got} != expected {want}")
         encoder, projector = load_board(encoder_dir, projector_dir, host.config.text_config.hidden_size)
     n_tokens = encoder.cfg.n_tokens if encoder is not None else 0
     _COLLATE = TaskCollate(shared.load_processor(base_dir, processor), host.config.image_token_id, n_tokens, seq_len)
@@ -224,6 +232,36 @@ class TaskWindowStep:
 
 def build_step(max_grad_norm=1.0):
     return TaskWindowStep(max_grad_norm)
+
+
+def build_export(kind, encoder_dir, base_sha256, corpus_manifest_sha256=None, compiler_sha256=None, train=None):
+    """The export of the board forms, as the standalone run writes it: `adapter/` (joint), `projector/` and the
+    `task.json` that binds them to the base, the encoder and the prompt kind, which the server checks. The
+    projector's `final_loss` is the trainer's, the mean of the last epoch; the standalone run writes the last step's."""
+
+    def export(model, export_dir, summary):
+        if model.projector is None:
+            raise task.Refused("the masked form has no board parts to export; knightlm_board trains and exports it")
+        device = next(model.projector.parameters()).device
+        outputs = task.write_outputs(
+            export_dir,
+            model.host,
+            model.projector,
+            encoder_dir,
+            mode=model.form,
+            kind=kind,
+            base_sha256=base_sha256,
+            n_board_tokens=model.encoder.cfg.n_tokens,
+            corpus_manifest_sha256=corpus_manifest_sha256,
+            compiler_sha256=compiler_sha256,
+            train=dict(train or {}, steps=summary["optimizer_steps"]),
+            final_loss=summary.get("final_loss"),
+            steps=summary["optimizer_steps"],
+        )
+        model.projector.to(device)  # write_outputs moved it to the CPU
+        return outputs
+
+    return export
 
 
 def train_model_args(

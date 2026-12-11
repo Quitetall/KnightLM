@@ -35,6 +35,7 @@ fn stage_args(corpus: &std::path::Path, run_dir: &std::path::Path) -> Args {
         corpus_manifest_sha256: sha256_file(&corpus.join("manifest.json")).unwrap(),
         run_dir: run_dir.to_path_buf(),
         rows: Rows::default(),
+        board: None,
     }
 }
 

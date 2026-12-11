@@ -1,4 +1,4 @@
-//! `knightlm_head` and `knightlm_board` compile to plans the binary accepts:
+//! `knightlm_head`, `knightlm_board` and `knightlm_encoder` compile to plans the binary accepts:
 //! `blut-knightlm plan check` on each recipe's three nodes, the arguments'
 //! serde round trip, the build identity in every cache key, and what the
 //! trainer node asks for (code hash, schedule, learning rates, checkpoints,
@@ -13,12 +13,16 @@ use blut::recipes::recipe::Recipe;
 use blut_cookbook_core::stages::TrainModel;
 use blut_cookbook_core::stages::train_model::code_dirs_sha256;
 use blut_cookbook_knightlm::recipes::shared::Nodes;
-use blut_cookbook_knightlm::recipes::{KnightlmBoard, KnightlmHead, knightlm_board, knightlm_head};
+use blut_cookbook_knightlm::recipes::{
+    KnightlmBoard, KnightlmEncoder, KnightlmHead, knightlm_board, knightlm_encoder, knightlm_head,
+};
+use blut_cookbook_knightlm::runctx::sha256_file;
 use blut_cookbook_knightlm::{binary_registry, identity};
 use serde_json::{Value, json};
 
 const REASONING_V1: &str = "knightlm-lichess-v2-reasoning-v1";
 const REASONING_V2: &str = "knightlm-lichess-v2-reasoning-v2";
+const RULES_QA: &str = "knightlm-s0-rules-qa-v2";
 
 /// A corpus directory holding only a manifest, which is all compiling reads.
 fn corpus(root: &Path, manifest: Value) -> PathBuf {
@@ -44,6 +48,23 @@ fn head(root: &Path, format: &str, extra: Value) -> Result<Nodes, RecipeError> {
 
 fn board(root: &Path, manifest: Value, extra: Value) -> Result<Nodes, RecipeError> {
     knightlm_board::nodes(&serde_json::from_value(raw(root, manifest, extra)).unwrap())
+}
+
+/// Raw `knightlm_encoder` arguments, with stand-ins for the pretrained files.
+fn encoder_raw(root: &Path, format: &str, extra: Value) -> Value {
+    for name in ["encoder", "projector"] {
+        let dir = root.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{name}.pt")), name).unwrap();
+    }
+    std::fs::write(root.join("knightlm"), "a compiler").unwrap();
+    let mut args = raw(root, json!({"format": format}), extra);
+    args["encoder_dir"] = json!(root.join("encoder"));
+    args
+}
+
+fn encoder(root: &Path, format: &str, extra: Value) -> Result<Nodes, RecipeError> {
+    knightlm_encoder::nodes(&serde_json::from_value(encoder_raw(root, format, extra)).unwrap())
 }
 
 /// `blut-knightlm ARGS` with every state directory under `root`.
@@ -78,11 +99,16 @@ fn plan_check(root: &Path, plan: &Value) -> Result<Value, String> {
 }
 
 #[test]
-fn plan_check_accepts_both_recipes() {
-    for recipe in [KnightlmHead::NAME, KnightlmBoard::NAME] {
+fn plan_check_accepts_the_recipes() {
+    for recipe in [
+        KnightlmHead::NAME,
+        KnightlmBoard::NAME,
+        KnightlmEncoder::NAME,
+    ] {
         let td = tempfile::tempdir().unwrap();
         let nodes = match recipe {
             KnightlmHead::NAME => head(td.path(), REASONING_V1, json!({})),
+            KnightlmEncoder::NAME => encoder(td.path(), RULES_QA, json!({})),
             _ => board(
                 td.path(),
                 json!({"format": "knightlm-lichess-v2"}),
@@ -106,11 +132,18 @@ fn plan_check_accepts_both_recipes() {
 /// The registered recipe compiles to the same three stages, from the raw
 /// arguments the CLI passes.
 #[test]
-fn both_recipes_compile_from_raw_arguments() {
+fn the_recipes_compile_from_raw_arguments() {
     let registry = binary_registry();
-    for recipe in [KnightlmHead::NAME, KnightlmBoard::NAME] {
+    for recipe in [
+        KnightlmHead::NAME,
+        KnightlmBoard::NAME,
+        KnightlmEncoder::NAME,
+    ] {
         let td = tempfile::tempdir().unwrap();
-        let args = raw(td.path(), json!({"format": REASONING_V1}), json!({}));
+        let args = match recipe {
+            KnightlmEncoder::NAME => encoder_raw(td.path(), REASONING_V1, json!({})),
+            _ => raw(td.path(), json!({"format": REASONING_V1}), json!({})),
+        };
         let def = registry.find(recipe).unwrap();
         let plan = (def.compile_fn)(args.clone()).unwrap();
         assert_eq!((plan.n_nodes(), plan.n_edges()), (3, 2), "{recipe}");
@@ -257,6 +290,82 @@ fn the_board_node_trains_the_stock_image_text_lora() {
     assert_eq!(materialize["rows"], "segments");
 }
 
+#[test]
+fn the_encoder_node_trains_the_board_arm() {
+    let td = tempfile::tempdir().unwrap();
+    let at = |name: &str| td.path().join(name);
+    let extra = json!({"rows": 500, "projector_dir": at("projector")});
+    let nodes = encoder(td.path(), RULES_QA, extra).unwrap();
+    let train = &nodes.train;
+    let model = &train.model.config["kwargs"];
+    assert_eq!(model["form"], "joint");
+    let sha = |name: &str| sha256_file(&at(name).join(format!("{name}.pt"))).unwrap();
+    assert_eq!(model["encoder_sha256"], json!(sha("encoder")));
+    assert_eq!(model["projector_sha256"], json!(sha("projector")));
+    assert_eq!(
+        train.optimizer.config["param_groups"],
+        json!([{"match": "projector.", "lr_mult": 5.0}])
+    );
+    let export = train.export.as_ref().unwrap();
+    assert_eq!(export.config["target"], "knightlm_blut.task:build_export");
+    assert_eq!(train.trainable_only, Some(true));
+    assert_eq!((train.batch_size, train.grad_accum), (8, Some(4)));
+    assert_eq!(
+        TrainModel.gpu_request(train).min_vram_mib,
+        knightlm_encoder::DEFAULT_MIN_VRAM_MIB
+    );
+    let materialize = serde_json::to_value(&nodes.materialize).unwrap();
+    assert_eq!(materialize["rows"], "board");
+    assert_eq!(
+        materialize["board"],
+        json!({"kind": "play-enc", "limit": 500})
+    );
+
+    // Rules questions cannot score the arm: it plays Run 1's holdout.
+    let evaluate = serde_json::to_value(&nodes.evaluate).unwrap();
+    assert_eq!(evaluate["layout"], "exported_board");
+    assert_eq!(evaluate["encoder_dir"], json!(at("encoder")));
+    assert_eq!(evaluate["extra"], json!(["--prompt-kind", "play-enc"]));
+    assert_ne!(evaluate["corpus_dir"], materialize["corpus_dir"]);
+
+    // T5 names the compiler that writes its graph text, by hash.
+    let t5 =
+        json!({"kind": "play-enc-cgt", "knightlm_bin": at("knightlm"), "mode": "projector-only"});
+    let nodes = encoder(td.path(), RULES_QA, t5).unwrap();
+    let compiler = sha256_file(&at("knightlm")).unwrap();
+    let materialize = serde_json::to_value(&nodes.materialize).unwrap();
+    assert_eq!(materialize["board"]["compiler"]["sha256"], json!(compiler));
+    let export = nodes.train.export.as_ref().unwrap();
+    assert_eq!(export.config["kwargs"]["compiler_sha256"], json!(compiler));
+    let evaluate = serde_json::to_value(&nodes.evaluate).unwrap();
+    assert_eq!(evaluate["layout"], "exported_projector");
+}
+
+/// Another encoder is another training, though it is at the same path.
+#[test]
+fn the_encoder_weights_are_in_the_training_key() {
+    let td = tempfile::tempdir().unwrap();
+    let args = encoder_raw(td.path(), RULES_QA, json!({}));
+    let args: knightlm_encoder::Args = serde_json::from_value(args).unwrap();
+    let train = || serde_json::to_value(knightlm_encoder::nodes(&args).unwrap().train).unwrap();
+    let before = train();
+    assert_eq!(train(), before);
+    std::fs::write(td.path().join("encoder/encoder.pt"), "retrained").unwrap();
+    assert_ne!(train(), before);
+}
+
+/// The other recipes' arguments spell neither board setting, so adding the
+/// board arms moved none of their arguments.
+#[test]
+fn the_other_recipes_arguments_do_not_mention_the_board() {
+    let td = tempfile::tempdir().unwrap();
+    let nodes = head(td.path(), REASONING_V1, json!({})).unwrap();
+    let materialize = serde_json::to_value(&nodes.materialize).unwrap();
+    assert!(materialize.get("board").is_none(), "{materialize}");
+    let evaluate = serde_json::to_value(&nodes.evaluate).unwrap();
+    assert!(evaluate.get("encoder_dir").is_none(), "{evaluate}");
+}
+
 /// The adapter is scored on the prompt it was trained on; the prompt the
 /// serving predictor cannot answer turns evaluation off.
 #[test]
@@ -313,6 +422,27 @@ fn arguments_that_cannot_train_are_refused() {
     ] {
         let e = head(td.path(), format, json!({"mode": mode})).unwrap_err();
         assert_eq!(field(e), "corpus_dir");
+    }
+    for (format, extra, want) in [
+        (RULES_QA, json!({"kind": "play"}), "kind"),
+        (RULES_QA, json!({"mode": "masked"}), "mode"),
+        (RULES_QA, json!({"rows": 0}), "rows"),
+        (
+            RULES_QA,
+            json!({"projector_lr_mult": 0.0}),
+            "projector_lr_mult",
+        ),
+        (RULES_QA, json!({"projector_dir": "/none"}), "projector_dir"),
+        (RULES_QA, json!({"kind": "play-enc-cgt"}), "knightlm_bin"),
+        (
+            RULES_QA,
+            json!({"knightlm_bin": "/bin/true"}),
+            "knightlm_bin",
+        ),
+        ("knightlm-lichess-v2", json!({}), "corpus_dir"),
+    ] {
+        let e = encoder(td.path(), format, extra).unwrap_err();
+        assert_eq!(field(e), want);
     }
     let v2 = json!({"format": "knightlm-lichess-v2"});
     let e = board(td.path(), v2, json!({"long_rows": "truncate"})).unwrap_err();

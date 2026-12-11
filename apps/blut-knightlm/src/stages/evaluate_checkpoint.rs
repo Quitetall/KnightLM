@@ -16,7 +16,8 @@
 //!
 //! The adapter is the checkpoint directory itself after `hf_sft_train`; after
 //! `train_model` it is in the checkpoint's `export/` ([`Layout`]). A move head
-//! is scored with the `play-head` prompt and the harness's `--move-head` axis.
+//! is scored with the `play-head` prompt and the harness's `--move-head` axis,
+//! a board-encoder arm with its encoder and projector and a `play-enc*` prompt.
 
 use std::path::{Path, PathBuf};
 
@@ -52,17 +53,54 @@ pub enum Layout {
     ExportedHead,
     /// `export/head/` is a move head trained on the base without an adapter.
     ExportedHeadOnly,
+    /// `export/projector/` is a board projector for [`Args::encoder_dir`] and
+    /// `export/adapter/` the adapter it was trained with
+    /// (`knightlm_blut.task:build_export`, joint mode).
+    ExportedBoard,
+    /// `export/projector/` is a board projector trained on the frozen base.
+    ExportedProjector,
+}
+
+/// The trained directories in a checkpoint, each where the layout has one.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Dirs {
+    adapter: Option<PathBuf>,
+    head: Option<PathBuf>,
+    projector: Option<PathBuf>,
 }
 
 impl Layout {
-    /// The adapter and the move head under `checkpoint`.
-    fn dirs(self, checkpoint: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
+    fn dirs(self, checkpoint: &Path) -> Dirs {
         let export = checkpoint.join("export");
+        let sub = |name: &str| Some(export.join(name));
+        let none = Dirs::default();
         match self {
-            Self::Adapter => (Some(checkpoint.to_path_buf()), None),
-            Self::ExportedAdapter => (Some(export), None),
-            Self::ExportedHead => (Some(export.join("adapter")), Some(export.join("head"))),
-            Self::ExportedHeadOnly => (None, Some(export.join("head"))),
+            Self::Adapter => Dirs {
+                adapter: Some(checkpoint.to_path_buf()),
+                ..none
+            },
+            Self::ExportedAdapter => Dirs {
+                adapter: Some(export),
+                ..none
+            },
+            Self::ExportedHead => Dirs {
+                adapter: sub("adapter"),
+                head: sub("head"),
+                ..none
+            },
+            Self::ExportedHeadOnly => Dirs {
+                head: sub("head"),
+                ..none
+            },
+            Self::ExportedBoard => Dirs {
+                adapter: sub("adapter"),
+                projector: sub("projector"),
+                ..none
+            },
+            Self::ExportedProjector => Dirs {
+                projector: sub("projector"),
+                ..none
+            },
         }
     }
 
@@ -99,6 +137,9 @@ pub struct Args {
     /// move.
     #[serde(default, skip_serializing_if = "Layout::is_default")]
     pub layout: Layout,
+    /// The frozen board encoder the projector reads, for the board layouts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encoder_dir: Option<PathBuf>,
 }
 
 pub fn eval_python() -> PathBuf {
@@ -141,8 +182,18 @@ impl Stage for EvaluateCheckpoint {
             "--rows".into(),
             args.rows.to_string(),
         ];
-        let (adapter, head) = args.layout.dirs(&input.path);
-        for (flag, dir) in [("--adapter", adapter), ("--head", head)] {
+        let dirs = args.layout.dirs(&input.path);
+        if dirs.projector.is_some() != args.encoder_dir.is_some() {
+            return Err(StageError::BadInput(
+                "a board layout and encoder_dir go together".into(),
+            ));
+        }
+        for (flag, dir) in [
+            ("--adapter", dirs.adapter),
+            ("--head", dirs.head),
+            ("--encoder", args.encoder_dir.clone()),
+            ("--projector", dirs.projector),
+        ] {
             if let Some(dir) = dir {
                 cmd.extend([flag.into(), dir.display().to_string()]);
             }
@@ -183,19 +234,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_layout_places_the_adapter_and_the_head() {
-        let at = |p: &str| Some(PathBuf::from(p));
-        for (layout, adapter, head) in [
-            (Layout::Adapter, at("/c"), None),
-            (Layout::ExportedAdapter, at("/c/export"), None),
+    fn the_layout_places_what_was_trained() {
+        let at = |p: &str| (!p.is_empty()).then(|| PathBuf::from(p));
+        for (layout, adapter, head, projector) in [
+            (Layout::Adapter, "/c", "", ""),
+            (Layout::ExportedAdapter, "/c/export", "", ""),
             (
                 Layout::ExportedHead,
-                at("/c/export/adapter"),
-                at("/c/export/head"),
+                "/c/export/adapter",
+                "/c/export/head",
+                "",
             ),
-            (Layout::ExportedHeadOnly, None, at("/c/export/head")),
+            (Layout::ExportedHeadOnly, "", "/c/export/head", ""),
+            (
+                Layout::ExportedBoard,
+                "/c/export/adapter",
+                "",
+                "/c/export/projector",
+            ),
+            (Layout::ExportedProjector, "", "", "/c/export/projector"),
         ] {
-            assert_eq!(layout.dirs(Path::new("/c")), (adapter, head));
+            let want = Dirs {
+                adapter: at(adapter),
+                head: at(head),
+                projector: at(projector),
+            };
+            assert_eq!(layout.dirs(Path::new("/c")), want);
         }
     }
 }

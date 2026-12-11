@@ -8,6 +8,7 @@ The KnightLM cookbook for [BLUT](https://github.com/Quitetall/blut). The binary 
 | `knightlm_lora` | an image-text LoRA, evaluated and registered | `hf_sft_train` |
 | `knightlm_head` | the human-only move head (arm S1), with an adapter or on the frozen base | `train_model` |
 | `knightlm_board` | an image-text LoRA on the corpus's own prompts and loss spans | `train_model` |
+| `knightlm_encoder` | a projector from a frozen board encoder (arms T4, T5), with an adapter or alone | `train_model` |
 
 ## `knightlm_lora`
 
@@ -30,13 +31,13 @@ Everything for a run lives in `/mnt/4tb/artifacts/KnightLM/expire/runs/<run>/`:
 `ledger.jsonl` (append-only), `state.json`, `checkpoints/`, `adapter/`,
 `run-manifest.json`.
 
-## `knightlm_head` and `knightlm_board`
+## `knightlm_head`, `knightlm_board` and `knightlm_encoder`
 
 ```
 materialize_corpus -> train_model -> evaluate_checkpoint
 ```
 
-Both train through blut-cookbooks' generic `train_model` stage, with AdamW
+All three train through blut-cookbooks' generic `train_model` stage, with AdamW
 (weight decay 0.01), a warmup and decay schedule that moves every optimizer step,
 and step checkpoints that hold the trained weights only. Run the same command again
 to resume a killed run from its last checkpoint.
@@ -50,10 +51,20 @@ to resume a killed run from its last checkpoint.
   (reasoning v2, variant b) trains on the calls and not on the results. Its
   `export/` is the adapter. It is scored on the prompt kind the corpus was written
   with; `play-reads` is not scored, because the serving predictor cannot answer it.
+* `knightlm_encoder` needs `encoder_dir`, a pretrained board encoder; whether one is
+  good enough to train on is the [training gate](../../docs/model/training-gate.md)'s
+  step 3, which the recipe does not check. It converts the first `rows` (20,000) train
+  rows of a rules-QA or reasoning corpus, for `"kind": "play-enc"` (T4) or
+  `"play-enc-cgt"` (T5, which needs `knightlm_bin`). The projector trains at
+  `projector_lr_mult` (5) times `lr`; `"mode": "projector-only"` freezes the base.
+  Its `export/` holds the `adapter/`, `projector/` and `task.json` the server loads.
+  It is scored on the holdout of `eval_corpus_dir` (Run 1), because rules questions
+  cannot score it. `python -m model.encoder.task` without `--gpu` is still the
+  preflight: it checks the prompts against the server's.
 * `min_vram_mib` is the free memory a GPU must have before the engine starts
-  training: 12 GiB for the head (an estimate) and 21 GiB for the board (the
-  [training gate](../../docs/model/training-gate.md)'s figure at batch 4).
-* The trainer imports its code from a hashed directory. Compiling either recipe, a
+  training: 12 GiB for the head and 10 GiB for the encoder arms (estimates), and
+  21 GiB for the board (the training gate's figure at batch 4).
+* The trainer imports its code from a hashed directory. Compiling a recipe, a
   `plan inspect` or a dry run included, copies `model/`, the tool schemas,
   `knightlm_blut` and the pinned `blut_core` into `<run>/code/<hash>` (about 2.5 MB).
   An edit to the checkout does not reach a run that is already queued or training.
@@ -63,9 +74,10 @@ to resume a killed run from its last checkpoint.
 ```sh
 target/release/blut-knightlm recipe run knightlm_head --args '{"run":"head-a"}'
 target/release/blut-knightlm recipe run knightlm_board --args '{"run":"board-a","max_steps":100}'
+target/release/blut-knightlm recipe run knightlm_encoder --args '{"run":"t4-a","encoder_dir":"<P0 encoder>"}'
 ```
 
-Neither registers its result; `knightlm_lora` does.
+None of them registers its result; `knightlm_lora` does.
 
 ## Use
 
@@ -134,6 +146,11 @@ that the trainer trains as the loop does, step for step, and `tests/parity.rs`
 does it through the stage itself (it needs a Python with torch, transformers and
 peft: `KNIGHTLM_TORCH_PYTHON`, else it skips; `KNIGHTLM_REQUIRE_TORCH_PARITY=1`
 makes the skip a failure).
+
+`python/knightlm_blut/task.py` does the same for the loop of `model.encoder.task` and
+`model.train.masked`; `knightlm_encoder` names its ingredients, and
+`model.blut_train.test_task_parity` checks them. The masked form has no recipe:
+`knightlm_board` trains the same adapter on the same loss spans.
 
 The crate lives here because `apps/*` is outside the KnightLM workspace (own
 `[workspace]` and `Cargo.lock`). It is symlinked into the blut-cookbooks tree as

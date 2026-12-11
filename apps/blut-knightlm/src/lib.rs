@@ -6,7 +6,9 @@
 //! - `knightlm_head`: the human-only move head, trained jointly with an adapter
 //!   or alone on the frozen base, through the generic `train_model`;
 //! - `knightlm_board`: an image-text LoRA on the corpus's own prompts and loss
-//!   spans, through the generic `train_model`.
+//!   spans, through the generic `train_model`;
+//! - `knightlm_encoder`: a projector from a frozen, pretrained board encoder,
+//!   with an adapter or alone, through the generic `train_model`.
 //!
 //! Its stages are `materialize_corpus`, `evaluate_checkpoint`, the run-state
 //! `claim_run` and `register_run`, and a rerunnable `register_corpus` around
@@ -33,6 +35,7 @@ pub static KNIGHTLM_RECIPES: &[&RecipeDef] = &[
     &recipes::knightlm_lora::DEF,
     &recipes::knightlm_head::DEF,
     &recipes::knightlm_board::DEF,
+    &recipes::knightlm_encoder::DEF,
 ];
 
 /// The stages a plan file can name (`blut-knightlm plan check`). The draft
@@ -107,10 +110,15 @@ mod tests {
     #[test]
     fn cookbook_registers_its_recipes() {
         let r = registry();
-        for name in ["knightlm_lora", "knightlm_head", "knightlm_board"] {
+        for name in [
+            "knightlm_lora",
+            "knightlm_head",
+            "knightlm_board",
+            "knightlm_encoder",
+        ] {
             assert!(r.find(name).is_some(), "{name}");
         }
-        assert_eq!(r.all().count(), 3);
+        assert_eq!(r.all().count(), 4);
         assert_eq!(KnightlmCookbook.name(), "knightlm");
     }
 

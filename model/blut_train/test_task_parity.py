@@ -144,10 +144,10 @@ class TaskTrainerParity(unittest.TestCase):
         moved = {n.split(".")[0] for n, p in model.named_parameters() if not torch.equal(p, before[n])}
         return [e for e in events if e["kind"] == "step"], summary, self.sha(model), moved
 
-    def trainer(self, args, path, out):
+    def trainer(self, args, path, out, **more):
         from blut_core import trainer
 
-        config = dict(args, dataset_path=str(path), output_dir=str(self.dir / out))
+        config = dict(args, dataset_path=str(path), output_dir=str(self.dir / out), **more)
         trainer.seed_everything(config["seed"])
         ingredients = trainer.build_all_ingredients(config)
         records = []
@@ -155,7 +155,8 @@ class TaskTrainerParity(unittest.TestCase):
         trainer.train_loop(config, ingredients, trainer.load_dataset(config))
         steps = [r for r in records if r["kind"] == "step"]
         (epoch,) = [r for r in records if r["kind"] == "epoch"]
-        return steps, epoch, self.sha(ingredients["model"])
+        self.trained = ingredients["model"]
+        return steps, epoch, self.sha(self.trained)
 
     def check(self, form, trains):
         cfg, args, path = self.prepare(form)
@@ -188,6 +189,48 @@ class TaskTrainerParity(unittest.TestCase):
 
     def test_the_projector_alone_trains_the_same_under_the_trainer(self):
         self.check("projector-only", {"projector"})
+
+    def test_the_export_is_what_the_server_loads(self):
+        """The knightlm_encoder recipe's outputs: `model.pt` without the frozen parts, and the adapter, projector and
+        `task.json`, reloaded through the serving predictor, against the model that was trained."""
+        from knightlm_blut import task as ingredients
+
+        from model.encoder import manifest, task
+
+        base_sha = task.sha256_file(self.base / "model.safetensors")
+        for form in ("joint", "projector-only"):
+            with self.subTest(form=form):
+                _, args, path = self.prepare(form)
+                kwargs = {"kind": "play-enc", "encoder_dir": str(self.encoder_dir), "base_sha256": base_sha}
+                export = {"target": ingredients.TARGETS["export"], "kwargs": kwargs}
+                out = self.dir / f"export-{form}"
+                self.trainer(
+                    dict(args, max_steps=2),
+                    path,
+                    out.name,
+                    trainable_only=True,
+                    export={"kind": "checkpoint", "name": "python", "config": export},
+                )
+                model = self.trained
+                saved = set(torch.load(out / "model.pt", map_location="cpu", weights_only=True)["model"])
+                self.assertFalse(saved & {n for n, p in model.named_parameters() if not p.requires_grad})
+                self.assertEqual((out / "export/adapter").is_dir(), form == "joint")
+                record = manifest.read_task(out / "export")
+                self.assertEqual((record["base_sha256"], record["prompt_kind"]), (base_sha, "play-enc"))
+                self.assertEqual(record["train"], {"mode": form, "steps": 2})
+                worst = task.reload_equivalence(
+                    T.HostCase().host(0),
+                    out / "export",
+                    self.encoder_dir,
+                    model.host,
+                    model.encoder,
+                    model.projector,
+                    [json.loads(line) for line in path.read_text().splitlines()[:2]],
+                    Processor(),
+                    base_sha,
+                    "play-enc",
+                )
+                self.assertLess(worst, 1e-4)
 
     def test_the_mask_reaches_the_trainer(self):
         rows, _ = case_rows("masked")

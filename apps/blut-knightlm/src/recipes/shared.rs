@@ -1,5 +1,5 @@
-//! What `knightlm_head` and `knightlm_board` share: the run's common
-//! arguments, the checks on them, and the three nodes both wire:
+//! What `knightlm_head`, `knightlm_board` and `knightlm_encoder` share: the
+//! run's common arguments, the checks on them, and the three nodes they wire:
 //!
 //!   materialize_corpus -> train_model -> evaluate_checkpoint
 //!
@@ -73,7 +73,7 @@ pub(crate) fn positive(field: &'static str, x: f64) -> Result<(), RecipeError> {
     }
 }
 
-/// The arguments both recipes take, flattened into each one's own.
+/// The arguments these recipes take, flattened into each one's own.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[non_exhaustive]
 pub struct RunArgs {
@@ -247,6 +247,10 @@ pub(crate) struct Evaluation {
     pub servable: bool,
     /// Flags before the run's own `eval_args`, which can override them.
     pub flags: Vec<String>,
+    /// The corpus whose holdout is scored, when it is not the training corpus.
+    pub corpus_dir: Option<PathBuf>,
+    /// The board encoder of the board layouts.
+    pub encoder_dir: Option<PathBuf>,
 }
 
 /// An ingredient of the trainer, as its arguments spell one.
@@ -345,7 +349,13 @@ impl<'a> Resolved<'a> {
 
     /// The three nodes. Copies the training code into the run directory: its
     /// hash is one of the trainer's arguments.
-    pub fn nodes(self, rows: Rows, t: Training, e: Evaluation) -> Result<Nodes, RecipeError> {
+    pub fn nodes(
+        self,
+        rows: Rows,
+        board: Option<materialize_corpus::Board>,
+        t: Training,
+        e: Evaluation,
+    ) -> Result<Nodes, RecipeError> {
         let a = self.args;
         for (field, n) in [
             ("batch_size", u64::from(t.batch_size)),
@@ -395,13 +405,14 @@ impl<'a> Resolved<'a> {
                 corpus_manifest_sha256: self.corpus.manifest_sha256,
                 run_dir: self.run_dir.clone(),
                 rows,
+                board,
             },
             train,
             evaluate: evaluate_checkpoint::Args {
                 run_dir: self.run_dir,
                 enabled: a.evaluate && self.profile.evaluable && e.servable,
                 base_dir: self.base_dir,
-                corpus_dir: self.corpus.dir,
+                corpus_dir: e.corpus_dir.unwrap_or(self.corpus.dir),
                 label: self.run,
                 rows: a.eval_rows,
                 baseline: a.baseline.clone(),
@@ -409,6 +420,7 @@ impl<'a> Resolved<'a> {
                 out_root: a.eval_out_root.clone(),
                 extra: [e.flags, a.eval_args.clone()].concat(),
                 layout: e.layout,
+                encoder_dir: e.encoder_dir,
             },
         })
     }

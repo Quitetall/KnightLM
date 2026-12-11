@@ -1,6 +1,6 @@
 """Deterministically convert a knightlm-lichess-v2 corpus into BLUT SFT rows.
 
-    python3 -m knightlm_blut.materialize --corpus CORPUS --out DIR [--rows completion|segments|head]
+    python3 -m knightlm_blut.materialize --corpus CORPUS --out DIR [--rows completion|segments|head|board]
 
 Writes DIR/dataset.jsonl (every train shard converted, in manifest order, one
 {"prompt","completion"} object per line) and DIR/receipt.json (per-shard source
@@ -16,7 +16,9 @@ model.corpus.pipeline audit CORPUS`) and a failed audit refuses the conversion.
 `--rows` picks what a row holds, for the trainer that reads it: `completion` (the default) is the two fields above;
 `segments` adds the loss spans of a row that has them (reasoning v2, variant b: a tool's result is read, not trained);
 `head` is the corpus row's own fields the move head trains on (HEAD_FIELDS), whose prompts model.policy_head.joint
-renders.
+renders; `board` is what `model.encoder.rows` converts a rules-QA or reasoning row to for a board-encoder arm
+(`--prompt-kind play-enc`, T4, or `play-enc-cgt`, T5, which needs `--knightlm`, the compiler binary). `--limit` keeps
+the first N train rows.
 
 Re-running on an existing DIR re-hashes dataset.jsonl against the receipt and
 the inputs it was built from; a match is reused untouched, anything else is
@@ -37,11 +39,13 @@ CORPUS_FORMAT = "knightlm-lichess-v2"
 REASONING_FORMAT = "knightlm-lichess-v2-reasoning-v1"
 S0_FORMATS = ("knightlm-s0-rules-qa-v1", "knightlm-s0-rules-qa-v2")
 REASONING_V2_FORMAT = "knightlm-lichess-v2-reasoning-v2"  # rows carry their own audited prompt and completion
-ROWS = ("completion", "segments", "head")
+ROWS = ("completion", "segments", "head", "board")
 # What model.policy_head.joint.views reads of a corpus row: the first two always, the rest when the row has them.
 HEAD_FIELDS = ("packet", "target", "reasoning", "completion", "segments")
 DATASET = "dataset.jsonl"
 RECEIPT = "receipt.json"
+# Receipt entries absent for the defaults: a receipt that has one answers only a request that names it.
+OPTIONAL_PINS = ("rows_kind", "limit", "compiler_sha256", "board_rows_sha256")
 
 
 class MaterializeError(ValueError):
@@ -64,6 +68,15 @@ def _render_module(root):
     finally:
         sys.path.remove(str(root))
     return render
+
+
+def _board_rows_module(root):
+    sys.path.insert(0, str(root))
+    try:
+        from model.encoder import rows
+    finally:
+        sys.path.remove(str(root))
+    return rows
 
 
 def convert_row(row, prompt_module, render_module=None, kind="play"):
@@ -108,7 +121,7 @@ def run_audit(corpus, root):
     return result.stdout.strip()
 
 
-def pins(corpus, root, kind="play", rows="completion"):
+def pins(corpus, root, kind="play", rows="completion", limit=None, binary=None):
     """Hashes that decide whether an existing materialization is still valid."""
     found = {
         "corpus_manifest_sha256": sha256_file(Path(corpus) / "manifest.json"),
@@ -119,6 +132,15 @@ def pins(corpus, root, kind="play", rows="completion"):
         found["prompt_kind"] = kind
     if rows != "completion":
         found["rows_kind"] = rows
+    if limit is not None:
+        found["limit"] = limit
+    if rows == "board":
+        encoder = root / "model" / "encoder"
+        found["board_rows_sha256"] = sha256_bytes(
+            b"".join((encoder / n).read_bytes() for n in ("rows.py", "planes.py"))
+        )
+    if binary:
+        found["compiler_sha256"] = sha256_file(binary)
     if json.loads((Path(corpus) / "manifest.json").read_text()).get("format") == REASONING_FORMAT:
         found["render_py_sha256"] = sha256_file(root / "model" / "corpus" / "render.py")
     if json.loads((Path(corpus) / "manifest.json").read_text()).get("format") in S0_FORMATS:
@@ -141,33 +163,46 @@ def existing_receipt(out, expected):
         return None
     if any(receipt.get(key) != value for key, value in expected.items()):
         return None
-    if receipt.get("rows_kind") != expected.get("rows_kind"):  # absent for the default rows
+    if any(receipt.get(key) != expected.get(key) for key in OPTIONAL_PINS):
         return None
     if receipt.get("dataset_sha256") != sha256_file(data_path):
         return None
     return receipt
 
 
-def build(corpus, out, root, prompt_module, kind="play", rows_kind="completion"):
+def build(corpus, out, root, prompt_module, kind="play", rows_kind="completion", limit=None, binary=None):
     manifest = json.loads((corpus / "manifest.json").read_text())
     if manifest.get("format") not in (CORPUS_FORMAT, REASONING_FORMAT, REASONING_V2_FORMAT, *S0_FORMATS):
         raise MaterializeError(f"unsupported corpus format {manifest.get('format')!r}")
     render_module = _render_module(root) if manifest["format"] == REASONING_FORMAT else None
+    if rows_kind == "board":
+        board_rows = _board_rows_module(root)
+
+        def convert(row):
+            return board_rows.convert_row(row, kind, binary)
+    else:
+
+        def convert(row):
+            return rows_record(row, prompt_module, render_module, kind, rows_kind)
+
+    wanted = manifest["shards"]["train"]["games"]
+    if limit is not None:
+        wanted = min(wanted, limit)
     out.mkdir(parents=True, exist_ok=True)
     tmp = out / (DATASET + ".tmp")
     shards, total = [], 0
     with tmp.open("wb") as sink:
         for entry in manifest["shards"]["train"]["files"]:
+            if total == wanted:
+                break
             source = (corpus / entry["file"]).read_bytes()
             if sha256_bytes(source) != entry["sha256"]:
                 raise MaterializeError(f"{entry['file']} changed since the audit")
-            converted, rows = [], 0
-            for line in source.splitlines():
-                record = rows_record(json.loads(line), prompt_module, render_module, kind, rows_kind)
-                converted.append(encode_row(record))
-                rows += 1
-            if rows != entry["games"]:
+            lines = source.splitlines()
+            if len(lines) != entry["games"]:
                 raise MaterializeError(f"{entry['file']} row count differs from the manifest")
+            converted = [encode_row(convert(json.loads(line))) for line in lines[: wanted - total]]
+            rows = len(converted)
             blob = b"".join(converted)
             sink.write(blob)
             total += rows
@@ -181,23 +216,29 @@ def build(corpus, out, root, prompt_module, kind="play", rows_kind="completion")
             )
         sink.flush()
         os.fsync(sink.fileno())
-    if total != manifest["shards"]["train"]["games"]:
+    if total != wanted:
         raise MaterializeError("train row total differs from the manifest")
     os.replace(tmp, out / DATASET)
     return shards, total
 
 
-def materialize(corpus, out, root=None, kind="play", rows="completion"):
+def materialize(corpus, out, root=None, kind="play", rows="completion", limit=None, binary=None):
     """Audit, convert and write the receipt; returns the receipt. Reuses a valid result."""
+    if (rows == "board") != kind.startswith("play-enc"):
+        raise MaterializeError(f"--rows {rows} and --prompt-kind {kind} do not go together: board rows are play-enc*")
+    if limit is not None and limit < 1:
+        raise MaterializeError("--limit must be at least 1")
+    if kind == "play-enc-cgt" and binary is None:
+        raise MaterializeError("--prompt-kind play-enc-cgt needs --knightlm, the compiler binary")
     root = Path(root) if root else repo_root()
     corpus, out = Path(corpus).resolve(), Path(out)
     audit_note = run_audit(corpus, root)
-    expected = pins(corpus, root, kind, rows)
+    expected = pins(corpus, root, kind, rows, limit, binary)
     reused = existing_receipt(out, expected)
     if reused is not None:
         return {**reused, "reused": True}
     prompt_module = _prompt_module(root)
-    shards, total = build(corpus, out, root, prompt_module, kind, rows)
+    shards, total = build(corpus, out, root, prompt_module, kind, rows, limit, binary)
     receipt = {
         "format": RECEIPT_FORMAT,
         "corpus_dir": str(corpus),
@@ -221,9 +262,12 @@ def main(argv=None):
     parser.add_argument(
         "--prompt-kind",
         default="play",
-        help="play prompt kind of a reasoning corpus (play, play-cgt, play-cgt-full, play-t1, play-t3, play-t3-full)",
+        help="play prompt kind of a reasoning corpus (play, play-cgt, play-cgt-full, play-t1, play-t3, play-t3-full), "
+        "or of board rows (play-enc, play-enc-cgt)",
     )
     parser.add_argument("--rows", choices=ROWS, default="completion", help="what a converted row holds")
+    parser.add_argument("--limit", type=int, help="convert only the first N train rows")
+    parser.add_argument("--knightlm", type=Path, help="the compiler binary (play-enc-cgt)")
     parser.add_argument("--expect-manifest-sha256", help="refuse unless the corpus manifest has this sha256")
     args = parser.parse_args(argv)
     try:
@@ -231,7 +275,9 @@ def main(argv=None):
             actual = sha256_file(args.corpus / "manifest.json")
             if actual != args.expect_manifest_sha256:
                 raise MaterializeError(f"corpus manifest sha256 {actual} != expected {args.expect_manifest_sha256}")
-        receipt = materialize(args.corpus, args.out, kind=args.prompt_kind, rows=args.rows)
+        receipt = materialize(
+            args.corpus, args.out, kind=args.prompt_kind, rows=args.rows, limit=args.limit, binary=args.knightlm
+        )
     except (MaterializeError, OSError, KeyError, ValueError) as error:
         print(f"materialize refused: {error}", file=sys.stderr)
         return 1

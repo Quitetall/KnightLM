@@ -7,6 +7,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from model.corpus.pipeline import read_corpus
 from model.corpus.test_pipeline import plant_leak, write_fixture
@@ -82,6 +83,40 @@ class MaterializeTests(unittest.TestCase):
         self.assertEqual(records, [{"packet": r["packet"], "target": r["target"]} for r in train])
         self.assertTrue(mat.materialize(self.corpus, out, ROOT, rows="head")["reused"])
         self.assertFalse(mat.materialize(self.corpus, out, ROOT)["reused"])
+
+    def test_board_rows_are_the_encoder_arms_rows_and_a_limit_keeps_the_first(self):
+        from model.encoder import rows as rows_module
+
+        # The plain corpus has no completion; its rows become board rows once they carry a reasoning.
+        out = self.tmp / "board"
+        with self.assertRaisesRegex(ValueError, "no completion"):
+            mat.materialize(self.corpus, out, ROOT, kind="play-enc", rows="board")
+        train, _ = read_corpus(self.corpus)
+        convert_row = rows_module.convert_row
+        want = [convert_row(dict(row, reasoning="A quiet move."), "play-enc") for row in train[:12]]
+
+        def reasoned(row, *rest):
+            return convert_row(dict(row, reasoning="A quiet move."), *rest)
+
+        with mock.patch.object(rows_module, "convert_row", reasoned):
+            receipt = mat.materialize(self.corpus, out, ROOT, kind="play-enc", rows="board", limit=12)
+            got = [json.loads(line) for line in (out / "dataset.jsonl").read_bytes().splitlines()]
+            self.assertEqual(got, json.loads(json.dumps(want)))
+            self.assertEqual((receipt["rows"], receipt["limit"], receipt["rows_kind"]), (12, 12, "board"))
+            self.assertEqual([s["rows"] for s in receipt["shards"]], [10, 2])  # 10 rows a shard
+            self.assertTrue(mat.materialize(self.corpus, out, ROOT, kind="play-enc", rows="board", limit=12)["reused"])
+            whole = mat.materialize(self.corpus, out, ROOT, kind="play-enc", rows="board")
+        self.assertEqual((whole["reused"], whole["rows"]), (False, 25))
+
+    def test_board_rows_and_their_prompt_kinds_go_together(self):
+        for kwargs, why in (
+            ({"rows": "board"}, "go together"),
+            ({"kind": "play-enc"}, "go together"),
+            ({"rows": "board", "kind": "play-enc-cgt"}, "needs --knightlm"),
+            ({"limit": 0}, "at least 1"),
+        ):
+            with self.assertRaisesRegex(mat.MaterializeError, why):
+                mat.materialize(self.corpus, self.tmp / "x", ROOT, **kwargs)
 
     def test_planted_leak_is_refused_before_any_output(self):
         for kind in ("game_id", "family", "position_key", "time"):
@@ -165,6 +200,17 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(predictor, "model.eval.playmode:head_from_env")
         self.assertIn("--move-head", argv)
         self.assertEqual((env["KNIGHTLM_HEAD_DIR"], env["KNIGHTLM_ADAPTER_DIR"]), ("H", ""))
+
+    def test_a_board_arm_is_scored_with_its_encoder_and_projector(self):
+        board = ["--encoder", "E", "--projector", "P"]
+        predictor, argv, env = self.run_harness("--adapter", "A", *board, "--", "--prompt-kind", "play-enc")
+        self.assertEqual(predictor, "model.eval.playmode:from_env")
+        self.assertEqual(argv[argv.index("--prompt-kind") + 1], "play-enc")
+        names = ("ENCODER", "PROJECTOR", "ADAPTER")
+        self.assertEqual([env[f"KNIGHTLM_{n}_DIR"] for n in names], ["E", "P", "A"])
+        for wrong in (["--encoder", "E"], ["--head", "H", *board]):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                self.run_harness(*wrong)
 
 
 if __name__ == "__main__":

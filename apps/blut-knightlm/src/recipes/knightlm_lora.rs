@@ -373,6 +373,7 @@ impl Recipe for KnightlmLora {
                     corpus_manifest_sha256: manifest_sha.clone(),
                     run_dir: run_dir.clone(),
                     rows: Rows::Completion,
+                    board: None,
                 },
             )
             .then(
@@ -413,6 +414,7 @@ impl Recipe for KnightlmLora {
                     out_root: args.eval_out_root.clone(),
                     extra: args.eval_args.clone(),
                     layout: Layout::Adapter,
+                    encoder_dir: None,
                 },
             )
             .then(

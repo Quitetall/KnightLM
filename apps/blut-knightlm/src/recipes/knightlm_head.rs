@@ -177,8 +177,10 @@ pub fn nodes(args: &Args) -> Result<Nodes, RecipeError> {
         flags: ["--prompt-kind", "play-head", "--move-head"]
             .map(String::from)
             .to_vec(),
+        corpus_dir: None,
+        encoder_dir: None,
     };
-    run.nodes(Rows::Head, training, evaluation)
+    run.nodes(Rows::Head, None, training, evaluation)
 }
 
 impl Recipe for KnightlmHead {
