@@ -120,6 +120,13 @@ pub struct EngineLine {
     pub multipv: Option<u16>,
 }
 
+/// `GET /api/cloud-eval`: the position Lichess's cloud evaluation is asked
+/// about.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CloudQuery {
+    pub fen: String,
+}
+
 /// `GET /api/tablebase`: the Syzygy verdict for a position of at most seven
 /// pieces.
 #[derive(Debug, Clone, Serialize, Deserialize)]

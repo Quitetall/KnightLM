@@ -27,6 +27,23 @@ pub struct CompareMarkdown {
     pub markdown: String,
 }
 
+/// `GET /api/compare`: the two studies, whose progress to show beside each
+/// chapter, and the answer's format.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CompareQuery {
+    pub left: String,
+    pub right: String,
+    pub user: Option<String>,
+    /// [`CompareQuery::MARKDOWN`] is what a person pastes into a review; the
+    /// default is the structured document a UI reads.
+    pub format: Option<String>,
+}
+
+impl CompareQuery {
+    /// The `format` that asks for [`CompareMarkdown`].
+    pub const MARKDOWN: &str = "markdown";
+}
+
 /// What happened to a thing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

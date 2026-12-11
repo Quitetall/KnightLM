@@ -88,6 +88,14 @@ pub struct GameReport {
     pub black_counts: LabelCounts,
 }
 
+/// `GET /api/games/{id}/report` and `GET /api/games/{id}/evals`: the engine
+/// depth; the evaluations without one are the latest stored.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReportQuery {
+    #[serde(default)]
+    pub depth: Option<u32>,
+}
+
 /// `GET /api/games/{id}/report`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ReportReply {

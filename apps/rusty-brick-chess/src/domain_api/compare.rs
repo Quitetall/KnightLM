@@ -1,5 +1,5 @@
 use axum::response::{IntoResponse, Response};
-use rbc_wire::{CompareMarkdown, CompareScope, ScopeState};
+use rbc_wire::{CompareMarkdown, CompareQuery, CompareScope, ScopeState};
 
 use super::*;
 
@@ -100,17 +100,6 @@ pub async fn clear_compare_scope(
     }))
 }
 
-#[derive(Deserialize)]
-pub struct CompareQuery {
-    pub left: String,
-    pub right: String,
-    /// Whose progress to show beside each chapter.
-    pub user: Option<String>,
-    /// `markdown` is what a person pastes into a review; the default is the
-    /// structured document a UI reads.
-    pub format: Option<String>,
-}
-
 /// `GET /api/compare?left=…&right=…&user=…` — the structural diff of two studies.
 ///
 /// Read-only by construction: `rbc_ai::diff` takes `&Db` and has no write path.
@@ -127,7 +116,7 @@ pub async fn compare_studies(
     let report = state
         .with_db(move |db| rbc_ai::diff::diff_studies(db, &left, &right, user.as_deref()))
         .await?;
-    if format.as_deref() == Some("markdown") {
+    if format.as_deref() == Some(CompareQuery::MARKDOWN) {
         let markdown = rbc_ai::diff::to_markdown(&report);
         return Ok(Json(CompareMarkdown { markdown }).into_response());
     }

@@ -139,6 +139,13 @@ fn default_reader() -> String {
     DEFAULT_READER.into()
 }
 
+/// `GET /api/studies/{id}/progress`: whose progress.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProgressQuery {
+    #[serde(default = "default_reader")]
+    pub user: String,
+}
+
 /// `PUT /api/studies/{id}/progress`: one reader's progress on one board.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SetProgress {
