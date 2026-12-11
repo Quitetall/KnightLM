@@ -1000,12 +1000,21 @@ impl Db {
 
     /// Remove a chapter; its boards stay in the database.
     pub fn delete_chapter(&self, study_id: &str, chapter_id: &str) -> Result<bool> {
-        let conn = self.conn();
-        editable_study(&conn, study_id)?;
-        Ok(conn.execute(
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        editable_study(&tx, study_id)?;
+        // Its progress goes with it, or the study's counter keeps counting a
+        // chapter that is gone.
+        tx.execute(
+            "DELETE FROM study_progress WHERE study_id = ?1 AND chapter_id = ?2",
+            params![study_id, chapter_id],
+        )?;
+        let removed = tx.execute(
             "DELETE FROM study_chapters WHERE id = ?1 AND study_id = ?2",
             params![chapter_id, study_id],
-        )? > 0)
+        )? > 0;
+        tx.commit()?;
+        Ok(removed)
     }
 
     /// Copy a chapter, its notes and its board links, placed after the original.
