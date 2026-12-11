@@ -12,7 +12,9 @@ pub struct EngineEntry {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Settings {
+    #[serde(serialize_with = "unset_is_blank")]
     pub engine_path: Option<String>,
+    #[serde(serialize_with = "unset_is_blank")]
     pub model_url: Option<String>,
     pub depth: u32,
     pub theme: String,
@@ -26,7 +28,9 @@ pub struct Settings {
     pub language: String,
     pub threads: u32,
     pub hash_mb: u32,
+    #[serde(serialize_with = "unset_is_blank")]
     pub syzygy_path: Option<String>,
+    #[serde(serialize_with = "unset_is_blank")]
     pub variant_engine_path: Option<String>,
     pub animate_last_move: bool,
     pub sound_enabled: bool,
@@ -37,9 +41,16 @@ pub struct Settings {
     #[serde(skip_serializing)]
     pub puzzle_rating: i32,
     pub profile_name: String,
+    #[serde(serialize_with = "unset_is_blank")]
     pub profile_player: Option<String>,
     pub keybinds: String,
     pub engines: Vec<EngineEntry>,
+}
+
+/// To the server null means "leave this setting alone" and "" means "unset",
+/// so a field that was cleared is sent as "".
+fn unset_is_blank<S: serde::Serializer>(value: &Option<String>, to: S) -> Result<S::Ok, S::Error> {
+    to.serialize_str(value.as_deref().unwrap_or_default())
 }
 
 fn default_look() -> String {
@@ -167,4 +178,36 @@ pub async fn save_session(client: &str, payload: &str) -> Result<(), String> {
     )
     .done()
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Settings;
+
+    #[test]
+    fn a_cleared_setting_is_sent_as_blank_and_the_rating_is_not_sent() {
+        let mut settings: Settings = serde_json::from_value(serde_json::json!({
+            "engine_path": "/usr/bin/stockfish", "model_url": null, "depth": 15,
+            "theme": "look", "pieces": "cburnett", "board_light": "#eeeed2",
+            "board_dark": "#769656", "show_coords": true, "language": "en",
+            "threads": 0, "hash_mb": 0, "syzygy_path": null, "variant_engine_path": null,
+            "animate_last_move": false, "sound_enabled": true, "sound_theme": "sfx",
+            "sound_volume": 70, "piece_animation_ms": 0, "puzzle_rating": 1500,
+            "profile_name": "Player", "profile_player": "me", "keybinds": "{}",
+            "engines": [],
+        }))
+        .expect("the server's settings");
+        settings.profile_player = None;
+        let sent = serde_json::to_value(&settings).expect("the settings to save");
+        assert_eq!(sent["engine_path"], "/usr/bin/stockfish");
+        for cleared in [
+            "model_url",
+            "syzygy_path",
+            "variant_engine_path",
+            "profile_player",
+        ] {
+            assert_eq!(sent[cleared], "", "{cleared}");
+        }
+        assert!(sent.get("puzzle_rating").is_none());
+    }
 }
