@@ -2,7 +2,7 @@
 
 The database is a single SQLite file. Its shape is recorded in
 `schema_meta.version`, and `rbc-db` moves it forward one step at a time
-(`migrate_v1` … `migrate_v6`, `SCHEMA_VERSION = 6`). Opening a database runs
+(`migrate_v1`, `migrate_v2` and so on, up to `SCHEMA_VERSION` in `crates/rbc-db/src/migrate.rs`). Opening a database runs
 every step it is missing, in order; there is no separate "migrate" command.
 
 ## The v4 reset
@@ -47,7 +47,7 @@ The client id that names that server row is kept in localStorage *and* in an
 
 ```bash
 rusty-brick-chess --help          # the commands
-curl -s 127.0.0.1:8090/api/health # {"schema":6,...}
+curl -s 127.0.0.1:8090/api/health # {"schema":13,...}
 ```
 
 `/api/health` reports the version the running binary sees. A number lower than

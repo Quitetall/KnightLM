@@ -25,8 +25,8 @@ inside an RBC that people already use for its own sake.
 
 | Area | State | Where to read |
 | --- | --- | --- |
-| RBC app | Pre-release `v0.1.0-prealpha.4`: Linux AppImage, deb, rpm; Windows setup.exe, msi. Unsigned; only Linux tried by a person; no macOS build. Stockfish 19 bundled. | [Install](../../docs/app/running.md#install-a-release) |
-| RBC interface (`main`) | UI v2 ("Deep water" look; three more in Settings). Home shows your recent games, puzzles from your mistakes and a study in progress. Play is one board-first screen (#94); finished games go to the Library. Game Review gives accuracy, move labels, an eval graph and key moments; with a model set up you can also ask the coach about a move. Analysis has engine lines that preview on hover and an explorer tab. Puzzles come from your games or Lichess. Openings and Library each have their own board. Study supports per-move comments, marks, saved arrows and guess-the-move. Text mode, the command bar (`/`) and the shortcut sheet (`?`) work from the keyboard. Not yet in a release. | [Running RBC](../../docs/app/running.md) |
+| RBC app | Pre-release `v0.1.0-prealpha.6`; `prealpha.7` is drafted and waits for the owner to publish it. Linux AppImage, deb, rpm; Windows setup.exe, msi. Unsigned; only Linux tried by a person; no macOS build. Stockfish 19 bundled. | [Install](../../docs/app/running.md#install-a-release) |
+| RBC interface (`main`) | UI v2 ("Deep water" look; three more in Settings). Home shows your recent games, puzzles from your mistakes and a study in progress. Play is one board-first screen (#94); finished games go to the Library. Game Review gives accuracy, move labels, an eval graph and key moments; with a model set up you can also ask the coach about a move. Analysis has engine lines that preview on hover and an explorer tab. Puzzles come from your games or Lichess. Openings and Library each have their own board. Study supports per-move comments, marks, saved arrows and guess-the-move. Text mode, the command bar (`/`) and the shortcut sheet (`?`) work from the keyboard. The new look, tabs and command bar are in `prealpha.6`; the rest comes with `prealpha.7`. | [Running RBC](../../docs/app/running.md) |
 | Playing an AI | Built-in test bot works at once; the KnightLM model is opt-in (**Get the model**, about 1.4 GB). The published adapter plays at about random strength and does not chat. | [Playing an AI](../../docs/app/models.md#playing-an-ai-one-click-opponent) |
 | KnightLM serving | `/v1/chat/completions` (play and coach, raw or constrained), `/v1/move`, `/v1/play`, and `knightlm-uci`. | [Seam](../../docs/model/seam.md) |
 | KnightLM evaluation | Scorecard with separate axes and no composite score. | [Scorecard](../../docs/model/scorecard.md) |
@@ -36,8 +36,9 @@ inside an RBC that people already use for its own sake.
 
 | Order | Work | Done when |
 | --- | --- | --- |
-| 1 | Playtest UI v2. | The owner's playtest notes are fixed or answered. |
-| 2 | Release 0.2.0: an isolated browser gate against the packaged build ([t-5b6e](../../docs/work/t-5b6e/t-5b6e-qa-engineer-isolate-the-rbc-browser-release-gate.md)), then the tag. | All browser suites pass against the bundle; the owner pushes the tag. |
+| 1 | Publish `prealpha.7`, the finished UI v2. | The owner publishes the draft. |
+| 2 | Playtest UI v2. | The owner's playtest notes are fixed or answered. |
+| 3 | Release 0.2.0: an isolated browser gate against the packaged build ([t-5b6e](../../docs/work/t-5b6e/t-5b6e-qa-engineer-isolate-the-rbc-browser-release-gate.md)), then the tag. | All browser suites pass against the bundle; the owner pushes the tag. |
 | later | Windows on a native host ([t-1ce9](../../docs/work/t-1ce9/t-1ce9-release-engineer-qualify-rbc-on-native-windows.md), [t-a226](../../docs/work/t-a226/t-a226-windows-tester-try-the-rbc-source-launcher-on.md)); a macOS build (needs a runner or a Mac); signing if wanted; **Stop** during a provider stall ([t-c168](../../docs/work/t-c168/t-c168-frontend-engineer-make-stop-responsive-during-a.md)); opening-explorer latency (about 1.3 s on a million games). | Each has its own check in the linked ticket. |
 
 ## KnightLM: next
