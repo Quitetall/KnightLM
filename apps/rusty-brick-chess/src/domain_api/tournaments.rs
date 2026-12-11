@@ -22,6 +22,13 @@ pub async fn list_metrics(
 
 // --- tournaments -----------------------------------------------------------
 
+/// A double round robin schedules every pairing twice and works the whole
+/// schedule out again on every step, so the field is bounded.
+const MAX_COMPETITORS: usize = 64;
+/// Each game of a step's batch makes a provider call while the tournament
+/// lock is held.
+const MAX_CONCURRENCY: u32 = 8;
+
 #[derive(Deserialize)]
 pub struct CreateTournament {
     pub name: String,
@@ -51,7 +58,8 @@ fn parse_format(
     })
 }
 
-/// `POST /api/ai/tournaments`
+/// `POST /api/ai/tournaments` — at most [`MAX_COMPETITORS`] competitors, and a
+/// concurrency of at most [`MAX_CONCURRENCY`].
 pub async fn create_tournament(
     State(state): State<AppState>,
     Json(body): Json<CreateTournament>,
@@ -61,6 +69,11 @@ pub async fn create_tournament(
         return Err(ApiError::BadRequest(
             "a tournament needs at least two competitors".into(),
         ));
+    }
+    if body.competitors.len() > MAX_COMPETITORS {
+        return Err(ApiError::BadRequest(format!(
+            "a tournament takes at most {MAX_COMPETITORS} competitors"
+        )));
     }
     let unique: std::collections::HashSet<_> =
         body.competitors.iter().map(|id| id.trim()).collect();
@@ -88,7 +101,7 @@ pub async fn create_tournament(
     );
     let mut running = Running::new(id, body.name.clone(), schedule);
     if let Some(concurrency) = body.concurrency {
-        running.concurrency = concurrency.max(1);
+        running.concurrency = concurrency.clamp(1, MAX_CONCURRENCY);
     }
     let _action = state.tournament_actions.lock().await;
     rbc_ai::tournament_store::save(&state.db, &running)?;
@@ -169,8 +182,7 @@ pub async fn tournament_action(
                     }
                     let match_id = tournament_match_id(&id, round.number, board);
                     if let Some(row) = state.db.ai_match(&match_id)? {
-                        let mut game =
-                            Match::from_snapshot(serde_json::from_str(&row.state_json)?)?;
+                        let mut game = stored_game(&row)?;
                         if game.result().is_none() {
                             match watch_match_steps(&state, game, 1).await {
                                 Ok((played, _)) => {

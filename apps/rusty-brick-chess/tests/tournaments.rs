@@ -33,6 +33,38 @@ async fn create(state: &AppState) -> String {
         .id
 }
 
+async fn create_with(
+    state: &AppState,
+    competitors: usize,
+    concurrency: u32,
+) -> Result<rbc_ai::tournament::Running, rusty_brick_chess::api::ApiError> {
+    let competitors: Vec<String> = (0..competitors)
+        .map(|i| format!("llm:fixture:M{i}:v1"))
+        .collect();
+    let body = serde_json::from_value(serde_json::json!({
+        "name": "Bounds",
+        "format": "double-round-robin",
+        "competitors": competitors,
+        "concurrency": concurrency,
+    }))
+    .unwrap();
+    domain_api::create_tournament(State(state.clone()), Json(body))
+        .await
+        .map(|Json(running)| running)
+}
+
+#[tokio::test]
+async fn a_tournament_has_at_most_64_competitors_and_8_games_at_once() {
+    let state = state();
+    assert!(matches!(
+        create_with(&state, 65, 1).await,
+        Err(rusty_brick_chess::api::ApiError::BadRequest(_))
+    ));
+    assert!(create_with(&state, 64, 1).await.is_ok());
+    let running = create_with(&state, 2, 1000).await.unwrap();
+    assert_eq!(running.concurrency, 8);
+}
+
 async fn step(state: &AppState, id: &str) -> serde_json::Value {
     domain_api::tournament_action(State(state.clone()), Path((id.to_string(), "step".into())))
         .await

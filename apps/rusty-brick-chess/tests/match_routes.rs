@@ -87,6 +87,68 @@ async fn two_people_can_agree_a_draw_once() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_finished_game_cannot_be_resigned() {
+    let state = state(None);
+    let id = new_match(&state, person("White"), person("Black"), None).await;
+    let (status, game) = call(&state, "POST", &format!("/api/ai/matches/{id}/draw"), None).await;
+    assert_eq!(status, StatusCode::OK, "{game}");
+    let resign = Some(json!({"color": "white"}));
+    let path = format!("/api/ai/matches/{id}/resign");
+    let (status, body) = call(&state, "POST", &path, resign.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (_, game) = call(&state, "GET", &format!("/api/ai/matches/{id}"), None).await;
+    assert_eq!(game["result"]["termination"], "agreement", "{game}");
+    let stored = state.db.ai_match(&id).unwrap().unwrap();
+    assert_eq!(stored.termination.as_deref(), Some("agreement"));
+
+    let id = new_match(&state, person("White"), person("Black"), None).await;
+    let path = format!("/api/ai/matches/{id}/resign");
+    let (status, game) = call(&state, "POST", &path, resign.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{game}");
+    assert_eq!(game["result"]["score"], "0-1");
+    let (status, body) = call(&state, "POST", &path, resign).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_match_with_a_bad_start_or_another_ruleset_is_refused() {
+    let state = state(None);
+    let config = |fen: &str, ruleset: &str| {
+        json!({"config": {
+            "start_fen": fen, "ruleset": ruleset,
+            "white": person("White"), "black": person("Black"),
+            "max_plies": 300, "rated": false,
+        }})
+    };
+    let start = knightlm_core::state::START_FEN;
+    let (status, body) = call(
+        &state,
+        "POST",
+        "/api/ai/matches",
+        Some(config("not a fen", "standard-v1")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("invalid start FEN"), "{body}");
+    let (status, body) = call(
+        &state,
+        "POST",
+        "/api/ai/matches",
+        Some(config(start, "chess960-v1")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, body) = call(
+        &state,
+        "POST",
+        "/api/ai/matches",
+        Some(config(start, "standard-v1")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_draw_cannot_be_agreed_with_an_engine() {
     let state = state(None);
     let engine = json!({"kind": "engine", "elo": 1500});

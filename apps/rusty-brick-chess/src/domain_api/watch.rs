@@ -25,7 +25,7 @@ pub(super) fn match_endpoint(
     if seat.provider == rbc_ai::provider::SERVE_PROVIDER {
         return Ok(crate::providers::knightlm_serve_url());
     }
-    if seat.provider == "local:LAMU" {
+    if seat.provider == rbc_ai::provider::LAMU_PROVIDER {
         return Ok(format!(
             "{}/chat/completions",
             crate::lamu_runtime::base_url()?
@@ -48,10 +48,24 @@ pub(super) async fn move_endpoint(
     default: Option<&str>,
     seat: &rbc_ai::protocol::ModelRef,
 ) -> Result<String, ApiError> {
-    if seat.provider == "local:LAMU" && seat.model == crate::lamu_runtime::KNIGHTLM_MODEL {
-        return Ok(crate::lamu_runtime::knightlm_move_endpoint(&state.lamu_child).await?);
+    if rbc_ai::provider::is_lamu_knightlm(seat) {
+        return crate::lamu_runtime::knightlm_move_endpoint(&state.lamu_child)
+            .await
+            .map_err(crate::lamu_runtime::upstream);
     }
     match_endpoint(default, seat)
+}
+
+/// Where a seat is asked for its moves, and the key it is asked with.
+pub(super) async fn seat_target(
+    state: &AppState,
+    default: Option<&str>,
+    seat: &rbc_ai::protocol::ModelRef,
+) -> Result<(String, Option<String>), ApiError> {
+    match registered_seat(state, seat).await? {
+        Some(target) => Ok(target),
+        None => Ok((move_endpoint(state, default, seat).await?, None)),
+    }
 }
 
 pub(super) fn provider_for(
@@ -75,7 +89,7 @@ pub(super) fn provider_for(
             .map_err(|error| error.message)?;
         return Ok(Box::new(provider));
     }
-    let local_move = move_only && seat.provider == "local:LAMU";
+    let local_move = move_only && seat.provider == rbc_ai::provider::LAMU_PROVIDER;
     let config = rbc_ai::provider::ProviderConfig::openai_compatible(
         url,
         "openai_compatible",
@@ -111,8 +125,7 @@ pub async fn watch_step(
     Path(id): Path<String>,
     body: Option<Json<WatchRunBody>>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let row = interactive_match(&state, &id)?;
-    let game = Match::from_snapshot(serde_json::from_str(&row.state_json)?)?;
+    let (row, game) = interactive_match(&state, &id)?;
     let plies = body
         .and_then(|Json(body)| body.plies)
         .unwrap_or(1)
@@ -132,20 +145,8 @@ pub(super) async fn watch_match_steps(
 ) -> Result<(Match, Vec<rbc_ai::play::WatchStep>), ApiError> {
     let settings = crate::api::effective(state);
     let seats = watch_seats_or_refuse(&game)?;
-    let white_target = match registered_seat(state, &seats.white)? {
-        Some(target) => target,
-        None => (
-            move_endpoint(state, settings.model_url.as_deref(), &seats.white).await?,
-            None,
-        ),
-    };
-    let black_target = match registered_seat(state, &seats.black)? {
-        Some(target) => target,
-        None => (
-            move_endpoint(state, settings.model_url.as_deref(), &seats.black).await?,
-            None,
-        ),
-    };
+    let white_target = seat_target(state, settings.model_url.as_deref(), &seats.white).await?;
+    let black_target = seat_target(state, settings.model_url.as_deref(), &seats.black).await?;
     let white_served = is_knightlm_provider(state, &seats.white);
     let black_served = is_knightlm_provider(state, &seats.black);
 
@@ -187,9 +188,7 @@ pub async fn watch_pause(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let row = interactive_match(&state, &id)?;
-    let snapshot: MatchSnapshot = serde_json::from_str(&row.state_json)?;
-    let mut game = Match::from_snapshot(snapshot)?;
+    let (row, mut game) = interactive_match(&state, &id)?;
     let changed = game.pause();
     if changed {
         save_match_after(&state, &id, &row.state_json, &game)?;
@@ -204,9 +203,7 @@ pub async fn watch_resume(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let row = interactive_match(&state, &id)?;
-    let snapshot: MatchSnapshot = serde_json::from_str(&row.state_json)?;
-    let mut game = Match::from_snapshot(snapshot)?;
+    let (row, mut game) = interactive_match(&state, &id)?;
     let changed = game.resume();
     if changed {
         save_match_after(&state, &id, &row.state_json, &game)?;
@@ -225,9 +222,7 @@ pub async fn watch_reset(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let row = interactive_match(&state, &id)?;
-    let snapshot: MatchSnapshot = serde_json::from_str(&row.state_json)?;
-    let mut game = Match::from_snapshot(snapshot)?;
+    let (row, mut game) = interactive_match(&state, &id)?;
     if !game.reset() {
         return Err(ApiError::BadRequest(
             "this match could not be reset".to_string(),
