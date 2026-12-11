@@ -6,7 +6,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use rbc_wire::{ApprovalRequest, ApprovalStatus, SessionMode};
+pub use rbc_wire::{
+    AiEvent, AiEventPayload, ApprovalRequest, ApprovalStatus, ErrorInfo, SessionMode, StopReason,
+    ToolResult, Usage,
+};
 
 /// Who produced a turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -59,32 +62,6 @@ impl ModelRef {
     }
 }
 
-/// Token and latency accounting for one turn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub struct Usage {
-    #[serde(default)]
-    pub tokens_in: u32,
-    #[serde(default)]
-    pub tokens_out: u32,
-    #[serde(default)]
-    pub latency_ms: u64,
-}
-
-/// A normalized error, suitable for both provider and tool failures.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ErrorInfo {
-    /// Stable machine-readable code, for example `provider_timeout`.
-    pub code: String,
-    /// Human-readable message. Secrets must already be redacted.
-    pub message: String,
-    /// Whether retrying the same operation may succeed.
-    #[serde(default)]
-    pub retryable: bool,
-    /// Optional provider-specific error code.
-    #[serde(default)]
-    pub provider_code: Option<String>,
-}
-
 /// A tool invocation proposed by the model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ToolCall {
@@ -107,33 +84,6 @@ impl ToolCall {
     }
 }
 
-/// The canonical outcome of a tool invocation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ToolResult {
-    /// The [`ToolCall::id`] this result answers.
-    pub call_id: String,
-    /// The tool name, repeated for observable transcripts.
-    pub tool: String,
-    /// Whether the tool did what was asked.
-    pub ok: bool,
-    /// Stable result code, see [`result_code`].
-    pub code: String,
-    /// Short summary shown in a tool card.
-    pub summary: String,
-    /// Structured payload; shape depends on the tool.
-    #[serde(default)]
-    pub data: Option<Value>,
-    /// The new board/study revision when the call wrote content.
-    #[serde(default)]
-    pub revision: Option<u64>,
-    /// Audit row id when the call was recorded.
-    #[serde(default)]
-    pub audit_id: Option<String>,
-    /// Failure details when `ok` is false.
-    #[serde(default)]
-    pub error: Option<ErrorInfo>,
-}
-
 /// Result codes shared by tools and the event stream.
 pub mod result_code {
     pub const APPLIED: &str = "applied";
@@ -149,162 +99,10 @@ pub mod result_code {
     pub const UNAVAILABLE: &str = "unavailable";
 }
 
-/// Why a turn stopped.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StopReason {
-    EndTurn,
-    ToolCalls,
-    MaxTokens,
-    Cancelled,
-    Error,
-}
-
-/// A normalized, replayable streaming event payload.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum AiEventPayload {
-    TurnStarted {
-        turn_id: String,
-        seq: u64,
-    },
-    ContextReady {
-        sha256: String,
-        tokens: u32,
-        spec_version: String,
-    },
-    ReasoningDelta {
-        text: String,
-    },
-    ContentDelta {
-        text: String,
-    },
-    ToolCall {
-        id: String,
-        name: String,
-        arguments: Value,
-    },
-    ToolResult {
-        id: String,
-        ok: bool,
-        code: String,
-        summary: String,
-    },
-    BoardAction {
-        board_id: String,
-        revision: u64,
-        action: String,
-    },
-    ApprovalRequired {
-        approval_id: String,
-        changeset_summary: String,
-    },
-    Usage {
-        #[serde(flatten)]
-        usage: Usage,
-    },
-    TurnDone {
-        turn_id: String,
-        stop_reason: StopReason,
-    },
-    Error {
-        #[serde(flatten)]
-        error: ErrorInfo,
-    },
-}
-
-/// An event on an assistant session's stream.
-///
-/// `event_id` increases monotonically per stream; clients reconnect with the
-/// last id they saw. The payload is flattened so the wire shape is
-/// `{"event_id":1,"type":"content_delta","text":"..."}`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct AiEvent {
-    pub event_id: u64,
-    #[serde(flatten)]
-    pub payload: AiEventPayload,
-}
-
-impl AiEvent {
-    /// Build an event with the next stream id.
-    pub fn new(event_id: u64, payload: AiEventPayload) -> Self {
-        Self { event_id, payload }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::policy::Origin;
-
-    #[test]
-    fn event_wire_shape_and_round_trip() {
-        let event = AiEvent::new(
-            7,
-            AiEventPayload::ContentDelta {
-                text: "hello".into(),
-            },
-        );
-        let value = serde_json::to_value(&event).unwrap();
-        assert_eq!(value["event_id"], 7);
-        assert_eq!(value["type"], "content_delta");
-        assert_eq!(value["text"], "hello");
-
-        let decoded: AiEvent = serde_json::from_value(value).unwrap();
-        assert_eq!(decoded, event);
-    }
-
-    #[test]
-    fn error_and_usage_events_round_trip() {
-        let usage = AiEvent::new(
-            1,
-            AiEventPayload::Usage {
-                usage: Usage {
-                    tokens_in: 3,
-                    tokens_out: 5,
-                    latency_ms: 9,
-                },
-            },
-        );
-        let error = AiEvent::new(
-            2,
-            AiEventPayload::Error {
-                error: ErrorInfo {
-                    code: "provider_timeout".into(),
-                    message: "timed out".into(),
-                    retryable: true,
-                    provider_code: Some("ETIMEDOUT".into()),
-                },
-            },
-        );
-        for event in [usage, error] {
-            let value = serde_json::to_value(&event).unwrap();
-            assert_eq!(
-                value["type"],
-                if event.event_id == 1 {
-                    "usage"
-                } else {
-                    "error"
-                }
-            );
-            let encoded = serde_json::to_string(&event).unwrap();
-            let decoded: AiEvent = serde_json::from_str(&encoded).unwrap();
-            assert_eq!(decoded, event);
-        }
-        let usage_event = AiEvent::new(
-            3,
-            AiEventPayload::Usage {
-                usage: Usage {
-                    tokens_in: 3,
-                    tokens_out: 5,
-                    latency_ms: 9,
-                },
-            },
-        );
-        let value = serde_json::to_value(&usage_event).unwrap();
-        assert_eq!(value["tokens_in"], 3);
-        assert!(value.get("usage").is_none());
-    }
 
     /// `as_str`, `parse` and serde must agree: rows are written with one and
     /// read with another.

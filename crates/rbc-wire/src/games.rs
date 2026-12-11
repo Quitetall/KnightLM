@@ -103,6 +103,52 @@ pub struct Stats {
     pub top_events: Vec<EventRow>,
 }
 
+/// `GET /api/games`: the filters, order and page of the game list.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct GameQuery {
+    pub white: Option<String>,
+    pub black: Option<String>,
+    pub result: Option<String>,
+    pub event: Option<String>,
+    pub player: Option<String>,
+    pub collection_id: Option<i64>,
+    /// Inclusive lower bound on the PGN date (`YYYY.MM.DD`).
+    pub date_from: Option<String>,
+    /// Inclusive upper bound on the PGN date (`YYYY.MM.DD`).
+    pub date_to: Option<String>,
+    /// Keep games where either side's Elo falls inside this range.
+    pub elo_min: Option<i32>,
+    pub elo_max: Option<i32>,
+    /// Variant name; `standard` also matches games with no variant tag.
+    pub variant: Option<String>,
+    /// `newest` (default), `oldest`, `date`, `white`, `black`, `length` (longest first).
+    pub sort: Option<String>,
+    pub limit: Option<u32>,
+    pub offset: Option<u32>,
+}
+
+/// `GET /api/positions`: the games that reached a position.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PositionQuery {
+    pub fen: String,
+    #[serde(default)]
+    pub partial: bool,
+    #[serde(default)]
+    pub variant: Option<String>,
+}
+
+/// `GET /api/openings`: the moves played from a position, from the stored
+/// games or, with `source` `lichess` or `masters`, from Lichess's explorer.
+/// `GET /api/tablebase` reads its `fen` and `variant`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OpeningQuery {
+    pub fen: String,
+    #[serde(default)]
+    pub variant: Option<String>,
+    #[serde(default)]
+    pub source: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Continuation {
     pub uci: String,
@@ -132,6 +178,12 @@ pub struct Profile {
     pub losses: i64,
     pub unfinished: i64,
     pub score_pct: f32,
+}
+
+/// `GET /api/profile`: whose record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProfileQuery {
+    pub player: String,
 }
 
 /// One database file the app can switch to.

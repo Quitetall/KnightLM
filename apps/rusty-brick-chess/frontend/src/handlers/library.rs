@@ -74,7 +74,11 @@ pub(crate) fn reload(s: AppState) -> impl Fn() + Copy + 'static {
         });
         spawn_detached(async move {
             if let Ok(list) = api::databases().await {
+                let open = open_database(&list);
                 db_list.set(list);
+                if let Some(open) = open {
+                    keep_games_of(s, &open);
+                }
             }
             if let Ok(s) = api::stats().await {
                 stats.set(s);
@@ -125,24 +129,55 @@ pub(crate) fn add_collection_clicked(s: AppState) -> impl Fn(MouseEvent) + Copy 
     }
 }
 
-/// After the server opened another database file. Game ids are SQLite rowids,
-/// so the same number names a different game in the new file: no tab or
-/// selection may keep one, or an edit or Delete would hit that other game.
-/// Tabs keep their moves, the active one too, so a game tab becomes an unsaved
-/// analysis line.
-fn forget_old_database(s: AppState) {
-    s.analysis.game_load.cancel();
+/// After the server opened the database file `name`, an existing one or a new
+/// one. Game ids are SQLite rowids, so the same number names a different game
+/// in the new file: no tab or selection may keep one, or an edit or Delete
+/// would hit that other game. Tabs keep their moves, the active one too, so a
+/// game tab becomes an unsaved analysis line.
+fn forget_old_database(s: AppState, name: &str) {
     s.shell
         .workspaces
-        .update(|list| list.iter_mut().for_each(|ws| ws.game_id = None));
+        .update(|list| list.iter_mut().for_each(Workspace::forget_game));
+    // Until the list comes back, a game opened is recorded in the file named,
+    // or in no file when the file is new, never in the old one.
+    s.library
+        .db_list
+        .update(|list| list.iter_mut().for_each(|db| db.current = db.name == name));
     s.library.query.set(String::new());
     s.library.active_collection.set(None);
     s.library.event_filter.set(None);
+    forget_open_game(s);
+}
+
+/// Clears the game the analysis view shows, and drops its extras in flight.
+fn forget_open_game(s: AppState) {
+    s.analysis.game_load.cancel();
     s.analysis.selected_game_id.set(None);
     s.analysis.game_detail.set(None);
     s.clock.clock_game.set(None);
     s.analysis.edit_moves_for.set(None);
     s.analysis.moves_text.set(String::new());
+}
+
+/// Now that `open` is known to be the open file, settles which file each tab's
+/// game is in (`Workspace::settle_game`). A game of another file means the
+/// file was switched from another window: it goes as a switch here would take
+/// it, and the analysis view lets it go too when it was the active tab's.
+fn keep_games_of(s: AppState, open: &str) {
+    let active = s.shell.active_ws.get_untracked();
+    let mut active_forgot = false;
+    s.shell.workspaces.maybe_update(|list| {
+        let mut changed = false;
+        for ws in list.iter_mut() {
+            let had = ws.game_id().is_some();
+            changed |= ws.settle_game(open);
+            active_forgot |= ws.key == active && had && ws.game_id().is_none();
+        }
+        changed
+    });
+    if active_forgot {
+        forget_open_game(s);
+    }
 }
 
 pub(crate) fn switch_db(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + 'static {
@@ -157,7 +192,7 @@ pub(crate) fn switch_db(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + 'sta
         spawn_detached(async move {
             match api::switch_database(&name).await {
                 Ok(()) => {
-                    forget_old_database(s);
+                    forget_old_database(s, &name);
                     status.set(i18n::tf(
                         &language.get(),
                         "status.d02",
@@ -185,7 +220,7 @@ pub(crate) fn create_db(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy +
             match api::create_database(name.trim()).await {
                 Ok(()) => {
                     new_database.set(String::new());
-                    forget_old_database(s);
+                    forget_old_database(s, name.trim());
                     status.set(i18n::tf(
                         &language.get(),
                         "status.d03",

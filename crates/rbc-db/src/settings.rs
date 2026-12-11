@@ -101,7 +101,7 @@ impl Db {
     }
 }
 
-fn read_setting(conn: &Connection, key: &str) -> Result<Option<String>> {
+pub(crate) fn read_setting(conn: &Connection, key: &str) -> Result<Option<String>> {
     Ok(conn
         .query_row(
             "SELECT value FROM settings WHERE key = ?1",

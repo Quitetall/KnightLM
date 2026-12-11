@@ -4,6 +4,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::LabelCounts;
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct YouQuery {
+    /// The player chosen in the profile, before it is saved.
+    #[serde(default)]
+    pub player: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct You {
     pub wins: usize,

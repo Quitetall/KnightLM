@@ -3701,6 +3701,7 @@ dependencies = [
  "hex",
  "knightlm-core",
  "knightlm-notation",
+ "rbc-wire",
  "serde",
  "serde_json",
  "sha2 0.11.1",

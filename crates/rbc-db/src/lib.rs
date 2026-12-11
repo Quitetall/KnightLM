@@ -38,18 +38,18 @@ pub use annotations::AnnotationInput;
 pub use approvals::{AiApproval, AiApprovalInput};
 pub use boards::BoardWriteError;
 pub use explorer::{Opening, classify_opening};
-pub use games::{GameQuery, PlayerRecord};
+pub use games::PlayerRecord;
 pub use import::ArchiveGame;
 pub use migrate::SCHEMA_VERSION;
 pub use positions::normalize_variant;
 pub use providers::ProviderRow;
 pub use rbc_wire::{
     AiMatch, AiSession, AiTurn, Annotation, Board, Chapter, Collection, Continuation, EvalRow,
-    EventRow, Explorer, Game, GameTags, PlayerRow, Puzzle, PuzzleAttempt, QueryResponse,
+    EventRow, Explorer, Game, GameQuery, GameTags, PlayerRow, Puzzle, PuzzleAttempt, QueryResponse,
     Repertoire, RepertoireCard, Stats, Study, StudyProgress, StudyVersion, Workspace,
 };
 pub use refusal::Refusal;
-pub use studies::{NewBoard, NewChapter, NewStudy};
+pub use studies::{COMPARE_SCOPE, NewBoard, NewChapter, NewStudy};
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, TransactionBehavior};

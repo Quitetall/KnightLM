@@ -1,32 +1,18 @@
 use super::*;
-use rbc_wire::{Imported, PuzzleCsv, PuzzleRated, PuzzleTry};
+use rbc_wire::{AttemptsQuery, Imported, PuzzleCsv, PuzzleQuery, PuzzleRated, PuzzleTry};
 
 pub async fn stats(State(state): State<AppState>) -> Result<Json<rbc_db::Stats>, ApiError> {
     Ok(Json(state.with_db(|db| db.stats()).await?))
 }
 
-#[derive(Deserialize)]
-pub struct LimitQuery {
-    #[serde(default)]
-    pub limit: Option<u32>,
-}
-
 pub async fn puzzle_attempts(
     State(state): State<AppState>,
-    Query(q): Query<LimitQuery>,
+    Query(q): Query<AttemptsQuery>,
 ) -> Result<Json<Vec<rbc_db::PuzzleAttempt>>, ApiError> {
     let limit = q.limit.unwrap_or(10).min(100);
     Ok(Json(
         state.with_db(move |db| db.puzzle_attempts(limit)).await?,
     ))
-}
-
-#[derive(Deserialize)]
-pub struct PuzzleQuery {
-    #[serde(default)]
-    pub rating: Option<i32>,
-    #[serde(default)]
-    pub theme: Option<String>,
 }
 
 pub async fn next_puzzle(

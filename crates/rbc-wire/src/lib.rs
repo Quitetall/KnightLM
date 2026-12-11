@@ -4,12 +4,19 @@
 //! field cannot change on one side only. The crate depends on serde alone and
 //! builds for wasm32 as well as natively: nothing here may pull in storage,
 //! networking or an async runtime.
+//!
+//! The `...Query` types are query strings: the frontend encodes them with
+//! serde_urlencoded and axum's `Query` decodes them with it. That format has
+//! no nesting, so their fields are strings, numbers, bools and `Option`s of
+//! them; a `None` is left out of the string.
 
 mod accounts;
 mod ai;
 mod analysis;
 mod assets;
 mod boards;
+mod compare;
+mod context;
 mod dock;
 mod games;
 mod play;
@@ -26,24 +33,31 @@ pub use accounts::{
     AccountImport, AccountImported, AccountProfile, AccountView, LinkAccount, UnlinkAccount,
 };
 pub use ai::{
-    AiMatch, AiSession, AiTurn, ApprovalQueue, ApprovalRequest, ApprovalStatus, Cancelled,
-    CompileContext, CreateAiSession, Origin, PermissionScope, RenameAiSession, SendAiTurn,
-    SessionMode, SetAiTarget, SetPermissions,
+    AiEvent, AiEventPayload, AiMatch, AiSession, AiTurn, AiTurnReplayed, AiTurnSent, ApprovalQueue,
+    ApprovalRequest, ApprovalResolved, ApprovalStatus, Cancelled, CompileContext, CreateAiSession,
+    ErrorInfo, Origin, PermissionScope, RenameAiSession, SendAiTurn, SessionMode, SetAiTarget,
+    SetPermissions, StopReason, ToolResult, Usage,
 };
 pub use analysis::{
-    AnalyzeBody, AnalyzeReply, ConsoleCommand, ConsoleOutput, ConsoleStart, ConsoleStarted,
-    EngineAnalysis, EngineInfo, EngineLine, EngineOptionInfo, EngineTest, Engines, GameOver,
-    TablebaseReply,
+    AnalyzeBody, AnalyzeReply, CloudQuery, ConsoleCommand, ConsoleOutput, ConsoleStart,
+    ConsoleStarted, EngineAnalysis, EngineInfo, EngineLine, EngineOptionInfo, EngineTest, Engines,
+    GameOver, TablebaseReply,
 };
 pub use assets::{PieceSet, PieceSetUpload, Recognition, SoundUpload, VisionImage, VisionStatus};
 pub use boards::{
     Board, CopyBoard, CreateBoard, CreateWorkspace, ReparentBoard, UpdateBoard, Workspace,
 };
+pub use compare::{
+    BoardDiff, Change, ChapterDiff, CompareMarkdown, CompareQuery, CompareScope, DiffReport,
+    FieldChange, LuaDiff, ProgressDiff, ScopeState, StudySummary, TextDiff,
+};
+pub use context::{ContextDiff, ContextSection, ContextSummary, SectionChange};
 pub use dock::{Arrow, Circle, ClientAction, DEFAULT_COLOR, DockChat, DockReply};
 pub use games::{
     AddTreeMove, Annotation, Collection, Continuation, DatabaseInfo, EvalRow, EventRow, Explorer,
-    Game, GameTags, GamesImported, Named, NewAnnotation, OnlineImport, OnlineImported, PgnText,
-    PlayerRow, Profile, QueryResponse, Stats, TreeMoveAdded, TreePath, TruncateMoves,
+    Game, GameQuery, GameTags, GamesImported, Named, NewAnnotation, OnlineImport, OnlineImported,
+    OpeningQuery, PgnText, PlayerRow, PositionQuery, Profile, ProfileQuery, QueryResponse, Stats,
+    TreeMoveAdded, TreePath, TruncateMoves,
 };
 pub use play::{
     ChatEntry, ClockState, CoachTools, CreateMatch, ENGINE_ELO_MAX, ENGINE_ELO_MIN, KnightLmVote,
@@ -54,18 +68,19 @@ pub use play::{
     WatchSettings, WatchStep, WatchStepped,
 };
 pub use providers::{
-    LocalEndpoint, LocalScan, ModelCard, NewProvider, ProbeFailure, Provider, ProviderList,
-    ProviderTest,
+    LamuModel, LocalEndpoint, LocalScan, ModelCard, NewProvider, ProbeFailure, Provider,
+    ProviderList, ProviderTest,
 };
-pub use review::{AnalyzedMove, GameReport, LabelCounts, MoveLabel, ReportReply};
+pub use review::{AnalyzedMove, GameReport, LabelCounts, MoveLabel, ReportQuery, ReportReply};
 pub use runtime::{BaseModel, Code, Phase, PythonInfo, RuntimeMode, RuntimeStatus};
 pub use settings::{
-    EngineEntry, SaveSession, SessionNotice, Settings, SettingsInput, StoredSession, UI_LOOKS,
+    EngineEntry, SaveSession, SessionNotice, SessionQuery, Settings, SettingsInput, StoredSession,
+    UI_LOOKS,
 };
 pub use studies::{
-    Chapter, CompareMarkdown, CompareScope, CreateChapter, CreateStudy, DEFAULT_READER,
-    NewChapterBoard, PrimaryBoard, PublishStudy, ReorderChapters, ScopeState, SetProgress, Study,
-    StudyProgress, StudyVersion, UpdateChapter, UpdateStudy,
+    Chapter, CreateChapter, CreateStudy, DEFAULT_READER, NewChapterBoard, PrimaryBoard,
+    ProgressQuery, PublishStudy, ReorderChapters, SetProgress, Study, StudyProgress, StudyVersion,
+    UpdateChapter, UpdateStudy,
 };
 pub use tournaments::{
     CreateTournament, LeaderboardRow, ModelMetrics, ScheduledTournament, StandingRow, StartedGame,
@@ -73,7 +88,7 @@ pub use tournaments::{
     TournamentStep,
 };
 pub use training::{
-    CardReview, Imported, NewRepertoire, Puzzle, PuzzleAttempt, PuzzleCsv, PuzzleRated, PuzzleTry,
-    Repertoire, RepertoireCard, ThemeCount,
+    AttemptsQuery, CardReview, Imported, NewRepertoire, Puzzle, PuzzleAttempt, PuzzleCsv,
+    PuzzleQuery, PuzzleRated, PuzzleTry, Repertoire, RepertoireCard, ThemeCount,
 };
-pub use you::{You, YourGame, YourMistake, YourOpening};
+pub use you::{You, YouQuery, YourGame, YourMistake, YourOpening};

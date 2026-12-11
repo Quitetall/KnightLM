@@ -3,36 +3,13 @@
 use anyhow::Result;
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::BTreeMap;
 
 use crate::Db;
 use crate::catalogs::{game_names, refresh_catalogs};
 use crate::explorer::adjust_opening_index;
-use rbc_wire::{Game, QueryResponse};
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct GameQuery {
-    pub white: Option<String>,
-    pub black: Option<String>,
-    pub result: Option<String>,
-    pub event: Option<String>,
-    pub player: Option<String>,
-    pub collection_id: Option<i64>,
-    /// Inclusive lower bound on the PGN date (`YYYY.MM.DD`).
-    pub date_from: Option<String>,
-    /// Inclusive upper bound on the PGN date (`YYYY.MM.DD`).
-    pub date_to: Option<String>,
-    /// Keep games where either side's Elo falls inside this range.
-    pub elo_min: Option<i32>,
-    pub elo_max: Option<i32>,
-    /// Variant name; `standard` also matches games with no variant tag.
-    pub variant: Option<String>,
-    /// `newest` (default), `oldest`, `date`, `white`, `black`, `length` (longest first).
-    pub sort: Option<String>,
-    pub limit: Option<u32>,
-    pub offset: Option<u32>,
-}
+use rbc_wire::{Game, GameQuery, QueryResponse};
 
 /// A player's results over all their stored games.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]

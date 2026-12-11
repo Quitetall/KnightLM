@@ -25,7 +25,6 @@ pub mod diff;
 pub mod evidence;
 pub mod input;
 pub mod output;
-pub mod section;
 pub mod spec;
 
 mod position;
@@ -44,5 +43,4 @@ pub use evidence::{
 };
 pub use input::{ContextInput, Mode, Side, Turn, TurnRole};
 pub use output::CompiledContext;
-pub use section::Section;
 pub use spec::{ContextSpec, PROMPT_TEMPLATE_VERSION, SCHEMA, SectionId, TOKENIZER_ESTIMATE_V1};

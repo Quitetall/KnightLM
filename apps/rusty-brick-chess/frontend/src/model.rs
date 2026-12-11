@@ -285,6 +285,7 @@ impl Workspace {
             key,
             kind,
             game_id: None,
+            game_database: None,
             title,
             pgn: String::new(),
             ply: 0,
@@ -307,6 +308,60 @@ impl Workspace {
     pub fn backend(&self) -> Option<&str> {
         self.server_id.as_deref()
     }
+
+    /// The Library game the tab shows, if any.
+    pub fn game_id(&self) -> Option<i64> {
+        self.game_id
+    }
+
+    /// Shows game `id` of the database file `database` (its path, as
+    /// [`open_database`] gives it; `None` while the app does not know which
+    /// file is open).
+    pub fn show_game(&mut self, id: i64, database: Option<String>) {
+        self.game_id = Some(id);
+        self.game_database = database;
+    }
+
+    /// Lets go of the game: its id names another game, or none, in another file.
+    pub fn forget_game(&mut self) {
+        self.game_id = None;
+        self.game_database = None;
+    }
+
+    /// Takes `open` to be the database file the server has open: a game of
+    /// another file is let go, and a game whose file was not known (a session
+    /// saved before tabs recorded it, a game opened before the app heard which
+    /// file is open) is taken to be in `open`. Says whether it changed anything.
+    pub fn settle_game(&mut self, open: &str) -> bool {
+        match (self.game_id, self.game_database.as_deref()) {
+            (None, _) => false,
+            (Some(_), Some(file)) if file == open => false,
+            (Some(_), Some(_)) => {
+                self.forget_game();
+                true
+            }
+            (Some(_), None) => {
+                self.game_database = Some(open.to_owned());
+                true
+            }
+        }
+    }
+}
+
+/// The `kind` of tab that shows game `id`, if there is one: opening the game
+/// that way again goes back to it. A tab of another kind is no match, because
+/// the tab's kind decides which view it opens in.
+pub fn game_tab(list: &[Workspace], kind: WorkspaceKind, id: i64) -> Option<u32> {
+    list.iter()
+        .find(|ws| ws.kind == kind && ws.game_id == Some(id))
+        .map(|ws| ws.key)
+}
+
+/// The database file the server has open, as it lists it, if it lists it.
+pub fn open_database(list: &[api::DatabaseInfo]) -> Option<String> {
+    list.iter()
+        .find(|database| database.current)
+        .map(|database| database.path.clone())
 }
 
 fn default_revision() -> i64 {
@@ -330,7 +385,9 @@ pub struct Workspace {
     pub key: u32,
     #[serde(default)]
     pub kind: WorkspaceKind,
-    pub game_id: Option<i64>,
+    /// A game id is a rowid of one database file, and names another game in
+    /// any other: it is only ever set together with `game_database`.
+    game_id: Option<i64>,
     // Saved sessions outlive the code that wrote them: every field but the
     // key has a default, so a session from an older version restores.
     #[serde(default)]
@@ -354,6 +411,9 @@ pub struct Workspace {
     /// The assistant conversation a pinned tab shows, if this tab is pinned.
     #[serde(default)]
     pub session_id: Option<String>,
+    /// The database file `game_id` is in, if it was known.
+    #[serde(default)]
+    game_database: Option<String>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -362,6 +422,16 @@ pub struct Session {
     pub active: u32,
     pub seq: u32,
     pub tab: String,
+}
+
+impl Session {
+    /// Before a saved session is shown in a server that has `open` open: a
+    /// tab whose game is in another file shows its moves without the game.
+    pub fn settle_games(&mut self, open: &str) {
+        for ws in &mut self.workspaces {
+            ws.settle_game(open);
+        }
+    }
 }
 
 const SESSION_KEY: &str = "rbc.session.v1";
@@ -982,6 +1052,67 @@ mod tests {
             serde_json::from_str(r#"{"flip": "x"}"#).expect("old keys");
         assert_eq!(keys.flip, "x");
         assert_eq!(keys.next, crate::board::Keybinds::default().next);
+    }
+
+    #[test]
+    fn a_restored_tab_keeps_only_a_game_of_the_open_database() {
+        // The cdp_workspace_restore fixture's shape: tabs saved before they
+        // recorded their file.
+        let mut session: Session = serde_json::from_str(
+            r#"{"workspaces": [
+                {"key": 41, "kind": "analysis", "game_id": 7, "pgn": "1. e4 *", "moves": ["e4"]},
+                {"key": 42, "kind": "review", "game_id": 8, "game_database": "/db/club.db"},
+                {"key": 43, "kind": "analysis", "game_id": 9, "game_database": "/db/old.db",
+                 "pgn": "1. d4 *", "moves": ["d4"]},
+                {"key": 44, "kind": "database", "game_id": null}
+            ], "active": 42, "seq": 45, "tab": "analysis"}"#,
+        )
+        .expect("a saved session");
+        session.settle_games("/db/club.db");
+        let games: Vec<_> = session.workspaces.iter().map(Workspace::game_id).collect();
+        assert_eq!(games, [Some(7), Some(8), None, None]);
+        let other = &session.workspaces[2];
+        assert_eq!(
+            (other.moves.as_slice(), other.pgn.as_str()),
+            (&["d4".to_owned()][..], "1. d4 *"),
+            "the tab keeps its moves"
+        );
+
+        // The unrecorded game is now known to be in club.db: after a restart
+        // into another file it goes too.
+        let saved = serde_json::to_string(&session).expect("saved");
+        let mut session: Session = serde_json::from_str(&saved).expect("restored");
+        session.settle_games("/db/other.db");
+        assert!(session.workspaces.iter().all(|ws| ws.game_id().is_none()));
+    }
+
+    #[test]
+    fn a_game_opened_before_the_open_file_was_known_takes_the_first_one_heard_of() {
+        let mut ws = Workspace::new(1, WorkspaceKind::Analysis, String::new());
+        ws.show_game(5, None);
+        assert!(ws.settle_game("/db/a.db"), "the file is recorded");
+        assert!(!ws.settle_game("/db/a.db"), "nothing left to record");
+        assert_eq!(ws.game_id(), Some(5));
+        assert!(ws.settle_game("/db/b.db"), "another file is open now");
+        assert_eq!(ws.game_id(), None);
+        assert!(!ws.settle_game("/db/a.db"), "no game, nothing to settle");
+    }
+
+    #[test]
+    fn a_game_under_review_opens_in_an_analysis_tab_of_its_own() {
+        let tab = |key, kind, game| {
+            let mut ws = Workspace::new(key, kind, String::new());
+            ws.show_game(game, None);
+            ws
+        };
+        let list = [
+            tab(1, WorkspaceKind::Review, 7),
+            tab(2, WorkspaceKind::Analysis, 8),
+        ];
+        assert_eq!(game_tab(&list, WorkspaceKind::Analysis, 7), None);
+        assert_eq!(game_tab(&list, WorkspaceKind::Review, 7), Some(1));
+        assert_eq!(game_tab(&list, WorkspaceKind::Analysis, 8), Some(2));
+        assert_eq!(game_tab(&list, WorkspaceKind::Review, 8), None);
     }
 
     #[test]

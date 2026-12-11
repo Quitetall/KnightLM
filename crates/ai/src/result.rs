@@ -89,7 +89,11 @@ pub fn not_queued(call: &ToolCall) -> ToolResult {
 
 /// A failure the tool could not describe any other way.
 pub fn internal(call: &ToolCall, error: ErrorInfo) -> ToolResult {
-    refused_with(call, &error.code, error.message.clone(), Value::Null).with_error(error)
+    let refused = refused_with(call, &error.code, error.message.clone(), Value::Null);
+    ToolResult {
+        error: Some(error),
+        ..refused
+    }
 }
 
 /// A service this build cannot reach, with what would make it available.
@@ -99,14 +103,6 @@ pub fn unavailable(call: &ToolCall, what: &str) -> ToolResult {
         result_code::UNAVAILABLE,
         format!("{what} is not configured on this server"),
     )
-}
-
-impl ToolResult {
-    /// Attach the detail a failure carries into the transcript.
-    fn with_error(mut self, error: ErrorInfo) -> Self {
-        self.error = Some(error);
-        self
-    }
 }
 
 #[cfg(test)]

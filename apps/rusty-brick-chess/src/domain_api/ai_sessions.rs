@@ -1,6 +1,9 @@
 use super::*;
 use crate::api::lock;
-use rbc_wire::{CompileContext, CreateAiSession, RenameAiSession, SendAiTurn, SetAiTarget};
+use rbc_wire::{
+    AiTurnReplayed, AiTurnSent, CompileContext, ContextSummary, CreateAiSession, RenameAiSession,
+    SendAiTurn, SetAiTarget,
+};
 
 fn default_json_object() -> String {
     "{}".into()
@@ -69,9 +72,9 @@ pub async fn set_ai_target(
 pub async fn archive_ai_session(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<axum::http::StatusCode, ApiError> {
     state.with_db(move |db| db.archive_ai_session(&id)).await?;
-    Ok(Json(serde_json::json!({"archived": true})))
+    Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
 pub async fn list_ai_turns(
@@ -178,7 +181,7 @@ pub async fn send_ai_turn(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(body): Json<SendAiTurn>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<AiTurnSent>, ApiError> {
     // The turn runs to its end in its own task. A request whose client goes
     // away (a closed tab, a reload) is dropped by the server; run inline, the
     // model's answer was then never stored and the session showed a question
@@ -232,7 +235,7 @@ async fn run_ai_turn(
     state: AppState,
     id: String,
     body: SendAiTurn,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<AiTurnSent>, ApiError> {
     use rbc_ai::agent::{AgentLoop, TurnContext, TurnPlan};
     use rbc_ai::policy::PermissionProfile;
     use rbc_ai::protocol::{ModelRef, SessionMode};
@@ -417,11 +420,14 @@ async fn run_ai_turn(
                 },
             )
             .await?;
-            return Ok(Json(serde_json::json!({
-                "user_turn": user_turn,
-                "assistant_turn": assistant_turn,
-                "error": message,
-            })));
+            return Ok(Json(AiTurnSent {
+                user_turn,
+                assistant_turn,
+                reply: None,
+                tools: Vec::new(),
+                context: None,
+                error: Some(message),
+            }));
         }
     };
 
@@ -465,34 +471,38 @@ async fn run_ai_turn(
         .with_db(move |db| db.add_ai_session_tokens(&id, tokens_in + tokens_out))
         .await?;
 
+    let tools = outcome
+        .tool_results
+        .iter()
+        .map(|result| result.tool.clone())
+        .collect();
     if reply.trim().is_empty()
-        && let Some(error) = &outcome.error
+        && let Some(error) = outcome.error
     {
-        return Ok(Json(serde_json::json!({
-            "user_turn": user_turn,
-            "assistant_turn": assistant_turn,
-            "error": error.message,
-        })));
+        return Ok(Json(AiTurnSent {
+            user_turn,
+            assistant_turn,
+            reply: None,
+            tools,
+            context: None,
+            error: Some(error.message),
+        }));
     }
 
-    Ok(Json(serde_json::json!({
-        "reply": reply,
-        "actions": [],
-        "tools": outcome
-            .tool_results
-            .iter()
-            .map(|result| result.tool.clone())
-            .collect::<Vec<_>>(),
-        "user_turn": user_turn,
-        "assistant_turn": assistant_turn,
-        "context": {
-            "sha256": compiled.sha256,
-            "spec_id": compiled.spec_id,
-            "spec_version": compiled.spec_version,
-            "tokens": compiled.tokens,
-            "sections": compiled.sections,
-        },
-    })))
+    Ok(Json(AiTurnSent {
+        user_turn,
+        assistant_turn,
+        reply: Some(reply),
+        tools,
+        context: Some(ContextSummary {
+            sha256: compiled.sha256,
+            spec_id: compiled.spec_id,
+            spec_version: compiled.spec_version,
+            tokens: compiled.tokens,
+            sections: compiled.sections,
+        }),
+        error: None,
+    }))
 }
 
 async fn append_turn(
@@ -546,7 +556,7 @@ pub async fn replay_ai_turn(
     State(state): State<AppState>,
     Path((id, seq)): Path<(String, i64)>,
     Query(position): Query<ReplayPosition>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<AiTurnReplayed>, ApiError> {
     let (turn, compiled) = state
         .with_db(move |db| {
             let Some(session) = db.ai_session(&id)? else {
@@ -565,18 +575,17 @@ pub async fn replay_ai_turn(
     if let Some(data) = stored_context.as_object_mut() {
         data.remove("_rbc_packet");
     }
-    let diff = rbc_context::diff_contexts(&stored_context, &compiled.data);
-    Ok(Json(serde_json::json!({
-        "seq": seq,
-        "stored_sha256": turn.context_sha256,
-        "stored_spec": turn.spec_version,
-        "diff": diff,
-        "rebuilt_sha256": compiled.sha256,
-        "rebuilt_spec": spec_label(&compiled),
-        "match": turn.context_sha256 == compiled.sha256,
-        "tokens": compiled.tokens,
-        "sections": compiled.sections,
-    })))
+    Ok(Json(AiTurnReplayed {
+        seq,
+        diff: rbc_context::diff_contexts(&stored_context, &compiled.data),
+        matches: turn.context_sha256 == compiled.sha256,
+        stored_sha256: turn.context_sha256,
+        stored_spec: turn.spec_version,
+        rebuilt_spec: spec_label(&compiled),
+        rebuilt_sha256: compiled.sha256,
+        tokens: compiled.tokens,
+        sections: compiled.sections,
+    }))
 }
 
 /// The position a session turn is about: the FEN sent, else the start of the

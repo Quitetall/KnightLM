@@ -10,9 +10,14 @@ use uuid::Uuid;
 
 use crate::boards::{insert_board, read_board, read_boards, store_content};
 use crate::refusal::not_found;
+use crate::settings::read_setting;
 use crate::{Db, NOW, Refusal};
 use rbc_wire::Board;
-use rbc_wire::{Chapter, Study, StudyProgress, StudyVersion};
+use rbc_wire::{Chapter, CompareScope, Study, StudyProgress, StudyVersion};
+
+/// The setting that holds the two studies Compare shows, as a [`CompareScope`]
+/// in JSON; a cleared scope is "".
+pub const COMPARE_SCOPE: &str = "compare_scope";
 
 /// A study as an import brings it, written whole by [`Db::import_study`].
 #[derive(Debug, Clone)]
@@ -514,7 +519,8 @@ impl Db {
         })
     }
 
-    /// Delete a study, its chapters and the versions snapshotted from it.
+    /// Delete a study, its chapters, the versions snapshotted from it, its
+    /// progress, and a Compare scope that names it.
     ///
     /// The boards a chapter created are left alone: they may be referenced from
     /// elsewhere, and deleting chess positions because a document went away is
@@ -527,6 +533,16 @@ impl Db {
                     tx.execute(
                         &format!("DELETE FROM {table} WHERE study_id = ?1"),
                         params![id],
+                    )?;
+                }
+                // A comparison with a study that is gone compares nothing:
+                // cleared the way Compare clears it.
+                let scope = read_setting(tx, COMPARE_SCOPE)?
+                    .and_then(|raw| serde_json::from_str::<CompareScope>(&raw).ok());
+                if scope.is_some_and(|scope| scope.left == id || scope.right == id) {
+                    tx.execute(
+                        "UPDATE settings SET value = '' WHERE key = ?1",
+                        params![COMPARE_SCOPE],
                     )?;
                 }
             }

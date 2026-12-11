@@ -205,8 +205,8 @@ fn handlers_keep_their_state_in_app_state() {
 /// block reads cancels itself: such a part takes its page's `Tasks` instead.
 const VIEW_LIFETIMES: [(&str, &str); 14] = [
     ("board/mod.rs", "Board"), // its own move animations
-    ("views/analysis.rs", "analysis"),
-    ("views/assistant.rs", "assistant"),
+    ("views/analysis/mod.rs", "analysis"),
+    ("views/assistant/mod.rs", "assistant"),
     ("views/compare.rs", "CompareView"),
     ("views/home.rs", "home"),
     ("views/opening.rs", "opening"),
@@ -215,7 +215,7 @@ const VIEW_LIFETIMES: [(&str, &str); 14] = [
     ("views/puzzle.rs", "puzzle"),
     ("views/review.rs", "review_game"), // one game's review, drawn again for the next game
     ("views/settings.rs", "settings"),
-    ("views/study.rs", "StudyView"),
+    ("views/study/mod.rs", "study"),
     ("views/tournaments.rs", "tournaments"),
     ("views/you.rs", "your_chess"), // drawn by home outside any block
 ];

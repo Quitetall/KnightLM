@@ -27,6 +27,26 @@ pub(crate) fn get(url: &str) -> Call {
     Call(Request::get(url).build())
 }
 
+/// A GET of `path` with `query` (one of rbc-wire's `...Query` types) as its
+/// query string, encoded as the server's `Query` extractor decodes it.
+pub(crate) fn get_with(path: &str, query: &impl Serialize) -> Call {
+    Call(
+        url_with(path, query)
+            .map_err(gloo_net::Error::GlooError)
+            .and_then(|url| Request::get(&url).build()),
+    )
+}
+
+/// `path?query`, or `path` alone when every field of `query` is `None`.
+fn url_with(path: &str, query: &impl Serialize) -> Result<String, String> {
+    let query = serde_urlencoded::to_string(query).map_err(|e| e.to_string())?;
+    Ok(if query.is_empty() {
+        path.to_owned()
+    } else {
+        format!("{path}?{query}")
+    })
+}
+
 pub(crate) fn delete(url: &str) -> Call {
     Call(Request::delete(url).build())
 }
@@ -148,7 +168,102 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{encode, error_text};
+    use super::{Filters, compare_query, encode, error_text, url_with};
+    use rbc_wire::{CompareQuery, GameQuery, OpeningQuery, YouQuery};
+    use serde::{Serialize, de::DeserializeOwned};
+
+    /// The URL `get_with` asks for, after checking that the server's `Query`
+    /// (serde_urlencoded, as axum uses it) reads the same struct back from it.
+    fn url_read_back<Q>(path: &str, query: Q) -> String
+    where
+        Q: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug,
+    {
+        let url = url_with(path, &query).unwrap();
+        let string = url.split_once('?').map_or("", |(_, string)| string);
+        assert_eq!(
+            serde_urlencoded::from_str::<Q>(string).unwrap(),
+            query,
+            "{url}"
+        );
+        url
+    }
+
+    #[test]
+    fn a_query_string_reads_back_as_the_struct_it_was_written_from() {
+        let fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        let local = OpeningQuery {
+            fen: fen.into(),
+            variant: None,
+            source: None,
+        };
+        // The local explorer sends no source at all: None is left out.
+        assert_eq!(
+            url_read_back("/api/openings", local.clone()),
+            "/api/openings?fen=rnbqkbnr%2Fpppppppp%2F8%2F8%2F8%2F8%2FPPPPPPPP%2FRNBQKBNR+w+KQkq+-+0+1"
+        );
+        let lichess = OpeningQuery {
+            source: Some("lichess".into()),
+            ..local
+        };
+        assert!(url_read_back("/api/openings", lichess).ends_with("&source=lichess"));
+        assert_eq!(
+            url_read_back("/api/you", YouQuery { player: None }),
+            "/api/you"
+        );
+        let player = YouQuery {
+            player: Some("Anna & Bo+b?".into()),
+        };
+        assert_eq!(
+            url_read_back("/api/you", player),
+            "/api/you?player=Anna+%26+Bo%2Bb%3F"
+        );
+    }
+
+    #[test]
+    fn the_game_list_asks_for_what_the_filters_keep() {
+        let filters = Filters {
+            player: " Magnus Carlsen ".into(),
+            event: Some(String::new()),
+            collection: Some(3),
+            date_from: "2024.01.01".into(),
+            elo_min: "2500".into(),
+            elo_max: "high".into(),
+            variant: "any".into(),
+            sort: "newest".into(),
+            ..Filters::default()
+        };
+        assert_eq!(
+            url_read_back("/api/games", filters.query()),
+            "/api/games?player=Magnus+Carlsen&collection_id=3&date_from=2024.01.01&elo_min=2500&limit=100"
+        );
+        let chosen = Filters {
+            variant: "chess960".into(),
+            sort: "oldest".into(),
+            ..Filters::default()
+        };
+        assert_eq!(
+            chosen.query(),
+            GameQuery {
+                variant: Some("chess960".into()),
+                sort: Some("oldest".into()),
+                limit: Some(100),
+                ..GameQuery::default()
+            }
+        );
+    }
+
+    #[test]
+    fn a_comparison_names_both_studies_your_progress_and_its_format() {
+        assert_eq!(
+            url_read_back("/api/compare", compare_query("a b", "c", None)),
+            "/api/compare?left=a+b&right=c&user=you"
+        );
+        let markdown = compare_query("a", "c", Some(CompareQuery::MARKDOWN));
+        assert_eq!(
+            url_read_back("/api/compare", markdown),
+            "/api/compare?left=a&right=c&user=you&format=markdown"
+        );
+    }
 
     #[test]
     fn encode_leaves_only_unreserved_characters() {

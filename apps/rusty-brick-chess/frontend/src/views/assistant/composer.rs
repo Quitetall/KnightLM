@@ -1,0 +1,543 @@
+//! The composer: the draft and what is attached to it, the `/` and `@`
+//! palette, the model and temperature a turn is sent with, Send and Stop.
+
+use leptos::prelude::*;
+
+use super::Chat;
+use super::turn::Turn;
+use crate::ai_api;
+use crate::api;
+use crate::i18n;
+use crate::latest::spawn_detached;
+use crate::views::{AnalysisState, AppState, SettingsState};
+
+/// A reference the model should see in the turn: a board, a study, a game, a
+/// player. Nothing is uploaded; each is a label and a value the message
+/// carries.
+#[derive(Clone)]
+struct Attachment {
+    kind: String,
+    label: String,
+    value: String,
+}
+
+impl Attachment {
+    fn new(kind: &str, label: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            kind: kind.to_owned(),
+            label: label.into(),
+            value: value.into(),
+        }
+    }
+}
+
+/// What the palette under the composer offers; its name is the list's class.
+#[derive(Clone, Copy)]
+enum Palette {
+    Slash,
+    Mention,
+}
+
+impl Palette {
+    fn class(self) -> &'static str {
+        match self {
+            Self::Slash => "slash",
+            Self::Mention => "mention",
+        }
+    }
+}
+
+/// Slash commands are prompts the app ships, not model features: picking one
+/// inserts text a person could have typed. Each is the command, the key of its
+/// description and the prompt.
+const COMMANDS: [(&str, &str, &str); 5] = [
+    (
+        "/analyse",
+        "assistant.cmd_analyse",
+        "Analyse this position: material, pawn structure, the three most forcing moves.",
+    ),
+    (
+        "/plan",
+        "assistant.cmd_plan",
+        "What is each side's plan here, and what should I do next?",
+    ),
+    (
+        "/blunder",
+        "assistant.cmd_blunder",
+        "Find the mistakes in this game and the better move at each.",
+    ),
+    (
+        "/explain",
+        "assistant.cmd_explain",
+        "Explain this position to a beginner.",
+    ),
+    (
+        "/drills",
+        "assistant.cmd_drills",
+        "Suggest practice that would help me in this kind of position.",
+    ),
+];
+
+pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
+    let Chat {
+        tasks,
+        language,
+        selected,
+        turns,
+        in_flight,
+        error,
+        ..
+    } = chat;
+    let AnalysisState { fen, .. } = ctx.analysis;
+    let SettingsState {
+        settings_loaded, ..
+    } = ctx.settings;
+    let draft = ctx.assistant.assistant_draft;
+    let attachments = RwSignal::new(Vec::<Attachment>::new());
+    let palette = RwSignal::new(None::<Palette>);
+    let palette_index = RwSignal::new(0usize);
+    let palette_items = RwSignal::new(Vec::<(String, String)>::new());
+    let temperature = RwSignal::new(0.2f32);
+    // Empty means "whatever the session is configured with".
+    let model_override = RwSignal::new(String::new());
+    let reference_source = RwSignal::new(Vec::<(String, String)>::new());
+    // A turn is answered by LAMU when KnightLM is picked, otherwise only through
+    // the Model URL. Without either, every send fails, so say so before it does.
+    let no_model = move || {
+        settings_loaded.get()
+            && !ctx.settings.chat_model_configured()
+            && model_override.get() != rbc_wire::LAMU_KNIGHTLM_MODEL
+    };
+
+    // The reference list behind `@`: boards and studies, loaded once.
+    tasks.spawn(async move {
+        let mut refs = Vec::new();
+        if let Ok(studies) = api::list_studies().await {
+            for study in studies {
+                refs.push((format!("study:{}", study.id), study.title));
+            }
+        }
+        if let Ok(workspaces) = api::list_workspaces().await {
+            for workspace in workspaces {
+                if let Ok(boards) = api::list_boards(&workspace.id).await {
+                    for board in boards {
+                        refs.push((format!("board:{}", board.id), board.title));
+                    }
+                }
+            }
+        }
+        reference_source.set(refs);
+    });
+
+    // Recompute the palette from what has just been typed.
+    let refresh_palette = move |text: &str| {
+        let trimmed = text.trim_start();
+        if let Some(rest) = trimmed.strip_prefix('/').filter(|rest| !rest.contains(' ')) {
+            let needle = rest.to_lowercase();
+            let items: Vec<(String, String)> = COMMANDS
+                .iter()
+                .filter(|(command, ..)| command.trim_start_matches('/').starts_with(&needle))
+                .map(|(command, description, _)| {
+                    (
+                        command.to_string(),
+                        format!(
+                            "{command} — {}",
+                            i18n::t(&language.get_untracked(), description)
+                        ),
+                    )
+                })
+                .collect();
+            if items.is_empty() {
+                palette.set(None);
+            } else {
+                palette_items.set(items);
+                palette_index.set(0);
+                palette.set(Some(Palette::Slash));
+            }
+            return;
+        }
+        if let Some(at) = trimmed.rfind('@') {
+            let needle = trimmed[at + 1..].to_lowercase();
+            if !needle.contains(' ') {
+                let items: Vec<(String, String)> = reference_source
+                    .get_untracked()
+                    .into_iter()
+                    .filter(|(_, label)| label.to_lowercase().contains(&needle))
+                    .take(8)
+                    .collect();
+                if !items.is_empty() {
+                    palette_items.set(items);
+                    palette_index.set(0);
+                    palette.set(Some(Palette::Mention));
+                    return;
+                }
+            }
+        }
+        palette.set(None);
+    };
+
+    // A person can type a mention before the reference requests finish.
+    Effect::new(move |_| {
+        reference_source.track();
+        let text = draft.get_untracked();
+        if text.contains('@') {
+            refresh_palette(&text);
+        }
+    });
+
+    // Apply the highlighted entry: a command replaces the draft, a mention
+    // becomes a chip and is removed from the text.
+    let pick_palette = move |key: &str| {
+        match palette.get_untracked() {
+            Some(Palette::Slash) => {
+                let addition = COMMANDS
+                    .iter()
+                    .find(|(command, ..)| *command == key)
+                    .map_or("", |(.., prompt)| prompt);
+                draft.set(addition.to_string());
+            }
+            Some(Palette::Mention) => {
+                let label = palette_items
+                    .get_untracked()
+                    .into_iter()
+                    .find(|(k, _)| k == key)
+                    .map(|(_, label)| label)
+                    .unwrap_or_else(|| key.to_string());
+                let (kind, id) = key.split_once(':').unwrap_or(("ref", key));
+                attachments.update(|list| list.push(Attachment::new(kind, label, id)));
+                // Drop the half-typed `@query` from the draft.
+                let text = draft.get_untracked();
+                if let Some(at) = text.rfind('@') {
+                    draft.set(text[..at].trim_end().to_string());
+                }
+            }
+            None => {}
+        }
+        palette.set(None);
+    };
+
+    // Sends the composer's draft, or `resend`: a stored message sent again as
+    // it is, which already carries its attachments and leaves the draft alone.
+    let send = move |resend: Option<String>| {
+        let Some(id) = selected.get_untracked() else {
+            error.set(i18n::t(&language.get_untracked(), "assistant.no_session").to_string());
+            return;
+        };
+        let from_composer = resend.is_none();
+        let mut message = resend
+            .unwrap_or_else(|| draft.get_untracked())
+            .trim()
+            .to_owned();
+        if message.is_empty() || in_flight.with_untracked(Option::is_some) {
+            return;
+        }
+        // Attachments travel in the message text, in a block the model can read
+        // and a person can see in the transcript afterwards.
+        let attached = attachments.get_untracked();
+        if from_composer && !attached.is_empty() {
+            let refs = attached
+                .iter()
+                .map(|Attachment { kind, label, value }| format!("- {kind}: {label} ({value})"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            message = format!("{message}\n\nContext:\n{refs}");
+        }
+        let fen = fen.get_untracked();
+        let fen = (!fen.trim().is_empty()).then_some(fen);
+        if from_composer {
+            draft.set(String::new());
+        }
+        let model = model_override.get_untracked();
+        turn.send(
+            id,
+            message,
+            fen,
+            temperature.get_untracked(),
+            (!model.is_empty()).then_some(model),
+        );
+    };
+
+    view! {
+        // Attachments ride in the turn as references, so the model sees
+        // what "this board" means without an upload step.
+        <div class="composer-attach">
+            <button
+                class="attach-fen"
+                on:click=move |_| {
+                    // A FEN typed or pasted into the composer is the one the
+                    // person means; the position on screen is the fallback.
+                    let typed = draft.get_untracked();
+                    let from_draft = typed
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .windows(4)
+                        .find(|window| {
+                            window[0].contains('/')
+                                && matches!(window[1], "w" | "b")
+                                && window[2].chars().all(|c| "KQkq-".contains(c))
+                        })
+                        .map(|window| window.join(" "));
+                    let position = from_draft.filter(|fen| !fen.trim().is_empty()).or_else(|| {
+                        let current = fen.get_untracked();
+                        (!current.trim().is_empty()).then_some(current)
+                    });
+                    match position {
+                        Some(position) => {
+                            attachments.update(|list| {
+                                list.push(Attachment::new("fen", "position", position));
+                            });
+                            draft.set(String::new());
+                        }
+                        None => error.set(
+                            i18n::t(&language.get_untracked(), "assistant.no_position")
+                                .to_string(),
+                        ),
+                    }
+                }
+            >
+                {move || i18n::t(&language.get(), "assistant.attach_fen")}
+            </button>
+            <button
+                class="attach-pgn"
+                on:click=move |_| {
+                    // The whole draft is taken as the game and removed from
+                    // the question, so a pasted PGN does not become prose.
+                    let text = draft.get_untracked();
+                    if text.contains("[Event") || text.contains("1.") {
+                        attachments.update(|list| {
+                            list.push(Attachment::new("pgn", "pasted game", text.clone()));
+                        });
+                        draft.set(String::new());
+                    }
+                }
+            >
+                {move || i18n::t(&language.get(), "assistant.attach_pgn")}
+            </button>
+            <input
+                class="attach-image"
+                type="file"
+                accept="image/*"
+                on:change=move |ev| {
+                    let Some(files) = ev.target().and_then(|t| {
+                        wasm_bindgen::JsCast::dyn_into::<web_sys::HtmlInputElement>(t).ok()
+                    }).and_then(|input| input.files()) else {
+                        return;
+                    };
+                    let Some(file) = files.get(0) else {
+                        return;
+                    };
+                    let name = file.name();
+                    crate::model::read_file_as(&file, crate::model::ReadAs::DataUrl, move |data| {
+                        let Some(data) = data else {
+                            let _ = error.try_set(i18n::tf(
+                                &language.get_untracked(),
+                                "assistant.image_unreadable",
+                                &[("name", name)],
+                            ));
+                            return;
+                        };
+                        // Outlives the view: a write is finished even if the view closes.
+                        spawn_detached(async move {
+                            match api::recognize_image(&data).await {
+                                Ok(vision) => {
+                                    attachments.update(|list| {
+                                        list.push(Attachment::new(
+                                            "position",
+                                            format!("from image ({:.0}%)", vision.confidence * 100.0),
+                                            vision.placement,
+                                        ));
+                                    });
+                                }
+                                Err(failure) => error.set(failure),
+                            }
+                        });
+                    });
+                }
+            />
+        </div>
+        <div class="composer-chips">
+            {move || attachments.get().into_iter().enumerate().map(|(index, Attachment { kind, label, .. })| {
+                view! {
+                    <span class="context-chip" data-kind=kind.clone()>
+                        {format!("{kind}: {label}")}
+                        <button
+                            class="chip-remove"
+                            aria-label="remove attachment"
+                            on:click=move |_| attachments.update(|list| {
+                                if index < list.len() { list.remove(index); }
+                            })
+                        >"×"</button>
+                    </span>
+                }
+            }).collect_view()}
+        </div>
+        <div class="composer-palette-anchor">
+            {move || palette.get().map(|kind| {
+                let items = palette_items.get();
+                let index = palette_index.get();
+                view! {
+                    <ul class=format!("composer-palette {}", kind.class()) role="listbox" id="composer-palette">
+                        {items.into_iter().enumerate().map(|(i, (key, label))| {
+                            let selected_class = if i == index { "item selected" } else { "item" };
+                            view! {
+                                <li class=selected_class role="option" aria-selected=if i == index { "true" } else { "false" }
+                                    data-key=key.clone()
+                                    on:click={
+                                        let key = key.clone();
+                                        move |_| pick_palette(&key)
+                                    }
+                                >{label}</li>
+                            }
+                        }).collect_view()}
+                    </ul>
+                }.into_any()
+            })}
+        </div>
+        {move || no_model().then(|| view! {
+            <div class="provider-missing" role="status">
+                {move || i18n::t(&language.get(), "assistant.no_provider")}
+            </div>
+        })}
+        <div class="chat-input">
+            <textarea
+                class="composer"
+                role="combobox"
+                aria-expanded=move || palette.get().is_some().to_string()
+                aria-controls="composer-palette"
+                aria-autocomplete="list"
+                aria-label=move || i18n::t(&language.get(), "assistant.composer")
+                placeholder=move || i18n::t(&language.get(), "assistant.placeholder")
+                prop:value=move || draft.get()
+                on:input=move |ev| {
+                    let text = event_target_value(&ev);
+                    draft.set(text.clone());
+                    refresh_palette(&text);
+                }
+                on:keydown=move |ev| {
+                    match ev.key().as_str() {
+                        "Enter" if !ev.shift_key() => {
+                            if palette.get_untracked().is_some() {
+                                // Enter accepts the highlighted command
+                                // rather than sending a half-typed one.
+                                ev.prevent_default();
+                                if let Some((key, _)) = palette_items
+                                    .get_untracked()
+                                    .get(palette_index.get_untracked())
+                                    .cloned()
+                                {
+                                    pick_palette(&key);
+                                }
+                            } else {
+                                ev.prevent_default();
+                                send(None);
+                            }
+                        }
+                        "Escape" => {
+                            if palette.get_untracked().is_some() {
+                                ev.prevent_default();
+                                palette.set(None);
+                            }
+                        }
+                        "ArrowDown" if palette.get_untracked().is_some() => {
+                            ev.prevent_default();
+                            let len = palette_items.get_untracked().len();
+                            if len > 0 {
+                                palette_index.update(|i| *i = (*i + 1) % len);
+                            }
+                        }
+                        "ArrowUp" if palette.get_untracked().is_some() => {
+                            ev.prevent_default();
+                            let len = palette_items.get_untracked().len();
+                            if len > 0 {
+                                palette_index.update(|i| *i = (*i + len - 1) % len);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            ></textarea>
+            <button
+                class="composer-send"
+                disabled=move || selected.get().is_none()
+                on:click=move |_| {
+                    // Stop always stops the running turn, whichever
+                    // session is on screen.
+                    if let Some(id) = in_flight.get_untracked() {
+                        // Ask the server to stop the turn; the
+                        // stream closes when the turn reports done.
+                        // Outlives the view: a write is finished even if the view closes.
+                        spawn_detached(async move {
+                            if let Err(error_text) = ai_api::cancel_ai_turn(&id).await {
+                                let _ = error.try_set(error_text);
+                            }
+                        });
+                    } else {
+                        send(None);
+                    }
+                }
+            >
+                {move || if in_flight.with(Option::is_some) {
+                    i18n::t(&language.get(), "assistant.stop")
+                } else {
+                    i18n::t(&language.get(), "assistant.send")
+                }}
+            </button>
+        </div>
+        <div class="composer-controls">
+            <label class="composer-model">
+                {move || i18n::t(&language.get(), "assistant.model")}
+                <input
+                    class="model-override"
+                    placeholder=move || i18n::t(&language.get(), "assistant.model_auto")
+                    prop:value=move || model_override.get()
+                    on:input=move |ev| model_override.set(event_target_value(&ev))
+                />
+            </label>
+            <button type="button" class="composer-knightlm"
+                aria-pressed=move || if model_override.get() == rbc_wire::LAMU_KNIGHTLM_MODEL { "true" } else { "false" }
+                disabled=move || in_flight.with(Option::is_some)
+                on:click=move |_| model_override.set(rbc_wire::LAMU_KNIGHTLM_MODEL.into())>
+                "KnightLM (LAMU)"
+            </button>
+            <button type="button" class="composer-play"
+                on:click=move |_| crate::handlers::switch_tab(ctx)(crate::model::Tab::Play)>
+                {move || i18n::t(&language.get(), "play.from_assistant")}
+            </button>
+            <label class="composer-temperature">
+                {move || i18n::t(&language.get(), "assistant.temperature")}
+                <input
+                    class="temperature"
+                    type="range"
+                    min="0" max="2" step="0.1"
+                    prop:value=move || temperature.get().to_string()
+                    on:input=move |ev| {
+                        if let Ok(value) = event_target_value(&ev).parse::<f32>() {
+                            temperature.set(value);
+                        }
+                    }
+                />
+                <output class="temperature-value">{move || format!("{:.1}", temperature.get())}</output>
+            </label>
+            <button
+                class="composer-regenerate"
+                disabled=move || in_flight.with(Option::is_some) || selected.get().is_none()
+                on:click=move |_| {
+                    // Regenerate asks again with the last thing a person
+                    // said; the previous answer stays in the transcript.
+                    let last_user = turns
+                        .get_untracked()
+                        .into_iter().rfind(|turn| turn.role == "user")
+                        .map(|turn| turn.content);
+                    if let Some(content) = last_user {
+                        send(Some(content));
+                    }
+                }
+            >
+                {move || i18n::t(&language.get(), "assistant.regenerate")}
+            </button>
+        </div>
+        <div class="muted">
+            {move || i18n::t(&language.get(), "assistant.composer_hint")}
+        </div>
+    }
+}

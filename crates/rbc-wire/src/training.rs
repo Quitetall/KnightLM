@@ -78,6 +78,23 @@ pub struct Imported {
     pub imported: usize,
 }
 
+/// `GET /api/puzzles/next`: a puzzle near this rating (the saved puzzle
+/// rating when absent), with this theme.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PuzzleQuery {
+    #[serde(default)]
+    pub rating: Option<i32>,
+    #[serde(default)]
+    pub theme: Option<String>,
+}
+
+/// `GET /api/puzzles/attempts`: how many of the latest attempts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AttemptsQuery {
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
 /// `POST /api/puzzles/attempt`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PuzzleTry {

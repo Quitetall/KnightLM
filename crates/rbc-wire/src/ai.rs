@@ -4,6 +4,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::{ContextDiff, ContextSection, ContextSummary};
+
 /// The interaction mode of an assistant session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -247,6 +249,151 @@ pub struct ApprovalQueue {
     pub pending: Vec<ApprovalRequest>,
 }
 
+/// `POST /api/ai/approvals/{id}/approve` and `/deny`: the request as resolved
+/// and, when it was approved, what the write it allowed did.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ApprovalResolved {
+    pub approval: ApprovalRequest,
+    /// Null for a denial, or for a request with no call to replay.
+    pub result: Option<ToolResult>,
+}
+
+/// The canonical outcome of a tool invocation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolResult {
+    /// The id of the tool call this result answers.
+    pub call_id: String,
+    /// The tool name, repeated for observable transcripts.
+    pub tool: String,
+    /// Whether the tool did what was asked.
+    pub ok: bool,
+    /// Stable result code, from `rbc_ai::protocol::result_code`.
+    pub code: String,
+    /// Short summary shown in a tool card.
+    pub summary: String,
+    /// Structured payload; shape depends on the tool.
+    #[serde(default)]
+    pub data: Option<Value>,
+    /// The new board/study revision when the call wrote content.
+    #[serde(default)]
+    pub revision: Option<u64>,
+    /// Audit row id when the call was recorded.
+    #[serde(default)]
+    pub audit_id: Option<String>,
+    /// Failure details when `ok` is false.
+    #[serde(default)]
+    pub error: Option<ErrorInfo>,
+}
+
+/// A normalized error, suitable for both provider and tool failures.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ErrorInfo {
+    /// Stable machine-readable code, for example `provider_timeout`.
+    pub code: String,
+    /// Human-readable message. Secrets must already be redacted.
+    pub message: String,
+    /// Whether retrying the same operation may succeed.
+    #[serde(default)]
+    pub retryable: bool,
+    /// Optional provider-specific error code.
+    #[serde(default)]
+    pub provider_code: Option<String>,
+}
+
+/// Token and latency accounting for one turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct Usage {
+    #[serde(default)]
+    pub tokens_in: u32,
+    #[serde(default)]
+    pub tokens_out: u32,
+    #[serde(default)]
+    pub latency_ms: u64,
+}
+
+/// Why a turn stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    EndTurn,
+    ToolCalls,
+    MaxTokens,
+    Cancelled,
+    Error,
+}
+
+/// A normalized, replayable streaming event payload.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AiEventPayload {
+    TurnStarted {
+        turn_id: String,
+        seq: u64,
+    },
+    ContextReady {
+        sha256: String,
+        tokens: u32,
+        spec_version: String,
+    },
+    ReasoningDelta {
+        text: String,
+    },
+    ContentDelta {
+        text: String,
+    },
+    ToolCall {
+        id: String,
+        name: String,
+        arguments: Value,
+    },
+    ToolResult {
+        id: String,
+        ok: bool,
+        code: String,
+        summary: String,
+    },
+    BoardAction {
+        board_id: String,
+        revision: u64,
+        action: String,
+    },
+    ApprovalRequired {
+        approval_id: String,
+        changeset_summary: String,
+    },
+    Usage {
+        #[serde(flatten)]
+        usage: Usage,
+    },
+    TurnDone {
+        turn_id: String,
+        stop_reason: StopReason,
+    },
+    Error {
+        #[serde(flatten)]
+        error: ErrorInfo,
+    },
+}
+
+/// An event on an assistant session's stream, `GET /api/ai/sessions/{id}/stream`.
+///
+/// `event_id` increases monotonically per stream; clients reconnect with the
+/// last id they saw. The payload is flattened so the wire shape is
+/// `{"event_id":1,"type":"content_delta","text":"..."}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AiEvent {
+    pub event_id: u64,
+    #[serde(flatten)]
+    pub payload: AiEventPayload,
+}
+
+impl AiEvent {
+    /// Build an event with the next stream id.
+    pub fn new(event_id: u64, payload: AiEventPayload) -> Self {
+        Self { event_id, payload }
+    }
+}
+
 /// `POST /api/ai/sessions`. Its scopes are granted through `PUT /permissions`
 /// and its board through `POST /target`, where they are checked.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -280,6 +427,44 @@ pub struct SendAiTurn {
     pub model: Option<String>,
 }
 
+/// The answer to a [`SendAiTurn`]: the question and the answer as stored, and
+/// either the reply with the context it was sent with or why there is none.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiTurnSent {
+    pub user_turn: AiTurn,
+    /// When the model failed, this turn carries the error.
+    pub assistant_turn: AiTurn,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<String>,
+    /// The tools the turn ran, by name.
+    #[serde(default)]
+    pub tools: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<ContextSummary>,
+    /// Why there is no reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// `GET /api/ai/sessions/{id}/replay/{seq}`: a stored turn's context rebuilt
+/// for a position, and how it differs from the one the turn was sent with.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AiTurnReplayed {
+    pub seq: i64,
+    pub stored_sha256: String,
+    /// `spec_id@spec_version` of the stored context.
+    pub stored_spec: String,
+    pub diff: ContextDiff,
+    pub rebuilt_sha256: String,
+    pub rebuilt_spec: String,
+    /// Whether the rebuilt context hashes the same as the stored one.
+    #[serde(rename = "match")]
+    pub matches: bool,
+    /// The rebuilt context's size and sections.
+    pub tokens: u32,
+    pub sections: Vec<ContextSection>,
+}
+
 /// `POST /api/ai/context/compile`: the context a message would be sent with.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompileContext {
@@ -309,4 +494,123 @@ pub struct SetPermissions {
 pub struct Cancelled {
     pub session_id: String,
     pub cancelled: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn event_wire_shape_and_round_trip() {
+        let event = AiEvent::new(
+            7,
+            AiEventPayload::ContentDelta {
+                text: "hello".into(),
+            },
+        );
+        let value = serde_json::to_value(&event).unwrap();
+        assert_eq!(value["event_id"], 7);
+        assert_eq!(value["type"], "content_delta");
+        assert_eq!(value["text"], "hello");
+
+        let decoded: AiEvent = serde_json::from_value(value).unwrap();
+        assert_eq!(decoded, event);
+    }
+
+    #[test]
+    fn error_and_usage_events_round_trip() {
+        let usage = AiEvent::new(
+            1,
+            AiEventPayload::Usage {
+                usage: Usage {
+                    tokens_in: 3,
+                    tokens_out: 5,
+                    latency_ms: 9,
+                },
+            },
+        );
+        let error = AiEvent::new(
+            2,
+            AiEventPayload::Error {
+                error: ErrorInfo {
+                    code: "provider_timeout".into(),
+                    message: "timed out".into(),
+                    retryable: true,
+                    provider_code: Some("ETIMEDOUT".into()),
+                },
+            },
+        );
+        for event in [usage, error] {
+            let value = serde_json::to_value(&event).unwrap();
+            assert_eq!(
+                value["type"],
+                if event.event_id == 1 {
+                    "usage"
+                } else {
+                    "error"
+                }
+            );
+            let encoded = serde_json::to_string(&event).unwrap();
+            let decoded: AiEvent = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(decoded, event);
+        }
+        let usage_event = AiEvent::new(
+            3,
+            AiEventPayload::Usage {
+                usage: Usage {
+                    tokens_in: 3,
+                    tokens_out: 5,
+                    latency_ms: 9,
+                },
+            },
+        );
+        let value = serde_json::to_value(&usage_event).unwrap();
+        assert_eq!(value["tokens_in"], 3);
+        assert!(value.get("usage").is_none());
+    }
+
+    /// The browser suites read the replay's hashes by name, and the send
+    /// answer carries only the half that applies: a reply with its context, or
+    /// an error.
+    #[test]
+    fn assistant_answers_keep_their_keys() {
+        let diff = ContextDiff {
+            identical: true,
+            added: Vec::new(),
+            removed: Vec::new(),
+            changed: Vec::new(),
+        };
+        let replayed = serde_json::to_value(AiTurnReplayed {
+            seq: 3,
+            stored_sha256: "aa".into(),
+            stored_spec: "chat-v1@1".into(),
+            diff,
+            rebuilt_sha256: "aa".into(),
+            rebuilt_spec: "chat-v1@1".into(),
+            matches: true,
+            tokens: 9,
+            sections: Vec::new(),
+        })
+        .unwrap();
+        assert_eq!(replayed["match"], true);
+        assert_eq!(replayed["stored_sha256"], "aa");
+        assert_eq!(replayed["rebuilt_sha256"], "aa");
+        assert_eq!(replayed["diff"]["identical"], true);
+
+        let failed = serde_json::to_value(AiTurnSent {
+            user_turn: AiTurn::default(),
+            assistant_turn: AiTurn::default(),
+            reply: None,
+            tools: Vec::new(),
+            context: None,
+            error: Some("provider down".into()),
+        })
+        .unwrap();
+        let mut keys: Vec<_> = failed.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(keys, ["assistant_turn", "error", "tools", "user_turn"]);
+        let read: AiTurnSent = serde_json::from_value(failed).unwrap();
+        assert_eq!(read.error.as_deref(), Some("provider down"));
+        assert!(read.reply.is_none() && read.context.is_none());
+    }
 }

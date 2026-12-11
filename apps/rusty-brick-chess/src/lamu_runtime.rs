@@ -6,7 +6,6 @@ use anyhow::{Context, Result, anyhow, ensure};
 use axum::Json;
 use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{HeaderMap, header::HOST, uri::Authority};
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::api::{ApiError, AppState};
@@ -126,11 +125,6 @@ pub(crate) async fn knightlm_move_endpoint(child: &Mutex<Option<Child>>) -> Resu
     .context("KnightLM backend lookup failed")?
 }
 
-#[derive(Deserialize)]
-pub(crate) struct ModelSelection {
-    model: String,
-}
-
 /// What a request may ask LAMU to do with a model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ModelAction {
@@ -181,7 +175,7 @@ pub(crate) async fn manage_model(
     ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
     Path(action): Path<String>,
     headers: HeaderMap,
-    Json(selection): Json<ModelSelection>,
+    Json(selection): Json<rbc_wire::LamuModel>,
 ) -> Result<Json<Value>, ApiError> {
     let host = headers.get(HOST).and_then(|host| host.to_str().ok());
     if !from_this_computer(peer.ip(), host) {

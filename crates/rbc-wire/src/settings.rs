@@ -164,6 +164,12 @@ pub struct SaveSession {
     pub payload: String,
 }
 
+/// `GET /api/session`: which browser's session.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionQuery {
+    pub client: String,
+}
+
 /// `GET /api/session`: what that browser saved last, if anything.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StoredSession {

@@ -1,13 +1,5 @@
 use super::*;
-
-#[derive(Deserialize)]
-pub struct PositionQuery {
-    pub fen: String,
-    #[serde(default)]
-    pub variant: Option<String>,
-    #[serde(default)]
-    pub partial: bool,
-}
+use rbc_wire::{OpeningQuery, PositionQuery};
 
 pub async fn positions(
     State(state): State<AppState>,
@@ -51,15 +43,6 @@ pub async fn add_annotation(
     let added = state.with_db(move |db| db.add_annotation(&input)).await?;
     let id = added.ok_or(ApiError::NotFound)?;
     Ok((StatusCode::CREATED, Json(serde_json::json!({ "id": id }))))
-}
-
-#[derive(Deserialize)]
-pub struct OpeningQuery {
-    pub fen: String,
-    #[serde(default)]
-    pub variant: Option<String>,
-    #[serde(default)]
-    pub source: Option<String>,
 }
 
 fn parse_lichess_explorer(body: &str) -> Option<rbc_db::Explorer> {

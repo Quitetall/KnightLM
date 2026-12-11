@@ -60,6 +60,34 @@ async fn a_study_body_of_the_wrong_shape_is_refused() {
     );
 }
 
+/// `/api/compare` answers rbc-wire's comparison document, or the same
+/// comparison as Markdown when asked for it.
+#[tokio::test]
+async fn a_comparison_is_the_wire_document_or_its_markdown() {
+    let state = state();
+    let left = state.db.create_study("Left", "").unwrap();
+    let right = state.db.create_study("Right", "").unwrap();
+    let path = format!("/api/compare?left={}&right={}&user=you", left.id, right.id);
+
+    let (status, body) = call(&state, "GET", &path, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let report: rbc_wire::DiffReport = serde_json::from_value(body).unwrap();
+    assert_eq!(
+        (report.left.title.as_str(), report.right.title.as_str()),
+        ("Left", "Right")
+    );
+    assert!(!report.identical);
+
+    let (status, body) = call(&state, "GET", &format!("{path}&format=markdown"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let reply: rbc_wire::CompareMarkdown = serde_json::from_value(body).unwrap();
+    assert!(
+        reply.markdown.starts_with("# Left ↔ Right"),
+        "{}",
+        reply.markdown
+    );
+}
+
 /// Each import route stores the study it reads: a chapter per game or per
 /// bundle chapter, each board holding its moves.
 #[tokio::test]
@@ -109,4 +137,22 @@ async fn a_study_import_stores_every_chapter_with_its_moves() {
         .collect();
     assert_eq!(imported.len(), 1);
     assert_eq!(moves(&imported[0]), json!(["e4", "e5", "Nf3"]));
+}
+
+/// The scope Compare and the assistant read stops naming a study once it is
+/// deleted, whichever side it was on.
+#[tokio::test]
+async fn deleting_a_study_ends_a_comparison_that_names_it() {
+    let state = state();
+    let [left, right] = ["Old", "New"].map(|title| state.db.create_study(title, "").unwrap().id);
+    let scope = json!({"left": left, "right": right});
+    let (status, body) = call(&state, "PUT", "/api/compare/scope", Some(scope)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let path = format!("/api/studies/{right}");
+    let (status, body) = call(&state, "DELETE", &path, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call(&state, "GET", "/api/compare/scope", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"active": false}));
 }

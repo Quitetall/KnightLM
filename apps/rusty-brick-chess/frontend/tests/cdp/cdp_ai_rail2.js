@@ -21,6 +21,9 @@ withBrowser(async ({ evaluate, click, clickText, setField, view, open }) => {
   await waitFor(() => evaluate(`document.querySelectorAll(".dock-tab").length === ${count + 1} && !document.querySelector(".dock-tab.active")?.textContent.includes("Rail rename test")`), "new chat did not become active");
   await clickText(".dock-tab", await evaluate('[...document.querySelectorAll(".dock-tab")].find(row=>row.textContent.includes("Rail rename test")).textContent.trim()'));
   await waitFor(() => evaluate('document.querySelector(".dock-tab.active")?.textContent.includes("Rail rename test")'), "older chat was not selected");
+  await open("workbench", "analysis");
+  await open("workbench", "assistant");
+  await waitFor(() => evaluate('document.querySelector(".dock-tab.active")?.textContent.includes("Rail rename test")'), "coming back opened the newest chat, not the one that was open");
   await click('.dock-tab.active ~ button[aria-label="Archive"]');
   await waitFor(() => evaluate(`document.querySelectorAll(".dock-tab").length === ${count}`), "archive did not remove selected chat");
   assert.equal(await evaluate('[...document.querySelectorAll(".dock-tab")].some(row=>row.textContent.includes("Rail rename test"))'),false);

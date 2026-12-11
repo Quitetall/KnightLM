@@ -57,3 +57,23 @@ pub struct AccountView {
     pub has_token: bool,
     pub profile: Option<AccountProfile>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A linked account's profile sits in the settings table as this JSON, so
+    /// a renamed field would lose every stored profile.
+    #[test]
+    fn a_stored_profile_keeps_its_json_shape() {
+        let stored = json!({"username": "anna", "name": "Anna", "url": null,
+            "rating": 1800, "games": 42, "status": null});
+        let profile: AccountProfile = serde_json::from_value(stored.clone()).unwrap();
+        assert_eq!(
+            (profile.username.as_str(), profile.rating, profile.games),
+            ("anna", Some(1800), Some(42))
+        );
+        assert_eq!(serde_json::to_value(&profile).unwrap(), stored);
+    }
+}

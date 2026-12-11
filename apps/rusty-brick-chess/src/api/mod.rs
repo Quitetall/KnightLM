@@ -13,7 +13,7 @@ use rbc_db::{
     QueryResponse,
 };
 use rbc_wire::{DatabaseInfo, EngineEntry, Profile, Settings, TablebaseReply, ThemeCount};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use shakmaty::{
     CastlingMode, Chess, EnPassantMode, Position, fen::Fen, san::SanPlus, uci::UciMove,
 };
