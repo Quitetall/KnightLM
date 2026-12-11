@@ -1037,44 +1037,6 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
                 <div class="muted">
                     {move || i18n::t(&language.get(), "analysis.assistant_hint")}
                 </div>
-                </div>
-                <div class="an-pane" data-pane="notes" hidden=move || pane.get() != "notes">
-                <div class="panel-sub">{move || i18n::t(&language.get(), "analysis.game_tags")}</div>
-                <div class="row-btns">
-                    <button on:click=move |_| show_tags.update(|v| *v = !*v)>
-                        {move || {
-                            if show_tags.get() {
-                                i18n::t(&language.get(), "db.hide_tags")
-                            } else {
-                                i18n::t(&language.get(), "db.edit_tags")
-                            }
-                        }}
-                    </button>
-                    <span class="muted">{move || game_detail.get().map(|d| d.event.unwrap_or_default()).unwrap_or_default()}</span>
-                </div>
-                {move || {
-                    show_tags
-                        .get()
-                        .then(|| {
-                            view! {
-                                <div class="tag-form">
-                                    <label>{move || i18n::t(&language.get(), "db.event")}<input type="text" prop:value=move || tag_event.get() on:input=move |ev| tag_event.set(event_target_value(&ev))/></label>
-                                    <label>"Site"<input type="text" prop:value=move || tag_site.get() on:input=move |ev| tag_site.set(event_target_value(&ev))/></label>
-                                    <label>{move || i18n::t(&language.get(), "db.date")}<input type="text" placeholder="YYYY.MM.DD" prop:value=move || tag_date.get() on:input=move |ev| tag_date.set(event_target_value(&ev))/></label>
-                                    <label>"Round"<input type="text" prop:value=move || tag_round.get() on:input=move |ev| tag_round.set(event_target_value(&ev))/></label>
-                                    <label>"White"<input type="text" prop:value=move || tag_white.get() on:input=move |ev| tag_white.set(event_target_value(&ev))/></label>
-                                    <label>"Black"<input type="text" prop:value=move || tag_black.get() on:input=move |ev| tag_black.set(event_target_value(&ev))/></label>
-                                    <label>"Result"<input type="text" prop:value=move || tag_result.get() on:input=move |ev| tag_result.set(event_target_value(&ev))/></label>
-                                    <label>"WhiteElo"<input type="text" prop:value=move || tag_white_elo.get() on:input=move |ev| tag_white_elo.set(event_target_value(&ev))/></label>
-                                    <label>"BlackElo"<input type="text" prop:value=move || tag_black_elo.get() on:input=move |ev| tag_black_elo.set(event_target_value(&ev))/></label>
-                                    <label>"TimeControl"<input type="text" prop:value=move || tag_time_control.get() on:input=move |ev| tag_time_control.set(event_target_value(&ev))/></label>
-                                    <button on:click=save_tags>{move || i18n::t(&language.get(), "db.save_tags")}</button>
-                                </div>
-                            }
-                        })
-                }}
-                </div>
-                <div class="an-pane" data-pane="tools" hidden=move || pane.get() != "tools">
                 <div class="panel-sub">{move || i18n::t(&language.get(), "analysis.board_editor")}</div>
                 <div class="row-btns">
                     <button on:click=open_editor>
@@ -1290,6 +1252,40 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
                 </div>
                 </div>
                 <div class="an-pane" data-pane="notes" hidden=move || pane.get() != "notes">
+                <div class="panel-sub">{move || i18n::t(&language.get(), "analysis.game_tags")}</div>
+                <div class="row-btns">
+                    <button on:click=move |_| show_tags.update(|v| *v = !*v)>
+                        {move || {
+                            if show_tags.get() {
+                                i18n::t(&language.get(), "db.hide_tags")
+                            } else {
+                                i18n::t(&language.get(), "db.edit_tags")
+                            }
+                        }}
+                    </button>
+                    <span class="muted">{move || game_detail.get().map(|d| d.event.unwrap_or_default()).unwrap_or_default()}</span>
+                </div>
+                {move || {
+                    show_tags
+                        .get()
+                        .then(|| {
+                            view! {
+                                <div class="tag-form">
+                                    <label>{move || i18n::t(&language.get(), "db.event")}<input type="text" prop:value=move || tag_event.get() on:input=move |ev| tag_event.set(event_target_value(&ev))/></label>
+                                    <label>"Site"<input type="text" prop:value=move || tag_site.get() on:input=move |ev| tag_site.set(event_target_value(&ev))/></label>
+                                    <label>{move || i18n::t(&language.get(), "db.date")}<input type="text" placeholder="YYYY.MM.DD" prop:value=move || tag_date.get() on:input=move |ev| tag_date.set(event_target_value(&ev))/></label>
+                                    <label>"Round"<input type="text" prop:value=move || tag_round.get() on:input=move |ev| tag_round.set(event_target_value(&ev))/></label>
+                                    <label>"White"<input type="text" prop:value=move || tag_white.get() on:input=move |ev| tag_white.set(event_target_value(&ev))/></label>
+                                    <label>"Black"<input type="text" prop:value=move || tag_black.get() on:input=move |ev| tag_black.set(event_target_value(&ev))/></label>
+                                    <label>"Result"<input type="text" prop:value=move || tag_result.get() on:input=move |ev| tag_result.set(event_target_value(&ev))/></label>
+                                    <label>"WhiteElo"<input type="text" prop:value=move || tag_white_elo.get() on:input=move |ev| tag_white_elo.set(event_target_value(&ev))/></label>
+                                    <label>"BlackElo"<input type="text" prop:value=move || tag_black_elo.get() on:input=move |ev| tag_black_elo.set(event_target_value(&ev))/></label>
+                                    <label>"TimeControl"<input type="text" prop:value=move || tag_time_control.get() on:input=move |ev| tag_time_control.set(event_target_value(&ev))/></label>
+                                    <button on:click=save_tags>{move || i18n::t(&language.get(), "db.save_tags")}</button>
+                                </div>
+                            }
+                        })
+                }}
                 <div class="panel-sub">{move || i18n::t(&language.get(), "analysis.annotation")}</div>
                 <div class="ann-editor">
                     <input
