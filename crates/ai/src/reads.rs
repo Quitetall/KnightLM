@@ -13,10 +13,10 @@
 #![allow(clippy::result_large_err)]
 
 use serde_json::Value;
-use shakmaty::{Chess, Color, Move, Position, san::SanPlus, uci::UciMove};
+use shakmaty::{CastlingMode, Chess, Color, Move, Position, san::SanPlus, uci::UciMove};
 
 use crate::agent::ToolHost;
-use crate::board::{Replayed, fen_of};
+use crate::board::{Replayed, fen_of, with};
 use crate::protocol::{ToolCall, ToolResult, result_code};
 use crate::result::{failed, ok, refused, unavailable};
 use rbc_db::Db;
@@ -187,33 +187,21 @@ impl ReadHost<'_> {
             Ok(replayed) => replayed,
             Err(result) => return result,
         };
-        let fen = fen_of(&position);
-        let fields: Vec<&str> = fen.split(' ').collect();
-        ok(
-            call,
-            format!(
-                "{} to move, {} piece(s)",
-                if position.turn() == Color::White {
-                    "white"
-                } else {
-                    "black"
-                },
-                position.board().occupied().count()
-            ),
-            serde_json::json!({
-                "board_id": board.id,
-                "title": board.title,
-                "fen": fen,
-                "start_fen": board.start_fen,
-                "turn": if position.turn() == Color::White { "white" } else { "black" },
-                "move_number": fields.get(5).and_then(|n| n.parse::<u32>().ok()).unwrap_or(1),
-                "halfmove_clock": fields.get(4).and_then(|n| n.parse::<u32>().ok()).unwrap_or(0),
-                "piece_count": position.board().occupied().count(),
-                "plies": content.moves.len(),
-                "revision": board.revision,
-                "mutability": board.mutability,
-            }),
-        )
+        let mut result = position_answer(call, &position);
+        result.data = result.data.map(|data| {
+            with(
+                data,
+                serde_json::json!({
+                    "board_id": board.id,
+                    "title": board.title,
+                    "start_fen": board.start_fen,
+                    "plies": content.moves.len(),
+                    "revision": board.revision,
+                    "mutability": board.mutability,
+                }),
+            )
+        });
+        result
     }
 
     fn get_history(&mut self, call: &ToolCall) -> ToolResult {
@@ -245,30 +233,10 @@ impl ReadHost<'_> {
     }
 
     fn legal_moves(&mut self, call: &ToolCall) -> ToolResult {
-        let Replayed { position, mode, .. } = match self.replay(call, |_, _, _| {}) {
-            Ok(replayed) => replayed,
-            Err(result) => return result,
-        };
-        let mut moves: Vec<(String, String)> = position
-            .legal_moves()
-            .into_iter()
-            .map(|mv| {
-                (
-                    SanPlus::from_move(position.clone(), mv).to_string(),
-                    UciMove::from_move(mv, mode).to_string(),
-                )
-            })
-            .collect();
-        moves.sort();
-        let rows: Vec<Value> = moves
-            .into_iter()
-            .map(|(san, uci)| serde_json::json!({"san": san, "uci": uci}))
-            .collect();
-        ok(
-            call,
-            format!("{} legal move(s)", rows.len()),
-            serde_json::json!({"moves": rows}),
-        )
+        match self.replay(call, |_, _, _| {}) {
+            Ok(Replayed { position, mode, .. }) => legal_moves_answer(call, &position, mode),
+            Err(result) => result,
+        }
     }
 
     fn analyze(&mut self, call: &ToolCall) -> ToolResult {
@@ -279,21 +247,7 @@ impl ReadHost<'_> {
             Ok(pair) => pair,
             Err(result) => return result,
         };
-        let depth = call
-            .arguments
-            .get("depth")
-            .and_then(Value::as_u64)
-            .unwrap_or(12)
-            .clamp(1, 30) as u32;
-        let fen = fen_of(&position);
-        match engine.analyse(&fen, depth) {
-            Ok(line) => ok(
-                call,
-                engine_summary(&line),
-                engine_data(&fen, &line, engine),
-            ),
-            Err(message) => refused(call, result_code::INTERNAL, message),
-        }
+        engine_answer(call, engine, &position, 12)
     }
 
     fn evaluate(&mut self, call: &ToolCall) -> ToolResult {
@@ -473,6 +427,82 @@ impl ReadHost<'_> {
     fn position(&self, call: &ToolCall) -> Result<(rbc_db::Board, Chess), ToolResult> {
         self.replay(call, |_, _, _| {})
             .map(|replayed| (replayed.board, replayed.position))
+    }
+}
+
+/// `get_position` for a position, whoever holds it.
+pub(crate) fn position_answer(call: &ToolCall, position: &Chess) -> ToolResult {
+    let fen = fen_of(position);
+    let fields: Vec<&str> = fen.split(' ').collect();
+    let turn = if position.turn() == Color::White {
+        "white"
+    } else {
+        "black"
+    };
+    let pieces = position.board().occupied().count();
+    ok(
+        call,
+        format!("{turn} to move, {pieces} piece(s)"),
+        serde_json::json!({
+            "fen": fen,
+            "turn": turn,
+            "move_number": fields.get(5).and_then(|n| n.parse::<u32>().ok()).unwrap_or(1),
+            "halfmove_clock": fields.get(4).and_then(|n| n.parse::<u32>().ok()).unwrap_or(0),
+            "piece_count": pieces,
+        }),
+    )
+}
+
+/// `legal_moves` for a position: every legal move, sorted, as SAN and UCI.
+pub(crate) fn legal_moves_answer(
+    call: &ToolCall,
+    position: &Chess,
+    mode: CastlingMode,
+) -> ToolResult {
+    let mut moves: Vec<(String, String)> = position
+        .legal_moves()
+        .into_iter()
+        .map(|mv| {
+            (
+                SanPlus::from_move(position.clone(), mv).to_string(),
+                UciMove::from_move(mv, mode).to_string(),
+            )
+        })
+        .collect();
+    moves.sort();
+    let rows: Vec<Value> = moves
+        .into_iter()
+        .map(|(san, uci)| serde_json::json!({"san": san, "uci": uci}))
+        .collect();
+    ok(
+        call,
+        format!("{} legal move(s)", rows.len()),
+        serde_json::json!({"moves": rows}),
+    )
+}
+
+/// `analyze` for a position: the engine's line, or why there is none. A
+/// `depth` argument wins over the caller's default.
+pub(crate) fn engine_answer(
+    call: &ToolCall,
+    engine: &dyn Engine,
+    position: &Chess,
+    depth: u32,
+) -> ToolResult {
+    let depth = call
+        .arguments
+        .get("depth")
+        .and_then(Value::as_u64)
+        .unwrap_or(u64::from(depth))
+        .clamp(1, 30) as u32;
+    let fen = fen_of(position);
+    match engine.analyse(&fen, depth) {
+        Ok(line) => ok(
+            call,
+            engine_summary(&line),
+            engine_data(&fen, &line, engine),
+        ),
+        Err(message) => refused(call, result_code::INTERNAL, message),
     }
 }
 

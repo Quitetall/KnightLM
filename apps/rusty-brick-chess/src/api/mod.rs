@@ -14,10 +14,7 @@ use rbc_db::{
 };
 use serde::{Deserialize, Serialize};
 use shakmaty::{
-    CastlingMode, Chess, EnPassantMode, Position,
-    fen::Fen,
-    san::{San, SanPlus},
-    uci::UciMove,
+    CastlingMode, Chess, EnPassantMode, Position, fen::Fen, san::SanPlus, uci::UciMove,
 };
 use shakmaty_syzygy::Tablebase;
 use std::collections::BTreeMap;
@@ -621,7 +618,7 @@ mod tests {
             let seen = seen.clone();
             move |body: String| {
                 let mut seen = lock(&seen);
-                seen.push((ENGINES.available_permits(), body.contains("best e2e4")));
+                seen.push((ENGINES.available_permits(), body.contains("e2e4 at depth")));
                 let answer = if seen.len() == 1 {
                     serde_json::json!({"choices": [{"message": {"tool_calls": [
                         {"id": "1", "function": {"name": "analyze", "arguments": "{}"}}
