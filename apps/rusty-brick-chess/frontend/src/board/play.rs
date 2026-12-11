@@ -167,10 +167,10 @@ pub(super) fn is_promotion(cands: &[String]) -> bool {
 }
 
 pub(super) fn turn_color(w: &Widget) -> Color {
-    if w.fen().split_whitespace().nth(1) == Some("b") {
-        Color::Black
-    } else {
+    if white_to_move(&w.fen()) {
         Color::White
+    } else {
+        Color::Black
     }
 }
 

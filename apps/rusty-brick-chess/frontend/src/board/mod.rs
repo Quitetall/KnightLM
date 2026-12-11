@@ -2,6 +2,7 @@ use brick_chess::pieces::{PieceSet, piece_markup};
 use brick_chess::scene::{Color, Kind, index_to_name, name_to_index};
 use brick_chess::{Command, Orientation, Shape, Widget};
 
+use crate::model::white_to_move;
 use crate::sound::{self, SoundEvent};
 use gloo_timers::callback::Timeout;
 use leptos::html::Div;
@@ -20,9 +21,8 @@ mod shapes;
 use ghost::*;
 pub use keybinds::*;
 use material::*;
-pub use play::{piece_icon, uci_squares};
-
 use play::*;
+pub use play::{piece_icon, uci_squares};
 pub use shapes::*;
 
 // ---------------------------------------------------------------------------
@@ -1072,40 +1072,41 @@ pub fn Board(
     };
 
     let move_rows = move || {
-        let sans = widget.with(|w| w.san_moves());
-        let current = widget.with(|w| w.history_index());
-        let mut rows = Vec::new();
-        let mut i = 0;
-        while i < sans.len() {
-            let n = i / 2 + 1;
-            let white = sans[i].clone();
-            let black = sans.get(i + 1).cloned();
-            let w_idx = i + 1;
-            let w_cls = if current == w_idx {
-                "move current"
-            } else {
-                "move"
-            };
-            let black_view = black.map(|b| {
-                let b_idx = i + 2;
-                let b_cls = if current == b_idx {
-                    "move current"
-                } else {
-                    "move"
-                };
+        let (sans, start, current) =
+            widget.with(|w| (w.san_moves(), w.initial_fen(), w.history_index()));
+        // A line Black starts leaves White's first cell empty.
+        let mut cells = vec![None; usize::from(!white_to_move(&start))];
+        cells.extend(sans.into_iter().enumerate().map(Some));
+        let rows = cells
+            .chunks(2)
+            .map(|pair| {
+                let first = pair.iter().flatten().next().map_or(0, |(ply, _)| *ply);
+                let moves = pair
+                    .iter()
+                    .map(|cell| match cell {
+                        None => view! { <span></span> }.into_any(),
+                        Some((ply, san)) => {
+                            let index = ply + 1;
+                            let class = if current == index {
+                                "move current"
+                            } else {
+                                "move"
+                            };
+                            view! {
+                                <button class=class on:click=move |_| go(index)>{san.clone()}</button>
+                            }
+                            .into_any()
+                        }
+                    })
+                    .collect_view();
                 view! {
-                    <button class=b_cls on:click=move |_| go(b_idx)>{b}</button>
+                    <div class="move-row">
+                        <span class="move-no">{crate::review::move_number(first, &start)}</span>
+                        {moves}
+                    </div>
                 }
-            });
-            rows.push(view! {
-                <div class="move-row">
-                    <span class="move-no">{format!("{n}.")}</span>
-                    <button class=w_cls on:click=move |_| go(w_idx)>{white}</button>
-                    {black_view}
-                </div>
-            });
-            i += 2;
-        }
+            })
+            .collect_view();
         view! { <div class="moves" node_ref=moves_ref>{rows}</div> }
     };
 

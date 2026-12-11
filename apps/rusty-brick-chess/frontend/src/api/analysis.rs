@@ -60,13 +60,54 @@ pub struct LabelCounts {
     pub blunder: usize,
 }
 
+/// The review's verdict on a move (Lichess's labels; it never says
+/// "excellent", which the report's counts still carry).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MoveLabel {
+    Best,
+    Excellent,
+    Good,
+    Inaccuracy,
+    Mistake,
+    Blunder,
+    /// No label yet, or one this version does not know. Shows as nothing.
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+impl MoveLabel {
+    pub fn is_error(self) -> bool {
+        self == Self::Inaccuracy || self.is_serious()
+    }
+
+    pub fn is_serious(self) -> bool {
+        matches!(self, Self::Mistake | Self::Blunder)
+    }
+}
+
+/// The label as the stylesheet, exported reports and saved comments name it.
+impl std::fmt::Display for MoveLabel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Best => "best",
+            Self::Excellent => "excellent",
+            Self::Good => "good",
+            Self::Inaccuracy => "inaccuracy",
+            Self::Mistake => "mistake",
+            Self::Blunder => "blunder",
+            Self::Unknown => "",
+        })
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct AnalyzedMove {
     pub ply: usize,
     pub san: String,
     pub uci: String,
-    pub lichess: String,
-    pub expected_points: String,
+    pub lichess: MoveLabel,
     pub win_before: f64,
     pub win_after: f64,
     pub accuracy: f64,

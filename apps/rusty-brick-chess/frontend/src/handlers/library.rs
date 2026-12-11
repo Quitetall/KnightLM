@@ -838,17 +838,9 @@ pub(crate) fn annotate_game(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Co
         spawn_local(async move {
             let mut written = 0usize;
             for m in &report.moves {
-                let nag = match m.lichess.as_str() {
-                    "brilliant" => 3,
-                    "great" => 1,
-                    "inaccuracy" => 5,
-                    "mistake" => 2,
-                    "blunder" => 4,
-                    _ => 0,
-                };
-                if nag == 0 {
+                let Some(nag) = crate::review::nag(m.lichess) else {
                     continue;
-                }
+                };
                 let comment = format!("{} · {:.0}% accuracy", m.lichess, m.accuracy);
                 if api::add_annotation(
                     game_id,

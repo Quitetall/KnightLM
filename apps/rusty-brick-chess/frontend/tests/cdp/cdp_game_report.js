@@ -85,7 +85,7 @@ withBrowser(async ({ command, evaluate, click, clickText, destination, view }) =
   const markdown = await evaluate("window.reportText");
   if (!markdown.includes(accuracy) || !markdown.includes("| Ply | Move | Label | Accuracy |")) throw new Error("exported accuracy disagrees with displayed accuracy");
 
-  const marked = report.moves.filter(move => ["brilliant","great","inaccuracy","mistake","blunder"].includes(move.lichess));
+  const marked = report.moves.filter(move => ["inaccuracy","mistake","blunder"].includes(move.lichess));
   if (!marked.length) throw new Error("fixture produced no annotatable moves");
   await clickText(".detailed-analysis button", "Annotate game");
   await waitFor(() => evaluate(`fetch("/api/games/${game}/annotations").then(response => response.json()).then(rows => rows.length >= ${marked.length})`), "annotations were not written");

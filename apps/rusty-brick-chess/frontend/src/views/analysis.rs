@@ -588,7 +588,10 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                             .into_any();
                         }
                         let n = rows.len().max(2) as f64;
-                        let pts: Vec<(f64, f64)> = rows.iter().map(eval_point).collect();
+                        let white_first = game_detail
+                            .with(|d| d.as_ref().is_none_or(|d| white_to_move(&d.fen)));
+                        let pts: Vec<(f64, f64)> =
+                            rows.iter().map(|row| eval_point(row, white_first)).collect();
                         let poly = pts
                             .iter()
                             .map(|(ply, y)| {
@@ -1005,7 +1008,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                             let n = r.moves.len().max(2) as f64;
                             // White's chances after each move, so the line reads one way.
                             let white_first = game_detail
-                                .with(|d| d.as_ref().is_none_or(|d| crate::review::white_first(&d.fen)));
+                                .with(|d| d.as_ref().is_none_or(|d| white_to_move(&d.fen)));
                             let points = crate::review::white_series(&r, white_first)
                                 .into_iter()
                                 .skip(1)

@@ -520,9 +520,9 @@ pub(crate) fn tree_nodes(s: AppState) -> impl Fn() -> AnyView + Copy + 'static {
             items = plain_items(&selected_moves.get());
         }
         let current = tree_current.get();
-        let labels: std::collections::BTreeMap<usize, String> = report
+        let labels: std::collections::BTreeMap<usize, api::MoveLabel> = report
             .get()
-            .map(|r| r.moves.iter().map(|m| (m.ply, m.lichess.clone())).collect())
+            .map(|r| r.moves.iter().map(|m| (m.ply, m.lichess)).collect())
             .unwrap_or_default();
         let anns = annotations.get();
         let start_cls = if current.is_empty() {
@@ -534,9 +534,9 @@ pub(crate) fn tree_nodes(s: AppState) -> impl Fn() -> AnyView + Copy + 'static {
             .into_iter()
             .map(|item| {
                 let label = if item.depth == 0 {
-                    labels.get(&item.ply).cloned().unwrap_or_default()
+                    labels.get(&item.ply).copied().unwrap_or_default()
                 } else {
-                    String::new()
+                    api::MoveLabel::default()
                 };
                 let ann = find_annotation(&anns, &item.path, item.ply as i64);
                 let marked = ann

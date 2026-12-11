@@ -564,7 +564,11 @@ pub(crate) fn played(m: &YourMistake) -> String {
 /// The number of the move about to be made in a position: "18." or "18…".
 pub(crate) fn number(fen: &str) -> String {
     let n = fen.split_whitespace().nth(5).unwrap_or("1");
-    let dots = if review::white_first(fen) { "." } else { "…" };
+    let dots = if crate::model::white_to_move(fen) {
+        "."
+    } else {
+        "…"
+    };
     format!("{n}{dots}")
 }
 

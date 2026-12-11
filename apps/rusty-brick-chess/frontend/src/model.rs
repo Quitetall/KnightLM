@@ -3,6 +3,15 @@
 use crate::{api, store};
 use wasm_bindgen::JsCast;
 
+/// The standard starting position.
+pub const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+/// Whether White is to move at `fen`; a FEN without a side field counts as
+/// White's move.
+pub fn white_to_move(fen: &str) -> bool {
+    fen.split_whitespace().nth(1) != Some("b")
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Home,
@@ -125,7 +134,7 @@ impl BoardRef {
     /// The position the board starts from.
     pub fn start(&self) -> &str {
         if self.start_fen.is_empty() {
-            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+            START_FEN
         } else {
             &self.start_fen
         }
@@ -450,26 +459,25 @@ pub fn plain_items(sans: &[String]) -> Vec<TreeItem> {
 }
 
 pub fn line_pgn(fen: &str, sans: &[String], variant: &str) -> String {
-    let standard = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-    let black_start = fen.split_whitespace().nth(1) == Some("b");
     let mut out = String::new();
     let mut has_tags = false;
     if !variant.is_empty() && variant != "standard" {
         out.push_str(&format!("[Variant \"{variant}\"]\n"));
         has_tags = true;
     }
-    if fen != standard && !fen.is_empty() {
+    if fen != START_FEN && !fen.is_empty() {
         out.push_str(&format!("[SetUp \"1\"]\n[FEN \"{fen}\"]\n"));
         has_tags = true;
     }
     if has_tags {
         out.push('\n');
     }
-    for (i, san) in sans.iter().enumerate() {
-        if i == 0 && black_start {
-            out.push_str("1... ");
-        } else if i % 2 == 0 {
-            out.push_str(&format!("{}. ", i / 2 + 1));
+    for (ply, san) in sans.iter().enumerate() {
+        let (number, white) = crate::review::numbered(ply, fen);
+        if white {
+            out.push_str(&format!("{number}. "));
+        } else if ply == 0 {
+            out.push_str(&format!("{number}... "));
         }
         out.push_str(san);
         out.push(' ');
@@ -645,15 +653,16 @@ pub fn eval_bar(cp: Option<i32>, mate: Option<i32>, white_to_move: bool) -> Opti
     ))
 }
 
-pub fn eval_point(row: &api::EvalRow) -> (f64, f64) {
-    // Engine scores are from the side to move; the graph is White's POV.
-    let white = if row.ply % 2 == 1 {
-        -eval_value(row)
-    } else {
-        eval_value(row)
-    };
-    // Plotted as White's winning chances, so a 6-pawn swing in a lost
-    // position looks as small as it is (the Lichess curve).
+/// A stored eval as a graph point: the ply, and White's winning chances
+/// measured down from the top. `white_first`: White made the game's first move.
+pub fn eval_point(row: &api::EvalRow, white_first: bool) -> (f64, f64) {
+    // Row `ply` is the position after `ply` moves, scored for the side to
+    // move, who is the one to make move `ply`.
+    let white_moves = crate::review::is_white(row.ply as usize, white_first);
+    let value = eval_value(row);
+    let white = if white_moves { value } else { -value };
+    // Winning chances, so a 6-pawn swing in a lost position looks as small as
+    // it is (the Lichess curve).
     (row.ply as f64, 100.0 - win_pct(white as i32))
 }
 
@@ -672,6 +681,35 @@ pub fn write_active_ai_session(id: Option<&str>) {
 
 #[cfg(test)]
 mod eval_bar_tests {
+    use super::*;
+
+    #[test]
+    fn a_line_is_numbered_from_its_start_position() {
+        let sans = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            line_pgn(START_FEN, &sans(&["e4", "e5", "Nf3"]), "standard"),
+            "1. e4 e5 2. Nf3 *"
+        );
+        let black = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 23";
+        let pgn = line_pgn(black, &sans(&["e5", "Nf3", "Nc6"]), "standard");
+        assert!(pgn.starts_with("[SetUp \"1\"]\n[FEN \""), "{pgn}");
+        assert!(pgn.ends_with("\n23... e5 24. Nf3 Nc6 *"), "{pgn}");
+    }
+
+    #[test]
+    fn an_eval_is_plotted_for_white_whoever_moved_first() {
+        let row = |ply| api::EvalRow {
+            ply,
+            depth: 10,
+            cp: Some(100),
+            mate: None,
+        };
+        // +1 for the side to move; y is measured down, so under 50 is White ahead.
+        assert!(eval_point(&row(0), true).1 < 50.0);
+        assert!(eval_point(&row(1), true).1 > 50.0);
+        assert!(eval_point(&row(0), false).1 > 50.0);
+        assert!(eval_point(&row(1), false).1 < 50.0);
+    }
 
     #[test]
     fn saved_data_from_an_older_version_still_loads() {
@@ -687,7 +725,6 @@ mod eval_bar_tests {
         assert_eq!(keys.next, crate::board::Keybinds::default().next);
     }
 
-    use super::{eval_bar, win_pct};
 
     #[test]
     fn the_curve_is_even_at_zero_and_symmetric() {
