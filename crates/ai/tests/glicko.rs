@@ -246,8 +246,8 @@ fn an_engine_anchor_is_pinned_at_its_nominal_strength() {
 
 #[cfg(feature = "host")]
 mod pool {
-    use rbc_ai::glicko::{GameKind, Rating};
-    use rbc_ai::ratings::{RATED_RULESET, RatingGame, apply_period, leaderboard, rebuild, stage};
+    use rbc_ai::glicko::GameKind;
+    use rbc_ai::ratings::{RATED_RULESET, RatingGame, apply_period, rebuild, stage};
 
     fn game(period: i64, white: &str, black: &str, score: f64) -> RatingGame {
         RatingGame {
@@ -277,7 +277,7 @@ mod pool {
             "and narrows the deviation"
         );
 
-        let board = leaderboard(&db).expect("leaderboard");
+        let board = db.current_ratings().expect("leaderboard");
         assert_eq!(board.len(), 2);
         assert_eq!(board[0].competitor, "llm:a:1", "the winner leads");
         assert_eq!(board[0].games, 1);
@@ -307,7 +307,7 @@ mod pool {
         stage(&db, &game(1, "llm:a:1", "engine:stockfish", 1.0)).expect("stage");
         apply_period(&db, 1).expect("apply");
 
-        let board = leaderboard(&db).expect("leaderboard");
+        let board = db.current_ratings().expect("leaderboard");
         let fixed = board.iter().find(|r| r.competitor == "engine:stockfish");
         assert!(fixed.is_none(), "an anchor has no movable row");
         let anchors = db.rating_anchors().expect("anchors");
@@ -316,17 +316,16 @@ mod pool {
             "the anchor is exactly where it was set"
         );
 
-        // Beating 3000 is worth a lot more than beating 1500.
-        let gains = [("llm:a:1", 1.0)];
-        let _ = gains;
-        let learner = board
-            .iter()
-            .find(|r| r.competitor == "llm:a:1")
-            .expect("row");
+        // Beating 3000 is worth a lot more than beating a newcomer at 1500.
+        let even = rbc_db::Db::open_memory().expect("db");
+        stage(&even, &game(1, "llm:a:1", "llm:b:1", 1.0)).expect("stage");
+        apply_period(&even, 1).expect("apply");
+        let rating = |db: &rbc_db::Db| db.rating_of("llm:a:1").expect("read").expect("row").0;
         assert!(
-            learner.rating > 1600.0,
-            "beat 3000 and you gain: {}",
-            learner.rating
+            rating(&db) > rating(&even) + 100.0,
+            "{} against {}",
+            rating(&db),
+            rating(&even)
         );
     }
 
@@ -346,7 +345,7 @@ mod pool {
             .expect("stage");
             apply_period(&db, period).expect("apply");
         }
-        let before = leaderboard(&db).expect("before");
+        let before = db.current_ratings().expect("before");
         let ledger_before = db.rating_ledger().expect("ledger");
 
         let after = rebuild(&db).expect("rebuild");
@@ -381,7 +380,7 @@ mod pool {
         let ledger = apply_period(&db, 1).expect("apply");
         assert_eq!(ledger.len(), 6, "three games, two rows each");
 
-        let direct = leaderboard(&db).expect("direct");
+        let direct = db.current_ratings().expect("direct");
         let replayed = rebuild(&db).expect("rebuild");
         for (a, b) in direct.iter().zip(replayed.iter()) {
             assert_eq!(a.competitor, b.competitor);
@@ -398,8 +397,6 @@ mod pool {
     #[test]
     fn pool_rating_is_per_ruleset_and_only_standard_is_rated() {
         let db = rbc_db::Db::open_memory().expect("db");
-        let mut odd = game(1, "llm:a:1", "llm:b:1", 1.0);
-        odd.kind = GameKind::ModelVsModel;
         // A non-standard ruleset has no pool at all.
         let mut staged = rbc_db::rating::RatedGame {
             period: 1,
@@ -416,7 +413,5 @@ mod pool {
         staged.ruleset = RATED_RULESET.to_string();
         db.stage_rated_game(&staged).expect("standard row");
         assert_eq!(apply_period(&db, 1).expect("apply").len(), 1);
-        let _ = odd;
-        assert_eq!(Rating::default().rating, 1500.0);
     }
 }
