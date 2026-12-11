@@ -351,6 +351,11 @@ pub(crate) fn migrate_v14(conn: &Connection) -> Result<()> {
             row.get(0)
         })?;
     if indexed {
+        // Only a bulk import builds this index, so there may be a million games to
+        // go through, and nothing else shows what a start is waiting for.
+        eprintln!(
+            "rbc-db: counting the openings of every game again, once; this can take a few minutes"
+        );
         build_opening_index(conn)?;
     }
     for table in [
