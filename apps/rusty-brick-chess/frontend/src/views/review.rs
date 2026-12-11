@@ -1045,7 +1045,7 @@ fn sheet(rv: Review) -> impl IntoView {
     });
     view! {
         <section class="panel review-sheet">
-            <h2>{move || i18n::t(&rv.lang(), "review.moves")}</h2>
+            <h2 class="sr-only">{move || i18n::t(&rv.lang(), "review.moves")}</h2>
             <ol node_ref=list>
                 {move || {
                     let rows = rv.with_game(|g| {
