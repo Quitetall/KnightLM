@@ -1,6 +1,6 @@
 """Deterministically convert a knightlm-lichess-v2 corpus into BLUT SFT rows.
 
-    python3 -m knightlm_blut.materialize --corpus CORPUS --out DIR
+    python3 -m knightlm_blut.materialize --corpus CORPUS --out DIR [--rows completion|segments|head]
 
 Writes DIR/dataset.jsonl (every train shard converted, in manifest order, one
 {"prompt","completion"} object per line) and DIR/receipt.json (per-shard source
@@ -12,6 +12,11 @@ model is served with; the completion is the played UCI move. A reasoning corpus
 `model.prompt.play_text(packet)` and one `submit_move` call carrying the row's
 reasoning and the played move. Nothing here re-implements prompt text. The corpus is audited first (`python3 -m
 model.corpus.pipeline audit CORPUS`) and a failed audit refuses the conversion.
+
+`--rows` picks what a row holds, for the trainer that reads it: `completion` (the default) is the two fields above;
+`segments` adds the loss spans of a row that has them (reasoning v2, variant b: a tool's result is read, not trained);
+`head` is the corpus row's own fields the move head trains on (HEAD_FIELDS), whose prompts model.policy_head.joint
+renders.
 
 Re-running on an existing DIR re-hashes dataset.jsonl against the receipt and
 the inputs it was built from; a match is reused untouched, anything else is
@@ -32,6 +37,9 @@ CORPUS_FORMAT = "knightlm-lichess-v2"
 REASONING_FORMAT = "knightlm-lichess-v2-reasoning-v1"
 S0_FORMATS = ("knightlm-s0-rules-qa-v1", "knightlm-s0-rules-qa-v2")
 REASONING_V2_FORMAT = "knightlm-lichess-v2-reasoning-v2"  # rows carry their own audited prompt and completion
+ROWS = ("completion", "segments", "head")
+# What model.policy_head.joint.views reads of a corpus row: the first two always, the rest when the row has them.
+HEAD_FIELDS = ("packet", "target", "reasoning", "completion", "segments")
 DATASET = "dataset.jsonl"
 RECEIPT = "receipt.json"
 
@@ -74,6 +82,16 @@ def convert_row(row, prompt_module, render_module=None, kind="play"):
     return {"prompt": prompt_module.user_text(row["packet"]), "completion": row["target"]}
 
 
+def rows_record(row, prompt_module, render_module=None, kind="play", rows="completion"):
+    """One corpus row -> one record of the `rows` kind (see the module docstring)."""
+    if rows == "head":
+        return {"packet": row["packet"], "target": row["target"], **{k: row[k] for k in HEAD_FIELDS[2:] if k in row}}
+    record = convert_row(row, prompt_module, render_module, kind)
+    if rows == "segments" and row.get("segments"):  # the audit checked that they spell the completion
+        record["segments"] = row["segments"]
+    return record
+
+
 def encode_row(record):
     return (json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
 
@@ -90,7 +108,7 @@ def run_audit(corpus, root):
     return result.stdout.strip()
 
 
-def pins(corpus, root, kind="play"):
+def pins(corpus, root, kind="play", rows="completion"):
     """Hashes that decide whether an existing materialization is still valid."""
     found = {
         "corpus_manifest_sha256": sha256_file(Path(corpus) / "manifest.json"),
@@ -99,6 +117,8 @@ def pins(corpus, root, kind="play"):
     }
     if kind != "play":
         found["prompt_kind"] = kind
+    if rows != "completion":
+        found["rows_kind"] = rows
     if json.loads((Path(corpus) / "manifest.json").read_text()).get("format") == REASONING_FORMAT:
         found["render_py_sha256"] = sha256_file(root / "model" / "corpus" / "render.py")
     if json.loads((Path(corpus) / "manifest.json").read_text()).get("format") in S0_FORMATS:
@@ -121,12 +141,14 @@ def existing_receipt(out, expected):
         return None
     if any(receipt.get(key) != value for key, value in expected.items()):
         return None
+    if receipt.get("rows_kind") != expected.get("rows_kind"):  # absent for the default rows
+        return None
     if receipt.get("dataset_sha256") != sha256_file(data_path):
         return None
     return receipt
 
 
-def build(corpus, out, root, prompt_module, kind="play"):
+def build(corpus, out, root, prompt_module, kind="play", rows_kind="completion"):
     manifest = json.loads((corpus / "manifest.json").read_text())
     if manifest.get("format") not in (CORPUS_FORMAT, REASONING_FORMAT, REASONING_V2_FORMAT, *S0_FORMATS):
         raise MaterializeError(f"unsupported corpus format {manifest.get('format')!r}")
@@ -141,7 +163,8 @@ def build(corpus, out, root, prompt_module, kind="play"):
                 raise MaterializeError(f"{entry['file']} changed since the audit")
             converted, rows = [], 0
             for line in source.splitlines():
-                converted.append(encode_row(convert_row(json.loads(line), prompt_module, render_module, kind)))
+                record = rows_record(json.loads(line), prompt_module, render_module, kind, rows_kind)
+                converted.append(encode_row(record))
                 rows += 1
             if rows != entry["games"]:
                 raise MaterializeError(f"{entry['file']} row count differs from the manifest")
@@ -164,17 +187,17 @@ def build(corpus, out, root, prompt_module, kind="play"):
     return shards, total
 
 
-def materialize(corpus, out, root=None, kind="play"):
+def materialize(corpus, out, root=None, kind="play", rows="completion"):
     """Audit, convert and write the receipt; returns the receipt. Reuses a valid result."""
     root = Path(root) if root else repo_root()
     corpus, out = Path(corpus).resolve(), Path(out)
     audit_note = run_audit(corpus, root)
-    expected = pins(corpus, root, kind)
+    expected = pins(corpus, root, kind, rows)
     reused = existing_receipt(out, expected)
     if reused is not None:
         return {**reused, "reused": True}
     prompt_module = _prompt_module(root)
-    shards, total = build(corpus, out, root, prompt_module, kind)
+    shards, total = build(corpus, out, root, prompt_module, kind, rows)
     receipt = {
         "format": RECEIPT_FORMAT,
         "corpus_dir": str(corpus),
@@ -200,6 +223,7 @@ def main(argv=None):
         default="play",
         help="play prompt kind of a reasoning corpus (play, play-cgt, play-cgt-full, play-t1, play-t3, play-t3-full)",
     )
+    parser.add_argument("--rows", choices=ROWS, default="completion", help="what a converted row holds")
     parser.add_argument("--expect-manifest-sha256", help="refuse unless the corpus manifest has this sha256")
     args = parser.parse_args(argv)
     try:
@@ -207,7 +231,7 @@ def main(argv=None):
             actual = sha256_file(args.corpus / "manifest.json")
             if actual != args.expect_manifest_sha256:
                 raise MaterializeError(f"corpus manifest sha256 {actual} != expected {args.expect_manifest_sha256}")
-        receipt = materialize(args.corpus, args.out, kind=args.prompt_kind)
+        receipt = materialize(args.corpus, args.out, kind=args.prompt_kind, rows=args.rows)
     except (MaterializeError, OSError, KeyError, ValueError) as error:
         print(f"materialize refused: {error}", file=sys.stderr)
         return 1
