@@ -11,6 +11,73 @@ use crate::i18n;
 use crate::latest::spawn_detached;
 use crate::views::{AnalysisState, AppState, SettingsState};
 
+/// A reference the model should see in the turn: a board, a study, a game, a
+/// player. Nothing is uploaded; each is a label and a value the message
+/// carries.
+#[derive(Clone)]
+struct Attachment {
+    kind: String,
+    label: String,
+    value: String,
+}
+
+impl Attachment {
+    fn new(kind: &str, label: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            kind: kind.to_owned(),
+            label: label.into(),
+            value: value.into(),
+        }
+    }
+}
+
+/// What the palette under the composer offers; its name is the list's class.
+#[derive(Clone, Copy)]
+enum Palette {
+    Slash,
+    Mention,
+}
+
+impl Palette {
+    fn class(self) -> &'static str {
+        match self {
+            Self::Slash => "slash",
+            Self::Mention => "mention",
+        }
+    }
+}
+
+/// Slash commands are prompts the app ships, not model features: picking one
+/// inserts text a person could have typed. Each is the command, the key of its
+/// description and the prompt.
+const COMMANDS: [(&str, &str, &str); 5] = [
+    (
+        "/analyse",
+        "assistant.cmd_analyse",
+        "Analyse this position: material, pawn structure, the three most forcing moves.",
+    ),
+    (
+        "/plan",
+        "assistant.cmd_plan",
+        "What is each side's plan here, and what should I do next?",
+    ),
+    (
+        "/blunder",
+        "assistant.cmd_blunder",
+        "Find the mistakes in this game and the better move at each.",
+    ),
+    (
+        "/explain",
+        "assistant.cmd_explain",
+        "Explain this position to a beginner.",
+    ),
+    (
+        "/drills",
+        "assistant.cmd_drills",
+        "Suggest practice that would help me in this kind of position.",
+    ),
+];
+
 pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
     let Chat {
         tasks,
@@ -26,11 +93,8 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
         settings_loaded, ..
     } = ctx.settings;
     let draft = ctx.assistant.assistant_draft;
-    // Attachments are references the model should see in the turn: a board, a
-    // study, a game, a player. Nothing is uploaded; each is a label and a value
-    // the message carries.
-    let attachments = RwSignal::new(Vec::<(String, String, String)>::new());
-    let palette = RwSignal::new(None::<&'static str>);
+    let attachments = RwSignal::new(Vec::<Attachment>::new());
+    let palette = RwSignal::new(None::<Palette>);
     let palette_index = RwSignal::new(0usize);
     let palette_items = RwSignal::new(Vec::<(String, String)>::new());
     let temperature = RwSignal::new(0.2f32);
@@ -44,16 +108,6 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
             && !ctx.settings.chat_model_configured()
             && model_override.get() != rbc_wire::LAMU_KNIGHTLM_MODEL
     };
-
-    // Slash commands are prompts the app ships, not model features: picking one
-    // inserts text a person could have typed.
-    let commands: Vec<(&'static str, &'static str)> = vec![
-        ("/analyse", "assistant.cmd_analyse"),
-        ("/plan", "assistant.cmd_plan"),
-        ("/blunder", "assistant.cmd_blunder"),
-        ("/explain", "assistant.cmd_explain"),
-        ("/drills", "assistant.cmd_drills"),
-    ];
 
     // The reference list behind `@`: boards and studies, loaded once.
     tasks.spawn(async move {
@@ -80,10 +134,10 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
         let trimmed = text.trim_start();
         if let Some(rest) = trimmed.strip_prefix('/').filter(|rest| !rest.contains(' ')) {
             let needle = rest.to_lowercase();
-            let items: Vec<(String, String)> = commands
+            let items: Vec<(String, String)> = COMMANDS
                 .iter()
-                .filter(|(command, _)| command.trim_start_matches('/').starts_with(&needle))
-                .map(|(command, description)| {
+                .filter(|(command, ..)| command.trim_start_matches('/').starts_with(&needle))
+                .map(|(command, description, _)| {
                     (
                         command.to_string(),
                         format!(
@@ -98,7 +152,7 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
             } else {
                 palette_items.set(items);
                 palette_index.set(0);
-                palette.set(Some("slash"));
+                palette.set(Some(Palette::Slash));
             }
             return;
         }
@@ -114,7 +168,7 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
                 if !items.is_empty() {
                     palette_items.set(items);
                     palette_index.set(0);
-                    palette.set(Some("mention"));
+                    palette.set(Some(Palette::Mention));
                     return;
                 }
             }
@@ -123,12 +177,11 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
     };
 
     // A person can type a mention before the reference requests finish.
-    let refresh_references_palette = refresh_palette.clone();
     Effect::new(move |_| {
         reference_source.track();
         let text = draft.get_untracked();
         if text.contains('@') {
-            refresh_references_palette(&text);
+            refresh_palette(&text);
         }
     });
 
@@ -136,20 +189,14 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
     // becomes a chip and is removed from the text.
     let pick_palette = move |key: &str| {
         match palette.get_untracked() {
-            Some("slash") => {
-                let addition = match key {
-                    "/analyse" => {
-                        "Analyse this position: material, pawn structure, the three most forcing moves."
-                    }
-                    "/plan" => "What is each side's plan here, and what should I do next?",
-                    "/blunder" => "Find the mistakes in this game and the better move at each.",
-                    "/explain" => "Explain this position to a beginner.",
-                    "/drills" => "Suggest practice that would help me in this kind of position.",
-                    _ => "",
-                };
+            Some(Palette::Slash) => {
+                let addition = COMMANDS
+                    .iter()
+                    .find(|(command, ..)| *command == key)
+                    .map_or("", |(.., prompt)| prompt);
                 draft.set(addition.to_string());
             }
-            Some("mention") => {
+            Some(Palette::Mention) => {
                 let label = palette_items
                     .get_untracked()
                     .into_iter()
@@ -157,14 +204,14 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
                     .map(|(_, label)| label)
                     .unwrap_or_else(|| key.to_string());
                 let (kind, id) = key.split_once(':').unwrap_or(("ref", key));
-                attachments.update(|list| list.push((kind.to_string(), label, id.to_string())));
+                attachments.update(|list| list.push(Attachment::new(kind, label, id)));
                 // Drop the half-typed `@query` from the draft.
                 let text = draft.get_untracked();
                 if let Some(at) = text.rfind('@') {
                     draft.set(text[..at].trim_end().to_string());
                 }
             }
-            _ => {}
+            None => {}
         }
         palette.set(None);
     };
@@ -190,7 +237,7 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
         if from_composer && !attached.is_empty() {
             let refs = attached
                 .iter()
-                .map(|(kind, label, value)| format!("- {kind}: {label} ({value})"))
+                .map(|Attachment { kind, label, value }| format!("- {kind}: {label} ({value})"))
                 .collect::<Vec<_>>()
                 .join("\n");
             message = format!("{message}\n\nContext:\n{refs}");
@@ -237,7 +284,7 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
                     match position {
                         Some(position) => {
                             attachments.update(|list| {
-                                list.push(("fen".into(), "position".into(), position));
+                                list.push(Attachment::new("fen", "position", position));
                             });
                             draft.set(String::new());
                         }
@@ -258,7 +305,7 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
                     let text = draft.get_untracked();
                     if text.contains("[Event") || text.contains("1.") {
                         attachments.update(|list| {
-                            list.push(("pgn".into(), "pasted game".into(), text.clone()));
+                            list.push(Attachment::new("pgn", "pasted game", text.clone()));
                         });
                         draft.set(String::new());
                     }
@@ -294,8 +341,8 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
                             match api::recognize_image(&data).await {
                                 Ok(vision) => {
                                     attachments.update(|list| {
-                                        list.push((
-                                            "position".into(),
+                                        list.push(Attachment::new(
+                                            "position",
                                             format!("from image ({:.0}%)", vision.confidence * 100.0),
                                             vision.placement,
                                         ));
@@ -309,7 +356,7 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
             />
         </div>
         <div class="composer-chips">
-            {move || attachments.get().into_iter().enumerate().map(|(index, (kind, label, _))| {
+            {move || attachments.get().into_iter().enumerate().map(|(index, Attachment { kind, label, .. })| {
                 view! {
                     <span class="context-chip" data-kind=kind.clone()>
                         {format!("{kind}: {label}")}
@@ -329,7 +376,7 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
                 let items = palette_items.get();
                 let index = palette_index.get();
                 view! {
-                    <ul class=format!("composer-palette {kind}") role="listbox" id="composer-palette">
+                    <ul class=format!("composer-palette {}", kind.class()) role="listbox" id="composer-palette">
                         {items.into_iter().enumerate().map(|(i, (key, label))| {
                             let selected_class = if i == index { "item selected" } else { "item" };
                             view! {

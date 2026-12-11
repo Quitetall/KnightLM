@@ -122,7 +122,7 @@ pub(super) fn transcript(chat: Chat, turn: Turn, inspector: Inspector) -> impl I
         finished: refresh,
         ..
     } = turn;
-    let last_ctx = inspector.last;
+    let sent = inspector.sent;
     let sending_here = move || chat.sending_here();
     let show_reasoning = RwSignal::new(false);
     let messages = NodeRef::<leptos::html::Div>::new();
@@ -303,12 +303,12 @@ pub(super) fn transcript(chat: Chat, turn: Turn, inspector: Inspector) -> impl I
         }}
         <div class="muted">
             {move || {
-                last_ctx
-                    .get()
-                    .map(|(sha, tokens)| format!("ctx {} · {tokens} tokens", sha8(&sha)))
-                    .unwrap_or_else(|| {
-                        i18n::t(&language.get(), "assistant.no_context").to_string()
+                sent.with(|sent| {
+                    sent.as_ref().map(|context| {
+                        format!("ctx {} · {} tokens", sha8(&context.sha256), context.tokens)
                     })
+                })
+                .unwrap_or_else(|| i18n::t(&language.get(), "assistant.no_context").to_string())
             }}
         </div>
         <label class="muted" style="display:flex;gap:.35rem;align-items:center;font-size:.8rem;">

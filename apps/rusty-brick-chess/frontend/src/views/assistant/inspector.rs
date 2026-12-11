@@ -15,9 +15,7 @@ use crate::latest::Latest;
 pub(super) struct Inspector {
     open: RwSignal<bool>,
     /// The context the newest answer was sent with.
-    sent: RwSignal<Option<ContextSummary>>,
-    /// `(sha256, tokens)` from the last successful send.
-    pub(super) last: RwSignal<Option<(String, u32)>>,
+    pub(super) sent: RwSignal<Option<ContextSummary>>,
     /// A context stored before whole packets were kept, as JSON.
     legacy: RwSignal<Option<String>>,
     replay: RwSignal<Option<Result<AiTurnReplayed, String>>>,
@@ -35,7 +33,6 @@ impl Inspector {
         let inspector = Self {
             open: RwSignal::new(false),
             sent: RwSignal::new(None),
-            last: RwSignal::new(None),
             legacy: RwSignal::new(None),
             replay: RwSignal::new(None),
             live: RwSignal::new(false),
@@ -82,7 +79,6 @@ impl Inspector {
 
     /// Forget the conversation's context: its transcript is being read again.
     pub(super) fn forget(self) {
-        self.last.set(None);
         self.sent.set(None);
         self.legacy.set(None);
         self.replay.set(None);
@@ -97,7 +93,6 @@ impl Inspector {
             if let Ok(packet) =
                 serde_json::from_value::<ContextSummary>(data["_rbc_packet"].clone())
             {
-                self.last.set(Some((packet.sha256.clone(), packet.tokens)));
                 self.sent.set(Some(packet));
             } else if data.is_object() {
                 self.legacy.set(serde_json::to_string_pretty(&data).ok());
@@ -107,8 +102,6 @@ impl Inspector {
 
     /// Show the context a turn was just sent with.
     pub(super) fn show_sent(self, context: ContextSummary) {
-        self.last
-            .set(Some((context.sha256.clone(), context.tokens)));
         self.sent.set(Some(context));
         self.replay.set(None);
     }
