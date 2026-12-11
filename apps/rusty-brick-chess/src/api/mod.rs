@@ -320,22 +320,6 @@ fn check_position(fen: &str, variant: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// Why no move can be played in this position, if none can.
-pub(super) fn game_over_for(fen: &str) -> Option<String> {
-    let (pos, _) = knightlm_core::state::parse_chess(fen).ok()?;
-    if pos.is_checkmate() {
-        Some("checkmate".into())
-    } else if pos.is_stalemate() {
-        Some("stalemate".into())
-    } else if pos.is_insufficient_material() {
-        Some("insufficient material".into())
-    } else if pos.legal_moves().is_empty() {
-        Some("no legal moves".into())
-    } else {
-        None
-    }
-}
-
 /// What a variant position gets when no variant engine is set.
 const NO_VARIANT_ENGINE: &str = "configure a variant-capable engine (e.g. Fairy-Stockfish)";
 
@@ -375,19 +359,18 @@ const ENGINE_SLOTS: usize = 4;
 static ENGINES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(ENGINE_SLOTS);
 
 /// Engine work on the blocking pool, in an engine slot held until the work
-/// ends, which is not when the client leaves.
+/// ends, which is not when the client leaves. Work that panicked fails as
+/// "internal error", as [`blocking`] does.
 async fn engine_task<T: Send + 'static>(
     work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
-) -> Result<T, ApiError> {
-    let permit = ENGINES
-        .acquire()
-        .await
-        .map_err(|e| ApiError::Internal(e.into()))?;
-    Ok(tokio::task::spawn_blocking(move || {
+) -> anyhow::Result<T> {
+    let permit = ENGINES.acquire().await?;
+    tokio::task::spawn_blocking(move || {
         let _permit = permit;
         work()
     })
-    .await??)
+    .await
+    .map_err(|e| anyhow::Error::new(e).context("internal error"))?
 }
 
 /// Start the engine at `path` and hand it to `work`, in an engine slot.
@@ -396,7 +379,7 @@ async fn run_engine<T: Send + 'static>(
     timeout_s: u64,
     options: knightlm_engine::EngineOptions,
     work: impl FnOnce(&mut knightlm_engine::Engine) -> anyhow::Result<T> + Send + 'static,
-) -> Result<T, ApiError> {
+) -> anyhow::Result<T> {
     engine_task(move || {
         work(&mut knightlm_engine::Engine::spawn_with(
             &path, timeout_s, options,
