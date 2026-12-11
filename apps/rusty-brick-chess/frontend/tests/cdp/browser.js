@@ -233,6 +233,8 @@ async function withBrowser(test, { url = base, width = 1400, height = 900 } = {}
       base: url, command, on, evaluate, click, clickText, press, setField, view, destination, open,
       squareCenter, clickSquare, drag, watchFetch, fetched, hold, release, screenshot,
     });
+    // The panic hook puts this up: a page that panicked stays painted but is dead.
+    if (await evaluate('!!document.getElementById("crash-notice")')) throw new Error("the app panicked during the suite");
   } finally {
     ws?.close();
     if (browser.exitCode === null && browser.signalCode === null) {
