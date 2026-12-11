@@ -7,6 +7,7 @@ use std::{fs::File, io::BufReader, path::PathBuf};
 mod board_labels;
 mod corpus;
 mod facts;
+mod position_facts;
 mod reads;
 mod score_cmd;
 
@@ -66,6 +67,9 @@ enum Command {
     },
     /// Rules-only position facts (side, check, material, captures, a move's effect) for JSONL on stdin.
     CorpusFacts,
+    /// What a coach can state: attackers, defenders, pins and hanging pieces of a position, and what each move of
+    /// each given line does (JSONL `{id?, fen, lines?}` on stdin). Rules facts only; the lines are the caller's.
+    PositionFacts,
     /// Run play-schema read tool calls on a FEN (JSONL `{fen, calls}` on stdin); results rendered as the harness shows them.
     CorpusReads,
     /// Rules-QA labels (squares, attack maps, legal moves, check, material) for JSONL `{fen}` on stdin; board-encoder pretraining.
@@ -348,6 +352,10 @@ fn main() -> Result<()> {
             &source,
         )?,
         Command::CorpusFacts => facts::write_facts(
+            std::io::stdin().lock(),
+            std::io::BufWriter::new(std::io::stdout().lock()),
+        )?,
+        Command::PositionFacts => position_facts::write_position_facts(
             std::io::stdin().lock(),
             std::io::BufWriter::new(std::io::stdout().lock()),
         )?,
