@@ -261,12 +261,12 @@ fn tab_menu_view(state: AppState) -> impl IntoView {
         let done = move || tab_menu.set(None);
         Some(view! {
             <div
-                class="state-scrim"
+                class="ctx-scrim"
                 on:click=move |_| done()
                 on:contextmenu=move |ev| { ev.prevent_default(); done(); }
             ></div>
             <div
-                class="state"
+                class="ctx"
                 role="menu"
                 aria-label=move || tr("ws.menu")
                 style=format!("left:{x}px;top:{y}px")
