@@ -6,7 +6,7 @@ const { withBrowser, waitFor } = require("./browser");
 const { playHelpers } = require("./play");
 
 withBrowser(async (ctx) => {
-  const { command, evaluate, click, clickText, destination, view, screenshot } = ctx;
+  const { command, evaluate, click, clickText, destination, view, clickSquare, screenshot } = ctx;
   await view("home");
   const game = await evaluate(`(async () => {
     await fetch("/api/settings", {method:"PUT",headers:{"content-type":"application/json"},body:JSON.stringify({depth:8})});
@@ -31,11 +31,7 @@ withBrowser(async (ctx) => {
   const at = () => evaluate(`document.querySelector(".review-sheet [aria-current]")?.dataset.ply || "0"`);
   const key = k => evaluate(`document.body.dispatchEvent(new KeyboardEvent("keydown", {key: ${JSON.stringify(k)}, bubbles: true, cancelable: true}))`);
   const piece = sq => evaluate(`!!document.querySelector('.review [data-square="${sq}"] svg')`);
-  const square = async (root, name) => {
-    const p = await evaluate(`(() => { const r = document.querySelector('${root} [data-square="${name}"]').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()`);
-    for (const type of ["mousePressed", "mouseReleased"]) await command("Input.dispatchMouseEvent", { type, ...p, button: "left", clickCount: 1 });
-  };
-  const move = async (from, to) => { await square(".review", from); await square(".review", to); };
+  const move = async (from, to) => { await clickSquare(".review", from); await clickSquare(".review", to); };
   const cell = (label, side) => evaluate(`Number(document.querySelector('.review-table [data-label="${label}"] td:nth-of-type(${side === "white" ? 1 : 2})')?.textContent)`);
   const accuracy = side => evaluate(`parseInt(document.querySelector('[data-accuracy="${side}"]')?.textContent)`);
 

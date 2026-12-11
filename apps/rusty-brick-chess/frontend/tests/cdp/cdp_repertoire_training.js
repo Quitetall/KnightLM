@@ -1,7 +1,7 @@
 // RBCUI-TRAIN-03. Create and import from the Library, then review from Train.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, clickText, destination, setField, view }) => {
+withBrowser(async ({ command, evaluate, click, clickText, destination, setField, view, clickSquare }) => {
   const list = () => evaluate('fetch("/api/repertoires").then(r => r.json())');
   const due = id => evaluate(`fetch("/api/repertoires/${id}/next").then(r => r.json())`);
   await view("home");
@@ -43,19 +43,7 @@ withBrowser(async ({ command, evaluate, click, clickText, destination, setField,
   })()`);
   const board = ".opening-shell .analysis .board";
   const play = async uci => {
-    for (const square of [uci.slice(0,2),uci.slice(2,4)]) {
-      const point = await evaluate(`(() => {
-        const target = document.querySelector('${board} [data-square="${square}"]');
-        if (!target) return null;
-        target.scrollIntoView({block:"nearest"});
-        const rect = target.getBoundingClientRect();
-        return {x:rect.x + rect.width / 2, y:rect.y + rect.height / 2};
-      })()`);
-      if (!point) throw new Error("training board square missing");
-      for (const type of ["mousePressed","mouseReleased"]) {
-        await command("Input.dispatchMouseEvent", {type,...point,button:"left",clickCount:1});
-      }
-    }
+    for (const square of [uci.slice(0,2),uci.slice(2,4)]) await clickSquare(board, square);
   };
   await clickText(row("white") + " button", "Train");
   const first = await due(white.id);

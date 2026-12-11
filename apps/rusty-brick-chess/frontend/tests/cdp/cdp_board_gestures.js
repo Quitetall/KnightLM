@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, clickText, setField, destination, view }) => {
+withBrowser(async ({ command, evaluate, click, clickText, setField, destination, view, clickSquare, drag }) => {
   await view("home");
   await destination("workbench");
   await click('[data-open-view="analysis"]');
@@ -16,22 +16,8 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
     const rect = cell.getBoundingClientRect();
     return {x:rect.left + rect.width/2, y:rect.top + rect.height/2};
   })()`);
-  const mouse = async (type, xy) => command("Input.dispatchMouseEvent", {
-    type, ...xy, button: type === "mouseMoved" ? "none" : "left",
-    buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1,
-  });
-  const tap = async name => {
-    const xy = await point(name);
-    await mouse("mousePressed", xy);
-    await mouse("mouseReleased", xy);
-  };
-  const drag = async (from, to) => {
-    const a = await point(from), b = await point(to);
-    await mouse("mousePressed", a);
-    await mouse("mouseMoved", {x:(a.x+b.x)/2,y:(a.y+b.y)/2});
-    await mouse("mouseMoved", b);
-    await mouse("mouseReleased", b);
-  };
+  const squares = `${board} .board`;
+  const tap = name => clickSquare(squares, name);
   const has = (name, value) => evaluate(`document.querySelector(${JSON.stringify(square(name))})?.classList.contains(${JSON.stringify(value)})`);
   const loadFen = async value => {
     await setField(board + " .load input", value);
@@ -46,14 +32,14 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
   };
 
   const start = await fen();
-  await drag("e2", "e5");
+  await drag(squares, "e2", "e5");
   await waitFor(() => evaluate(`!document.querySelector("${board} .dragging-src")`), "illegal drag did not snap back");
   assert.equal(await fen(), start);
   await tap("e2");
   await waitFor(() => has("e4", "target"), "legal destination not highlighted");
   await tap("e4");
   await waitFor(() => has("e4","dest"), "click move did not land");
-  await drag("d7","d5");
+  await drag(squares, "d7","d5");
   await waitFor(() => has("d5","dest"), "drag move did not land");
   await tap("e4");
   await waitFor(() => has("d5","capture"), "capture target not marked");
@@ -83,7 +69,7 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
 
   await loadVariant("Chess960", "4k3/8/8/8/8/8/8/1K3R2 w F - 0 1");
   await tap("b1");
-  await drag("b1","f1");
+  await drag(squares, "b1","f1");
   await waitFor(async () => (await fen())?.split(" ")[0].endsWith("/5RK1"), "Chess960 castling did not move king to g1");
   console.log("RBC_BOARD_GESTURES_PASS");
 }).catch(error => {

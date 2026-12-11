@@ -1,7 +1,7 @@
 // RBCUI-TRAIN-04. Exercise both sources, legal wrong moves, reveal and reset.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, clickText, setField, destination, view }) => {
+withBrowser(async ({ evaluate, click, clickText, setField, destination, view, clickSquare }) => {
   await view("home");
   const seed = (name, moves) => evaluate(`(async () => {
     const pgn = '[White "${name}"]\\n[Black "Opponent"]\\n[Result "*"]\\n\\n${moves} *';
@@ -21,16 +21,7 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
   };
   const stats = () => evaluate('document.querySelector(".practice .engine-body")?.textContent');
   const fen = () => evaluate('document.querySelector(".practice .fen-line code")?.textContent');
-  const playSquare = async name => {
-    const point = await evaluate(`(() => {
-      const rect = document.querySelector('.practice [data-square="${name}"]')?.getBoundingClientRect();
-      return rect && {x:rect.left + rect.width / 2, y:rect.top + rect.height / 2};
-    })()`);
-    if (!point) throw new Error("practice square missing: " + name);
-    for (const type of ["mousePressed", "mouseReleased"]) {
-      await command("Input.dispatchMouseEvent", {type, ...point, button:"left", clickCount:1});
-    }
-  };
+  const playSquare = name => clickSquare(".practice", name);
   await practice();
   await setField(".practice-row input", "Practice fixture");
   await waitFor(() => evaluate(`[...document.querySelector(".practice-row select").options].map(option => option.value).join(",") === "0,${primary}"`), "game filter included the wrong game");

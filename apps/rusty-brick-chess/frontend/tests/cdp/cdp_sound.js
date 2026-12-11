@@ -9,7 +9,7 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ base, command, evaluate, click, clickText, setField, destination, view, open }) => {
+withBrowser(async ({ base, evaluate, click, clickText, setField, destination, view, open, clickSquare }) => {
   {
     await view("home");
     await evaluate(`(() => {
@@ -51,16 +51,7 @@ withBrowser(async ({ base, command, evaluate, click, clickText, setField, destin
     await click('[data-analysis-view="detailed"]');
     const board = ".recorded-board";
     const fen = () => evaluate(`document.querySelector("${board} .fen-line code")?.textContent`);
-    const point = name => evaluate(`(() => {
-      const cell = document.querySelector(${JSON.stringify(board + ' .board [data-square="' + name + '"]')});
-      const rect = cell.getBoundingClientRect();
-      return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2};
-    })()`);
-    const tap = async name => {
-      const xy = await point(name);
-      await command("Input.dispatchMouseEvent", {type: "mousePressed", ...xy, button: "left", buttons: 1, clickCount: 1});
-      await command("Input.dispatchMouseEvent", {type: "mouseReleased", ...xy, button: "left", buttons: 0, clickCount: 1});
-    };
+    const tap = name => clickSquare(board + " .board", name);
     const loadFen = async value => {
       await setField(board + " .load input", value);
       await click(board + " .load button");

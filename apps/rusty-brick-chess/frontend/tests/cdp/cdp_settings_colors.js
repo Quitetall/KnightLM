@@ -6,7 +6,7 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, setField, destination, view, screenshot }) => {
+withBrowser(async ({ command, evaluate, click, setField, destination, view, drag, screenshot }) => {
   const prop = name => evaluate(`document.documentElement.style.getPropertyValue(${JSON.stringify(name)}).trim()`);
   const reload = async () => {
     await evaluate("window.beforeReload = true");
@@ -32,11 +32,7 @@ withBrowser(async ({ command, evaluate, click, setField, destination, view, scre
   await destination("workbench");
   await click('[data-open-view="analysis"]');
   await view("analysis");
-  const sq = name => evaluate(`(() => { const r = document.querySelector('.recorded-board [data-square="${name}"]').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()`);
-  const from = await sq("e2"), to = await sq("e4");
-  await command("Input.dispatchMouseEvent", { type: "mousePressed", ...from, button: "right", buttons: 2, modifiers: 8, clickCount: 1 });
-  await command("Input.dispatchMouseEvent", { type: "mouseMoved", ...to, button: "right", buttons: 2, modifiers: 8 });
-  await command("Input.dispatchMouseEvent", { type: "mouseReleased", ...to, button: "right", buttons: 0, modifiers: 8, clickCount: 1 });
+  await drag(".recorded-board", "e2", "e4", { button: "right", modifiers: 8 });
   await waitFor(() => evaluate('[...document.querySelectorAll(".recorded-board .shapes line")].some(l => getComputedStyle(l).stroke === "rgb(18, 52, 86)")'), "the Shift arrow is not in the chosen colour");
 
   await destination("settings");

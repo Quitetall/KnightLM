@@ -6,7 +6,7 @@ const { withBrowser, waitFor } = require("./browser");
 const { playHelpers } = require("./play");
 
 withBrowser(async (ctx) => {
-  const { command, evaluate, click, destination, view, screenshot } = ctx;
+  const { command, evaluate, click, destination, view, clickSquare, screenshot } = ctx;
   const { openSetup, opponent, choose, start, move: playMove, status } = playHelpers(ctx);
   const has = sel => evaluate(`!!document.querySelector(${JSON.stringify(sel)})`);
   const text = sel => evaluate(`document.querySelector(${JSON.stringify(sel)})?.textContent.trim() || ""`);
@@ -63,10 +63,7 @@ withBrowser(async (ctx) => {
   await click('[data-home="solve"]');
   const state = () => evaluate('document.querySelector(".home-solver")?.dataset.state');
   await waitFor(async () => (await state()) === "waiting", "the puzzle did not open");
-  const square = async name => {
-    const p = await evaluate(`(() => { const el = document.querySelector('.home-solver [data-square="${name}"]'); el.scrollIntoView({block: "center"}); const r = el.getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()`);
-    for (const type of ["mousePressed", "mouseReleased"]) await command("Input.dispatchMouseEvent", { type, ...p, button: "left", clickCount: 1 });
-  };
+  const square = name => clickSquare(".home-solver", name);
   const piece = name => evaluate(`!!document.querySelector('.home-solver [data-square="${name}"] svg')`);
   await waitFor(() => piece("h2"), "the puzzle has no position");
   const wrong = puzzle.best === "h2h3" ? ["a2", "a3"] : ["h2", "h3"];

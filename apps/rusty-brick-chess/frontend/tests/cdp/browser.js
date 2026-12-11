@@ -158,6 +158,18 @@ async function withBrowser(test, { url = base, width = 1400, height = 900 } = {}
         await command("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1 });
       }
     };
+    // A mouse drag between two board squares; with the right button it draws.
+    const drag = async (scope, from, to, { button = "left", modifiers = 0 } = {}) => {
+      const a = await squareCenter(scope, from), b = await squareCenter(scope, to);
+      const buttons = button === "right" ? 2 : 1;
+      await command("Input.dispatchMouseEvent", { type: "mousePressed", ...a, button, buttons, clickCount: 1, modifiers });
+      for (const step of [0.5, 1]) {
+        await command("Input.dispatchMouseEvent", {
+          type: "mouseMoved", x: a.x + (b.x - a.x) * step, y: a.y + (b.y - a.y) * step, button, buttons, modifiers,
+        });
+      }
+      await command("Input.dispatchMouseEvent", { type: "mouseReleased", ...b, button, buttons: 0, clickCount: 1, modifiers });
+    };
     // Records each fetch the page makes to `route`, written as the server's router
     // writes it ("/api/ai/sessions/{id}/send"): the request body and the answer,
     // parsed as JSON when they are. It stays across reloads.
@@ -216,7 +228,7 @@ async function withBrowser(test, { url = base, width = 1400, height = 900 } = {}
     };
     await test({
       base: url, command, on, evaluate, click, clickText, press, setField, view, destination, open,
-      squareCenter, clickSquare, watchFetch, fetched, hold, release, screenshot,
+      squareCenter, clickSquare, drag, watchFetch, fetched, hold, release, screenshot,
     });
   } finally {
     ws?.close();

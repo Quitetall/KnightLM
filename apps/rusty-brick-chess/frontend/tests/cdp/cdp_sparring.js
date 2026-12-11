@@ -1,7 +1,7 @@
 // RBCUI-TRAIN-05. Use an actual engine and play from each side.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, clickText, setField, destination, view }) => {
+withBrowser(async ({ evaluate, click, clickText, setField, destination, view, clickSquare }) => {
   await view("home");
   if (!process.env.STOCKFISH_PATH) throw new Error("Set STOCKFISH_PATH for sparring verification");
   // Engine games on Play are their own screen; sparring from a position lives in Train > Practice.
@@ -12,16 +12,7 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
   const fen = () => evaluate('document.querySelector(".practice .fen-line code")?.textContent');
   const status = () => evaluate('document.querySelector(".practice .engine-body .best")?.textContent');
   const move = async (from, to) => {
-    for (const name of [from, to]) {
-      const point = await evaluate(`(() => {
-        const rect = document.querySelector('.practice [data-square="${name}"]')?.getBoundingClientRect();
-        return rect && {x:rect.left + rect.width / 2, y:rect.top + rect.height / 2};
-      })()`);
-      if (!point) throw new Error("missing sparring square: " + name);
-      for (const type of ["mousePressed", "mouseReleased"]) {
-        await command("Input.dispatchMouseEvent", {type, ...point, button:"left", clickCount:1});
-      }
-    }
+    for (const name of [from, to]) await clickSquare(".practice", name);
   };
 
   await setField(".practice-row select", "black", "change");

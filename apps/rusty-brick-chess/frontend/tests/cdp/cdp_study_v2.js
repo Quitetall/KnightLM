@@ -6,7 +6,7 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, setField, view, open, screenshot }) => {
+withBrowser(async ({ command, evaluate, click, setField, view, open, clickSquare, drag, screenshot }) => {
   await view("home");
   const seeded = await evaluate(`(async () => {
     const json = (url, method, body) => fetch(url, {method, headers: {"content-type": "application/json"}, body: body && JSON.stringify(body)}).then(r => r.json());
@@ -48,11 +48,7 @@ withBrowser(async ({ command, evaluate, click, setField, view, open, screenshot 
   }, "taking the mark off lost the comment or kept the mark");
 
   // An arrow drawn after 1. e4 is saved with that position.
-  const sq = name => evaluate(`(() => { const el = document.querySelector('.study-board-slot [data-square="${name}"]'); el.scrollIntoView({block: "center"}); const r = el.getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()`);
-  const from = await sq("g8"), to = await sq("f6");
-  await command("Input.dispatchMouseEvent", { type: "mousePressed", ...from, button: "right", buttons: 2, clickCount: 1 });
-  await command("Input.dispatchMouseEvent", { type: "mouseMoved", ...to, button: "right", buttons: 2 });
-  await command("Input.dispatchMouseEvent", { type: "mouseReleased", ...to, button: "right", buttons: 0, clickCount: 1 });
+  await drag(".study-board-slot", "g8", "f6", { button: "right" });
   await waitFor(async () => ((await content()).ply_shapes || {})["1"]?.length === 1, "the arrow was not saved with the position");
   const arrows = () => evaluate('document.querySelectorAll(".study-board-slot .shapes line").length');
   await click('.move-san[data-move-index="2"]');
@@ -66,10 +62,7 @@ withBrowser(async ({ command, evaluate, click, setField, view, open, screenshot 
   const guess = () => evaluate('document.querySelector(".study-practice-pane")?.dataset.guess');
   await waitFor(async () => (await guess()) === "waiting", "practice did not start");
   const play = async (a, b) => {
-    for (const name of [a, b]) {
-      const p = await evaluate(`(() => { const el = document.querySelector('.study-practice-pane [data-square="${name}"]'); el.scrollIntoView({block: "center"}); const r = el.getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()`);
-      for (const type of ["mousePressed", "mouseReleased"]) await command("Input.dispatchMouseEvent", { type, ...p, button: "left", clickCount: 1 });
-    }
+    for (const name of [a, b]) await clickSquare(".study-practice-pane", name);
   };
   const piece = name => evaluate(`!!document.querySelector('.study-practice-pane [data-square="${name}"] svg')`);
   await play("d2", "d4");

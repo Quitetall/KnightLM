@@ -5,7 +5,7 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, destination, view, screenshot }) => {
+withBrowser(async ({ command, evaluate, click, destination, view, clickSquare, screenshot }) => {
   await view("home");
   const seeded = await evaluate(`(async () => {
     const add = pgn => fetch("/api/games", {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({pgn})}).then(r => r.json());
@@ -32,10 +32,7 @@ withBrowser(async ({ command, evaluate, click, destination, view, screenshot }) 
   await waitFor(async () => (await rows()) === "e7e5 c7c5" || (await rows()) === "c7c5 e7e5", "the position after e4 was not explored: " + await rows());
 
   // A move on the board explores too.
-  const square = async name => {
-    const p = await evaluate(`(() => { const r = document.querySelector('.opening-board [data-square="${name}"]').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()`);
-    for (const type of ["mousePressed", "mouseReleased"]) await command("Input.dispatchMouseEvent", { type, ...p, button: "left", clickCount: 1 });
-  };
+  const square = name => clickSquare(".opening-board", name);
   await square("c7");
   await square("c5");
   await waitFor(async () => (await rows()) === "g1f3", "the position after 1...c5 was not explored: " + await rows());
