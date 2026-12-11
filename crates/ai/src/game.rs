@@ -195,7 +195,6 @@ pub enum MatchState {
     AwaitingBlack,
     Finished,
     Paused,
-    Aborted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -299,7 +298,7 @@ impl Match {
     /// the match begins (or when a resumed match resumes) so the first move is
     /// charged from the right instant.
     pub fn tick(&mut self, at_ms: i64) -> Option<MatchResult> {
-        if matches!(self.state, MatchState::Finished | MatchState::Aborted) {
+        if self.state == MatchState::Finished {
             return None;
         }
         let color = self.position.turn();
@@ -353,33 +352,7 @@ impl Match {
     /// Apply one move in an untimed match, or in a timed one whose clock this
     /// caller does not run.
     pub fn apply(&mut self, input: &str) -> Result<MatchMove> {
-        self.play(input, None)
-    }
-
-    /// Apply one move at `at_ms`, charging the mover's clock first and adding
-    /// its increment after the move.
-    pub fn apply_at(&mut self, input: &str, at_ms: i64) -> Result<MatchMove> {
-        if self.tick(at_ms).is_some() {
-            bail!("the clock ran out");
-        }
-        let played = self.play(input, None)?;
-        let control = self.config.time_control;
-        let color = if played.color == "white" {
-            Color::White
-        } else {
-            Color::Black
-        };
-        if let (Some(clock), Some(control)) = (self.clock.as_mut(), control) {
-            if control.increment_ms > 0 {
-                clock.add(color, control.increment_ms);
-            }
-            clock.last_at = Some(at_ms);
-        }
-        Ok(played)
-    }
-
-    fn play(&mut self, input: &str, _at_ms: Option<i64>) -> Result<MatchMove> {
-        if matches!(self.state, MatchState::Finished | MatchState::Aborted) {
+        if self.state == MatchState::Finished {
             bail!("match is finished");
         }
         let raw = input.trim();
@@ -419,6 +392,36 @@ impl Match {
         self.moves.push(record.clone());
         self.update_state();
         Ok(record)
+    }
+
+    /// Apply one move at `at_ms`, charging the mover's clock first and adding
+    /// its increment after the move.
+    pub fn apply_at(&mut self, input: &str, at_ms: i64) -> Result<MatchMove> {
+        if self.tick(at_ms).is_some() {
+            bail!("the clock ran out");
+        }
+        let color = self.turn();
+        let played = self.apply(input)?;
+        if let (Some(clock), Some(control)) = (self.clock.as_mut(), self.config.time_control) {
+            clock.add(color, control.increment_ms);
+            clock.last_at = Some(at_ms);
+        }
+        Ok(played)
+    }
+
+    /// Rebuild a match from its config and move log. The moves are replayed;
+    /// what a replay cannot work out (the comment and the model's attempt
+    /// count) is copied from the log.
+    fn replay(config: MatchConfig, log: &[MatchMove]) -> Result<Self> {
+        let mut game = Self::new(config)?;
+        for logged in log {
+            game.apply(&logged.uci)?;
+            if let Some(record) = game.moves.last_mut() {
+                record.comment.clone_from(&logged.comment);
+                record.attempts = logged.attempts;
+            }
+        }
+        Ok(game)
     }
 
     fn update_state(&mut self) {
@@ -471,23 +474,19 @@ impl Match {
     /// takeback cannot leave a half-applied move behind. The clock is untouched:
     /// time already spent is time spent, which is what a casual game wants.
     pub fn takeback(&mut self) -> Option<MatchMove> {
-        if matches!(self.state, MatchState::Finished | MatchState::Aborted) {
+        if self.state == MatchState::Finished {
             return None;
         }
-        let mut taken = self.moves.pop()?;
-        let replay: Vec<String> = self.moves.iter().map(|mv| mv.uci.clone()).collect();
-        let clock = self.clock;
-        let mut rebuilt = Match::new(self.config.clone()).ok()?;
-        for uci in replay {
-            rebuilt.apply(&uci).ok()?;
-        }
-        self.position = rebuilt.position;
-        self.mode = rebuilt.mode;
-        self.moves = rebuilt.moves;
-        self.state = rebuilt.state;
-        self.result = rebuilt.result;
-        self.clock = clock;
-        taken.comment = None;
+        let (taken, kept) = self.moves.split_last()?;
+        let taken = MatchMove {
+            comment: None,
+            ..taken.clone()
+        };
+        let rebuilt = Self::replay(self.config.clone(), kept).ok()?;
+        *self = Self {
+            clock: self.clock,
+            ..rebuilt
+        };
         Some(taken)
     }
 
@@ -523,10 +522,7 @@ impl Match {
 
     /// Stop the game where it stands; a paused match is not over.
     pub fn pause(&mut self) -> bool {
-        if matches!(
-            self.state,
-            MatchState::Finished | MatchState::Aborted | MatchState::Paused
-        ) {
+        if matches!(self.state, MatchState::Finished | MatchState::Paused) {
             return false;
         }
         self.state = MatchState::Paused;
@@ -573,7 +569,7 @@ impl Match {
 
     /// A draw both players agreed to. Refused once the game is over.
     pub fn agree_draw(&mut self) -> bool {
-        if matches!(self.state, MatchState::Finished | MatchState::Aborted) {
+        if self.state == MatchState::Finished {
             return false;
         }
         self.result = Some(MatchResult {
@@ -604,17 +600,7 @@ impl Match {
     }
 
     pub fn from_snapshot(snapshot: MatchSnapshot) -> Result<Self> {
-        let mut game = Self::new(snapshot.config)?;
-        for mv in &snapshot.moves {
-            game.apply(&mv.uci)?;
-        }
-        // A comment is not part of the position, so replaying the moves cannot
-        // restore it; it comes back from the snapshot's move log.
-        for mv in &snapshot.moves {
-            if let Some(comment) = &mv.comment {
-                game.annotate_ply(mv.ply, comment.clone());
-            }
-        }
+        let mut game = Self::replay(snapshot.config, &snapshot.moves)?;
         // Positions replay from the moves; clocks cannot, so they are restored.
         if let Some(clock) = snapshot.clock {
             game.clock = Some(clock);

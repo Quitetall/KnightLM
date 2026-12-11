@@ -429,3 +429,22 @@ fn match_comments_survive_a_snapshot() {
     assert_eq!(replay.moves()[0].comment.as_deref(), Some("kept"));
     assert!(replay.pgn().contains("{kept}"));
 }
+
+#[test]
+fn match_attempts_and_comments_survive_a_snapshot_and_a_takeback() {
+    let mut game = play(&["e4", "e5", "Nf3"]);
+    game.note_attempts(2, 3);
+    game.annotate_ply(2, "why");
+    game.annotate_ply(3, "taken back");
+
+    let mut replay = Match::from_snapshot(game.snapshot()).expect("replay");
+    assert_eq!(replay.moves(), game.moves());
+
+    let taken = replay.takeback().expect("taken back");
+    assert_eq!((taken.san.as_str(), taken.comment), ("Nf3", None));
+    assert_eq!(replay.moves(), &game.moves()[..2]);
+
+    // A move played after the replay is a new one: no model asked for it yet.
+    let next = replay.apply("Nc3").expect("legal");
+    assert_eq!((next.attempts, next.comment), (0, None));
+}
