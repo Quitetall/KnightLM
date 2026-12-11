@@ -7,7 +7,6 @@ use crate::views::AppCtx;
 use crate::views::AppState;
 use brick_chess::scene::index_to_name;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 
 fn preview_positions(fen: &str, variant: &str, moves: &[String]) -> Option<Vec<String>> {
@@ -80,7 +79,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
         console_path,
         console_running,
         dock,
-        edit_moves_open,
+        edit_moves_for,
         editor_castling,
         editor_ep,
         editor_open,
@@ -169,6 +168,10 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
     let toggle_vs_engine = move |a| ctx.toggle_vs_engine.run(a);
     let tree_nodes = move || ctx.tree_nodes.run(());
     let truncate_moves = move |a| ctx.truncate_moves.run(a);
+    let moves_box_open = move || {
+        let open = edit_moves_for.get();
+        open.is_some() && open == selected_game_id.get()
+    };
     let score = move || {
         analysis
             .get()
@@ -1258,20 +1261,29 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                 <div class="panel-sub">{move || i18n::t(&language.get(), "analysis.edit_moves")}</div>
                 <div class="row-btns">
                     <button
+                        disabled=move || selected_game_id.get().is_none()
                         on:click=move |_| {
-                            if !edit_moves_open.get_untracked()
-                                && let Some(id) = selected_game_id.get_untracked() {
-                                    // Outlives the view: a write is finished even if the view closes.
-                                    spawn_local(async move {
-                                        if let Ok(text) = api::game_pgn_text(id).await {
-                                            moves_text.set(text);
-                                        }
-                                    });
+                            let Some(id) = selected_game_id.get_untracked() else { return };
+                            if edit_moves_for.get_untracked() == Some(id) {
+                                edit_moves_for.set(None);
+                                return;
+                            }
+                            edit_moves_for.set(Some(id));
+                            moves_text.set(String::new());
+                            spawn_in_view(async move {
+                                let loaded = api::game_pgn_text(id).await;
+                                // Only into the box still open for this game.
+                                if edit_moves_for.get_untracked() != Some(id) {
+                                    return;
                                 }
-                            edit_moves_open.update(|v| *v = !*v);
+                                match loaded {
+                                    Ok(text) => moves_text.set(text),
+                                    Err(error) => ctx.status.set(error),
+                                }
+                            });
                         }
                     >
-                        {move || if edit_moves_open.get() {
+                        {move || if moves_box_open() {
                             i18n::t(&language.get(), "editor.close")
                         } else {
                             i18n::t(&language.get(), "analysis.edit_moves")
@@ -1280,8 +1292,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                     <button on:click=truncate_moves disabled=move || variant_only.get()>{move || i18n::t(&language.get(), "analysis.keep_up")}</button>
                 </div>
                 {move || {
-                    edit_moves_open
-                        .get()
+                    moves_box_open()
                         .then(|| {
                             view! {
                                 <div class="pgn-box">

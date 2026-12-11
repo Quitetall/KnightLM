@@ -164,7 +164,9 @@ pub struct AppState {
     pub analysis_rep: RwSignal<i64>,
     pub manage_collection: RwSignal<i64>,
     pub collection_name: RwSignal<String>,
-    pub edit_moves_open: RwSignal<bool>,
+    /// The game whose moves the Edit moves box holds; the box shows only
+    /// while that game is selected.
+    pub edit_moves_for: RwSignal<Option<i64>>,
     pub moves_text: RwSignal<String>,
     pub new_database: RwSignal<String>,
     pub position_fen: RwSignal<String>,
@@ -420,7 +422,7 @@ impl AppState {
             analysis_rep: RwSignal::new(0i64),
             manage_collection: RwSignal::new(0i64),
             collection_name: RwSignal::new(String::new()),
-            edit_moves_open: RwSignal::new(false),
+            edit_moves_for: RwSignal::new(None),
             moves_text: RwSignal::new(String::new()),
             new_database: RwSignal::new(String::new()),
             position_fen: RwSignal::new(String::new()),
