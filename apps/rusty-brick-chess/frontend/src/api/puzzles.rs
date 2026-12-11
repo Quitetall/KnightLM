@@ -38,14 +38,9 @@ pub async fn puzzle_themes() -> Result<Vec<ThemeCount>, String> {
     get("/api/puzzles/themes").json().await
 }
 
-pub async fn puzzle_attempt(
-    puzzle_id: &str,
-    puzzle_rating: i32,
-    solved: bool,
-) -> Result<(i32, i32), String> {
+pub async fn puzzle_attempt(puzzle_id: &str, solved: bool) -> Result<(i32, i32), String> {
     let body = json!({
         "puzzle_id": puzzle_id,
-        "puzzle_rating": puzzle_rating,
         "solved": solved,
     });
     let v: Value = post("/api/puzzles/attempt", &body).json().await?;

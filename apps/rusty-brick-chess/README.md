@@ -58,7 +58,7 @@ GET    /api/puzzles/next?rating=1500&theme=fork
 GET    /api/puzzles/{id}
 GET    /api/puzzles/attempts?limit=10
 GET    /api/puzzles/themes
-POST   /api/puzzles/attempt        {"puzzle_id":"...","puzzle_rating":1500,"solved":true}
+POST   /api/puzzles/attempt        {"puzzle_id":"...","solved":true}; 404 for a puzzle not stored
 POST   /api/puzzles/import         {"csv": "PuzzleId,FEN,..."}
 GET    /api/settings
 PUT    /api/settings               engine/model/depth/theme/pieces/threads/hash/syzygy/engines/variant engine

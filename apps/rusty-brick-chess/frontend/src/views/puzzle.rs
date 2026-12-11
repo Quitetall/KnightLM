@@ -1,7 +1,7 @@
 use crate::api;
 use crate::board::Board;
 use crate::i18n;
-use crate::latest::spawn_in_view;
+use crate::latest::{Latest, spawn_in_view};
 use crate::model::*;
 use crate::review;
 use crate::views::AppCtx;
@@ -32,34 +32,38 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
         status,
         ..
     } = ctx.state;
+    // The board back at the puzzle's start, for a new try.
+    let restart = move |fen: &str, sans: &[String], has_setup: bool| {
+        let start = usize::from(has_setup);
+        puzzle_step.set(start);
+        puzzle_state.set(PuzzleState::Waiting);
+        puzzle_recorded.set(false);
+        puzzle_delta.set(None);
+        puzzle_pgn.set(line_pgn(fen, &sans[..start.min(sans.len())], "standard"));
+    };
+    let puzzle_load = Latest::new();
     let load = move |_| {
         let theme = puzzle_theme.get_untracked();
         let theme = if theme.is_empty() { None } else { Some(theme) };
         let rating = puzzle_rating.get_untracked();
+        let ticket = puzzle_load.ticket();
         spawn_in_view(async move {
-            match api::next_puzzle(Some(rating), theme.as_deref()).await {
+            let result = api::next_puzzle(Some(rating), theme.as_deref()).await;
+            if !ticket.current() {
+                return;
+            }
+            match result {
                 Ok(Some(p)) => {
                     let ucis: Vec<String> = p.moves.split_whitespace().map(str::to_owned).collect();
                     let sans: Vec<String> =
                         p.moves_san.split_whitespace().map(str::to_owned).collect();
+                    // With a setup move first, you answer it, so you play the other side.
                     let has_setup = ucis.len() > 1;
-                    let start_ply = usize::from(has_setup);
-                    let turn_black = p.fen.split_whitespace().nth(1) == Some("b");
-                    let solver_black = if has_setup { !turn_black } else { turn_black };
-                    puzzle_orientation.set(if solver_black {
-                        "black".into()
-                    } else {
-                        "white".into()
-                    });
+                    puzzle_orientation.set(side(white_to_move(&p.fen) != has_setup).into());
                     puzzle_solution.set(ucis);
                     puzzle_san.set(sans.clone());
-                    puzzle_step.set(start_ply);
-                    puzzle_state.set(PuzzleState::Waiting);
-                    puzzle_recorded.set(false);
-                    puzzle_delta.set(None);
+                    restart(&p.fen, &sans, has_setup);
                     show_solution.set(false);
-                    let upto = if has_setup { 1 } else { 0 };
-                    puzzle_pgn.set(line_pgn(&p.fen, &sans[..upto.min(sans.len())], "standard"));
                     puzzle.set(Some(p));
                 }
                 Ok(None) => status.set(i18n::t(&language.get(), "status.m15").into()),
@@ -72,15 +76,35 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
         let Some(p) = puzzle.get_untracked() else {
             return;
         };
-        let sans = puzzle_san.get_untracked();
-        let ucis = puzzle_solution.get_untracked();
-        let has_setup = ucis.len() > 1;
-        puzzle_step.set(usize::from(has_setup));
-        puzzle_state.set(PuzzleState::Waiting);
-        puzzle_recorded.set(false);
-        puzzle_delta.set(None);
-        let upto = if has_setup { 1 } else { 0 };
-        puzzle_pgn.set(line_pgn(&p.fen, &sans[..upto.min(sans.len())], "standard"));
+        let has_setup = puzzle_solution.with_untracked(|ucis| ucis.len() > 1);
+        restart(&p.fen, &puzzle_san.get_untracked(), has_setup);
+    };
+
+    // A try is scored once, by its first result.
+    let record = move |id: String, solved: bool| {
+        if puzzle_recorded.get_untracked() {
+            return;
+        }
+        puzzle_recorded.set(true);
+        // Outlives the view: a write is finished even if the view closes.
+        spawn_local(async move {
+            match api::puzzle_attempt(&id, solved).await {
+                Ok((before, after)) => {
+                    // The before/after line belongs to this try only; the
+                    // rating is yours and always moves.
+                    let same_try = puzzle_recorded.get_untracked()
+                        && puzzle.with_untracked(|p| p.as_ref().is_some_and(|p| p.id == id));
+                    if same_try {
+                        puzzle_delta.set(Some((before, after)));
+                    }
+                    puzzle_rating.set(after);
+                    if let Ok(list) = api::puzzle_attempts(8).await {
+                        attempts.set(list);
+                    }
+                }
+                Err(e) => status.set(e),
+            }
+        });
     };
 
     let on_puzzle_move = move |(uci, _san, _fen): (String, String, String)| {
@@ -104,41 +128,13 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
             puzzle_step.set(next);
             if next >= solution.len() {
                 puzzle_state.set(PuzzleState::Solved);
-                let id = p.id.clone();
-                let rating = p.rating;
-                if !puzzle_recorded.get_untracked() {
-                    puzzle_recorded.set(true);
-                    // Outlives the view: a write is finished even if the view closes.
-                    spawn_local(async move {
-                        if let Ok((before, after)) = api::puzzle_attempt(&id, rating, true).await {
-                            puzzle_delta.set(Some((before, after)));
-                            puzzle_rating.set(after);
-                            if let Ok(list) = api::puzzle_attempts(8).await {
-                                attempts.set(list);
-                            }
-                        }
-                    });
-                }
+                record(p.id, true);
             } else {
                 puzzle_state.set(PuzzleState::Correct);
             }
         } else {
             puzzle_state.set(PuzzleState::Wrong);
-            let id = p.id.clone();
-            let rating = p.rating;
-            if !puzzle_recorded.get_untracked() {
-                puzzle_recorded.set(true);
-                // Outlives the view: a write is finished even if the view closes.
-                spawn_local(async move {
-                    if let Ok((before, after)) = api::puzzle_attempt(&id, rating, false).await {
-                        puzzle_delta.set(Some((before, after)));
-                        puzzle_rating.set(after);
-                        if let Ok(list) = api::puzzle_attempts(8).await {
-                            attempts.set(list);
-                        }
-                    }
-                });
-            }
+            record(p.id, false);
         }
     };
 
@@ -173,10 +169,10 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
         let step = puzzle_step.get();
         puzzle_solution.with(|s| {
             s.get(step)
-                .filter(|uci| uci.len() >= 4 && !uci.contains('@'))
-                .map(|uci| {
+                .and_then(|uci| crate::board::uci_squares(uci))
+                .map(|(from, _)| {
                     vec![brick_chess::Shape::Circle {
-                        square: uci[..2].to_owned(),
+                        square: from.to_owned(),
                         color: "yellow".into(),
                     }]
                 })
