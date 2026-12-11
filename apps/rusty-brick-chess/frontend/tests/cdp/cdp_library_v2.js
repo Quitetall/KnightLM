@@ -3,7 +3,8 @@
 // Open in Analysis and Review work from the preview, importing and managing
 // databases are folded away, the page fits three window sizes, and a new
 // database drops the tabs' links to the old one's games but keeps their lines,
-// and drops the old one's list before the new list arrives.
+// drops the old one's list before the new list arrives, and Review's chooser
+// then offers the new one's games.
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
@@ -86,9 +87,13 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, view, open, 
   await waitFor(() => evaluate('!document.querySelector(".library [data-game-id]") && !document.querySelector(".lib-preview")'), "the Library still offers the old database's games");
   await evaluate("window.holdLists = false; window.heldLists.splice(0).forEach(release => release()); true");
   await waitFor(async () => (await tabs()).every(tab => tab.game_id === null), "a tab kept a game id of the old database");
+  // The Review tab lost its game, so it offers the recent games: the new file's.
+  const fresh = await evaluate(`fetch("/api/games", {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({pgn:'[White "Eve"]\\n[Black "Fay"]\\n[Result "0-1"]\\n\\n1. f3 e5 2. g4 Qh4# 0-1'})}).then(r => r.json()).then(j => j.imported[0])`);
+  assert.ok(fresh, "could not add a game to the new database");
   await open("workbench", "analysis");
   await activate(review.key);
   await view("review");
+  await waitFor(() => evaluate(`[...document.querySelectorAll(".review-choose [data-review-game]")].map(game => game.dataset.reviewGame).join() === "${fresh}"`), "Review does not offer the new database's games");
   await activate(analysis.key);
   await view("analysis");
   await waitFor(async () => (await tabOf("analysis"))?.pgn.includes("Qxf7"), "the Analysis tab lost its line in the database switch");

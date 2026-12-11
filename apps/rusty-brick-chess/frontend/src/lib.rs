@@ -194,9 +194,10 @@ pub fn App() -> impl IntoView {
         });
     });
 
+    // Home, the New tab page and Review's game chooser list the recent games.
     Effect::new(move |_| {
         let request = home_refresh.get();
-        if matches!(tab.get(), Tab::Home | Tab::Blank) {
+        if matches!(tab.get(), Tab::Home | Tab::Blank | Tab::Review) {
             spawn_detached(async move {
                 if let Ok((list, _)) = api::list_games(&api::Filters::default()).await
                     && home_refresh.get_untracked() == request
