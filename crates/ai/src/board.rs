@@ -502,14 +502,9 @@ impl BoardWriteHost<'_> {
                 a.workspace_id.as_deref(),
                 a.title.as_deref(),
             )
-            // The board is there, so what is left is a copy into a published study.
-            .map_err(|error| {
-                refused(
-                    call,
-                    result_code::CONFLICT,
-                    format!("could not copy the board: {error}"),
-                )
-            })?;
+            // The board is there, so what is left to refuse is a copy into a
+            // published study.
+            .map_err(|error| refused_by_db(call, result_code::CONFLICT, "copy the board", error))?;
         Ok(created(call, &board, json!({"copied_from": source.id})))
     }
 
@@ -520,11 +515,7 @@ impl BoardWriteHost<'_> {
             .db
             .set_board_mutability(&board.id, mutability)
             .map_err(|error| {
-                refused(
-                    call,
-                    result_code::COPY_REQUIRED,
-                    format!("could not change mutability: {error}"),
-                )
+                refused_by_db(call, result_code::COPY_REQUIRED, "change mutability", error)
             })?;
         Ok(applied(
             call,
@@ -752,13 +743,7 @@ impl BoardWriteHost<'_> {
         let version = self
             .db
             .publish_study(&a.study_id, a.expected_version)
-            .map_err(|error| {
-                refused(
-                    call,
-                    result_code::CONFLICT,
-                    format!("could not publish: {error}"),
-                )
-            })?;
+            .map_err(|error| failed(call, "publish", error))?;
         Ok(ok(
             call,
             format!("published version {}", version.version),
@@ -865,6 +850,17 @@ impl BoardWriteHost<'_> {
 }
 
 // --- helpers ---------------------------------------------------------------
+
+/// The database turning the call down, answered with `code`. Any other error
+/// is the database failing, which is internal.
+fn refused_by_db(call: &ToolCall, code: &str, what: &str, error: anyhow::Error) -> ToolResult {
+    let code = if error.downcast_ref::<rbc_db::Refusal>().is_some() {
+        code
+    } else {
+        result_code::INTERNAL
+    };
+    refused(call, code, format!("could not {what}: {error}"))
+}
 
 /// Load the board a call targets.
 fn load_board(db: &Db, call: &ToolCall, board_id: &str) -> Result<Board, ToolResult> {
