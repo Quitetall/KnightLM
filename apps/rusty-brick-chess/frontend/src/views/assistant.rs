@@ -20,6 +20,7 @@ use crate::model::{START_FEN, line_pgn};
 use crate::views::AppState;
 use crate::views::AssistantState;
 use crate::views::SettingsState;
+use crate::views::ShellState;
 
 /// One tool call as a card: what ran, and what it answered.
 #[derive(Clone, Debug)]
@@ -132,12 +133,13 @@ fn newest_with_context(turns: &[ai_api::AiTurnInfo]) -> Option<&ai_api::AiTurnIn
 
 pub fn assistant(ctx: AppState) -> impl IntoView {
     let AppState {
-        fen,
-        selected_pgn,
+        fen, selected_pgn, ..
+    } = ctx;
+    let ShellState {
         workspaces,
         active_ws,
         ..
-    } = ctx;
+    } = ctx.shell;
     let AssistantState {
         assistant_draft: draft,
         // Published back to the shell so the board strip can mark the target.

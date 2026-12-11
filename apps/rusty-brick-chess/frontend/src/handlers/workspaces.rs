@@ -7,6 +7,7 @@ use crate::model::*;
 use crate::views::AppState;
 use crate::views::EditorState;
 use crate::views::SettingsState;
+use crate::views::ShellState;
 use crate::{api, i18n};
 
 // --- workspaces: one persisted board per analysed game -----------------
@@ -54,8 +55,8 @@ fn update_workspace(
 
 /// The key for a new tab.
 fn next_ws_key(s: AppState) -> u32 {
-    let key = s.ws_seq.get_untracked();
-    s.ws_seq.set(key + 1);
+    let key = s.shell.ws_seq.get_untracked();
+    s.shell.ws_seq.set(key + 1);
     key
 }
 
@@ -82,13 +83,16 @@ fn reset_analysis_view(s: AppState) {
 
 pub(crate) fn save_workspace(s: AppState) -> impl Fn() + Copy + 'static {
     let AppState {
-        active_ws,
         selected_moves,
         selected_pgn,
         tree_ply,
-        workspaces,
         ..
     } = s;
+    let ShellState {
+        active_ws,
+        workspaces,
+        ..
+    } = s.shell;
     move || {
         let key = active_ws.get_untracked();
         if key == 0 {
@@ -110,11 +114,11 @@ pub(crate) fn save_workspace(s: AppState) -> impl Fn() + Copy + 'static {
 pub(crate) fn remember_workspace(
     s: AppState,
 ) -> impl Fn(Option<i64>, String, String, Vec<String>, String, bool) + Copy + 'static {
-    let AppState {
+    let ShellState {
         active_ws,
         workspaces,
         ..
-    } = s;
+    } = s.shell;
     move |game_id: Option<i64>,
           title: String,
           pgn: String,
@@ -167,12 +171,12 @@ thread_local! {
 
 // Re-read a workspace's boards from the server into the local cache.
 pub(crate) fn reload_boards(s: AppState) -> impl Fn(u32, String) + Copy + 'static {
-    let AppState {
+    let ShellState {
         boards_busy,
         boards_msg,
         workspaces,
         ..
-    } = s;
+    } = s.shell;
     move |key: u32, server_id: String| {
         let n = RELOADS.with(|reloads| {
             let mut reloads = reloads.borrow_mut();
@@ -262,12 +266,12 @@ fn server_workspace(
 }
 
 pub(crate) fn ensure_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
-    let AppState {
+    let ShellState {
         boards_busy,
         boards_msg,
         workspaces,
         ..
-    } = s;
+    } = s.shell;
     let reload_boards = crate::handlers::reload_boards(s);
     move |key: u32| {
         let Some(pending) = server_workspace(workspaces, key) else {
@@ -288,8 +292,6 @@ pub(crate) fn ensure_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
 
 pub(crate) fn select_board(s: AppState) -> impl Fn(usize) + Copy + 'static {
     let AppState {
-        active_ws,
-        boards_msg,
         goto_sig,
         selected_game_id,
         selected_moves,
@@ -297,9 +299,14 @@ pub(crate) fn select_board(s: AppState) -> impl Fn(usize) + Copy + 'static {
         selected_title,
         tree_ply,
         variant_only,
-        workspaces,
         ..
     } = s;
+    let ShellState {
+        active_ws,
+        boards_msg,
+        workspaces,
+        ..
+    } = s.shell;
     move |index: usize| {
         let key = active_ws.get_untracked();
         update_workspace(workspaces, key, |ws| ws.active_board = index);
@@ -324,14 +331,14 @@ pub(crate) fn select_board(s: AppState) -> impl Fn(usize) + Copy + 'static {
 }
 
 pub(crate) fn new_board(s: AppState) -> impl Fn() + Copy + 'static {
-    let AppState {
+    let AppState { fen, .. } = s;
+    let ShellState {
         active_ws,
         boards_busy,
         boards_msg,
-        fen,
         workspaces,
         ..
-    } = s;
+    } = s.shell;
     let reload_boards = crate::handlers::reload_boards(s);
     move || {
         let key = active_ws.get_untracked();
@@ -362,13 +369,13 @@ pub(crate) fn new_board(s: AppState) -> impl Fn() + Copy + 'static {
 }
 
 pub(crate) fn copy_active_board(s: AppState) -> impl Fn() + Copy + 'static {
-    let AppState {
+    let ShellState {
         active_ws,
         boards_busy,
         boards_msg,
         workspaces,
         ..
-    } = s;
+    } = s.shell;
     let reload_boards = crate::handlers::reload_boards(s);
     move || {
         let key = active_ws.get_untracked();
@@ -403,14 +410,14 @@ pub(crate) fn copy_active_board(s: AppState) -> impl Fn() + Copy + 'static {
 // first; then the move is a revision-checked reparent and both lists are
 // refreshed, because the board leaves one workspace and appears in another.
 pub(crate) fn move_active_board(s: AppState) -> impl Fn() + Copy + 'static {
-    let AppState {
+    let ShellState {
         active_ws,
         board_move_target,
         boards_busy,
         boards_msg,
         workspaces,
         ..
-    } = s;
+    } = s.shell;
     let reload_boards = crate::handlers::reload_boards(s);
     move || {
         let key = active_ws.get_untracked();
@@ -469,13 +476,13 @@ pub(crate) fn move_active_board(s: AppState) -> impl Fn() + Copy + 'static {
 }
 
 pub(crate) fn toggle_active_board_lock(s: AppState) -> impl Fn() + Copy + 'static {
-    let AppState {
+    let ShellState {
         active_ws,
         boards_busy,
         boards_msg,
         workspaces,
         ..
-    } = s;
+    } = s.shell;
     let reload_boards = crate::handlers::reload_boards(s);
     move || {
         let key = active_ws.get_untracked();
@@ -507,19 +514,22 @@ pub(crate) fn toggle_active_board_lock(s: AppState) -> impl Fn() + Copy + 'stati
 
 pub(crate) fn activate_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
     let AppState {
-        active_ws,
         board_variant,
         goto_sig,
         selected_game_id,
         selected_moves,
         selected_pgn,
         selected_title,
-        tab,
         tree_ply,
         variant_only,
-        workspaces,
         ..
     } = s;
+    let ShellState {
+        active_ws,
+        tab,
+        workspaces,
+        ..
+    } = s.shell;
     let EditorState { editor_variant, .. } = s.editor;
     let ensure_workspace = crate::handlers::ensure_workspace(s);
     let save_workspace = crate::handlers::save_workspace(s);
@@ -557,15 +567,18 @@ pub(crate) fn activate_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
 
 pub(crate) fn close_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
     let AppState {
-        active_ws,
         selected_game_id,
         selected_moves,
         selected_pgn,
         selected_title,
         tree_ply,
-        workspaces,
         ..
     } = s;
+    let ShellState {
+        active_ws,
+        workspaces,
+        ..
+    } = s.shell;
     let activate_workspace = crate::handlers::activate_workspace(s);
     let new_blank_tab = crate::handlers::new_blank_tab(s);
     move |key: u32| {
@@ -601,20 +614,23 @@ pub(crate) fn create_analysis_workspace(
     s: AppState,
 ) -> impl Fn(String, String, Vec<String>, String, usize) + Copy + 'static {
     let AppState {
-        active_ws,
         board_variant,
-        boards_msg,
         goto_sig,
         selected_game_id,
         selected_moves,
         selected_pgn,
         selected_title,
-        tab,
         tree_ply,
         variant_only,
-        workspaces,
         ..
     } = s;
+    let ShellState {
+        active_ws,
+        boards_msg,
+        tab,
+        workspaces,
+        ..
+    } = s.shell;
     let EditorState { editor_variant, .. } = s.editor;
     let save_workspace = crate::handlers::save_workspace(s);
     move |title: String, pgn: String, moves: Vec<String>, variant: String, ply: usize| {
@@ -687,12 +703,12 @@ pub(crate) fn open_study_board(
 // Pin an assistant conversation into a tab of its own, so two sessions can
 // be watched side by side. Re-pinning focuses the tab it already has.
 pub(crate) fn pin_session(s: AppState) -> impl Fn(String) + Copy + 'static {
-    let AppState {
+    let ShellState {
         active_ws,
         tab,
         workspaces,
         ..
-    } = s;
+    } = s.shell;
     let SettingsState { language, .. } = s.settings;
     let save_workspace = crate::handlers::save_workspace(s);
     move |session_id: String| {
@@ -733,12 +749,12 @@ pub(crate) fn pin_session(s: AppState) -> impl Fn(String) + Copy + 'static {
 }
 
 pub(crate) fn open_page_tab(s: AppState) -> impl Fn(WorkspaceKind) + Copy + 'static {
-    let AppState {
+    let ShellState {
         active_ws,
         tab,
         workspaces,
         ..
-    } = s;
+    } = s.shell;
     let SettingsState { language, .. } = s.settings;
     let save_workspace = crate::handlers::save_workspace(s);
     move |kind: WorkspaceKind| {
@@ -772,12 +788,12 @@ pub(crate) fn open_page_tab(s: AppState) -> impl Fn(WorkspaceKind) + Copy + 'sta
 /// Open a Library game in a review tab of its own. A game already under review
 /// goes to its tab; a blank New tab becomes the review.
 pub(crate) fn open_review(s: AppState) -> impl Fn((i64, String)) + Copy + 'static {
-    let AppState {
+    let ShellState {
         active_ws,
         tab,
         workspaces,
         ..
-    } = s;
+    } = s.shell;
     let save_workspace = crate::handlers::save_workspace(s);
     move |(game, title): (i64, String)| {
         save_workspace();
@@ -815,7 +831,7 @@ pub(crate) fn open_review(s: AppState) -> impl Fn((i64, String)) + Copy + 'stati
 }
 
 pub(crate) fn move_workspace(s: AppState) -> impl Fn(u32, i32) + Copy + 'static {
-    let AppState { workspaces, .. } = s;
+    let ShellState { workspaces, .. } = s.shell;
     move |key: u32, delta: i32| {
         workspaces.update(|list| {
             let Some(index) = list.iter().position(|w| w.key == key) else {
@@ -830,14 +846,14 @@ pub(crate) fn move_workspace(s: AppState) -> impl Fn(u32, i32) + Copy + 'static 
 }
 
 pub(crate) fn commit_rename(s: AppState) -> impl Fn() + Copy + 'static {
-    let AppState {
+    let AppState { selected_title, .. } = s;
+    let ShellState {
         active_ws,
         rename_text,
         renaming_ws,
-        selected_title,
         workspaces,
         ..
-    } = s;
+    } = s.shell;
     move || {
         let Some(key) = renaming_ws.get_untracked() else {
             return;
@@ -859,13 +875,14 @@ pub(crate) fn commit_rename(s: AppState) -> impl Fn() + Copy + 'static {
 
 pub(crate) fn switch_tab(s: AppState) -> impl Fn(Tab) + Copy + 'static {
     let AppState {
+        goto_sig, tree_ply, ..
+    } = s;
+    let ShellState {
         active_ws,
-        goto_sig,
         tab,
-        tree_ply,
         workspaces,
         ..
-    } = s;
+    } = s.shell;
     let activate_workspace = crate::handlers::activate_workspace(s);
     let save_workspace = crate::handlers::save_workspace(s);
     move |next: Tab| {
@@ -934,12 +951,11 @@ pub(crate) fn open_game_at(s: AppState) -> impl Fn((api::GameSummary, usize)) + 
         selected_moves,
         selected_pgn,
         selected_title,
-        status,
-        tab,
         tree_ply,
         variant_only,
         ..
     } = s;
+    let ShellState { status, tab, .. } = s.shell;
     let EditorState { editor_variant, .. } = s.editor;
     let SettingsState { language, .. } = s.settings;
     let remember_workspace = crate::handlers::remember_workspace(s);
@@ -1016,12 +1032,12 @@ pub(crate) fn has_unsaved_moves(ws: &Workspace) -> bool {
 
 /// A blank tab showing the New tab page. Reuses the blank tab if there is one.
 pub(crate) fn new_blank_tab(s: AppState) -> impl Fn() + Copy + 'static {
-    let AppState {
+    let ShellState {
         active_ws,
         tab,
         workspaces,
         ..
-    } = s;
+    } = s.shell;
     let SettingsState { language, .. } = s.settings;
     let save_workspace = crate::handlers::save_workspace(s);
     move || {
@@ -1051,7 +1067,7 @@ pub(crate) fn new_blank_tab(s: AppState) -> impl Fn() + Copy + 'static {
 
 /// A copy of an analysis tab, opened beside the others.
 pub(crate) fn duplicate_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
-    let AppState { workspaces, .. } = s;
+    let ShellState { workspaces, .. } = s.shell;
     let save_workspace = crate::handlers::save_workspace(s);
     let create_analysis_workspace = crate::handlers::create_analysis_workspace(s);
     move |key: u32| {
@@ -1074,7 +1090,7 @@ pub(crate) fn duplicate_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static 
 
 /// Moves a tab to `index` (drag and drop).
 pub(crate) fn reorder_workspace(s: AppState) -> impl Fn(u32, usize) + Copy + 'static {
-    let AppState { workspaces, .. } = s;
+    let ShellState { workspaces, .. } = s.shell;
     move |key: u32, index: usize| {
         workspaces.update(|list| {
             let Some(from) = list.iter().position(|w| w.key == key) else {
@@ -1088,11 +1104,11 @@ pub(crate) fn reorder_workspace(s: AppState) -> impl Fn(u32, usize) + Copy + 'st
 
 /// Activates the tab `delta` places from the active one, wrapping around.
 pub(crate) fn cycle_workspace(s: AppState) -> impl Fn(i32) + Copy + 'static {
-    let AppState {
+    let ShellState {
         active_ws,
         workspaces,
         ..
-    } = s;
+    } = s.shell;
     let activate_workspace = crate::handlers::activate_workspace(s);
     move |delta: i32| {
         let next = workspaces.with_untracked(|list| {
@@ -1114,7 +1130,7 @@ pub(crate) fn cycle_workspace(s: AppState) -> impl Fn(i32) + Copy + 'static {
 
 /// Activates the tab at a 1-based position; 9 is always the last tab.
 pub(crate) fn activate_position(s: AppState) -> impl Fn(usize) + Copy + 'static {
-    let AppState { workspaces, .. } = s;
+    let ShellState { workspaces, .. } = s.shell;
     let activate_workspace = crate::handlers::activate_workspace(s);
     move |position: usize| {
         let key = workspaces.with_untracked(|list| {
@@ -1132,11 +1148,11 @@ pub(crate) fn activate_position(s: AppState) -> impl Fn(usize) + Copy + 'static 
 
 /// Closes a tab, first asking when it holds moves that are not saved.
 pub(crate) fn request_close(s: AppState) -> impl Fn(u32) + Copy + 'static {
-    let AppState {
+    let ShellState {
         confirm_close,
         workspaces,
         ..
-    } = s;
+    } = s.shell;
     let save_workspace = crate::handlers::save_workspace(s);
     let close_workspace = crate::handlers::close_workspace(s);
     move |key: u32| {
@@ -1156,7 +1172,7 @@ pub(crate) fn request_close(s: AppState) -> impl Fn(u32) + Copy + 'static {
 
 /// Closes every tab but `key`, skipping (and keeping) any with unsaved moves.
 pub(crate) fn close_others(s: AppState) -> impl Fn(u32) + Copy + 'static {
-    let AppState { workspaces, .. } = s;
+    let ShellState { workspaces, .. } = s.shell;
     let save_workspace = crate::handlers::save_workspace(s);
     let activate_workspace = crate::handlers::activate_workspace(s);
     move |key: u32| {
@@ -1177,12 +1193,12 @@ pub(crate) enum CloseChoice {
 
 /// Answers the unsaved-moves prompt.
 pub(crate) fn resolve_close(s: AppState) -> impl Fn(CloseChoice) + Copy + 'static {
-    let AppState {
+    let ShellState {
         confirm_close,
         status,
         workspaces,
         ..
-    } = s;
+    } = s.shell;
     let close_workspace = crate::handlers::close_workspace(s);
     move |choice: CloseChoice| {
         let Some(key) = confirm_close.get_untracked() else {

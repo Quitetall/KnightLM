@@ -20,6 +20,7 @@ use crate::review::{self, Step};
 use crate::views::AppState;
 use crate::views::LibraryState;
 use crate::views::SettingsState;
+use crate::views::ShellState;
 use crate::views::icons::icon;
 
 type Verdict = (GameReport, Vec<EvalRow>);
@@ -91,11 +92,11 @@ fn made_for(report: &GameReport, moves: &[String]) -> bool {
 
 /// The Review page: the open review tab's game, or a choice of games.
 pub fn review(ctx: AppState) -> impl IntoView {
-    let AppState {
+    let ShellState {
         active_ws,
         workspaces,
         ..
-    } = ctx;
+    } = ctx.shell;
     let game = Memo::new(move |_| {
         let active = active_ws.get();
         workspaces.with(|list| {

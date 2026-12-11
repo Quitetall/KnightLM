@@ -10,6 +10,7 @@ use crate::i18n;
 use crate::model::{Workspace, WorkspaceKind};
 use crate::views::AppState;
 use crate::views::SettingsState;
+use crate::views::ShellState;
 use crate::views::icons::icon;
 
 fn focus_tab(key: u32) {
@@ -24,7 +25,7 @@ fn focus_tab(key: u32) {
 
 /// The tab strip above the page.
 pub fn workspaces_bar(state: AppState) -> impl IntoView {
-    let AppState {
+    let ShellState {
         workspaces,
         active_ws,
         renaming_ws,
@@ -32,7 +33,7 @@ pub fn workspaces_bar(state: AppState) -> impl IntoView {
         tab_menu,
         drag_ws,
         ..
-    } = state;
+    } = state.shell;
     let SettingsState { language, .. } = state.settings;
     let activate_workspace = crate::handlers::activate_workspace(state);
     let commit_rename = crate::handlers::commit_rename(state);
@@ -240,13 +241,13 @@ pub fn workspaces_bar(state: AppState) -> impl IntoView {
 
 /// The right-click menu of a tab.
 fn tab_menu_view(state: AppState) -> impl IntoView {
-    let AppState {
+    let ShellState {
         tab_menu,
         workspaces,
         renaming_ws,
         rename_text,
         ..
-    } = state;
+    } = state.shell;
     let SettingsState { language, .. } = state.settings;
     let duplicate = crate::handlers::duplicate_workspace(state);
     let request_close = crate::handlers::request_close(state);
@@ -293,11 +294,11 @@ fn tab_menu_view(state: AppState) -> impl IntoView {
 
 /// "Close this tab?" for a tab whose moves are not in the Library.
 fn close_prompt(state: AppState) -> impl IntoView {
-    let AppState {
+    let ShellState {
         confirm_close,
         workspaces,
         ..
-    } = state;
+    } = state.shell;
     let SettingsState { language, .. } = state.settings;
     let resolve = crate::handlers::resolve_close(state);
     let tr = move |key: &'static str| i18n::t(&language.get(), key);

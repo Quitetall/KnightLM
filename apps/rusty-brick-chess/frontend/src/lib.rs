@@ -42,6 +42,7 @@ use crate::views::LibraryState;
 use crate::views::PracticeState;
 use crate::views::PuzzlesState;
 use crate::views::SettingsState;
+use crate::views::ShellState;
 use model::*;
 use views::AppState;
 
@@ -58,12 +59,6 @@ pub fn App() -> impl IntoView {
     });
     let AppState {
         analysis_position,
-        tab,
-        workspaces,
-        active_ws,
-        ws_seq,
-        session_restored,
-        status,
         selected_pgn,
         game_detail,
         tree_current,
@@ -96,10 +91,19 @@ pub fn App() -> impl IntoView {
         ann_text,
         ann_nag,
         lines,
+        ..
+    } = state;
+    let ShellState {
+        tab,
+        workspaces,
+        active_ws,
+        ws_seq,
+        session_restored,
+        status,
         reset_notice,
         session_save,
         ..
-    } = state;
+    } = state.shell;
     let ClockState {
         clock,
         clock_inc,
@@ -679,7 +683,7 @@ pub fn App() -> impl IntoView {
                 <button
                     class="cmd-hint"
                     aria-label=move || i18n::t(&language.get(), "cmd.label")
-                    on:click=move |_| state.palette_open.set(true)
+                    on:click=move |_| state.shell.palette_open.set(true)
                 >
                     {views::icons::icon("search")}
                     <span>{move || i18n::t(&language.get(), "cmd.hint")}</span>
@@ -796,27 +800,27 @@ fn global_keys(state: AppState) {
         let ctrl = ev.ctrl_key() || ev.meta_key();
         let alt = ev.alt_key();
         let typing = focus::typing(&ev);
-        if state.palette_open.get_untracked() || state.keys_open.get_untracked() {
+        if state.shell.palette_open.get_untracked() || state.shell.keys_open.get_untracked() {
             if key == "Escape" {
                 ev.prevent_default();
-                state.palette_open.set(false);
-                state.keys_open.set(false);
+                state.shell.palette_open.set(false);
+                state.shell.keys_open.set(false);
             }
             return;
         }
-        if key == "Escape" && state.tab_menu.get_untracked().is_some() {
-            state.tab_menu.set(None);
+        if key == "Escape" && state.shell.tab_menu.get_untracked().is_some() {
+            state.shell.tab_menu.set(None);
             return;
         }
         let plain = !ctrl && !alt;
         if (ctrl && !alt && key.eq_ignore_ascii_case("k")) || (plain && !typing && key == "/") {
             ev.prevent_default();
-            state.palette_open.set(true);
+            state.shell.palette_open.set(true);
             return;
         }
         if plain && !typing && key == "?" {
             ev.prevent_default();
-            state.keys_open.set(true);
+            state.shell.keys_open.set(true);
             return;
         }
         if ctrl && key == "Tab" {
@@ -831,7 +835,7 @@ fn global_keys(state: AppState) {
                     new_blank_tab();
                 }
                 "w" => {
-                    let active = state.active_ws.get_untracked();
+                    let active = state.shell.active_ws.get_untracked();
                     if active != 0 {
                         ev.prevent_default();
                         request_close(active);

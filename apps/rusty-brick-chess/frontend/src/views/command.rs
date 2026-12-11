@@ -7,6 +7,7 @@ use crate::i18n;
 use crate::model::Tab;
 use crate::views::AppState;
 use crate::views::SettingsState;
+use crate::views::ShellState;
 
 /// One thing the command bar can do.
 #[derive(Clone, PartialEq)]
@@ -89,7 +90,7 @@ fn items(ctx: AppState, query: &str) -> Vec<Item> {
         hint: "Ctrl T".into(),
         action: Action::NewTab,
     });
-    if ctx.active_ws.get_untracked() != 0 {
+    if ctx.shell.active_ws.get_untracked() != 0 {
         all.push(Item {
             label: t("ws.close"),
             hint: "Ctrl W".into(),
@@ -121,7 +122,7 @@ fn items(ctx: AppState, query: &str) -> Vec<Item> {
     ranked.sort_by_key(|(s, _)| std::cmp::Reverse(*s));
     let mut out: Vec<Item> = ranked.into_iter().map(|(_, item)| item).take(8).collect();
     // A move on the Analysis board goes first when the text is one.
-    if ctx.tab.get_untracked() == Tab::Analysis && !ctx.vs_engine.get_untracked() {
+    if ctx.shell.tab.get_untracked() == Tab::Analysis && !ctx.vs_engine.get_untracked() {
         let pos = ctx.analysis_position.get_untracked();
         if brick_chess::move_text::parse_move_text(&pos.fen, &pos.variant, query).is_some() {
             out.insert(
@@ -142,19 +143,21 @@ fn run(state: AppState, action: Action) {
         Action::Go(tab) => crate::handlers::switch_tab(state)(tab),
         Action::NewTab => crate::handlers::new_blank_tab(state)(),
         Action::CloseTab => {
-            let key = state.active_ws.get_untracked();
+            let key = state.shell.active_ws.get_untracked();
             if key != 0 {
                 crate::handlers::request_close(state)(key);
             }
         }
-        Action::Shortcuts => state.keys_open.set(true),
+        Action::Shortcuts => state.shell.keys_open.set(true),
         Action::TextMode(enabled) => {
             crate::views::text_mode::set(enabled);
             if enabled {
                 crate::handlers::switch_tab(state)(Tab::Analysis);
             }
         }
-        Action::Look(look) => crate::handlers::set_look(state, look.to_string(), state.status),
+        Action::Look(look) => {
+            crate::handlers::set_look(state, look.to_string(), state.shell.status)
+        }
         Action::Move(text) => {
             let pos = state.analysis_position.get_untracked();
             if let Some(uci) =
@@ -168,7 +171,7 @@ fn run(state: AppState, action: Action) {
 
 /// The command bar overlay.
 pub fn command_bar(ctx: AppState) -> impl IntoView {
-    let AppState { palette_open, .. } = ctx;
+    let ShellState { palette_open, .. } = ctx.shell;
     let SettingsState { language, .. } = ctx.settings;
     let query = RwSignal::new(String::new());
     let selected = RwSignal::new(0usize);
@@ -282,7 +285,7 @@ pub fn command_bar(ctx: AppState) -> impl IntoView {
 
 /// The `?` sheet: every shortcut, the board ones as the user bound them.
 pub fn shortcut_sheet(ctx: AppState) -> impl IntoView {
-    let AppState { keys_open, .. } = ctx;
+    let ShellState { keys_open, .. } = ctx.shell;
     let SettingsState {
         keybinds, language, ..
     } = ctx.settings;

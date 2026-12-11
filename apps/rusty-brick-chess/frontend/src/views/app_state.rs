@@ -14,25 +14,6 @@ use brick_chess::Shape;
 
 #[derive(Clone, Copy)]
 pub struct AppState {
-    pub tab: RwSignal<Tab>,
-    pub play_match_id: RwSignal<Option<String>>,
-    pub workspaces: RwSignal<Vec<Workspace>>,
-    /// The command bar (`/`, Ctrl+K) is open.
-    pub palette_open: RwSignal<bool>,
-    /// The keyboard shortcut sheet (`?`) is open.
-    pub keys_open: RwSignal<bool>,
-    /// The tab whose context menu is open, and where (client x, y).
-    pub tab_menu: RwSignal<Option<(u32, i32, i32)>>,
-    /// The tab waiting on the unsaved-moves prompt.
-    pub confirm_close: RwSignal<Option<u32>>,
-    /// The tab being dragged in the strip.
-    pub drag_ws: RwSignal<Option<u32>>,
-    pub active_ws: RwSignal<u32>,
-    pub ws_seq: RwSignal<u32>,
-    pub renaming_ws: RwSignal<Option<u32>>,
-    pub rename_text: RwSignal<String>,
-    pub session_restored: RwSignal<bool>,
-    pub status: RwSignal<String>,
     pub selected_pgn: RwSignal<String>,
     pub game_detail: RwSignal<Option<GameDetail>>,
     pub tree_current: RwSignal<String>,
@@ -82,19 +63,9 @@ pub struct AppState {
     pub ann_text: RwSignal<String>,
     pub ann_nag: RwSignal<i64>,
     pub lines: RwSignal<Vec<Analysis>>,
-    /// The last board error, shown in the strip.
-    pub boards_msg: RwSignal<String>,
-    /// Whether a board request is in flight.
-    pub boards_busy: RwSignal<bool>,
-    /// The workspace key a board would be moved to.
-    pub board_move_target: RwSignal<String>,
-    /// How many older sessions were set aside, while the notice is shown.
-    pub reset_notice: RwSignal<Option<i64>>,
     /// Loads of the open game's annotations, details and evals: only the
     /// newest game's answers are applied.
     pub game_load: crate::latest::Latest,
-    /// The server copy of the session: only the newest change is sent.
-    pub session_save: crate::latest::Latest,
     /// The engine's reply move in a game against it: a newer position or a
     /// stopped game makes an older reply stale.
     pub engine_reply: crate::latest::Latest,
@@ -113,12 +84,17 @@ pub struct AppState {
     pub dock: DockState,
     pub editor: EditorState,
     pub clock: ClockState,
+    pub shell: ShellState,
 }
 
 impl AppState {
     pub fn new() -> Self {
-        let workspaces = RwSignal::new(Vec::<Workspace>::new());
-        let active_ws = RwSignal::new(0u32);
+        let shell = ShellState::new();
+        let ShellState {
+            workspaces,
+            active_ws,
+            ..
+        } = shell;
         let fen = RwSignal::new(String::new());
         let board_variant = RwSignal::new("standard".to_string());
         let tree_ply = RwSignal::new(0usize);
@@ -141,20 +117,6 @@ impl AppState {
             }
         });
         Self {
-            tab: RwSignal::new(Tab::Home),
-            play_match_id: RwSignal::new(None::<String>),
-            palette_open: RwSignal::new(false),
-            keys_open: RwSignal::new(false),
-            tab_menu: RwSignal::new(None),
-            confirm_close: RwSignal::new(None),
-            drag_ws: RwSignal::new(None),
-            workspaces,
-            active_ws,
-            ws_seq: RwSignal::new(1u32),
-            renaming_ws: RwSignal::new(None::<u32>),
-            rename_text: RwSignal::new(String::new()),
-            session_restored: RwSignal::new(false),
-            status: RwSignal::new(String::new()),
             selected_pgn: RwSignal::new(String::new()),
             game_detail: RwSignal::new(None::<api::GameDetail>),
             tree_current,
@@ -202,12 +164,7 @@ impl AppState {
             ann_text: RwSignal::new(String::new()),
             ann_nag: RwSignal::new(0i64),
             lines: RwSignal::new(Vec::<api::Analysis>::new()),
-            boards_msg: RwSignal::new(String::new()),
-            boards_busy: RwSignal::new(false),
-            board_move_target: RwSignal::new(String::new()),
-            reset_notice: RwSignal::new(None),
             game_load: crate::latest::Latest::new(),
-            session_save: crate::latest::Latest::new(),
             engine_reply: crate::latest::Latest::new(),
             analysis_position,
             detailed_workspaces: RwSignal::new(std::collections::BTreeSet::new()),
@@ -221,6 +178,7 @@ impl AppState {
             dock: DockState::new(),
             editor: EditorState::new(),
             clock: ClockState::new(),
+            shell,
         }
     }
 }
@@ -853,6 +811,67 @@ impl ClockState {
             clock_base_input: RwSignal::new(180u32),
             clock_inc_input: RwSignal::new(0u32),
             record_moves: RwSignal::new(false),
+        }
+    }
+}
+
+/// The window around the pages: the tab strip and its workspaces, the command
+/// bar, the status line, notices, the board strip and the saved session.
+#[derive(Clone, Copy)]
+pub struct ShellState {
+    pub tab: RwSignal<Tab>,
+    pub play_match_id: RwSignal<Option<String>>,
+    pub workspaces: RwSignal<Vec<Workspace>>,
+    /// The command bar (`/`, Ctrl+K) is open.
+    pub palette_open: RwSignal<bool>,
+    /// The keyboard shortcut sheet (`?`) is open.
+    pub keys_open: RwSignal<bool>,
+    /// The tab whose context menu is open, and where (client x, y).
+    pub tab_menu: RwSignal<Option<(u32, i32, i32)>>,
+    /// The tab waiting on the unsaved-moves prompt.
+    pub confirm_close: RwSignal<Option<u32>>,
+    /// The tab being dragged in the strip.
+    pub drag_ws: RwSignal<Option<u32>>,
+    pub active_ws: RwSignal<u32>,
+    pub ws_seq: RwSignal<u32>,
+    pub renaming_ws: RwSignal<Option<u32>>,
+    pub rename_text: RwSignal<String>,
+    pub session_restored: RwSignal<bool>,
+    pub status: RwSignal<String>,
+    /// The last board error, shown in the strip.
+    pub boards_msg: RwSignal<String>,
+    /// Whether a board request is in flight.
+    pub boards_busy: RwSignal<bool>,
+    /// The workspace key a board would be moved to.
+    pub board_move_target: RwSignal<String>,
+    /// How many older sessions were set aside, while the notice is shown.
+    pub reset_notice: RwSignal<Option<i64>>,
+    /// The server copy of the session: only the newest change is sent.
+    pub session_save: crate::latest::Latest,
+}
+
+impl ShellState {
+    fn new() -> Self {
+        Self {
+            tab: RwSignal::new(Tab::Home),
+            play_match_id: RwSignal::new(None::<String>),
+            palette_open: RwSignal::new(false),
+            keys_open: RwSignal::new(false),
+            tab_menu: RwSignal::new(None),
+            confirm_close: RwSignal::new(None),
+            drag_ws: RwSignal::new(None),
+            workspaces: RwSignal::new(Vec::<Workspace>::new()),
+            active_ws: RwSignal::new(0u32),
+            ws_seq: RwSignal::new(1u32),
+            renaming_ws: RwSignal::new(None::<u32>),
+            rename_text: RwSignal::new(String::new()),
+            session_restored: RwSignal::new(false),
+            status: RwSignal::new(String::new()),
+            boards_msg: RwSignal::new(String::new()),
+            boards_busy: RwSignal::new(false),
+            board_move_target: RwSignal::new(String::new()),
+            reset_notice: RwSignal::new(None),
+            session_save: crate::latest::Latest::new(),
         }
     }
 }

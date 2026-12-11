@@ -10,6 +10,7 @@ use crate::views::ClockState;
 use crate::views::DockState;
 use crate::views::PracticeState;
 use crate::views::SettingsState;
+use crate::views::ShellState;
 use crate::{api, i18n};
 use leptos::ev::MouseEvent;
 
@@ -76,10 +77,9 @@ pub(crate) fn apply_ai_action(s: AppState) -> impl Fn(serde_json::Value) + Copy 
 
 pub(crate) fn send_chat(s: AppState) -> impl Fn() + Copy + 'static {
     let AppState {
-        analysis_position,
-        tab,
-        ..
+        analysis_position, ..
     } = s;
+    let ShellState { tab, .. } = s.shell;
     let DockState {
         chat_messages,
         chat_reply,
@@ -136,19 +136,22 @@ pub(crate) fn cancel_engine_reply(s: AppState) -> impl Fn() + Copy + 'static {
 
 pub(crate) fn ask_engine(s: AppState) -> impl Fn(String) + Copy + 'static {
     let AppState {
-        active_ws,
         board_variant,
         engine_reply,
         fen,
         play_as,
         play_uci,
         selected_game_id,
-        status,
-        tab,
         thinking,
         vs_engine,
         ..
     } = s;
+    let ShellState {
+        active_ws,
+        status,
+        tab,
+        ..
+    } = s.shell;
     let SettingsState { settings_depth, .. } = s.settings;
     move |position: String| {
         let ticket = engine_reply.ticket();
@@ -205,10 +208,10 @@ pub(crate) fn record_played_move(s: AppState) -> impl Fn(&str, bool) + Copy + 's
         game_detail,
         selected_game_id,
         selected_moves,
-        status,
         tree_current,
         ..
     } = s;
+    let ShellState { status, .. } = s.shell;
     let ClockState {
         clock,
         record_moves,

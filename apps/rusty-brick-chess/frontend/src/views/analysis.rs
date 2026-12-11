@@ -169,10 +169,10 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
         move || game_detail.with(|d| d.as_ref().is_none_or(|d| white_to_move(&d.fen)));
     let is_detailed = move || {
         ctx.detailed_workspaces
-            .with(|set| set.contains(&ctx.active_ws.get()))
+            .with(|set| set.contains(&ctx.shell.active_ws.get()))
     };
     let select_mode = move |detailed| {
-        let active = ctx.active_ws.get_untracked();
+        let active = ctx.shell.active_ws.get_untracked();
         ctx.detailed_workspaces.update(|set| {
             if detailed {
                 set.insert(active);
@@ -362,7 +362,7 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
                         preview.set(Some(LinePreview { position, moves: moves.clone(), fens }));
                     } else {
                         preview.set(None);
-                        ctx.status.set(i18n::t(&language.get(), "analysis.preview_invalid").into());
+                        ctx.shell.status.set(i18n::t(&language.get(), "analysis.preview_invalid").into());
                     }
                 }>
                 <span class="pv">{label}</span>
@@ -1211,7 +1211,7 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
                             }
                             edit_moves_for.set(Some(id));
                             moves_text.set(String::new());
-                            let status = ctx.status;
+                            let status = ctx.shell.status;
                             // Outlives the view: the box and its text are app state, and a box
                             // left open without its game's text would save nothing useful.
                             spawn_detached(async move {

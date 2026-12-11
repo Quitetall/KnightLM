@@ -211,7 +211,7 @@ fn hero(page: Page, last: Option<YourGame>) -> AnyView {
                         class="btn primary"
                         data-home="resume"
                         on:click=move |_| {
-                            ctx.play_match_id.set(Some(id.clone()));
+                            ctx.shell.play_match_id.set(Some(id.clone()));
                             crate::handlers::switch_tab(ctx)(Tab::Play);
                         }
                     >

@@ -6,13 +6,14 @@ use crate::model::*;
 use crate::views::AppState;
 use crate::views::PuzzlesState;
 use crate::views::SettingsState;
+use crate::views::ShellState;
 use crate::views::mistakes::{Solver, fetch_you, played, read_solved, unsolved};
 use crate::views::number_input::{on_number_commit, on_number_input};
 use crate::views::you::side;
 use leptos::prelude::*;
 
 pub fn puzzle(ctx: AppState) -> impl IntoView {
-    let AppState { status, .. } = ctx;
+    let ShellState { status, .. } = ctx.shell;
     let PuzzlesState {
         attempts,
         puzzle,

@@ -9,6 +9,7 @@ use crate::views::ClockState;
 use crate::views::EditorState;
 use crate::views::OpeningState;
 use crate::views::SettingsState;
+use crate::views::ShellState;
 use crate::{api, i18n};
 use leptos::ev::MouseEvent;
 
@@ -18,9 +19,9 @@ pub(crate) fn run_analysis(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static 
         analysis,
         analyzing,
         evals,
-        status,
         ..
     } = s;
+    let ShellState { status, .. } = s.shell;
     let SettingsState { settings_depth, .. } = s.settings;
     move |_| {
         let position = analysis_position.get_untracked();
@@ -61,10 +62,10 @@ pub(crate) fn add_line_to_repertoire(
     let AppState {
         analysis_rep,
         game_detail,
-        status,
         tree_current,
         ..
     } = s;
+    let ShellState { status, .. } = s.shell;
     let OpeningState { reps, .. } = s.openings;
     let SettingsState { language, .. } = s.settings;
     move |_: leptos::ev::MouseEvent| {
@@ -168,7 +169,7 @@ fn tree_edit(
     edit: impl std::future::Future<Output = Result<api::GameDetail, String>> + 'static,
     done: impl FnOnce(&str) -> String + 'static,
 ) {
-    let AppState { status, .. } = s;
+    let ShellState { status, .. } = s.shell;
     let SettingsState { language, .. } = s.settings;
     let adopt_detail = adopt_detail(s);
     let reload = crate::handlers::reload(s);
@@ -210,10 +211,10 @@ pub(crate) fn apply_moves(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
 pub(crate) fn delete_tree_from_here(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
     let AppState {
         selected_game_id,
-        status,
         tree_current,
         ..
     } = s;
+    let ShellState { status, .. } = s.shell;
     let SettingsState { language, .. } = s.settings;
     move |_| {
         let Some(id) = selected_game_id.get_untracked() else {
@@ -235,10 +236,10 @@ pub(crate) fn delete_tree_from_here(s: AppState) -> impl Fn(MouseEvent) + Copy +
 pub(crate) fn promote_selected(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
     let AppState {
         selected_game_id,
-        status,
         tree_current,
         ..
     } = s;
+    let ShellState { status, .. } = s.shell;
     let SettingsState { language, .. } = s.settings;
     move |_| {
         let Some(id) = selected_game_id.get_untracked() else {
@@ -286,9 +287,9 @@ pub(crate) fn add_game_to_repertoire(
     let AppState {
         analysis_rep,
         selected_game_id,
-        status,
         ..
     } = s;
+    let ShellState { status, .. } = s.shell;
     let OpeningState { reps, .. } = s.openings;
     let SettingsState { language, .. } = s.settings;
     move |_: leptos::ev::MouseEvent| {
@@ -321,9 +322,9 @@ pub(crate) fn fetch_lines(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
     let AppState {
         analysis_position,
         lines,
-        status,
         ..
     } = s;
+    let ShellState { status, .. } = s.shell;
     let SettingsState { settings_depth, .. } = s.settings;
     move |_| {
         let position = analysis_position.get_untracked();
@@ -352,9 +353,9 @@ pub(crate) fn fetch_engine_lines(s: AppState) -> impl Fn(MouseEvent) + Copy + 's
     let AppState {
         analysis_position,
         engine_results,
-        status,
         ..
     } = s;
+    let ShellState { status, .. } = s.shell;
     let SettingsState { settings_depth, .. } = s.settings;
     move |_| {
         let position = analysis_position.get_untracked();
@@ -390,10 +391,10 @@ pub(crate) fn save_annotation(s: AppState) -> impl Fn(MouseEvent) + Copy + 'stat
         annotations,
         selected_game_id,
         shapes,
-        status,
         tree_current,
         ..
     } = s;
+    let ShellState { status, .. } = s.shell;
     let SettingsState { language, .. } = s.settings;
     move |_| {
         let Some(id) = selected_game_id.get() else {
@@ -439,12 +440,12 @@ pub(crate) fn select_node(s: AppState) -> impl Fn(TreeItem) + Copy + 'static {
         game_detail,
         goto_sig,
         selected_pgn,
-        status,
         tree_current,
         tree_ply,
         variant_only,
         ..
     } = s;
+    let ShellState { status, .. } = s.shell;
     let ClockState { clock_active, .. } = s.clock;
     let SettingsState { language, .. } = s.settings;
     move |item: TreeItem| {
@@ -586,9 +587,9 @@ pub(crate) fn fetch_cloud(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy
     let AppState {
         analysis_position,
         cloud,
-        status,
         ..
     } = s;
+    let ShellState { status, .. } = s.shell;
     let SettingsState { language, .. } = s.settings;
     move |_: leptos::ev::MouseEvent| {
         let position = analysis_position.get_untracked();

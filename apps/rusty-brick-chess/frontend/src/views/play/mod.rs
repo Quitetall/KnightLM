@@ -904,7 +904,7 @@ pub fn play(ctx: AppState) -> impl IntoView {
         language,
         setup: Setup::load(),
         models: Models::new(tasks),
-        selected: ctx.play_match_id,
+        selected: ctx.shell.play_match_id,
         detail: RwSignal::new(None),
         matches: RwSignal::new(Vec::new()),
         busy: RwSignal::new(false),

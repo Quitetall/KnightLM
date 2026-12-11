@@ -16,7 +16,7 @@ use crate::views::AppState;
 pub fn CompareView(ctx: AppState) -> impl IntoView {
     let tasks = Tasks::new();
     let language = ctx.settings.language;
-    let message = ctx.status;
+    let message = ctx.shell.status;
     let studies = RwSignal::new(Vec::<StudyInfo>::new());
     let left = RwSignal::new(None::<String>);
     let right = RwSignal::new(None::<String>);
