@@ -1,5 +1,7 @@
+use crate::api;
 use crate::board::Board;
 use crate::i18n;
+use crate::latest::spawn_in_view;
 use crate::model::*;
 use crate::views::AppCtx;
 use crate::views::AppState;
@@ -14,6 +16,7 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
         language,
         match_black,
         match_depth,
+        match_epoch,
         match_moves,
         match_pgn,
         match_play,
@@ -53,40 +56,61 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
     let start_guess = move |a| ctx.start_guess.run(a);
     let start_match = move |a| ctx.start_match.run(a);
     let start_spar = move |a| ctx.start_spar.run(a);
+    // The games to practise on, for what the filter says. A newer filter
+    // cancels the older search (the Effect's next run aborts its task).
+    Effect::new(move |_| {
+        let filters = api::Filters {
+            player: practice_query.get(),
+            ..api::Filters::default()
+        };
+        spawn_in_view(async move {
+            match api::list_games(&filters).await {
+                Ok((list, _)) => practice_games.set(list),
+                Err(error) => practice_feedback.set(error),
+            }
+        });
+    });
+    // The match board saw the game end: a fifth repetition or the 75-move rule
+    // is in its history, which the engine, given only the position, cannot see.
+    let on_match_over = move |(result, reason): (String, String)| {
+        if !match_running.get_untracked() {
+            return;
+        }
+        // The engine move asked for after the last one is no longer wanted.
+        match_epoch.update(|epoch| *epoch = epoch.wrapping_add(1));
+        match_status.set(i18n::tf(
+            &language.get_untracked(),
+            "status.d25",
+            &[
+                ("result", result.clone()),
+                ("over", reason.replace('_', " ")),
+            ],
+        ));
+        match_result.set(result);
+        match_running.set(false);
+    };
+    let modes = [
+        (PracticeMode::Guess, "practice.guess"),
+        (PracticeMode::Spar, "practice.spar"),
+        (PracticeMode::Engine, "practice.match"),
+    ];
     view! {
         <section class="practice">
             <div class="panel practice-controls">
                 <div class="row-btns practice-modes" role="tablist" aria-label=move || i18n::t(&language.get(), "nav.practice")>
-                    <button
-                        class=move || {
-                            if practice_mode.get() == PracticeMode::Guess { "mode active" } else { "mode" }
-                        }
-                        role="tab"
-                        aria-selected=move || if practice_mode.get() == PracticeMode::Guess { "true" } else { "false" }
-                        on:click=move |_| practice_mode.set(PracticeMode::Guess)
-                    >
-                        {move || i18n::t(&language.get(), "practice.guess")}
-                    </button>
-                    <button
-                        class=move || {
-                            if practice_mode.get() == PracticeMode::Spar { "mode active" } else { "mode" }
-                        }
-                        role="tab"
-                        aria-selected=move || if practice_mode.get() == PracticeMode::Spar { "true" } else { "false" }
-                        on:click=move |_| practice_mode.set(PracticeMode::Spar)
-                    >
-                        {move || i18n::t(&language.get(), "practice.spar")}
-                    </button>
-                    <button
-                        class=move || {
-                            if practice_mode.get() == PracticeMode::Engine { "mode active" } else { "mode" }
-                        }
-                        role="tab"
-                        aria-selected=move || if practice_mode.get() == PracticeMode::Engine { "true" } else { "false" }
-                        on:click=move |_| practice_mode.set(PracticeMode::Engine)
-                    >
-                        {move || i18n::t(&language.get(), "practice.match")}
-                    </button>
+                    {modes
+                        .into_iter()
+                        .map(|(mode, label)| view! {
+                            <button
+                                class=move || if practice_mode.get() == mode { "mode active" } else { "mode" }
+                                role="tab"
+                                aria-selected=move || if practice_mode.get() == mode { "true" } else { "false" }
+                                on:click=move |_| practice_mode.set(mode)
+                            >
+                                {move || i18n::t(&language.get(), label)}
+                            </button>
+                        })
+                        .collect_view()}
                 </div>
                 {move || {
                     if practice_mode.get() == PracticeMode::Guess {
@@ -254,9 +278,9 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
                                     orientation=Signal::derive(move || spar_player.get())
                                     play=Signal::derive(move || spar_play.get())
                                     interaction_disabled=Signal::derive(move || {
-                                        let is_black = fen.get().split_whitespace().nth(1) == Some("b");
+                                        let black = !white_to_move(&fen.get());
                                         spar_pgn.with(String::is_empty) || spar_thinking.get()
-                                            || spar_finished.get() || is_black != (spar_player.get() == "black")
+                                            || spar_finished.get() || black != (spar_player.get() == "black")
                                     })
                                     on_move=Callback::new(on_spar_move)
                                     on_position=Callback::new(move |f: String| fen.set(f))
@@ -272,6 +296,7 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
                                     title=Signal::derive(move || i18n::t(&language.get(), "practice.match").to_string())
                                     play=Signal::derive(move || match_play.get())
                                     on_play=Callback::new(on_match_play)
+                                    on_game_over=Callback::new(on_match_over)
                                     on_position=Callback::new(move |f: String| fen.set(f))
                                     read_only=true
                                     keybinds=Signal::derive(move || keybinds.get())
