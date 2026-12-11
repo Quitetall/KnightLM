@@ -694,7 +694,7 @@ fn prepare_archive(game: &ArchiveGame, replay: bool) -> Result<PreparedImport> {
     let variant = normalize_variant(game.variant.as_deref());
     let ucis = if replay {
         let (start, mode) = variant_start(&game.fen, Some(&variant))?;
-        Some(validate_tree(&mut mainline_nodes(&game.moves), &start, mode)?.1)
+        Some(validate_tree(&mut mainline_nodes(&game.moves), &start, mode, true)?.1)
     } else {
         None
     };

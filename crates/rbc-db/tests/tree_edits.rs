@@ -218,3 +218,52 @@ fn variations_nest_only_as_deep_as_they_can_be_read_back() {
     );
     db.add_tree_move(id, "0", "d5", None).unwrap();
 }
+
+/// Older builds stored trees nested too deep to be read back. Pasting new moves
+/// and cutting the game are the ways to repair one.
+#[test]
+fn a_game_whose_stored_tree_cannot_be_read_can_still_be_replaced_or_cut() {
+    let db = Db::open_memory().unwrap();
+    let e4 = |variations: &str| {
+        format!(
+            r#"[{{"san":"e4","nags":[],"pre_comment":null,"post_comment":null,"variations":[{variations}]}}]"#
+        )
+    };
+    let unreadable = (0..45).fold(e4(""), |inner, _| e4(&inner));
+    let [pasted, cut] = [(); 2].map(|()| {
+        let id = game(&db, "1. e4 e5 2. Nf3");
+        db.connection_for_test()
+            .execute(
+                "UPDATE games SET movetext = ?2 WHERE id = ?1",
+                rusqlite::params![id, unreadable],
+            )
+            .unwrap();
+        id
+    });
+    // An edit inside the tree cannot work without it, and is not refused as a mistake.
+    let error = db.add_tree_move(cut, "1", "Nc3", None).unwrap_err();
+    assert!(error.downcast_ref::<Refusal>().is_none(), "{error}");
+
+    assert!(db.update_pgn_tree(pasted, "1. d4 d5 (1... Nf6) *").unwrap());
+    assert_eq!(db.get(pasted).unwrap().unwrap().moves, "d4 d5");
+    assert!(db.truncate_mainline(cut, 2).unwrap());
+    assert_eq!(db.get(cut).unwrap().unwrap().moves, "e4 e5");
+    db.add_tree_move(cut, "1", "Nc3", None).unwrap();
+}
+
+/// An import checks only the main line, so a stored variation may hold a null
+/// move or another one that cannot be played. It does not block other edits.
+#[test]
+fn a_stored_variation_that_cannot_be_played_stays_as_it_is() {
+    let db = Db::open_memory().unwrap();
+    let id = game(&db, "1. e4 e5 (1... -- 2. d4 {the threat}) 2. Nf3 Nc6");
+    assert!(db.truncate_mainline(id, 3).unwrap());
+    assert_eq!(db.get(id).unwrap().unwrap().moves, "e4 e5 Nf3");
+    let pgn = db.export_pgn(id).unwrap().unwrap();
+    assert!(pgn.contains("--") && pgn.contains("the threat"), "{pgn}");
+    db.add_tree_move(id, "2", "d6", None).unwrap();
+    assert!(db.promote_variation(id, "1~0.0").is_err());
+    assert_eq!(db.get(id).unwrap().unwrap().moves, "e4 e5 Nf3 d6");
+    // Moves the caller sends must all be legal.
+    assert!(db.update_pgn_tree(id, "1. e4 e5 (1... Ke3) *").is_err());
+}

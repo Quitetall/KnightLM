@@ -16,16 +16,19 @@ impl Db {
         let Some(parsed) = games.into_iter().next() else {
             anyhow::bail!(Refusal::Invalid("no movetext".into()));
         };
-        let edited = self.edit_movetext(id, 0, |nodes, _| {
-            *nodes = parsed.movetext;
-            Ok(())
-        })?;
+        check_variation_depth(&parsed.movetext)?;
+        let edited = self.edit_movetext(
+            id,
+            0,
+            |_| Ok(parsed.movetext),
+            |nodes, (start, mode)| validate_tree(nodes, start, *mode, true).map(drop),
+        )?;
         Ok(edited.is_some())
     }
 
     /// Remove a node and everything after it in its own line.
     pub fn delete_tree_node(&self, id: i64, path: &str) -> Result<bool> {
-        let edited = self.edit_movetext(id, 0, |nodes, _| {
+        let edited = self.edit_movetext(id, 0, stored_tree, |nodes, _| {
             let (line, idx) = resolve_tree_path(nodes, path)?;
             let first_variation = line
                 .get_mut(idx)
@@ -42,7 +45,7 @@ impl Db {
 
     /// Promote a variation to the mainline; the old line becomes a variation.
     pub fn promote_variation(&self, id: i64, path: &str) -> Result<bool> {
-        let edited = self.edit_movetext(id, 0, |nodes, _| {
+        let edited = self.edit_movetext(id, 0, stored_tree, |nodes, _| {
             let (prefix, variation) = path.rsplit_once('~').context("not a variation")?;
             let (j, _) = variation.split_once('.').context("bad variation path")?;
             let j: usize = j.parse().context("bad variation path")?;
@@ -63,7 +66,8 @@ impl Db {
     /// Keep the first `ply` moves of the main line, with the variations,
     /// comments and annotations on them, and drop everything after.
     pub fn truncate_mainline(&self, id: i64, ply: usize) -> Result<bool> {
-        let edited = self.edit_movetext(id, ply, |nodes, _| {
+        let tree = |game: &Game| Ok(readable_tree(game));
+        let edited = self.edit_movetext(id, ply, tree, |nodes, _| {
             nodes.truncate(ply);
             Ok(())
         })?;
@@ -81,7 +85,7 @@ impl Db {
         clock: Option<&str>,
     ) -> Result<(Game, String)> {
         let path = self
-            .edit_movetext(id, usize::MAX, |nodes, start| {
+            .edit_movetext(id, usize::MAX, stored_tree, |nodes, (start, _)| {
                 let position = position_after(nodes, parent_path, start)?;
                 let mv = SanPlus::from_ascii(san.as_bytes())?
                     .san
@@ -120,7 +124,7 @@ impl Db {
 
     /// Change a game's movetext and everything derived from it in one
     /// transaction, so an edit made meanwhile is never overwritten. `None` when
-    /// there is no such game.
+    /// there is no such game. `tree` says what the edit starts from.
     ///
     /// Annotations name a node by its path, so the ones from main-line move
     /// `stale_from` on go with the nodes the edit removes or renumbers.
@@ -128,19 +132,20 @@ impl Db {
         &self,
         id: i64,
         stale_from: usize,
-        edit: impl FnOnce(&mut Vec<PgnNode>, &VariantPosition) -> Result<R>,
+        tree: impl FnOnce(&Game) -> Result<Vec<PgnNode>>,
+        edit: impl FnOnce(&mut Vec<PgnNode>, &(VariantPosition, CastlingMode)) -> Result<R>,
     ) -> Result<Option<R>> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         let Some(game) = get_game(&tx, id)? else {
             return Ok(None);
         };
-        let mut nodes = stored_tree(&game)?;
-        let (start, mode) = variant_start(&game.fen, game.variant.as_deref())?;
+        let mut nodes = tree(&game)?;
+        let start = variant_start(&game.fen, game.variant.as_deref())?;
         // The stored game is sound, so what fails here is what the caller asked for.
         let out = edit(&mut nodes, &start).map_err(invalid)?;
         check_variation_depth(&nodes)?;
-        let (sans, ucis) = validate_tree(&mut nodes, &start, mode).map_err(invalid)?;
+        let (sans, ucis) = validate_tree(&mut nodes, &start.0, start.1, false).map_err(invalid)?;
         adjust_opening_index(&tx, id, -1)?;
         tx.execute(
             "UPDATE games SET moves = ?2, movetext = ?3, ply_count = ?4 WHERE id = ?1",
@@ -215,7 +220,7 @@ impl Db {
                 tags.insert(k.clone(), v.clone());
             }
         }
-        let mut movetext = stored_tree(&game).unwrap_or_else(|_| mainline_nodes(&game.moves));
+        let mut movetext = readable_tree(&game);
         for annotation in annotations {
             let node = match annotation.path.as_deref().filter(|path| !path.is_empty()) {
                 Some(path) => resolve_tree_path(&mut movetext, path)
@@ -265,6 +270,12 @@ fn stored_tree(game: &Game) -> Result<Vec<PgnNode>> {
         Some(json) => Ok(serde_json::from_str(json)?),
         None => Ok(mainline_nodes(&game.moves)),
     }
+}
+
+/// A game's movetext tree, or just its main line when an older build stored the
+/// tree nested too deep to be read back.
+fn readable_tree(game: &Game) -> Vec<PgnNode> {
+    stored_tree(game).unwrap_or_else(|_| mainline_nodes(&game.moves))
 }
 
 /// Space-separated SAN as a line with no variations or comments.
@@ -476,12 +487,16 @@ pub(crate) fn check_variation_depth(nodes: &[PgnNode]) -> Result<()> {
     Ok(())
 }
 
-/// Check every move of a tree, rewrite its SAN in canonical form, and return the
+/// Check the moves of a tree, rewrite its SAN in canonical form, and return the
 /// main line as SAN and as UCI.
+///
+/// An import checks only the main line, so a stored variation may hold a null
+/// move or another that cannot be played. Unless `strict`, it stays as it is.
 pub(crate) fn validate_tree(
     nodes: &mut [PgnNode],
     start: &VariantPosition,
     mode: CastlingMode,
+    strict: bool,
 ) -> Result<(Vec<String>, Vec<String>)> {
     let mut position = start.clone();
     let mut sans = Vec::new();
@@ -495,7 +510,10 @@ pub(crate) fn validate_tree(
         let san = SanPlus::from_move(position.clone(), mv).to_string();
         node.san = san.clone();
         for variation in &mut node.variations {
-            validate_tree(variation, &position, mode)?;
+            let checked = validate_tree(variation, &position, mode, strict);
+            if strict {
+                checked?;
+            }
         }
         ucis.push(UciMove::from_move(mv, mode).to_string());
         sans.push(san);
