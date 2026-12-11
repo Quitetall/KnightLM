@@ -35,3 +35,7 @@ pub(crate) fn invalid(error: impl Into<anyhow::Error>) -> anyhow::Error {
     let message = error.to_string();
     error.context(Refusal::Invalid(message))
 }
+
+pub(crate) fn not_found(what: &str, id: &str) -> Refusal {
+    Refusal::NotFound(format!("{what} {id} not found"))
+}

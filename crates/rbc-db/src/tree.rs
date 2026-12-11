@@ -1,13 +1,42 @@
 //! PGN movetext tree editing and export.
-use super::*;
-use crate::refusal::invalid;
+
+use anyhow::{Context, Result};
+use knightlm_core::state::{START_FEN, parse_variant_fen, variant_for_name};
 use knightlm_notation::pgn::PgnNode;
+use rusqlite::params;
+use serde::Deserialize;
 use shakmaty::variant::VariantPosition;
+use shakmaty::{CastlingMode, Position, san::SanPlus, uci::UciMove};
+use std::collections::{BTreeMap, HashMap};
+
+use crate::annotations::game_annotations;
+use crate::explorer::adjust_opening_index;
+use crate::games::{Game, get_game};
+use crate::positions::index_positions;
+use crate::refusal::invalid;
+use crate::{Db, Refusal};
 
 /// The deepest variation nesting a stored tree can have and still be read back:
 /// serde_json refuses JSON nested past 127 levels, and a node at variation level
 /// k puts its own arrays at depth 3 + 3k.
 const MAX_VARIATION_DEPTH: usize = 41;
+
+/// A NAG is a byte (PGN's `$n`), so a larger one can mark the node a note is
+/// on while an edit moves nodes about: the mark goes wherever its node goes.
+/// The marks come off before the tree is stored.
+const NOTE_MARK: u32 = 256;
+
+/// What a movetext edit starts from.
+enum Start {
+    Stored,
+    /// The stored tree, or just its main line when it cannot be read back.
+    Readable,
+    /// Movetext that replaces the stored tree, notes and all: the Edit moves
+    /// box it comes from is filled by `export_pgn`, which writes each note into
+    /// the text. Keeping the annotation rows as well would store every note
+    /// twice, and bring back one taken out of the text.
+    Replacement(Vec<PgnNode>),
+}
 
 impl Db {
     /// Replace the whole movetext tree from PGN text (variations allowed).
@@ -19,23 +48,24 @@ impl Db {
         check_variation_depth(&parsed.movetext)?;
         let edited = self.edit_movetext(
             id,
-            0,
-            |_| Ok(parsed.movetext),
+            Start::Replacement(parsed.movetext),
             |nodes, (start, mode)| validate_tree(nodes, start, *mode, true).map(drop),
         )?;
         Ok(edited.is_some())
     }
 
-    /// Remove a node and everything after it in its own line.
+    /// Remove a node and everything after it in its own line. Its first
+    /// alternative takes its place, and the others stay alternatives to that.
     pub fn delete_tree_node(&self, id: i64, path: &str) -> Result<bool> {
-        let edited = self.edit_movetext(id, 0, stored_tree, |nodes, _| {
+        let edited = self.edit_movetext(id, Start::Stored, |nodes, _| {
             let (line, idx) = resolve_tree_path(nodes, path)?;
-            let first_variation = line
-                .get_mut(idx)
-                .and_then(|node| (!node.variations.is_empty()).then(|| node.variations.remove(0)));
+            let mut alternatives = std::mem::take(&mut line[idx].variations)
+                .into_iter()
+                .filter(|variation| !variation.is_empty());
             line.truncate(idx);
-            if let Some(variation) = first_variation {
-                line.extend(variation);
+            if let Some(mut first) = alternatives.next() {
+                first[0].variations.extend(alternatives);
+                line.extend(first);
             }
             prune_tree(nodes);
             Ok(())
@@ -45,7 +75,7 @@ impl Db {
 
     /// Promote a variation to the mainline; the old line becomes a variation.
     pub fn promote_variation(&self, id: i64, path: &str) -> Result<bool> {
-        let edited = self.edit_movetext(id, 0, stored_tree, |nodes, _| {
+        let edited = self.edit_movetext(id, Start::Stored, |nodes, _| {
             let (prefix, variation) = path.rsplit_once('~').context("not a variation")?;
             let (j, _) = variation.split_once('.').context("bad variation path")?;
             let j: usize = j.parse().context("bad variation path")?;
@@ -66,8 +96,7 @@ impl Db {
     /// Keep the first `ply` moves of the main line, with the variations,
     /// comments and annotations on them, and drop everything after.
     pub fn truncate_mainline(&self, id: i64, ply: usize) -> Result<bool> {
-        let tree = |game: &Game| Ok(readable_tree(game));
-        let edited = self.edit_movetext(id, ply, tree, |nodes, _| {
+        let edited = self.edit_movetext(id, Start::Readable, |nodes, _| {
             nodes.truncate(ply);
             Ok(())
         })?;
@@ -84,100 +113,130 @@ impl Db {
         san: &str,
         clock: Option<&str>,
     ) -> Result<(Game, String)> {
-        let path = self
-            .edit_movetext(id, usize::MAX, stored_tree, |nodes, (start, _)| {
-                let position = position_after(nodes, parent_path, start)?;
-                let mv = SanPlus::from_ascii(san.as_bytes())?
-                    .san
-                    .to_move(&position)
-                    .with_context(|| format!("illegal move: {san}"))?;
-                let canonical = SanPlus::from_move(position, mv).to_string();
-                let (line, at) = if parent_path.is_empty() {
-                    (nodes, 0)
-                } else {
-                    let (line, parent) = resolve_tree_path(nodes, parent_path)?;
-                    (line, parent + 1)
-                };
-                let path = match parent_path.rsplit_once('.') {
-                    Some((variation, _)) => format!("{variation}.{at}"),
-                    None => at.to_string(),
-                };
-                match line.get_mut(at) {
-                    None => line.push(new_node(&canonical, clock)),
-                    Some(next) if next.san == canonical => {
-                        if let Some(clock) = clock {
-                            set_clock_comment(next, clock);
-                        }
-                    }
-                    // Another move is recorded here: this one is an alternative to it.
-                    Some(next) => {
-                        next.variations.push(vec![new_node(&canonical, clock)]);
-                        return Ok(format!("{path}~{}.0", next.variations.len() - 1));
+        self.edit_movetext(id, Start::Stored, |nodes, (start, _)| {
+            let position = position_after(nodes, parent_path, start)?;
+            let mv = SanPlus::from_ascii(san.as_bytes())?
+                .san
+                .to_move(&position)
+                .with_context(|| format!("illegal move: {san}"))?;
+            let canonical = SanPlus::from_move(position, mv).to_string();
+            let (line, at) = if parent_path.is_empty() {
+                (nodes, 0)
+            } else {
+                let (line, parent) = resolve_tree_path(nodes, parent_path)?;
+                (line, parent + 1)
+            };
+            let path = match parent_path.rsplit_once('.') {
+                Some((variation, _)) => format!("{variation}.{at}"),
+                None => at.to_string(),
+            };
+            match line.get_mut(at) {
+                None => line.push(new_node(&canonical, clock)),
+                Some(next) if next.san == canonical => {
+                    if let Some(clock) = clock {
+                        set_clock_comment(next, clock);
                     }
                 }
-                Ok(path)
-            })?
-            .ok_or_else(|| Refusal::NotFound("game not found".into()))?;
-        let game = self.get(id)?.context("game")?;
-        Ok((game, path))
+                // Another move is recorded here: this one is an alternative to it.
+                Some(next) => {
+                    next.variations.push(vec![new_node(&canonical, clock)]);
+                    return Ok(format!("{path}~{}.0", next.variations.len() - 1));
+                }
+            }
+            Ok(path)
+        })?
+        .map(|(path, game)| (game, path))
+        .ok_or_else(|| Refusal::NotFound("game not found".into()).into())
     }
 
     /// Change a game's movetext and everything derived from it in one
-    /// transaction, so an edit made meanwhile is never overwritten. `None` when
-    /// there is no such game. `tree` says what the edit starts from.
+    /// transaction, so an edit made meanwhile is never overwritten, and return
+    /// what `edit` returned with the game as it now is. `None` when there is no
+    /// such game.
     ///
-    /// Annotations name a node by its path, so the ones from main-line move
-    /// `stale_from` on go with the nodes the edit removes or renumbers.
+    /// An annotation stays on its move wherever the edit puts it, and goes only
+    /// with the move: it names the move by a path, and paths shift when a
+    /// variation is promoted or a move before it is deleted.
     fn edit_movetext<R>(
         &self,
         id: i64,
-        stale_from: usize,
-        tree: impl FnOnce(&Game) -> Result<Vec<PgnNode>>,
+        from: Start,
         edit: impl FnOnce(&mut Vec<PgnNode>, &(VariantPosition, CastlingMode)) -> Result<R>,
-    ) -> Result<Option<R>> {
-        let mut conn = self.conn();
-        let tx = conn.transaction()?;
-        let Some(game) = get_game(&tx, id)? else {
-            return Ok(None);
-        };
-        let mut nodes = tree(&game)?;
-        let start = variant_start(&game.fen, game.variant.as_deref())?;
-        // The stored game is sound, so what fails here is what the caller asked for.
-        let out = edit(&mut nodes, &start).map_err(invalid)?;
-        check_variation_depth(&nodes)?;
-        let (sans, ucis) = validate_tree(&mut nodes, &start.0, start.1, false).map_err(invalid)?;
-        adjust_opening_index(&tx, id, -1)?;
-        tx.execute(
-            "UPDATE games SET moves = ?2, movetext = ?3, ply_count = ?4 WHERE id = ?1",
-            params![
-                id,
-                sans.join(" "),
-                serde_json::to_string(&nodes)?,
-                sans.len() as i64
-            ],
-        )?;
-        for table in ["positions", "evals", "game_reviews"] {
+    ) -> Result<Option<(R, Game)>> {
+        self.write(|tx| {
+            let Some(mut game) = get_game(tx, id)? else {
+                return Ok(None);
+            };
+            let (mut nodes, notes) = match from {
+                Start::Stored => (stored_tree(&game)?, game_annotations(tx, id)?),
+                Start::Readable => (readable_tree(&game), game_annotations(tx, id)?),
+                Start::Replacement(nodes) => {
+                    tx.execute("DELETE FROM annotations WHERE game_id = ?1", [id])?;
+                    (nodes, Vec::new())
+                }
+            };
+            let start = variant_start(&game.fen, game.variant.as_deref())?;
+            // Each note's mark goes with its node; one that names no move of
+            // the tree is left as it is.
+            let mut marked = Vec::new();
+            for note in notes {
+                let path = match note.path.filter(|path| !path.is_empty()) {
+                    Some(path) => path,
+                    // A note with no path names main-line move `ply`.
+                    None => note.ply.to_string(),
+                };
+                if let Ok((line, at)) = resolve_tree_path(&mut nodes, &path) {
+                    line[at].nags.push(NOTE_MARK + marked.len() as u32);
+                    marked.push((note.id, path));
+                }
+            }
+            // The stored game is sound, so what fails here is what the caller asked for.
+            let out = edit(&mut nodes, &start).map_err(invalid)?;
+            check_variation_depth(&nodes)?;
+            let mut found = HashMap::new();
+            if !marked.is_empty() {
+                take_marks(&mut nodes, "", 0, &mut found);
+            }
+            let (sans, ucis) =
+                validate_tree(&mut nodes, &start.0, start.1, false).map_err(invalid)?;
+            game.moves = sans.join(" ");
+            game.movetext = Some(serde_json::to_string(&nodes)?);
+            game.ply_count = sans.len() as i64;
+            adjust_opening_index(tx, id, -1)?;
             tx.execute(
-                &format!("DELETE FROM {table} WHERE game_id = ?1"),
-                params![id],
+                "UPDATE games SET moves = ?2, movetext = ?3, ply_count = ?4 WHERE id = ?1",
+                params![id, game.moves, game.movetext, game.ply_count],
             )?;
-        }
-        // A path starts with its main-line index, and the cast reads just that.
-        tx.execute(
-            "DELETE FROM annotations WHERE game_id = ?1
-             AND CASE WHEN COALESCE(path, '') = '' THEN ply ELSE CAST(path AS INTEGER) END >= ?2",
-            params![id, i64::try_from(stale_from).unwrap_or(i64::MAX)],
-        )?;
-        index_positions(
-            &tx,
-            id,
-            &game.fen,
-            &ucis,
-            game.variant.as_deref().unwrap_or("standard"),
-        )?;
-        adjust_opening_index(&tx, id, 1)?;
-        tx.commit()?;
-        Ok(Some(out))
+            for table in ["positions", "evals", "game_reviews"] {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE game_id = ?1"),
+                    params![id],
+                )?;
+            }
+            for (mark, (note, was)) in (NOTE_MARK..).zip(marked) {
+                match found.remove(&mark) {
+                    Some((now, _)) if now == was => {}
+                    Some((now, ply)) => {
+                        tx.execute(
+                            "UPDATE annotations SET path = ?2, ply = ?3 WHERE id = ?1",
+                            params![note, now, ply as i64],
+                        )?;
+                    }
+                    None => {
+                        tx.execute("DELETE FROM annotations WHERE id = ?1", [note])?;
+                    }
+                }
+            }
+            index_positions(
+                tx,
+                id,
+                &game.fen,
+                &ucis,
+                game.variant.as_deref().unwrap_or("standard"),
+            )?;
+            adjust_opening_index(tx, id, 1)?;
+            Ok(Some((out, game)))
+        })
     }
 
     /// Export one game as PGN, preserving variations, comments and NAGs.
@@ -343,6 +402,27 @@ fn position_after(
         play(line.get(..=idx).context("move not found")?)?;
     }
     Ok(position)
+}
+
+/// Takes the marks [`NOTE_MARK`] put on nodes off again, and finds where
+/// each marked node is now: its path, and how many moves lead to it.
+fn take_marks(
+    line: &mut [PgnNode],
+    prefix: &str,
+    ply: usize,
+    found: &mut HashMap<u32, (String, usize)>,
+) {
+    for (i, node) in line.iter_mut().enumerate() {
+        node.nags.retain(|&nag| {
+            if nag >= NOTE_MARK {
+                found.insert(nag, (format!("{prefix}{i}"), ply + i));
+            }
+            nag < NOTE_MARK
+        });
+        for (j, variation) in node.variations.iter_mut().enumerate() {
+            take_marks(variation, &format!("{prefix}{i}~{j}."), ply + i, found);
+        }
+    }
 }
 
 fn split_tree_path(path: &str) -> Result<(usize, Vec<(usize, usize)>)> {

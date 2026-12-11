@@ -48,19 +48,20 @@ pub type RatingTriple = (f64, f64, f64);
 
 impl Db {
     pub fn stage_rated_game(&self, game: &RatedGame) -> Result<()> {
-        let conn = self.conn();
-        conn.execute(
-            "INSERT INTO rating_games (period, competitor, opponent, score, ruleset, created)
-             VALUES (?1, ?2, ?3, ?4, ?5, unixepoch())",
-            params![
-                game.period,
-                game.competitor,
-                game.opponent,
-                game.score,
-                game.ruleset
-            ],
-        )?;
-        Ok(())
+        self.write(|tx| {
+            tx.execute(
+                "INSERT INTO rating_games (period, competitor, opponent, score, ruleset, created)
+                 VALUES (?1, ?2, ?3, ?4, ?5, unixepoch())",
+                params![
+                    game.period,
+                    game.competitor,
+                    game.opponent,
+                    game.score,
+                    game.ruleset
+                ],
+            )?;
+            Ok(())
+        })
     }
 
     /// The staged games for one period, in insertion order.
@@ -96,13 +97,14 @@ impl Db {
     }
 
     pub fn set_rating_anchor(&self, competitor: &str, rating: (f64, f64, f64)) -> Result<()> {
-        let conn = self.conn();
-        conn.execute(
-            "INSERT OR REPLACE INTO rating_anchors (competitor, rating, deviation, volatility)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![competitor, rating.0, rating.1, rating.2],
-        )?;
-        Ok(())
+        self.write(|tx| {
+            tx.execute(
+                "INSERT OR REPLACE INTO rating_anchors (competitor, rating, deviation, volatility)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![competitor, rating.0, rating.1, rating.2],
+            )?;
+            Ok(())
+        })
     }
 
     pub fn rating_anchors(&self) -> Result<Vec<(String, RatingTriple)>> {
@@ -125,20 +127,21 @@ impl Db {
         games: i64,
         period: i64,
     ) -> Result<()> {
-        let conn = self.conn();
-        conn.execute(
-            "INSERT INTO ratings (competitor, rating, deviation, volatility, games, period, updated)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, unixepoch())
-             ON CONFLICT(competitor) DO UPDATE SET
-                 rating = excluded.rating,
-                 deviation = excluded.deviation,
-                 volatility = excluded.volatility,
-                 games = ratings.games + excluded.games,
-                 period = excluded.period,
-                 updated = excluded.updated",
-            params![competitor, rating.0, rating.1, rating.2, games, period],
-        )?;
-        Ok(())
+        self.write(|tx| {
+            tx.execute(
+                "INSERT INTO ratings (competitor, rating, deviation, volatility, games, period, updated)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, unixepoch())
+                 ON CONFLICT(competitor) DO UPDATE SET
+                     rating = excluded.rating,
+                     deviation = excluded.deviation,
+                     volatility = excluded.volatility,
+                     games = ratings.games + excluded.games,
+                     period = excluded.period,
+                     updated = excluded.updated",
+                params![competitor, rating.0, rating.1, rating.2, games, period],
+            )?;
+            Ok(())
+        })
     }
 
     /// A competitor's stored rating, if it has played.
@@ -154,27 +157,28 @@ impl Db {
     }
 
     pub fn append_rating_ledger(&self, row: &LedgerRow) -> Result<()> {
-        let conn = self.conn();
-        conn.execute(
-            "INSERT INTO rating_ledger
-             (period, competitor, opponent, score,
-              before_rating, before_deviation, before_volatility,
-              after_rating, after_deviation, after_volatility, created)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, unixepoch())",
-            params![
-                row.period,
-                row.competitor,
-                row.opponent,
-                row.score,
-                row.before.0,
-                row.before.1,
-                row.before.2,
-                row.after.0,
-                row.after.1,
-                row.after.2
-            ],
-        )?;
-        Ok(())
+        self.write(|tx| {
+            tx.execute(
+                "INSERT INTO rating_ledger
+                 (period, competitor, opponent, score,
+                  before_rating, before_deviation, before_volatility,
+                  after_rating, after_deviation, after_volatility, created)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, unixepoch())",
+                params![
+                    row.period,
+                    row.competitor,
+                    row.opponent,
+                    row.score,
+                    row.before.0,
+                    row.before.1,
+                    row.before.2,
+                    row.after.0,
+                    row.after.1,
+                    row.after.2
+                ],
+            )?;
+            Ok(())
+        })
     }
 
     pub fn rating_ledger(&self) -> Result<Vec<LedgerRow>> {
@@ -228,12 +232,9 @@ impl Db {
 
     /// Drop the cache and the ledger; the staging table is the history.
     pub fn clear_ratings(&self) -> Result<()> {
-        let guard = self.conn();
-        // One transaction: these writes land together or not at all.
-        let conn = guard.unchecked_transaction()?;
-        conn.execute("DELETE FROM ratings", [])?;
-        conn.execute("DELETE FROM rating_ledger", [])?;
-        conn.commit()?;
-        Ok(())
+        self.write(|tx| {
+            tx.execute_batch("DELETE FROM ratings; DELETE FROM rating_ledger;")?;
+            Ok(())
+        })
     }
 }
