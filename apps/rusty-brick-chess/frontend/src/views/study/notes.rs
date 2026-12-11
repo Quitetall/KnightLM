@@ -4,13 +4,14 @@
 use crate::latest::spawn_detached;
 use leptos::prelude::*;
 
-use super::{Page, adopt_study};
+use super::{Page, open_in};
 use crate::api;
 
 pub(super) fn column(page: Page) -> impl IntoView {
     let Page {
         studies,
-        open_study,
+        study_id: open_id,
+        shown,
         chapters,
         active_chapter,
         notes,
@@ -21,11 +22,11 @@ pub(super) fn column(page: Page) -> impl IntoView {
     let t = move |key: &'static str| page.t(key);
     view! {
         <section class="study-notes">
-            {move || match (open_study.get(), active_chapter.get()) {
-                (Some(study), Some(chapter_id)) => {
-                    let published = study.lifecycle == "published";
-                    let study_id = study.id.clone();
+            {move || match (shown.get(), active_chapter.get()) {
+                (Some((study_id, published)), Some(chapter_id)) => {
                     let chapter_save = chapter_id.clone();
+                    let description = page.field(|study| study.description_md.clone());
+                    let tags = page.field(|study| study.tags());
                     view! {
                         <div class="notes-head">
                             <span>{move || t("study.notes")}</span>
@@ -90,19 +91,16 @@ pub(super) fn column(page: Page) -> impl IntoView {
                                 {move || t("study.description")}
                                 <textarea
                                     class="study-description"
-                                    prop:value={
-                                        let study = study.clone();
-                                        move || study.description_md.clone()
-                                    }
+                                    prop:value=move || description.get()
                                     prop:disabled=published
                                     on:change=move |event| {
                                         let description = event_target_value(&event);
-                                        let id = open_study.get_untracked().map(|study| study.id);
+                                        let id = open_id.get_untracked();
                                         // Outlives the view: a write is finished even if the view closes.
                                         spawn_detached(async move {
                                             if let Some(id) = id {
                                                 match api::update_study(&id, None, Some(&description)).await {
-                                                    Ok(updated) => adopt_study(studies, open_study, updated),
+                                                    Ok(updated) => page.adopt(updated),
                                                     Err(error) => message.set(error),
                                                 }
                                             }
@@ -115,10 +113,7 @@ pub(super) fn column(page: Page) -> impl IntoView {
                                 <input
                                     class="study-tags"
                                     placeholder="opening, tactics"
-                                    prop:value={
-                                        let study = study.clone();
-                                        move || study.tags().join(", ")
-                                    }
+                                    prop:value=move || tags.get().join(", ")
                                     prop:disabled=published
                                     on:change={
                                         let id = study_id.clone();
@@ -134,7 +129,7 @@ pub(super) fn column(page: Page) -> impl IntoView {
                                             // Outlives the view: a write is finished even if the view closes.
                                             spawn_detached(async move {
                                                 match api::update_study_tags(&id, &tags).await {
-                                                    Ok(updated) => adopt_study(studies, open_study, updated),
+                                                    Ok(updated) => page.adopt(updated),
                                                     Err(error) => message.set(error),
                                                 }
                                             });
@@ -146,23 +141,19 @@ pub(super) fn column(page: Page) -> impl IntoView {
                                 class="study-publish"
                                 prop:disabled=published
                                 on:click=move |_| {
-                                    let Some(study) = open_study.get_untracked() else {
+                                    let open = studies.with_untracked(|list| {
+                                        open_in(list, open_id.get_untracked().as_deref())
+                                            .map(|study| (study.id.clone(), study.current_version))
+                                    });
+                                    let Some((id, version)) = open else {
                                         return;
                                     };
-                                    let id = study.id.clone();
-                                    let version = study.current_version;
                                     // Outlives the view: a write is finished even if the view closes.
                                     spawn_detached(async move {
                                         match api::publish_study(&id, version).await {
                                             Ok(published) => {
                                                 message.set(format!("published v{}", published.version));
-                                                if let Ok(list) = api::list_studies().await {
-                                                    let updated = list.iter().find(|s| s.id == id).cloned();
-                                                    studies.set(list);
-                                                    if let Some(updated) = updated {
-                                                        adopt_study(studies, open_study, updated);
-                                                    }
-                                                }
+                                                page.reload_studies();
                                             }
                                             Err(error) => message.set(error),
                                         }
@@ -175,7 +166,7 @@ pub(super) fn column(page: Page) -> impl IntoView {
                     }.into_any()
                 }
                 // With no study open, the column stays empty and is hidden.
-                _ if open_study.with(Option::is_none) => ().into_any(),
+                _ if shown.with(Option::is_none) => ().into_any(),
                 _ => view! { <p class="study-empty">{t("study.no_chapter")}</p> }.into_any(),
             }}
         </section>

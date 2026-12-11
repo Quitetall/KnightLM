@@ -57,6 +57,8 @@ pub struct ShellState {
     pub tab: RwSignal<Tab>,
     /// The match the Play page shows: You opens one there.
     pub play_match_id: RwSignal<Option<String>>,
+    /// The study the Study page shows: You opens one there.
+    pub study_id: RwSignal<Option<String>>,
     pub workspaces: RwSignal<Vec<Workspace>>,
     /// The command bar (`/`, Ctrl+K) is open.
     pub palette_open: RwSignal<bool>,
@@ -91,6 +93,7 @@ impl ShellState {
         Self {
             tab: RwSignal::new(Tab::Home),
             play_match_id: RwSignal::new(None::<String>),
+            study_id: RwSignal::new(None),
             palette_open: RwSignal::new(false),
             keys_open: RwSignal::new(false),
             tab_menu: RwSignal::new(None),

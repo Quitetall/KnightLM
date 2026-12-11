@@ -20,23 +20,19 @@ use crate::i18n;
 use crate::views::AppState;
 use moves::Notes;
 
-thread_local! {
-    /// The study to open when the page next loads, asked for from elsewhere.
-    static OPEN_NEXT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
-}
-
-/// Open this study the next time the Study page loads.
-pub fn open_next(id: &str) {
-    OPEN_NEXT.with(|next| *next.borrow_mut() = Some(id.to_owned()));
-}
-
 /// The page's state, which its parts share.
 #[derive(Clone, Copy)]
 struct Page {
     ctx: AppState,
     tasks: Tasks,
+    /// Every study as the server last listed it: the one copy of each study's
+    /// fields the page holds, the open one's too.
     studies: RwSignal<Vec<StudyInfo>>,
-    open_study: RwSignal<Option<StudyInfo>>,
+    /// The open study (`ShellState::study_id`).
+    study_id: RwSignal<Option<String>>,
+    /// The open study's id and whether it is published, while the list holds
+    /// it: what the columns are built from.
+    shown: Memo<Option<(String, bool)>>,
     chapters: RwSignal<Vec<ChapterInfo>>,
     active_chapter: RwSignal<Option<String>>,
     active_board: RwSignal<Option<String>>,
@@ -58,18 +54,22 @@ struct Page {
     /// Progress is per chapter and per user, so it is loaded with the chapters and
     /// never mixed into the study's content.
     progress: RwSignal<Vec<(String, bool)>>,
-    /// Only the newest chapter load applies its answer, and none once the view
-    /// is gone.
+    /// Only the newest list and chapter loads apply their answers, and none
+    /// once the view is gone.
+    studies_load: Latest,
     chapters_load: Latest,
 }
 
 pub fn study(ctx: AppState) -> impl IntoView {
     let tasks = Tasks::new();
+    let studies = RwSignal::new(Vec::new());
+    let study_id = ctx.shell.study_id;
     let page = Page {
         ctx,
         tasks,
-        studies: RwSignal::new(Vec::new()),
-        open_study: RwSignal::new(None),
+        studies,
+        study_id,
+        shown: shown(studies, study_id),
         chapters: RwSignal::new(Vec::new()),
         active_chapter: RwSignal::new(None),
         active_board: RwSignal::new(None),
@@ -85,22 +85,22 @@ pub fn study(ctx: AppState) -> impl IntoView {
         practising: RwSignal::new(false),
         board_tick: RwSignal::new(0),
         progress: RwSignal::new(Vec::new()),
+        studies_load: Latest::new(),
         chapters_load: Latest::new(),
     };
-    let Page { open_study, .. } = page;
     page.reload_studies();
-    if let Some(id) = OPEN_NEXT.with(|next| next.borrow_mut().take()) {
-        tasks.spawn(async move {
-            // Unless the person opened a study meanwhile.
-            if let Ok(list) = api::list_studies().await
-                && open_study.with_untracked(Option::is_none)
-                && let Some(study) = list.into_iter().find(|s| s.id == id)
-            {
-                open_study.set(Some(study));
-                page.load_chapters(id);
-            }
-        });
-    }
+    // The chapters and progress shown belong to the study open: another one
+    // starts from nothing, the same one again reloads.
+    Effect::new(move |before: Option<Option<String>>| {
+        let id = study_id.get();
+        if before.is_some_and(|before| before != id) {
+            page.chapters.set(Vec::new());
+            page.progress.set(Vec::new());
+            page.active_chapter.set(None);
+        }
+        page.load_chapters();
+        id
+    });
 
     view! {
         <div class="study-view">
@@ -120,18 +120,31 @@ impl Page {
     fn reload_studies(self) {
         let Page { studies, .. } = self;
         let message = self.ctx.shell.status;
+        let ticket = self.studies_load.ticket();
         self.tasks.spawn(async move {
-            match api::list_studies().await {
+            let answer = api::list_studies().await;
+            if !ticket.current() {
+                return;
+            }
+            match answer {
                 Ok(list) => studies.set(list),
                 Err(error) => message.set(error),
             }
         });
     }
 
-    fn load_chapters(self, study_id: String) {
+    /// Takes a study a write returned: it replaces the list's row at once, and
+    /// the list is read again, so a list sent before the write cannot bring
+    /// the old row back.
+    fn adopt(self, updated: StudyInfo) {
+        adopt_study(self.studies, updated);
+        self.reload_studies();
+    }
+
+    /// Loads the open study's chapters and progress.
+    fn load_chapters(self) {
         let Page {
             tasks,
-            open_study,
             chapters,
             active_chapter,
             active_board,
@@ -142,15 +155,9 @@ impl Page {
             ..
         } = self;
         let message = self.ctx.shell.status;
-        // A reload for a study that is no longer open has nothing to show: a
-        // write finished after the person moved on, or the view is gone. A
-        // try_ read never panics.
-        if !open_study
-            .try_with_untracked(|open| open.as_ref().is_some_and(|s| s.id == study_id))
-            .unwrap_or(false)
-        {
+        let Some(study_id) = self.study_id.get_untracked() else {
             return;
-        }
+        };
         let ticket = chapters_load.ticket();
         let study_for_progress = study_id.clone();
         tasks.spawn(async move {
@@ -204,20 +211,37 @@ impl Page {
         });
     }
 
-    /// A chapter write landed: reload the chapters, or say why it failed.
+    /// A chapter write landed: reload the chapters while its study is open,
+    /// or say why it failed.
     fn reload_after(self, study_id: String, result: Result<(), String>) {
         match result {
-            Ok(_) => self.load_chapters(study_id),
+            Ok(_) if self.study_id.get_untracked() == Some(study_id) => self.load_chapters(),
+            Ok(_) => {}
             Err(error) => self.ctx.shell.status.set(error),
         }
     }
 
+    /// The open study's `field`, as the server last gave it. A memo of its
+    /// own: an answer that changes another field leaves an input showing this
+    /// one alone, rather than putting the stored text back over a typed one.
+    fn field<T>(self, field: impl Fn(&StudyInfo) -> T + Send + Sync + 'static) -> Memo<T>
+    where
+        T: Default + PartialEq + Send + Sync + 'static,
+    {
+        let Page {
+            studies, study_id, ..
+        } = self;
+        Memo::new(move |_| {
+            study_id.with(|id| {
+                studies.with(|list| open_in(list, id.as_deref()).map(&field).unwrap_or_default())
+            })
+        })
+    }
+
     /// A published study, or a locked board, takes no notes: the server refuses them.
     fn notes_locked(self) -> bool {
-        let Page {
-            open_study, board, ..
-        } = self;
-        open_study.with(|s| s.as_ref().is_some_and(|s| s.lifecycle == "published"))
+        let Page { shown, board, .. } = self;
+        shown.with(|s| s.as_ref().is_some_and(|(_, published)| *published))
             || board.with(|b| {
                 b.as_ref()
                     .is_some_and(|b| b.mutability == "locked" || b.lifecycle == "published")
@@ -228,16 +252,10 @@ impl Page {
 /// The left column: every study, and a button that starts one.
 fn rail(page: Page) -> impl IntoView {
     let Page {
-        studies,
-        open_study,
-        chapters,
-        active_chapter,
-        ..
+        studies, study_id, ..
     } = page;
     let message = page.ctx.shell.status;
     let t = move |key: &'static str| page.t(key);
-    let reload_studies = move || page.reload_studies();
-    let load_chapters = move |study_id: String| page.load_chapters(study_id);
     view! {
         <aside class="study-list">
             <h3>{move || t("study.studies")}</h3>
@@ -249,11 +267,8 @@ fn rail(page: Page) -> impl IntoView {
                         spawn_detached(async move {
                             match api::create_study("New study", "").await {
                                 Ok(study) => {
-                                    reload_studies();
-                                    open_study.set(Some(study.clone()));
-                                    active_chapter.set(None);
-                                    chapters.set(Vec::new());
-                                    load_chapters(study.id);
+                                    study_id.set(Some(study.id.clone()));
+                                    page.adopt(study);
                                 }
                                 Err(error) => message.set(error),
                             }
@@ -267,15 +282,14 @@ fn rail(page: Page) -> impl IntoView {
                 {move || studies.get().into_iter().map(|study| {
                     let id = study.id.clone();
                     let title = study.title.clone();
-                    let selected = move || open_study.get().map(|s| s.id == id).unwrap_or(false);
+                    let selected = move || study_id.get().as_deref() == Some(id.as_str());
                     view! {
                         <li
                             class="study-row"
                             class:selected=selected
-                            on:click=move |_| {
+                            on:click={
                                 let id = study.id.clone();
-                                open_study.set(Some(study.clone()));
-                                load_chapters(id);
+                                move |_| study_id.set(Some(id.clone()))
                             }
                         >
                             <span class="study-row-title">{title.clone()}</span>
@@ -303,27 +317,33 @@ fn first_board(chapter: &ChapterInfo) -> String {
         .unwrap_or_else(|| chapter.primary_board_id.clone())
 }
 
-/// Takes a study the server returned: it replaces the rail's copy and, while
-/// it is still the one open, the open copy. The columns are rebuilt only when
-/// its lifecycle changed: they already show an edited title, description or
-/// tags, and a rebuild restarts the board and a practice run.
-fn adopt_study(
+/// The study `id` names in `list`, if it lists it.
+fn open_in<'a>(list: &'a [StudyInfo], id: Option<&str>) -> Option<&'a StudyInfo> {
+    list.iter().find(|s| Some(s.id.as_str()) == id)
+}
+
+/// The open study's id and whether it is published. The columns are built
+/// from it, so they are rebuilt only when the study or its lifecycle changes:
+/// a rebuild restarts the board and a practice run, and an edited title,
+/// description or tag list is already on screen.
+fn shown(
     studies: RwSignal<Vec<StudyInfo>>,
-    open_study: RwSignal<Option<StudyInfo>>,
-    updated: StudyInfo,
-) {
-    studies.update(|list| {
-        if let Some(row) = list.iter_mut().find(|s| s.id == updated.id) {
-            *row = updated.clone();
-        }
-    });
-    open_study.maybe_update(|open| match open {
-        Some(study) if study.id == updated.id => {
-            let rebuild = study.lifecycle != updated.lifecycle;
-            *study = updated;
-            rebuild
-        }
-        _ => false,
+    study_id: RwSignal<Option<String>>,
+) -> Memo<Option<(String, bool)>> {
+    Memo::new(move |_| {
+        study_id.with(|id| {
+            studies.with(|list| {
+                open_in(list, id.as_deref()).map(|s| (s.id.clone(), s.lifecycle == "published"))
+            })
+        })
+    })
+}
+
+/// Takes a study the server returned into the list, in place of its old row.
+fn adopt_study(studies: RwSignal<Vec<StudyInfo>>, updated: StudyInfo) {
+    studies.update(|list| match list.iter_mut().find(|s| s.id == updated.id) {
+        Some(row) => *row = updated,
+        None => list.push(updated),
     });
 }
 
@@ -331,15 +351,12 @@ fn adopt_study(
 /// the list holds the open study's rows.
 fn record_progress(
     progress: RwSignal<Vec<(String, bool)>>,
-    open_study: RwSignal<Option<StudyInfo>>,
+    study_id: RwSignal<Option<String>>,
     study: &str,
     chapter: String,
     completed: bool,
 ) {
-    if !open_study
-        .try_with_untracked(|open| open.as_ref().is_some_and(|s| s.id == study))
-        .unwrap_or(false)
-    {
+    if study_id.get_untracked().as_deref() != Some(study) {
         return;
     }
     progress.update(|rows| match rows.iter_mut().find(|(c, _)| *c == chapter) {
@@ -382,11 +399,12 @@ mod tests {
     fn an_edit_answer_rebuilds_the_columns_only_when_the_lifecycle_changed() {
         Owner::new().with(|| {
             let studies = RwSignal::new(vec![study("a"), study("b")]);
-            let open_study = RwSignal::new(Some(study("a")));
+            let study_id = RwSignal::new(Some("a".to_owned()));
+            let shown = shown(studies, study_id);
             // Counts the builds of a column that renders the open study.
             let builds = StoredValue::new(0);
             let column = Memo::new(move |_| {
-                open_study.track();
+                shown.get();
                 builds.update_value(|n| *n += 1);
             });
             column.get();
@@ -395,20 +413,16 @@ mod tests {
                 tags_json: r#"["endgame"]"#.to_owned(),
                 ..study("a")
             };
-            adopt_study(studies, open_study, tagged.clone());
+            adopt_study(studies, tagged.clone());
             column.get();
             assert_eq!(builds.get_value(), 1, "a tag edit keeps the columns");
-            assert_eq!(
-                open_study.get_untracked().unwrap().tags_json,
-                tagged.tags_json
-            );
             assert_eq!(studies.get_untracked()[0].tags_json, tagged.tags_json);
 
             let published = StudyInfo {
                 lifecycle: "published".to_owned(),
                 ..tagged
             };
-            adopt_study(studies, open_study, published);
+            adopt_study(studies, published);
             column.get();
             assert_eq!(builds.get_value(), 2, "publishing rebuilds them");
 
@@ -416,9 +430,15 @@ mod tests {
                 title: "renamed".to_owned(),
                 ..study("b")
             };
-            adopt_study(studies, open_study, renamed);
-            assert_eq!(open_study.get_untracked().unwrap().id, "a");
+            adopt_study(studies, renamed);
+            column.get();
+            assert_eq!(builds.get_value(), 2, "another study's edit keeps them");
+            assert_eq!(shown.get_untracked(), Some(("a".to_owned(), true)));
             assert_eq!(studies.get_untracked()[1].title, "renamed");
+
+            adopt_study(studies, study("new"));
+            study_id.set(Some("new".to_owned()));
+            assert_eq!(shown.get_untracked(), Some(("new".to_owned(), false)));
         });
     }
 
@@ -426,11 +446,11 @@ mod tests {
     fn a_progress_answer_applies_only_to_the_study_still_open() {
         Owner::new().with(|| {
             let progress = RwSignal::new(Vec::new());
-            let open_study = RwSignal::new(Some(study("b")));
-            record_progress(progress, open_study, "a", "a1".to_owned(), true);
+            let study_id = RwSignal::new(Some("b".to_owned()));
+            record_progress(progress, study_id, "a", "a1".to_owned(), true);
             assert!(progress.get_untracked().is_empty(), "study a was left");
-            record_progress(progress, open_study, "b", "b1".to_owned(), true);
-            record_progress(progress, open_study, "b", "b1".to_owned(), false);
+            record_progress(progress, study_id, "b", "b1".to_owned(), true);
+            record_progress(progress, study_id, "b", "b1".to_owned(), false);
             assert_eq!(progress.get_untracked(), [("b1".to_owned(), false)]);
         });
     }

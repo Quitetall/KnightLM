@@ -11,7 +11,8 @@ use crate::review;
 pub(super) fn column(page: Page) -> impl IntoView {
     let Page {
         tasks,
-        open_study,
+        study_id: open_id,
+        shown,
         chapters,
         active_chapter,
         active_board,
@@ -85,7 +86,7 @@ pub(super) fn column(page: Page) -> impl IntoView {
     // Finishing a practice run ticks the chapter, as the checkbox would.
     let mark_practised = move || {
         let (Some(study), Some(chapter), Some(board_id)) = (
-            open_study.get_untracked().map(|s| s.id),
+            open_id.get_untracked(),
             active_chapter.get_untracked(),
             active_board.get_untracked(),
         ) else {
@@ -94,7 +95,7 @@ pub(super) fn column(page: Page) -> impl IntoView {
         // Outlives the view: a write is finished even if the view closes.
         spawn_detached(async move {
             match api::set_study_progress(&study, &chapter, &board_id, true).await {
-                Ok(()) => record_progress(progress, open_study, &study, chapter, true),
+                Ok(()) => record_progress(progress, open_id, &study, chapter, true),
                 Err(error) => message.set(error),
             }
         });
@@ -102,8 +103,8 @@ pub(super) fn column(page: Page) -> impl IntoView {
 
     view! {
         <section class="study-boards">
-            {move || match (open_study.get(), active_chapter.get()) {
-                (Some(study), Some(chapter_id)) => {
+            {move || match (shown.get(), active_chapter.get()) {
+                (Some((study_id, published)), Some(chapter_id)) => {
                     let chapter = chapters
                         .get()
                         .into_iter()
@@ -113,10 +114,8 @@ pub(super) fn column(page: Page) -> impl IntoView {
                         .as_ref()
                         .map(|c| c.primary_board_id.clone())
                         .unwrap_or_default();
-                    let study_id = study.id.clone();
-                    let study_id_add = study.id.clone();
+                    let study_id_add = study_id.clone();
                     let chapter_for_add = chapter_id.clone();
-                    let published = study.lifecycle == "published";
                     view! {
                         <div class="board-strip">
                             {boards.into_iter().enumerate().map(|(index, board_id)| {
@@ -327,7 +326,7 @@ pub(super) fn column(page: Page) -> impl IntoView {
                     }.into_any()
                 }
                 // With no study open, the column stays empty and is hidden.
-                _ if open_study.with(Option::is_none) => ().into_any(),
+                _ if shown.with(Option::is_none) => ().into_any(),
                 _ => view! { <p class="study-empty">{t("study.no_chapter")}</p> }.into_any(),
             }}
         </section>

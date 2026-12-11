@@ -455,8 +455,7 @@ fn study_card(page: Page, study: InStudy) -> impl IntoView {
                 <button
                     class="btn"
                     on:click=move |_| {
-                        crate::views::study::open_next(&id);
-                        crate::handlers::switch_tab(page.ctx)(Tab::Study);
+                        crate::handlers::open_study(page.ctx)(id.clone());
                     }
                 >
                     {move || page.tr("you.study_open")}

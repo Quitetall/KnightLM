@@ -693,6 +693,16 @@ pub(crate) fn open_study_board(
     }
 }
 
+/// Shows study `id` on the Study page.
+pub(crate) fn open_study(s: AppState) -> impl Fn(String) + Copy + 'static {
+    let ShellState { study_id, .. } = s.shell;
+    let switch_tab = crate::handlers::switch_tab(s);
+    move |id: String| {
+        study_id.set(Some(id));
+        switch_tab(Tab::Study);
+    }
+}
+
 // Pin an assistant conversation into a tab of its own, so two sessions can
 // be watched side by side. Re-pinning focuses the tab it already has.
 pub(crate) fn pin_session(s: AppState) -> impl Fn(String) + Copy + 'static {

@@ -4,13 +4,13 @@
 use crate::latest::spawn_detached;
 use leptos::prelude::*;
 
-use super::{Page, adopt_study, chapters_done, first_board, record_progress};
+use super::{Page, chapters_done, first_board, record_progress};
 use crate::api;
 
 pub(super) fn column(page: Page) -> impl IntoView {
     let Page {
         studies,
-        open_study,
+        shown,
         chapters,
         active_chapter,
         active_board,
@@ -43,21 +43,20 @@ pub(super) fn column(page: Page) -> impl IntoView {
 
     view! {
         <section class="study-chapters">
-            {move || match open_study.get() {
+            {move || match shown.get() {
                 None => view! {
                     <p class="study-empty">
                         {move || t(if studies.with(Vec::is_empty) { "study.none" } else { "study.pick" })}
                     </p>
                 }.into_any(),
-                Some(study) => {
-                    let study_id = study.id.clone();
-                    let study_id_add = std::sync::Arc::new(study.id.clone());
-                    let published = study.lifecycle == "published";
+                Some((study_id, published)) => {
+                    let study_id_add = std::sync::Arc::new(study_id.clone());
+                    let title = page.field(|study| study.title.clone());
                     view! {
                         <div class="study-head">
                             <input
                                 class="study-title"
-                                prop:value=move || study.title.clone()
+                                prop:value=move || title.get()
                                 prop:disabled=published
                                 on:change={
                                     let id = study_id.clone();
@@ -67,7 +66,7 @@ pub(super) fn column(page: Page) -> impl IntoView {
                                     // Outlives the view: a write is finished even if the view closes.
                                     spawn_detached(async move {
                                         match api::update_study(&id, Some(&title), None).await {
-                                            Ok(updated) => adopt_study(studies, open_study, updated),
+                                            Ok(updated) => page.adopt(updated),
                                             Err(error) => message.set(error),
                                         }
                                     });
@@ -150,8 +149,8 @@ pub(super) fn column(page: Page) -> impl IntoView {
                                                         active_board.set(Some(first_board(&chapter)));
                                                     }
                                                     board_tick.update(|tick| *tick = tick.wrapping_add(1));
-                                                    if let Some(study) = open_study.get_untracked() {
-                                                        api::remember_chapter(&study.id, &id);
+                                                    if let Some(study) = page.study_id.get_untracked() {
+                                                        api::remember_chapter(&study, &id);
                                                     }
                                                 }
                                             }
@@ -196,7 +195,7 @@ pub(super) fn column(page: Page) -> impl IntoView {
                                                                 )
                                                                 .await
                                                                 {
-                                                                    Ok(()) => record_progress(progress, open_study, &study_id, chapter_id, completed),
+                                                                    Ok(()) => record_progress(progress, page.study_id, &study_id, chapter_id, completed),
                                                                     Err(error) => message.set(error),
                                                                 }
                                                             });
