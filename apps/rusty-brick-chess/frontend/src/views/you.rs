@@ -88,7 +88,7 @@ impl Page {
                 let begun = game["moves"].as_array().is_some_and(|m| !m.is_empty());
                 let playable = game["tournament"] != true && game["result"].is_null();
                 if begun && playable {
-                    let _ = self.live.try_set(Some(game));
+                    self.live.set(Some(game));
                     return;
                 }
             }
@@ -110,7 +110,7 @@ impl Page {
             let Some(chapter) = chapters.get(at) else {
                 return;
             };
-            let _ = self.study.try_set(Some(InStudy {
+            self.study.set(Some(InStudy {
                 id: study.id,
                 title: study.title,
                 chapter: chapter.title.clone(),

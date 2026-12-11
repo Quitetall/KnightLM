@@ -231,19 +231,19 @@ impl Review {
                     (game, sans)
                 }
                 Err(error) => {
-                    let _ = self.game.try_set(Some(Err(error)));
+                    self.game.set(Some(Err(error)));
                     return;
                 }
             };
             let plies = game.plies();
-            let _ = self.game.try_set(Some(Ok(game)));
+            self.game.set(Some(Ok(game)));
             if plies == 0 {
                 return;
             }
             let key = (self.id, depth);
             let done = DONE.with(|d| d.borrow().get(&key).cloned());
             if let Some(done) = done.filter(|(report, _)| made_for(report, &sans[..plies])) {
-                let _ = self.verdict.try_set(Ok(Some(done)));
+                self.verdict.set(Ok(Some(done)));
                 return;
             }
             let verdict = match api::game_report(self.id, depth).await {
@@ -264,7 +264,7 @@ impl Review {
                 }
                 Err(error) => Err(error),
             };
-            let _ = self.verdict.try_set(verdict);
+            self.verdict.set(verdict);
         });
     }
 
@@ -288,7 +288,7 @@ impl Review {
         let moves = self.line.with_untracked(Vec::len);
         self.tasks.spawn(async move {
             if let Ok(a) = api::analyze(&fen, 14, &variant).await
-                && self.line.try_with_untracked(Vec::len) == Some(moves)
+                && self.line.with_untracked(Vec::len) == moves
             {
                 self.line_eval
                     .set(eval_bar(a.score_cp, a.mate, white_to_move(&fen)));
