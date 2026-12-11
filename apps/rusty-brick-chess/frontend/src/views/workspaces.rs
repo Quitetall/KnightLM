@@ -8,7 +8,6 @@ use leptos::prelude::*;
 use crate::handlers::CloseChoice;
 use crate::i18n;
 use crate::model::{Workspace, WorkspaceKind};
-use crate::views::AppCtx;
 use crate::views::AppState;
 use crate::views::icons::icon;
 
@@ -23,8 +22,7 @@ fn focus_tab(key: u32) {
 }
 
 /// The tab strip above the page.
-pub fn workspaces_bar(ctx: AppCtx) -> impl IntoView {
-    let state = ctx.state;
+pub fn workspaces_bar(state: AppState) -> impl IntoView {
     let AppState {
         workspaces,
         active_ws,
@@ -35,11 +33,11 @@ pub fn workspaces_bar(ctx: AppCtx) -> impl IntoView {
         drag_ws,
         ..
     } = state;
-    let activate_workspace = crate::handlers::activate_workspace(ctx.state);
-    let commit_rename = crate::handlers::commit_rename(ctx.state);
-    let move_workspace = crate::handlers::move_workspace(ctx.state);
-    let new_workspace = crate::handlers::new_workspace(ctx.state);
-    let open_page_tab = crate::handlers::open_page_tab(ctx.state);
+    let activate_workspace = crate::handlers::activate_workspace(state);
+    let commit_rename = crate::handlers::commit_rename(state);
+    let move_workspace = crate::handlers::move_workspace(state);
+    let new_workspace = crate::handlers::new_workspace(state);
+    let open_page_tab = crate::handlers::open_page_tab(state);
     let new_blank_tab = crate::handlers::new_blank_tab(state);
     let request_close = crate::handlers::request_close(state);
     let reorder = crate::handlers::reorder_workspace(state);
@@ -234,14 +232,13 @@ pub fn workspaces_bar(ctx: AppCtx) -> impl IntoView {
                 <option value="puzzles">{move || tr("nav.puzzles")}</option>
             </select>
         </div>
-        {tab_menu_view(ctx)}
-        {close_prompt(ctx)}
+        {tab_menu_view(state)}
+        {close_prompt(state)}
     }
 }
 
 /// The right-click menu of a tab.
-fn tab_menu_view(ctx: AppCtx) -> impl IntoView {
-    let state = ctx.state;
+fn tab_menu_view(state: AppState) -> impl IntoView {
     let AppState {
         tab_menu,
         workspaces,
@@ -262,12 +259,12 @@ fn tab_menu_view(ctx: AppCtx) -> impl IntoView {
         let done = move || tab_menu.set(None);
         Some(view! {
             <div
-                class="ctx-scrim"
+                class="state-scrim"
                 on:click=move |_| done()
                 on:contextmenu=move |ev| { ev.prevent_default(); done(); }
             ></div>
             <div
-                class="ctx"
+                class="state"
                 role="menu"
                 aria-label=move || tr("ws.menu")
                 style=format!("left:{x}px;top:{y}px")
@@ -294,8 +291,7 @@ fn tab_menu_view(ctx: AppCtx) -> impl IntoView {
 }
 
 /// "Close this tab?" for a tab whose moves are not in the Library.
-fn close_prompt(ctx: AppCtx) -> impl IntoView {
-    let state = ctx.state;
+fn close_prompt(state: AppState) -> impl IntoView {
     let AppState {
         confirm_close,
         workspaces,

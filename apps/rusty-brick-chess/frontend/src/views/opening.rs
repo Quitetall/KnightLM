@@ -5,12 +5,11 @@ use crate::api;
 use crate::board::Board;
 use crate::i18n;
 use crate::model::*;
-use crate::views::AppCtx;
 use crate::views::AppState;
 
-pub fn opening(ctx: AppCtx) -> impl IntoView {
-    let AppCtx { opening_fen, .. } = ctx;
+pub fn opening(ctx: AppState) -> impl IntoView {
     let AppState {
+        opening_fen,
         fen,
         language,
         opening,
@@ -27,7 +26,7 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
         reps,
         status,
         ..
-    } = ctx.state;
+    } = ctx;
     let tasks = Tasks::new();
     let opening_request = Latest::new();
     // Any request, even for an emptied box, drops the answer on its way and

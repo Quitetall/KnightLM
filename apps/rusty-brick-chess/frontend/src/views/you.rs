@@ -14,7 +14,7 @@ use crate::i18n;
 use crate::model::Tab;
 use crate::views::mistakes::{Solved, Solver, fetch_you, played, read_solved, unsolved};
 use crate::views::play::seats::{is_local, orientation, seat_name, your_color};
-use crate::views::{AppCtx, review::review_title};
+use crate::views::{AppState, review::review_title};
 
 /// Puzzles shown at a time.
 const PUZZLES: usize = 3;
@@ -33,7 +33,7 @@ struct InStudy {
 
 #[derive(Clone, Copy)]
 struct Page {
-    ctx: AppCtx,
+    ctx: AppState,
     tasks: Tasks,
     you: RwSignal<Option<Result<You, String>>>,
     /// An unfinished game, as the match API gives it.
@@ -46,11 +46,11 @@ struct Page {
 
 impl Page {
     fn tr(self, key: &'static str) -> &'static str {
-        i18n::t(&self.ctx.state.language.get(), key)
+        i18n::t(&self.ctx.language.get(), key)
     }
 
     fn tf(self, key: &'static str, args: &[(&str, String)]) -> String {
-        i18n::tf(&self.ctx.state.language.get(), key, args)
+        i18n::tf(&self.ctx.language.get(), key, args)
     }
 
     fn with_you<T>(self, f: impl FnOnce(&You) -> T) -> Option<T> {
@@ -61,8 +61,8 @@ impl Page {
     }
 
     fn review(self, id: i64, white: &str, black: &str) {
-        let lang = self.ctx.state.language.get_untracked();
-        crate::handlers::open_review(self.ctx.state)((id, review_title(&lang, white, black)));
+        let lang = self.ctx.language.get_untracked();
+        crate::handlers::open_review(self.ctx)((id, review_title(&lang, white, black)));
     }
 
     fn load_live(self) {
@@ -119,7 +119,7 @@ impl Page {
     }
 }
 
-pub fn your_chess(ctx: AppCtx) -> impl IntoView {
+pub fn your_chess(ctx: AppState) -> impl IntoView {
     let tasks = Tasks::new();
     let solved = RwSignal::new(read_solved());
     let page = Page {
@@ -171,10 +171,10 @@ fn hero(page: Page, last: Option<YourGame>) -> AnyView {
             <div class="home-card home-start">
                 <h2>{move || page.tr("you.start")}</h2>
                 <div class="home-actions">
-                    <button class="btn primary" data-home="play" on:click=move |_| crate::handlers::switch_tab(ctx.state)(Tab::Play)>
+                    <button class="btn primary" data-home="play" on:click=move |_| crate::handlers::switch_tab(ctx)(Tab::Play)>
                         {move || page.tr("you.play")}
                     </button>
-                    <button class="btn" data-home="puzzles" on:click=move |_| crate::handlers::switch_tab(ctx.state)(Tab::Puzzles)>
+                    <button class="btn" data-home="puzzles" on:click=move |_| crate::handlers::switch_tab(ctx)(Tab::Puzzles)>
                         {move || page.tr("home.solve")}
                     </button>
                 </div>
@@ -211,8 +211,8 @@ fn hero(page: Page, last: Option<YourGame>) -> AnyView {
                         class="btn primary"
                         data-home="resume"
                         on:click=move |_| {
-                            ctx.state.play_match_id.set(Some(id.clone()));
-                            crate::handlers::switch_tab(ctx.state)(Tab::Play);
+                            ctx.play_match_id.set(Some(id.clone()));
+                            crate::handlers::switch_tab(ctx)(Tab::Play);
                         }
                     >
                         {move || page.tr("you.resume")}
@@ -251,7 +251,7 @@ fn last_hero(page: Page, game: YourGame) -> impl IntoView {
                     {opening.map(|name| format!(" {name}."))}
                 </p>
                 <div class="home-actions">
-                    <button class="btn primary" data-home="play" on:click=move |_| crate::handlers::switch_tab(ctx.state)(Tab::Play)>
+                    <button class="btn primary" data-home="play" on:click=move |_| crate::handlers::switch_tab(ctx)(Tab::Play)>
                         {move || page.tr("you.play")}
                     </button>
                     <button class="btn" data-home="review-last" on:click=move |_| page.review(id, &white, &black)>
@@ -281,7 +281,7 @@ fn result_of(game: &YourGame) -> (&'static str, String) {
 
 /// "3 best moves, 1 inaccuracy, 0 mistakes, 0 blunders" for your moves.
 fn counts_line(page: Page, counts: &LabelCounts) -> String {
-    let lang = page.ctx.state.language.get();
+    let lang = page.ctx.language.get();
     [
         (counts.best, "you.n_best_1", "you.n_best"),
         (counts.inaccuracy, "you.n_inaccuracy_1", "you.n_inaccuracy"),
@@ -460,7 +460,7 @@ fn study_card(page: Page, study: InStudy) -> impl IntoView {
                     class="btn"
                     on:click=move |_| {
                         crate::views::study::open_next(&id);
-                        crate::handlers::switch_tab(page.ctx.state)(Tab::Study);
+                        crate::handlers::switch_tab(page.ctx)(Tab::Study);
                     }
                 >
                     {move || page.tr("you.study_open")}
@@ -562,7 +562,7 @@ fn solver(page: Page, mistake: YourMistake, left: Memo<Vec<YourMistake>>) -> imp
                     <button class="btn" on:click={
                         let opponent = mistake.opponent.clone();
                         move |_| {
-                            let you = i18n::t(&page.ctx.state.language.get_untracked(), "you.you").to_owned();
+                            let you = i18n::t(&page.ctx.language.get_untracked(), "you.you").to_owned();
                             let (white, black) = if mistake.as_white {
                                 (you, opponent.clone())
                             } else {
@@ -618,7 +618,7 @@ fn openings(page: Page) -> Option<impl IntoView> {
                             view! {
                                 <tr>
                                     <th scope="row">{o.name}</th>
-                                    <td>{move || i18n::side(&page.ctx.state.language.get(), o.as_white)}</td>
+                                    <td>{move || i18n::side(&page.ctx.language.get(), o.as_white)}</td>
                                     <td class="r">{n}</td>
                                     <td class="r">{format!("{score:.0}%")}</td>
                                     <td>

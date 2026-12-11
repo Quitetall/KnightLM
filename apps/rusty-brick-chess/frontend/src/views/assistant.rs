@@ -17,7 +17,7 @@ use crate::ai_api;
 use crate::board::Board;
 use crate::i18n;
 use crate::model::{START_FEN, line_pgn};
-use crate::views::{AppCtx, AppState};
+use crate::views::AppState;
 
 /// One tool call as a card: what ran, and what it answered.
 #[derive(Clone, Debug)]
@@ -128,7 +128,7 @@ fn newest_with_context(turns: &[ai_api::AiTurnInfo]) -> Option<&ai_api::AiTurnIn
         .find(|turn| turn.role == "assistant" && !turn.context_sha256.is_empty())
 }
 
-pub fn assistant(ctx: AppCtx) -> impl IntoView {
+pub fn assistant(ctx: AppState) -> impl IntoView {
     let AppState {
         assistant_draft: draft,
         language,
@@ -141,9 +141,9 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
         active_ws,
         settings_loaded,
         ..
-    } = ctx.state;
+    } = ctx;
     let tasks = Tasks::new();
-    let pin_session = crate::handlers::pin_session(ctx.state);
+    let pin_session = crate::handlers::pin_session(ctx);
     // The conversation this tab is pinned to, when it is a pinned tab.
     let active = active_ws.get_untracked();
     let pinned = workspaces.with_untracked(|list| {
@@ -178,7 +178,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
     // the Model URL. Without either, every send fails, so say so before it does.
     let no_model = move || {
         settings_loaded.get()
-            && !ctx.state.chat_model_configured()
+            && !ctx.chat_model_configured()
             && model_override.get() != super::play::seats::LAMU_KNIGHTLM
     };
 
@@ -1649,7 +1649,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                         "KnightLM (LAMU)"
                     </button>
                     <button type="button" class="composer-play"
-                        on:click=move |_| crate::handlers::switch_tab(ctx.state)(crate::model::Tab::Play)>
+                        on:click=move |_| crate::handlers::switch_tab(ctx)(crate::model::Tab::Play)>
                         {move || i18n::t(&language.get(), "play.from_assistant")}
                     </button>
                     <label class="composer-temperature">

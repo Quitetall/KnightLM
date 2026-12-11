@@ -3,12 +3,11 @@ use crate::board::Board;
 use crate::i18n;
 use crate::latest::{Latest, Tasks};
 use crate::model::*;
-use crate::views::AppCtx;
 use crate::views::AppState;
 use crate::views::number_input::{on_number_commit, on_number_input};
 use leptos::prelude::*;
 
-pub fn practice(ctx: AppCtx) -> impl IntoView {
+pub fn practice(ctx: AppState) -> impl IntoView {
     let AppState {
         engines,
         fen,
@@ -47,16 +46,16 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
         spar_status,
         spar_thinking,
         ..
-    } = ctx.state;
+    } = ctx;
     let tasks = Tasks::new();
-    let on_match_play = crate::handlers::on_match_play(ctx.state);
-    let on_practice_move = crate::handlers::on_practice_move(ctx.state);
-    let on_spar_move = crate::handlers::on_spar_move(ctx.state);
-    let pause_match = crate::handlers::pause_match(ctx.state);
-    let reset_match = crate::handlers::reset_match(ctx.state);
-    let start_guess = crate::handlers::start_guess(ctx.state);
-    let start_match = crate::handlers::start_match(ctx.state);
-    let start_spar = crate::handlers::start_spar(ctx.state);
+    let on_match_play = crate::handlers::on_match_play(ctx);
+    let on_practice_move = crate::handlers::on_practice_move(ctx);
+    let on_spar_move = crate::handlers::on_spar_move(ctx);
+    let pause_match = crate::handlers::pause_match(ctx);
+    let reset_match = crate::handlers::reset_match(ctx);
+    let start_guess = crate::handlers::start_guess(ctx);
+    let start_match = crate::handlers::start_match(ctx);
+    let start_spar = crate::handlers::start_spar(ctx);
     // The games to practise on, for what the filter says. Only the newest
     // filter's search applies.
     let search = Latest::new();
@@ -337,7 +336,7 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
                                             disabled=move || practice_sans.get().is_empty()
                                             on:click=move |_| {
                                                 if let Some(game) = practice_game.get_untracked() {
-                                                    crate::handlers::reset_guess(ctx.state, &game);
+                                                    crate::handlers::reset_guess(ctx, &game);
                                                     practice_feedback.set(String::new());
                                                 }
                                             }

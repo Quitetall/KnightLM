@@ -3,7 +3,6 @@ use crate::board::Board;
 use crate::i18n;
 use crate::latest::{Latest, Tasks, spawn_detached};
 use crate::model::*;
-use crate::views::AppCtx;
 use crate::views::AppState;
 use crate::views::number_input::{on_number_commit, on_number_input};
 use brick_chess::scene::index_to_name;
@@ -16,7 +15,7 @@ struct LinePreview {
     fens: Vec<String>,
 }
 
-pub fn analysis(ctx: AppCtx) -> impl IntoView {
+pub fn analysis(ctx: AppState) -> impl IntoView {
     let AppState {
         add_collection,
         ai_shapes,
@@ -100,39 +99,39 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
         vision_msg,
         vs_engine,
         ..
-    } = ctx.state;
-    let add_game_to_collection = crate::handlers::add_game_to_collection(ctx.state);
-    let add_game_to_repertoire = crate::handlers::add_game_to_repertoire(ctx.state);
-    let add_line_to_repertoire = crate::handlers::add_line_to_repertoire(ctx.state);
-    let annotate_game = crate::handlers::annotate_game(ctx.state);
-    let apply_editor = crate::handlers::apply_editor(ctx.state);
-    let apply_moves = crate::handlers::apply_moves(ctx.state);
-    let choose_side = crate::handlers::choose_side(ctx.state);
-    let classify = crate::handlers::classify(ctx.state);
-    let console_send = crate::handlers::console_send(ctx.state);
-    let console_start = crate::handlers::console_start(ctx.state);
-    let console_stop = crate::handlers::console_stop(ctx.state);
-    let delete_current = crate::handlers::delete_current(ctx.state);
-    let delete_tree_from_here = crate::handlers::delete_tree_from_here(ctx.state);
-    let export_report = crate::handlers::export_report(ctx.state);
-    let fetch_cloud = crate::handlers::fetch_cloud(ctx.state, ctx.analysis_position);
-    let fetch_engine_lines = crate::handlers::fetch_engine_lines(ctx.state, ctx.analysis_position);
-    let fetch_lines = crate::handlers::fetch_lines(ctx.state, ctx.analysis_position);
-    let on_board_move = crate::handlers::on_board_move(ctx.state);
-    let on_engine_play = crate::handlers::on_engine_play(ctx.state);
-    let open_editor = crate::handlers::open_editor(ctx.state);
-    let persist_settings = crate::handlers::persist_settings(ctx.state);
-    let probe_tablebase = crate::handlers::probe_tablebase(ctx.state, ctx.analysis_position);
-    let promote_selected = crate::handlers::promote_selected(ctx.state);
-    let run_analysis = crate::handlers::run_analysis(ctx.state, ctx.analysis_position);
-    let save_annotation = crate::handlers::save_annotation(ctx.state);
-    let save_tags = crate::handlers::save_tags(ctx.state);
-    let scan_image = crate::handlers::scan_image(ctx.state);
-    let select_node = crate::handlers::select_node(ctx.state);
-    let send_chat = crate::handlers::send_chat(ctx.state, ctx.analysis_position);
-    let toggle_vs_engine = crate::handlers::toggle_vs_engine(ctx.state);
-    let tree_nodes = crate::handlers::tree_nodes(ctx.state);
-    let truncate_moves = crate::handlers::truncate_moves(ctx.state);
+    } = ctx;
+    let add_game_to_collection = crate::handlers::add_game_to_collection(ctx);
+    let add_game_to_repertoire = crate::handlers::add_game_to_repertoire(ctx);
+    let add_line_to_repertoire = crate::handlers::add_line_to_repertoire(ctx);
+    let annotate_game = crate::handlers::annotate_game(ctx);
+    let apply_editor = crate::handlers::apply_editor(ctx);
+    let apply_moves = crate::handlers::apply_moves(ctx);
+    let choose_side = crate::handlers::choose_side(ctx);
+    let classify = crate::handlers::classify(ctx);
+    let console_send = crate::handlers::console_send(ctx);
+    let console_start = crate::handlers::console_start(ctx);
+    let console_stop = crate::handlers::console_stop(ctx);
+    let delete_current = crate::handlers::delete_current(ctx);
+    let delete_tree_from_here = crate::handlers::delete_tree_from_here(ctx);
+    let export_report = crate::handlers::export_report(ctx);
+    let fetch_cloud = crate::handlers::fetch_cloud(ctx);
+    let fetch_engine_lines = crate::handlers::fetch_engine_lines(ctx);
+    let fetch_lines = crate::handlers::fetch_lines(ctx);
+    let on_board_move = crate::handlers::on_board_move(ctx);
+    let on_engine_play = crate::handlers::on_engine_play(ctx);
+    let open_editor = crate::handlers::open_editor(ctx);
+    let persist_settings = crate::handlers::persist_settings(ctx);
+    let probe_tablebase = crate::handlers::probe_tablebase(ctx);
+    let promote_selected = crate::handlers::promote_selected(ctx);
+    let run_analysis = crate::handlers::run_analysis(ctx);
+    let save_annotation = crate::handlers::save_annotation(ctx);
+    let save_tags = crate::handlers::save_tags(ctx);
+    let scan_image = crate::handlers::scan_image(ctx);
+    let select_node = crate::handlers::select_node(ctx);
+    let send_chat = crate::handlers::send_chat(ctx);
+    let toggle_vs_engine = crate::handlers::toggle_vs_engine(ctx);
+    let tree_nodes = crate::handlers::tree_nodes(ctx);
+    let truncate_moves = crate::handlers::truncate_moves(ctx);
     let moves_box_open = move || {
         let open = edit_moves_for.get();
         open.is_some() && open == selected_game_id.get()
@@ -290,7 +289,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                             &language.get_untracked(), "review.tab_named",
                             &[("title", selected_title.get_untracked())],
                         );
-                        crate::handlers::open_review(ctx.state)((id, title));
+                        crate::handlers::open_review(ctx)((id, title));
                     }
                 }
             >
@@ -743,7 +742,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                     <button on:click=move |_| {
                         ctx.spar_fen.set(fen.get_untracked());
                         ctx.practice_mode.set(PracticeMode::Spar);
-                        crate::handlers::switch_tab(ctx.state)(Tab::Practice);
+                        crate::handlers::switch_tab(ctx)(Tab::Practice);
                     }>{move || i18n::t(&language.get(), "practice.spar_from_here")}</button>
                     <button on:click=fetch_lines disabled=move || variant_only.get()>
                         {move || i18n::t(&language.get(), "analysis.lines")}
@@ -757,7 +756,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                     <button on:click=move |_| {
                         ctx.opening_fen.set(fen.get_untracked());
                         ctx.opening_mode.set(OpeningMode::Explorer);
-                        crate::handlers::switch_tab(ctx.state)(Tab::Openings);
+                        crate::handlers::switch_tab(ctx)(Tab::Openings);
                     }>{move || i18n::t(&language.get(), "analysis.open_openings")}</button>
                 </div>
                 {move || {

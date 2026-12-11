@@ -14,7 +14,7 @@ use leptos::prelude::*;
 use crate::i18n;
 use crate::model::{pieces_from_fen, white_to_move};
 use crate::review;
-use crate::views::app_ctx::AppCtx;
+use crate::views::AppState;
 
 const KEY: &str = "rbc.text_mode";
 
@@ -208,8 +208,8 @@ fn move_between(before: &str, after: &str, variant: &str) -> Option<String> {
 }
 
 /// The text panel shown on Analysis while text mode is on.
-pub fn panel(ctx: AppCtx) -> impl IntoView {
-    let state = ctx.state;
+pub fn panel(ctx: AppState) -> impl IntoView {
+    let state = ctx;
     let language = state.language;
     let tr = move |key: &'static str| i18n::t(&language.get_untracked(), key).to_owned();
     let log = RwSignal::new(Vec::<(u32, String)>::new());

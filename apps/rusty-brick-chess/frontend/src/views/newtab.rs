@@ -5,16 +5,15 @@ use leptos::prelude::*;
 
 use crate::i18n;
 use crate::model::{Tab, WorkspaceKind};
-use crate::views::AppCtx;
 use crate::views::AppState;
 use crate::views::icons::icon;
 
-pub fn new_tab(ctx: AppCtx) -> impl IntoView {
+pub fn new_tab(ctx: AppState) -> impl IntoView {
     let AppState {
         home_recent,
         language,
         ..
-    } = ctx.state;
+    } = ctx;
     let tr = move |key: &'static str| i18n::t(&language.get(), key);
     let cards = [
         (
@@ -45,9 +44,9 @@ pub fn new_tab(ctx: AppCtx) -> impl IntoView {
                                 data-newtab=kind.as_str()
                                 on:click=move |_| {
                                     match kind {
-                                        WorkspaceKind::Analysis => crate::handlers::new_workspace(ctx.state)(),
-                                        WorkspaceKind::Review => crate::handlers::switch_tab(ctx.state)(Tab::Review),
-                                        kind => crate::handlers::open_page_tab(ctx.state)(kind),
+                                        WorkspaceKind::Analysis => crate::handlers::new_workspace(ctx)(),
+                                        WorkspaceKind::Review => crate::handlers::switch_tab(ctx)(Tab::Review),
+                                        kind => crate::handlers::open_page_tab(ctx)(kind),
                                     }
                                 }
                             >
@@ -75,7 +74,7 @@ pub fn new_tab(ctx: AppCtx) -> impl IntoView {
                                     <button
                                         class="newtab-game"
                                         data-game-id=g.id.to_string()
-                                        on:click=move |_| crate::handlers::open_game(ctx.state)(summary.clone())
+                                        on:click=move |_| crate::handlers::open_game(ctx)(summary.clone())
                                     >
                                         <span class="players">{format!("{} – {}", g.white, g.black)}</span>
                                         <span class="result">{g.result.clone()}</span>

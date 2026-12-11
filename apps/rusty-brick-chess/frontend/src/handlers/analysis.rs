@@ -8,11 +8,9 @@ use crate::views::AppState;
 use crate::{api, i18n};
 use leptos::ev::MouseEvent;
 
-pub(crate) fn run_analysis(
-    s: AppState,
-    analysis_position: Memo<AnalysisPosition>,
-) -> impl Fn(MouseEvent) + Copy + 'static {
+pub(crate) fn run_analysis(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
     let AppState {
+        analysis_position,
         analysis,
         analyzing,
         evals,
@@ -316,11 +314,9 @@ pub(crate) fn add_game_to_repertoire(
     }
 }
 
-pub(crate) fn fetch_lines(
-    s: AppState,
-    analysis_position: Memo<AnalysisPosition>,
-) -> impl Fn(MouseEvent) + Copy + 'static {
+pub(crate) fn fetch_lines(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
     let AppState {
+        analysis_position,
         lines,
         settings_depth,
         status,
@@ -349,11 +345,9 @@ pub(crate) fn fetch_lines(
     }
 }
 
-pub(crate) fn fetch_engine_lines(
-    s: AppState,
-    analysis_position: Memo<AnalysisPosition>,
-) -> impl Fn(MouseEvent) + Copy + 'static {
+pub(crate) fn fetch_engine_lines(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
     let AppState {
+        analysis_position,
         engine_results,
         settings_depth,
         status,
@@ -663,11 +657,9 @@ pub(crate) fn apply_editor(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static 
     }
 }
 
-pub(crate) fn probe_tablebase(
-    s: AppState,
-    analysis_position: Memo<AnalysisPosition>,
-) -> impl Fn(MouseEvent) + Copy + 'static {
+pub(crate) fn probe_tablebase(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
     let AppState {
+        analysis_position,
         language,
         tb_result,
         tb_status,
@@ -693,11 +685,9 @@ pub(crate) fn probe_tablebase(
     }
 }
 
-pub(crate) fn fetch_cloud(
-    s: AppState,
-    analysis_position: Memo<AnalysisPosition>,
-) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
+pub(crate) fn fetch_cloud(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
     let AppState {
+        analysis_position,
         cloud,
         language,
         status,

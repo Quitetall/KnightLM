@@ -1,5 +1,4 @@
 pub mod analysis;
-pub mod app_ctx;
 pub mod app_state;
 pub mod assistant;
 pub mod boards;
@@ -24,5 +23,4 @@ pub mod text_mode;
 pub mod tournaments;
 pub mod workspaces;
 pub mod you;
-pub use app_ctx::AppCtx;
 pub use app_state::AppState;

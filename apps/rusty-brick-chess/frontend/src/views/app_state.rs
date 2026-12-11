@@ -2,7 +2,7 @@
 //!
 //! Signals are `Copy`, so the whole struct is too: pass it by value to a view or a
 //! handler. A new piece of shared state is one field and one initialiser here; views
-//! reach it through `AppCtx` (which derefs to `AppState`).
+//! reach it through `AppState` (which derefs to `AppState`).
 
 use leptos::prelude::*;
 
@@ -278,6 +278,12 @@ pub struct AppState {
     pub engine_reply: crate::latest::Latest,
     /// The assistant session whose target the board strip marks.
     pub ai_session_id: RwSignal<Option<String>>,
+    /// The position the engine panes answer for: an answer for another one is
+    /// stale.
+    pub analysis_position: Memo<AnalysisPosition>,
+    pub opening_fen: RwSignal<String>,
+    /// The workspaces that show the detailed analysis layout.
+    pub detailed_workspaces: RwSignal<std::collections::BTreeSet<u32>>,
     /// The board the assistant is writing to, when it is not the visible one.
     pub ai_target_board: RwSignal<Option<String>>,
 }
@@ -291,6 +297,29 @@ impl AppState {
     }
 
     pub fn new() -> Self {
+        let workspaces = RwSignal::new(Vec::<Workspace>::new());
+        let active_ws = RwSignal::new(0u32);
+        let fen = RwSignal::new(String::new());
+        let board_variant = RwSignal::new("standard".to_string());
+        let tree_ply = RwSignal::new(0usize);
+        let tree_current = RwSignal::new(String::new());
+        let analysis_position = Memo::new(move |_| {
+            let workspace = active_ws.get();
+            AnalysisPosition {
+                workspace,
+                board: workspaces.with(|items| {
+                    items
+                        .iter()
+                        .find(|item| item.key == workspace)
+                        .and_then(Workspace::active_board_ref)
+                        .map(|board| board.id.clone())
+                }),
+                fen: fen.get(),
+                variant: board_variant.get(),
+                ply: tree_ply.get(),
+                node: tree_current.get(),
+            }
+        });
         Self {
             tab: RwSignal::new(Tab::Home),
             play_match_id: RwSignal::new(None::<String>),
@@ -299,8 +328,8 @@ impl AppState {
             tab_menu: RwSignal::new(None),
             confirm_close: RwSignal::new(None),
             drag_ws: RwSignal::new(None),
-            workspaces: RwSignal::new(Vec::<Workspace>::new()),
-            active_ws: RwSignal::new(0u32),
+            workspaces,
+            active_ws,
             ws_seq: RwSignal::new(1u32),
             renaming_ws: RwSignal::new(None::<u32>),
             rename_text: RwSignal::new(String::new()),
@@ -325,7 +354,7 @@ impl AppState {
             recent_files: RwSignal::new(read_recent_files()),
             selected_pgn: RwSignal::new(String::new()),
             game_detail: RwSignal::new(None::<api::GameDetail>),
-            tree_current: RwSignal::new(String::new()),
+            tree_current,
             ann_ply: RwSignal::new(0i64),
             evals: RwSignal::new(Vec::<api::EvalRow>::new()),
             eval_hover: RwSignal::new(None::<usize>),
@@ -404,7 +433,7 @@ impl AppState {
             clock_base_input: RwSignal::new(180u32),
             clock_inc_input: RwSignal::new(0u32),
             variant_only: RwSignal::new(false),
-            board_variant: RwSignal::new("standard".to_string()),
+            board_variant,
             editor_variant: RwSignal::new("standard".to_string()),
             vision: RwSignal::new(None::<api::VisionStatus>),
             vision_busy: RwSignal::new(false),
@@ -477,7 +506,7 @@ impl AppState {
             filter_elo_max: RwSignal::new(String::new()),
             filter_variant: RwSignal::new("any".to_string()),
             sort_by: RwSignal::new("newest".to_string()),
-            fen: RwSignal::new(String::new()),
+            fen,
             analysis: RwSignal::new(None::<api::Analysis>),
             analyzing: RwSignal::new(false),
             selected_game_id: RwSignal::new(None::<i64>),
@@ -494,7 +523,7 @@ impl AppState {
             settings_status: RwSignal::new(String::new()),
             selected_moves: RwSignal::new(Vec::<String>::new()),
             selected_title: RwSignal::new(String::new()),
-            tree_ply: RwSignal::new(0usize),
+            tree_ply,
             goto_sig: RwSignal::new(None::<usize>),
             annotations: RwSignal::new(Vec::<api::Annotation>::new()),
             ann_text: RwSignal::new(String::new()),
@@ -530,6 +559,9 @@ impl AppState {
             chat_reply: crate::latest::Latest::new(),
             engine_reply: crate::latest::Latest::new(),
             ai_session_id: RwSignal::new(read_active_ai_session()),
+            analysis_position,
+            opening_fen: RwSignal::new(START_FEN.to_string()),
+            detailed_workspaces: RwSignal::new(std::collections::BTreeSet::new()),
             ai_target_board: RwSignal::new(None::<String>),
         }
     }

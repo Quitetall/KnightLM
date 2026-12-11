@@ -4,7 +4,6 @@ use leptos::prelude::*;
 use crate::ai_api;
 use crate::i18n;
 use crate::model::BoardRef;
-use crate::views::AppCtx;
 use crate::views::AppState;
 
 /// The board strip above the board.
@@ -17,12 +16,12 @@ use crate::views::AppState;
 /// The actions mirror the repository: a new board is created in the workspace's
 /// server workspace, a copy gets a new id and keeps its provenance, and a
 /// locked board refuses edits until it is unlocked or copied.
-pub fn boards_bar(ctx: AppCtx) -> impl IntoView {
-    let copy_active_board = crate::handlers::copy_active_board(ctx.state);
-    let move_active_board = crate::handlers::move_active_board(ctx.state);
-    let new_board = crate::handlers::new_board(ctx.state);
-    let select_board = crate::handlers::select_board(ctx.state);
-    let toggle_active_board_lock = crate::handlers::toggle_active_board_lock(ctx.state);
+pub fn boards_bar(ctx: AppState) -> impl IntoView {
+    let copy_active_board = crate::handlers::copy_active_board(ctx);
+    let move_active_board = crate::handlers::move_active_board(ctx);
+    let new_board = crate::handlers::new_board(ctx);
+    let select_board = crate::handlers::select_board(ctx);
+    let toggle_active_board_lock = crate::handlers::toggle_active_board_lock(ctx);
     let AppState {
         active_ws,
         ai_session_id,
@@ -33,7 +32,7 @@ pub fn boards_bar(ctx: AppCtx) -> impl IntoView {
         language,
         workspaces,
         ..
-    } = ctx.state;
+    } = ctx;
 
     let current = move || {
         workspaces

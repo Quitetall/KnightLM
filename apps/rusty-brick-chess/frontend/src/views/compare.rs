@@ -10,10 +10,10 @@ use leptos::prelude::*;
 use crate::api::{self, StudyInfo};
 use crate::i18n;
 use crate::model::Tab;
-use crate::views::AppCtx;
+use crate::views::AppState;
 
 #[component]
-pub fn CompareView(ctx: AppCtx) -> impl IntoView {
+pub fn CompareView(ctx: AppState) -> impl IntoView {
     let tasks = Tasks::new();
     let language = ctx.language;
     let message = ctx.status;
@@ -163,7 +163,7 @@ pub fn CompareView(ctx: AppCtx) -> impl IntoView {
                             name(&l),
                             name(&r)
                         ));
-                        crate::handlers::switch_tab(ctx.state)(Tab::Assistant);
+                        crate::handlers::switch_tab(ctx)(Tab::Assistant);
                     }
                 >
                     {move || t("compare.ask")}

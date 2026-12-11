@@ -73,11 +73,9 @@ pub(crate) fn apply_ai_action(s: AppState) -> impl Fn(serde_json::Value) + Copy 
     }
 }
 
-pub(crate) fn send_chat(
-    s: AppState,
-    analysis_position: Memo<AnalysisPosition>,
-) -> impl Fn() + Copy + 'static {
+pub(crate) fn send_chat(s: AppState) -> impl Fn() + Copy + 'static {
     let AppState {
+        analysis_position,
         chat_messages,
         chat_reply,
         chat_text,

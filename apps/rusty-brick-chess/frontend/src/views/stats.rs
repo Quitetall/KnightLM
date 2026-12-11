@@ -3,9 +3,9 @@
 use leptos::prelude::*;
 
 use crate::i18n;
-use crate::views::AppCtx;
+use crate::views::AppState;
 
-pub fn stats_view(ctx: AppCtx) -> impl IntoView {
+pub fn stats_view(ctx: AppState) -> impl IntoView {
     let card = |label: &'static str, value: i64| {
         view! {
             <div class="stat-card">

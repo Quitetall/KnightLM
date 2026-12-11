@@ -53,6 +53,7 @@ pub fn App() -> impl IntoView {
         lang: state.language.into(),
     });
     let AppState {
+        analysis_position,
         tab,
         workspaces,
         active_ws,
@@ -133,7 +134,6 @@ pub fn App() -> impl IntoView {
         session_save,
         ..
     } = state;
-    let opening_fen = RwSignal::new(START_FEN.to_string());
 
     let reload = handlers::reload(state);
     // The startup load; every filter control reloads by itself.
@@ -477,23 +477,6 @@ pub fn App() -> impl IntoView {
         on_drop.forget();
     }
 
-    let analysis_position = Memo::new(move |_| {
-        let workspace = active_ws.get();
-        AnalysisPosition {
-            workspace,
-            board: workspaces.with(|items| {
-                items
-                    .iter()
-                    .find(|item| item.key == workspace)
-                    .and_then(Workspace::active_board_ref)
-                    .map(|board| board.id.clone())
-            }),
-            fen: fen.get(),
-            variant: board_variant.get(),
-            ply: tree_ply.get(),
-            node: tree_current.get(),
-        }
-    });
     // The displayed score and lines belong to the position used in the request.
     Effect::new(move |_| {
         analysis_position.track();
@@ -594,34 +577,28 @@ pub fn App() -> impl IntoView {
 
     global_keys(state);
 
-    let app_ctx = views::AppCtx {
-        state,
-        analysis_position,
-        opening_fen,
-        detailed_workspaces: RwSignal::new(std::collections::BTreeSet::new()),
-    };
-    let home_view = move || views::home::home(app_ctx);
+    let home_view = move || views::home::home(state);
 
-    let database_view = move || views::database::database(app_ctx);
+    let database_view = move || views::database::database(state);
 
-    let analysis_view = move || views::analysis::analysis(app_ctx);
+    let analysis_view = move || views::analysis::analysis(state);
 
-    let assistant_view = move || views::assistant::assistant(app_ctx);
-    let play_view = move || views::play::play(app_ctx);
+    let assistant_view = move || views::assistant::assistant(state);
+    let play_view = move || views::play::play(state);
 
-    let practice_view = move || views::practice::practice(app_ctx);
+    let practice_view = move || views::practice::practice(state);
     let study_view = move || {
         view! { <views::study::StudyView language=language message=status open_in_analysis=UnsyncCallback::new(open_study_board) /> }
     };
     let compare_view = move || {
-        view! { <views::compare::CompareView ctx=app_ctx /> }
+        view! { <views::compare::CompareView ctx=state /> }
     };
 
-    let opening_view = move || views::opening::opening(app_ctx);
+    let opening_view = move || views::opening::opening(state);
 
-    let puzzle_view = move || views::puzzle::puzzle(app_ctx);
+    let puzzle_view = move || views::puzzle::puzzle(state);
 
-    let settings_view = move || views::settings::settings(app_ctx);
+    let settings_view = move || views::settings::settings(state);
 
     view! {
         <a class="skip-link" href="#app-main">{move || i18n::t(&language.get(), "a11y.skip")}</a>
@@ -771,12 +748,12 @@ pub fn App() -> impl IntoView {
                         }
                     })
                 }}
-                {views::workspaces::workspaces_bar(app_ctx)}
+                {views::workspaces::workspaces_bar(state)}
                 // Stored boards belong to the analysis workspace, so the strip
                 // only appears where a board is on screen.
                 {move || {
                     if tab.get() == Tab::Analysis {
-                        views::boards::boards_bar(app_ctx).into_any()
+                        views::boards::boards_bar(state).into_any()
                     } else {
                         ().into_any()
                     }
@@ -784,10 +761,10 @@ pub fn App() -> impl IntoView {
                 {move || match tab.get() {
                     Tab::Home => home_view().into_any(),
                     Tab::Train => views::home::hub(
-                        app_ctx, Tab::Train, &[Tab::Puzzles, Tab::Openings, Tab::Study, Tab::Practice],
+                        state, Tab::Train, &[Tab::Puzzles, Tab::Openings, Tab::Study, Tab::Practice],
                     ).into_any(),
                     Tab::Workbench => views::home::hub(
-                        app_ctx, Tab::Workbench, &[Tab::Review, Tab::Analysis, Tab::Database, Tab::Engines, Tab::Tournaments, Tab::Assistant, Tab::Compare, Tab::Stats],
+                        state, Tab::Workbench, &[Tab::Review, Tab::Analysis, Tab::Database, Tab::Engines, Tab::Tournaments, Tab::Assistant, Tab::Compare, Tab::Stats],
                     ).into_any(),
                     Tab::Engines => view! {
                         <section class="panel destination-hub">
@@ -806,13 +783,13 @@ pub fn App() -> impl IntoView {
                             </div>
                         </section>
                     }.into_any(),
-                    Tab::Tournaments => views::tournaments::tournaments(app_ctx).into_any(),
+                    Tab::Tournaments => views::tournaments::tournaments(state).into_any(),
                     Tab::Database => database_view().into_any(),
                     Tab::Analysis => view! {
-                        {move || views::text_mode::on().get().then(|| views::text_mode::panel(app_ctx))}
+                        {move || views::text_mode::on().get().then(|| views::text_mode::panel(state))}
                         {analysis_view()}
                     }.into_any(),
-                    Tab::Review => views::review::review(app_ctx).into_any(),
+                    Tab::Review => views::review::review(state).into_any(),
                     Tab::Assistant => assistant_view().into_any(),
                     Tab::Play => play_view().into_any(),
                     Tab::Study => study_view().into_any(),
@@ -820,14 +797,14 @@ pub fn App() -> impl IntoView {
                     Tab::Practice => practice_view().into_any(),
                     Tab::Openings => opening_view().into_any(),
                     Tab::Puzzles => puzzle_view().into_any(),
-                    Tab::Stats => views::stats::stats_view(app_ctx).into_any(),
+                    Tab::Stats => views::stats::stats_view(state).into_any(),
                     Tab::Settings => settings_view().into_any(),
-                    Tab::Blank => views::newtab::new_tab(app_ctx).into_any(),
+                    Tab::Blank => views::newtab::new_tab(state).into_any(),
                 }}
             </main>
         </div>
-        {views::command::command_bar(app_ctx)}
-        {views::command::shortcut_sheet(app_ctx)}
+        {views::command::command_bar(state)}
+        {views::command::shortcut_sheet(state)}
     }
 }
 
