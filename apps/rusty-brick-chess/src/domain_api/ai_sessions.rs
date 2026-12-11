@@ -291,7 +291,9 @@ async fn run_ai_turn(
     // One token per running turn; `POST /cancel` finds it in the registry.
     let cancel = rbc_ai::provider::Cancellation::new();
     let slot = TurnSlot::claim(&state.turn_cancels, &id, cancel.clone())?;
-    // Read after the claim, so the tokens the previous turn spent are counted.
+    // Read after the claim, so the budget check sees the newest token count. A
+    // turn adds its tokens just after it frees its slot, so one sent right
+    // behind it can still miss them.
     let session = state.db.ai_session(&id)?.ok_or(ApiError::NotFound)?;
     // A session can carry its own ceiling. A spent budget refuses the turn with
     // a reason instead of half-running it.
