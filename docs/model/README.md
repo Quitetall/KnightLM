@@ -99,7 +99,8 @@ The GPU work of `model.train.run` happens in the BLUT recipe `knightlm_lora`
 bases (`bases.py`), the CPU preflight (`preflight.py`), resume state (`resume.py`) and loss masks
 (`segments.py`). `model/tests/` holds shared fixtures and cross-module tests. `model/blut_train/` holds the bodies of
 the training loops as functions BLUT's generic trainer can call; `model.blut_train.test_golden` pins what the move-head
-loop computes, bit for bit.
+loop computes, bit for bit. `model.blut_train.test_parity` checks that the generic trainer, with the move-head
+ingredients of `knightlm_blut.joint` (apps/blut-knightlm), trains the same way as the loop, step for step.
 
 ### 5. Evaluation (`model/eval/`)
 
