@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use serde_json::json;
 
 use super::extract::extract_adapter;
-use super::{Activity, Phase, Runtime, coded, failed};
+use super::{Activity, Code, Phase, Runtime, coded, failed};
 
 impl Runtime {
     /// Start installing in the background. Returns at once; poll [`Runtime::phase`].
@@ -24,7 +24,7 @@ impl Runtime {
                 Activity::Idle | Activity::Failed { .. } => None,
             };
             if let Some(reason) = busy {
-                return Err(coded("busy", reason));
+                return Err(coded(Code::Busy, reason));
             }
             inner.activity = Activity::Installing(Phase::Downloading {
                 bytes: 0,
@@ -52,7 +52,7 @@ impl Runtime {
                 inner.activity = Activity::Idle;
                 inner.python = None;
             }
-            Err(error) => inner.activity = failed(&error, "install_failed"),
+            Err(error) => inner.activity = failed(&error, Code::InstallFailed),
         }
     }
 
@@ -132,7 +132,7 @@ impl Runtime {
         let adapter_stage = staging.join("adapter").join(&manifest.adapter.dir);
         extract_adapter(&tgz, &adapter_stage, &manifest.adapter).map_err(|e| {
             coded(
-                "adapter_invalid",
+                Code::AdapterInvalid,
                 format!("The adapter archive was refused: {e:#}"),
             )
         })?;
@@ -177,7 +177,13 @@ mod tests {
         runtime.record_install(|| panic!("no thread to read pip's output"));
         let phase = runtime.phase();
         assert!(
-            matches!(&phase, Phase::Error { code, .. } if code == "install_failed"),
+            matches!(
+                phase,
+                Phase::Error {
+                    code: Code::InstallFailed,
+                    ..
+                }
+            ),
             "{phase:?}"
         );
     }

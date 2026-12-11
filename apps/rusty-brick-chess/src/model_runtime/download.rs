@@ -6,7 +6,7 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use sha2::{Digest, Sha256};
 
-use super::{Phase, Runtime, coded};
+use super::{Code, Phase, Runtime, coded};
 
 pub fn sha256_file(path: &Path) -> Result<String> {
     let mut file = std::fs::File::open(path)?;
@@ -115,7 +115,7 @@ impl Runtime {
     ) -> Result<()> {
         let fail = |e: anyhow::Error| {
             coded(
-                "download_failed",
+                Code::DownloadFailed,
                 format!(
                     "Downloading {label} failed: {e:#}. Check your connection and press Get the model again; the download resumes."
                 ),
@@ -136,7 +136,7 @@ impl Runtime {
         if let Err(error) = verify_file(part, size, sha) {
             let _ = std::fs::remove_file(part);
             return Err(coded(
-                "hash_mismatch",
+                Code::HashMismatch,
                 format!(
                     "{label} did not match its pinned checksum and was discarded ({error:#}). Press Get the model again."
                 ),

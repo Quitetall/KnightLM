@@ -117,9 +117,31 @@ pub enum Phase {
         url: String,
     },
     Error {
-        code: String,
+        code: Code,
         message: String,
     },
+}
+
+/// Why a step failed, as the status reports it (`phase.code`). `http::refusal` gives each one its
+/// HTTP status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Code {
+    Busy,
+    NotInstalled,
+    StartCancelled,
+    PythonMissing,
+    PythonSetupFailed,
+    DownloadFailed,
+    HashMismatch,
+    AdapterInvalid,
+    ModelCodeMissing,
+    ServerExited,
+    StartTimeout,
+    /// An install that failed with no code of its own.
+    InstallFailed,
+    /// A start that failed with no code of its own.
+    StartFailed,
 }
 
 /// What the runtime is doing. `Phase::Ready` and `Phase::NotInstalled` are never stored:
@@ -131,7 +153,7 @@ enum Activity {
     Starting,
     Running(RunningChild),
     Failed {
-        code: String,
+        code: Code,
         message: String,
     },
 }
@@ -202,26 +224,26 @@ pub fn shutdown_all() {
 
 /// An error with a stable code, carried through `anyhow`.
 #[derive(Debug)]
-struct Coded(String, String);
+struct Coded(Code, String);
 impl std::fmt::Display for Coded {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.1)
     }
 }
 impl std::error::Error for Coded {}
-fn coded(code: &str, message: impl Into<String>) -> anyhow::Error {
-    anyhow::Error::new(Coded(code.to_string(), message.into()))
+fn coded(code: Code, message: impl Into<String>) -> anyhow::Error {
+    anyhow::Error::new(Coded(code, message.into()))
 }
 
 /// What a failed step leaves behind for the next status: the error's own code, else `code`.
-fn failed(error: &anyhow::Error, code: &str) -> Activity {
+fn failed(error: &anyhow::Error, code: Code) -> Activity {
     match error.downcast_ref::<Coded>() {
         Some(Coded(code, message)) => Activity::Failed {
-            code: code.clone(),
+            code: *code,
             message: message.clone(),
         },
         None => Activity::Failed {
-            code: code.to_string(),
+            code,
             message: format!("{error:#}"),
         },
     }
@@ -285,7 +307,7 @@ impl Runtime {
             && !matches!(running.child.try_wait(), Ok(None))
         {
             inner.activity = Activity::Failed {
-                code: "server_exited".into(),
+                code: Code::ServerExited,
                 message: "The model server stopped unexpectedly. Press Play to start it again."
                     .into(),
             };
@@ -302,7 +324,7 @@ impl Runtime {
                 url: running.url.clone(),
             },
             Activity::Failed { code, message } => Phase::Error {
-                code: code.clone(),
+                code: *code,
                 message: message.clone(),
             },
             Activity::Idle if self.files_installed() => Phase::Ready,
@@ -314,6 +336,39 @@ impl Runtime {
     fn set_phase(&self, phase: Phase) {
         if let Activity::Installing(progress) = &mut self.inner().activity {
             *progress = phase;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_code_keeps_the_name_the_status_reports() {
+        for (code, name) in [
+            (Code::Busy, "busy"),
+            (Code::NotInstalled, "not_installed"),
+            (Code::StartCancelled, "start_cancelled"),
+            (Code::PythonMissing, "python_missing"),
+            (Code::PythonSetupFailed, "python_setup_failed"),
+            (Code::DownloadFailed, "download_failed"),
+            (Code::HashMismatch, "hash_mismatch"),
+            (Code::AdapterInvalid, "adapter_invalid"),
+            (Code::ModelCodeMissing, "model_code_missing"),
+            (Code::ServerExited, "server_exited"),
+            (Code::StartTimeout, "start_timeout"),
+            (Code::InstallFailed, "install_failed"),
+            (Code::StartFailed, "start_failed"),
+        ] {
+            let phase = Phase::Error {
+                code,
+                message: "m".into(),
+            };
+            assert_eq!(
+                serde_json::to_value(&phase).unwrap(),
+                serde_json::json!({"state": "error", "code": name, "message": "m"})
+            );
         }
     }
 }

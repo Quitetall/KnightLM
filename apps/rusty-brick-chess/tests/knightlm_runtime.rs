@@ -384,7 +384,7 @@ async fn install_downloads_verifies_and_only_then_is_ready() {
                 saw_ready = true;
                 break;
             }
-            Phase::Error { code, message } => panic!("{code}: {message}"),
+            Phase::Error { code, message } => panic!("{code:?}: {message}"),
             Phase::NotInstalled
             | Phase::Downloading { .. }
             | Phase::Verifying

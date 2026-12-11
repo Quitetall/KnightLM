@@ -9,7 +9,7 @@ use anyhow::{Context, Result, ensure};
 
 use super::extract::extract_python;
 use super::python::{self, Candidate, Kind, PythonInfo};
-use super::{Phase, Runtime, coded};
+use super::{Code, Phase, Runtime, coded};
 
 impl Runtime {
     fn requirements_file(&self) -> Result<PathBuf> {
@@ -64,7 +64,7 @@ impl Runtime {
             .python_for(python::host_target())
             .ok_or_else(|| {
                 coded(
-                    "python_missing",
+                    Code::PythonMissing,
                     "Python 3.10 to 3.13 was not found, and this computer has no built-in download of it. Install Python from python.org (or set RBC_KNIGHTLM_PYTHON), then press Get the model again.",
                 )
             })?;
@@ -88,7 +88,7 @@ impl Runtime {
         let _ = std::fs::remove_dir_all(&staging);
         extract_python(&tgz, &staging).map_err(|e| {
             coded(
-                "python_setup_failed",
+                Code::PythonSetupFailed,
                 format!("The downloaded Python could not be unpacked: {e:#}"),
             )
         })?;
@@ -100,7 +100,7 @@ impl Runtime {
         match python::probe_version(&exe) {
             Some(version) if python::suitable(Kind::Private, version) => Ok(exe),
             _ => Err(coded(
-                "python_setup_failed",
+                Code::PythonSetupFailed,
                 "The downloaded Python does not run on this computer. Install Python 3.10 to 3.13 from python.org, then press Get the model again.",
             )),
         }
@@ -197,7 +197,7 @@ impl Runtime {
         }
         if self.config.fake {
             return Err(coded(
-                "python_missing",
+                Code::PythonMissing,
                 "The fake model server needs Python with fastapi and uvicorn.",
             ));
         }
@@ -233,7 +233,7 @@ impl Runtime {
         }
         if let Err(error) = made {
             return Err(coded(
-                "python_setup_failed",
+                Code::PythonSetupFailed,
                 format!(
                     "Python could not create its environment ({error:#}). Run this once, then try again: {}",
                     self.manual_command()
@@ -250,7 +250,7 @@ impl Runtime {
         });
         if let Err(error) = self.run_pip(&venv_python, &requirements) {
             return Err(coded(
-                "python_setup_failed",
+                Code::PythonSetupFailed,
                 format!(
                     "Installing the Python packages failed (is the network up? {error:#}). Run this once, then try again: {}",
                     self.manual_command()

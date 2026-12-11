@@ -7,12 +7,12 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 
-use super::{Activity, RunningChild, Runtime, coded, failed};
+use super::{Activity, Code, RunningChild, Runtime, coded, failed};
 use crate::api::lock;
 
 fn stopped_while_starting() -> anyhow::Error {
     coded(
-        "start_cancelled",
+        Code::StartCancelled,
         "The model was stopped while it was starting.",
     )
 }
@@ -48,7 +48,7 @@ impl Runtime {
         options.push(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")));
         options.into_iter().find(|dir| has(dir)).ok_or_else(|| {
             coded(
-                "model_code_missing",
+                Code::ModelCodeMissing,
                 "The model server code is not installed with this app.",
             )
         })
@@ -71,7 +71,7 @@ impl Runtime {
                     return Ok(url);
                 }
                 Activity::Installing(_) => {
-                    return Err(coded("busy", "the model is still being installed"));
+                    return Err(coded(Code::Busy, "the model is still being installed"));
                 }
                 _ => inner.activity = Activity::Starting,
             }
@@ -90,7 +90,7 @@ impl Runtime {
                 Ok(url)
             }
             Err(error) => {
-                inner.activity = failed(&error, "start_failed");
+                inner.activity = failed(&error, Code::StartFailed);
                 Err(error)
             }
         }
@@ -100,14 +100,14 @@ impl Runtime {
     fn spawn_and_wait(&self, stops: u64) -> Result<RunningChild> {
         if !self.files_installed() {
             return Err(coded(
-                "not_installed",
+                Code::NotInstalled,
                 "The model is not installed yet. Press Get the model first.",
             ));
         }
         let python = self.python_info(true);
         let Some(path) = python.path.clone().filter(|_| python.ready) else {
             return Err(coded(
-                "python_missing",
+                Code::PythonMissing,
                 format!(
                     "Python with the model's packages was not found. Run this once, then try again: {}",
                     self.manual_command()
@@ -161,7 +161,7 @@ runpy.run_module(m,run_name='__main__',alter_sys=True)\n";
             }
             if let Ok(Some(status)) = running.child.try_wait() {
                 return Err(coded(
-                    "server_exited",
+                    Code::ServerExited,
                     format!(
                         "The model server exited while starting ({status}). Try Get the model again to repair the install."
                     ),
@@ -172,7 +172,7 @@ runpy.run_module(m,run_name='__main__',alter_sys=True)\n";
             }
             if Instant::now() > deadline {
                 return Err(coded(
-                    "start_timeout",
+                    Code::StartTimeout,
                     "The model server did not become ready in time.",
                 ));
             }

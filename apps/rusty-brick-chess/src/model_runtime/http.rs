@@ -6,7 +6,7 @@ use axum::Json;
 use axum::extract::State;
 use serde_json::{Value, json};
 
-use super::{Coded, Runtime, host_target, runtime_for};
+use super::{Code, Coded, Runtime, host_target, runtime_for};
 use crate::api::{ApiError, AppState, blocking};
 
 impl Runtime {
@@ -46,12 +46,23 @@ fn runtime(state: &AppState) -> Result<Arc<Runtime>, ApiError> {
 /// A failed start or install as the client sees it. What the runtime's state does not allow is a
 /// conflict; a server that could not be brought up is a failure upstream.
 fn refusal(error: anyhow::Error) -> ApiError {
-    match error.downcast_ref::<Coded>() {
-        Some(Coded(code, message)) => match code.as_str() {
-            "busy" | "not_installed" | "start_cancelled" => ApiError::Conflict(message.clone()),
-            _ => ApiError::Upstream(message.clone()),
-        },
-        None => ApiError::Internal(error),
+    let Some(Coded(code, message)) = error.downcast_ref::<Coded>() else {
+        return ApiError::Internal(error);
+    };
+    let message = message.clone();
+    // Every code is listed, so a new one cannot compile without a status.
+    match code {
+        Code::Busy | Code::NotInstalled | Code::StartCancelled => ApiError::Conflict(message),
+        Code::PythonMissing
+        | Code::PythonSetupFailed
+        | Code::DownloadFailed
+        | Code::HashMismatch
+        | Code::AdapterInvalid
+        | Code::ModelCodeMissing
+        | Code::ServerExited
+        | Code::StartTimeout
+        | Code::InstallFailed
+        | Code::StartFailed => ApiError::Upstream(message),
     }
 }
 
