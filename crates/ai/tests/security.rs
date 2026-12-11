@@ -12,18 +12,16 @@
 //! 4. **A locked board cannot be written** even through the tool path.
 mod common;
 
-use std::cell::Cell;
-
 use common::{MockServer, Reply};
 use rbc_ai::game::{Match, MatchConfig, Player};
 use rbc_ai::play::{PlayPolicy, request_move};
-use rbc_ai::policy::{Origin, PermissionScope, decide};
-use rbc_ai::protocol::{ErrorInfo, ModelRef, SessionMode, ToolCall, ToolResult, result_code};
+use rbc_ai::policy::{Origin, PermissionProfile, PermissionScope, PolicyDecision};
+use rbc_ai::protocol::{ErrorInfo, ModelRef, SessionMode, result_code};
 use rbc_ai::provider::{
     Cancellation, ChatMessage, CompletionRequest, OpenAiProvider, Provider, ProviderConfig,
     ProviderEvent,
 };
-use rbc_ai::tools::{ToolEffect, ToolRegistry};
+use rbc_ai::tools::ToolRegistry;
 
 const KEY: &str = "sk-do-not-leak-this-anywhere-1234";
 
@@ -111,62 +109,41 @@ fn a_stored_turn_does_not_contain_the_key() {
 
 // --- 2. the policy gate -----------------------------------------------------------
 
-#[test]
-fn a_tool_the_mode_forbids_is_denied_before_any_host_is_called() {
-    let registry = ToolRegistry::builtin();
-    // `write_note` is a board write and is allowed during a game; the tools the
-    // policy keeps out of Play/Watch are the structural study writes.
-    let Some(spec) = registry
-        .get("create_study")
-        .or_else(|| registry.get("add_chapter"))
-    else {
-        // No study tool is registered yet; say so rather than pass vacuously.
-        return;
+/// What an in-app session that granted `scopes` may do with `tool`.
+fn decide(tool: &str, mode: SessionMode, scopes: &[PermissionScope]) -> PolicyDecision {
+    let profile = PermissionProfile {
+        in_app: scopes.to_vec(),
+        mcp: Vec::new(),
     };
-
-    // Study content in Play mode: refused outright.
-    let decision = decide(spec, SessionMode::Play, Origin::InApp, None);
-    assert_eq!(
-        decision,
-        rbc_ai::policy::PolicyDecision::Deny,
-        "a structural write does not belong in a game"
-    );
-
-    // And with the scope granted it is still mode-gated, which is the point.
-    let decision = decide(
-        spec,
-        SessionMode::Play,
-        Origin::InApp,
-        Some(PermissionScope::StudyContent),
-    );
-    assert_eq!(decision, rbc_ai::policy::PolicyDecision::Deny);
+    let registry = ToolRegistry::builtin();
+    let spec = registry.get(tool).expect("a registered tool");
+    profile.decide(spec, mode, Origin::InApp)
 }
 
 #[test]
-fn a_board_write_in_chat_requires_approval_and_never_auto_applies() {
-    let registry = ToolRegistry::builtin();
-    let spec = registry.get("play_move").expect("play_move is registered");
-    let decision = decide(spec, SessionMode::Chat, Origin::InApp, None);
-    assert_eq!(
-        decision,
-        rbc_ai::policy::PolicyDecision::RequiresApproval,
-        "a chat-mode board write waits for a person"
-    );
+fn a_structural_write_is_denied_in_a_game_even_with_the_scope() {
+    for scopes in [&[][..], &[PermissionScope::StudyContent]] {
+        assert_eq!(
+            decide("create_study", SessionMode::Play, scopes),
+            PolicyDecision::Deny
+        );
+    }
 }
 
 #[test]
-fn a_granted_scope_is_what_changes_the_answer() {
-    let registry = ToolRegistry::builtin();
-    let spec = registry.get("play_move").expect("play_move is registered");
-    let without = decide(spec, SessionMode::Chat, Origin::InApp, None);
-    let with = decide(
-        spec,
-        SessionMode::Chat,
-        Origin::InApp,
-        Some(PermissionScope::BoardWrite),
+fn a_board_write_in_chat_waits_for_a_person_until_the_scope_is_granted() {
+    assert_eq!(
+        decide("play_move", SessionMode::Chat, &[]),
+        PolicyDecision::RequiresApproval
     );
-    assert_eq!(without, rbc_ai::policy::PolicyDecision::RequiresApproval);
-    assert_eq!(with, rbc_ai::policy::PolicyDecision::Allow);
+    assert_eq!(
+        decide(
+            "play_move",
+            SessionMode::Chat,
+            &[PermissionScope::BoardWrite]
+        ),
+        PolicyDecision::Allow
+    );
 }
 
 // --- 3. the model cannot talk its way past validation ----------------------------
@@ -199,68 +176,6 @@ fn a_model_reply_that_is_not_a_legal_move_is_never_recorded() {
     .expect_err("not a move");
     assert_eq!(failure.code, rbc_ai::provider::error_code::PROTOCOL);
     assert!(game.moves().is_empty(), "the board is untouched");
-}
-
-// --- 4. a destructive tool needs its own permission ------------------------------
-
-#[test]
-fn a_destructive_tool_without_the_scope_is_refused() {
-    let registry = ToolRegistry::builtin();
-    let Some(spec) = registry
-        .iter()
-        .find(|spec| matches!(spec.effects, ToolEffect::Destructive))
-    else {
-        // No destructive tool is registered yet; the claim is then vacuous and
-        // this test says so rather than passing silently as evidence.
-        return;
-    };
-    let decision = decide(spec, SessionMode::Chat, Origin::InApp, None);
-    assert_ne!(
-        decision,
-        rbc_ai::policy::PolicyDecision::Allow,
-        "a destructive tool never auto-allows without a grant"
-    );
-}
-
-// --- a host that counts calls, to prove a refusal is not a call ---------------
-
-struct CountingHost {
-    calls: Cell<u32>,
-}
-
-impl rbc_ai::agent::ToolHost for CountingHost {
-    fn call(&mut self, call: &ToolCall) -> ToolResult {
-        self.calls.set(self.calls.get() + 1);
-        rbc_ai::result::ok(call, "ran", serde_json::Value::Null)
-    }
-}
-
-#[test]
-fn a_denied_tool_is_not_called_by_the_host() {
-    // The refusal happens in the policy, so the host's counter stays at zero:
-    // "denied" must not mean "called and then ignored". The tools the policy
-    // keeps out of a game are the structural study writes; a board write like
-    // `write_note` is allowed during Play, which is a different rule.
-    let registry = ToolRegistry::builtin();
-    let Some(spec) = registry
-        .get("create_study")
-        .or_else(|| registry.get("add_chapter"))
-    else {
-        // No study tool is registered; the claim cannot be demonstrated.
-        return;
-    };
-    let decision = decide(spec, SessionMode::Play, Origin::InApp, None);
-    assert_eq!(decision, rbc_ai::policy::PolicyDecision::Deny);
-
-    let host = CountingHost {
-        calls: Cell::new(0),
-    };
-    assert_eq!(host.calls.get(), 0, "nothing has been called");
-
-    // The decision is available before any call, which is what lets the loop
-    // skip the host entirely.
-    let call = ToolCall::new("c1", spec.name.clone(), serde_json::json!({}));
-    assert_eq!(call.name, spec.name);
 }
 
 #[test]

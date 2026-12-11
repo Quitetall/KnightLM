@@ -1,69 +1,39 @@
 //! Authoring a study through the permission gate: a study write is not a board
 //! write, and it must not slip through on a board grant.
 
-use rbc_ai::policy::{Origin, PermissionProfile, PermissionScope, PolicyDecision, decide};
+use rbc_ai::policy::{Origin, PermissionProfile, PermissionScope, PolicyDecision};
 use rbc_ai::protocol::SessionMode;
 use rbc_ai::tools::ToolRegistry;
 
 const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
-// A copy of the spec is enough: `decide` only reads it.
-fn spec(name: &str) -> rbc_ai::tools::ToolSpec {
-    ToolRegistry::builtin()
-        .get(name)
-        .expect("a registered tool")
-        .clone()
+/// What a chat session that granted `scopes` may do with `tool`.
+fn decide(tool: &str, scopes: &[PermissionScope]) -> PolicyDecision {
+    let profile = PermissionProfile {
+        in_app: scopes.to_vec(),
+        mcp: Vec::new(),
+    };
+    let registry = ToolRegistry::builtin();
+    let spec = registry.get(tool).expect("a registered tool");
+    profile.decide(spec, SessionMode::Chat, Origin::InApp)
 }
 
 #[test]
 fn a_study_write_needs_the_study_scope_not_the_board_one() {
-    let create = spec("create_study");
-    // No grant: it waits for a person.
-    assert_eq!(
-        decide(&create, SessionMode::Chat, Origin::InApp, None),
-        PolicyDecision::RequiresApproval
-    );
-    // A board-write grant does not let study content through: they are different
-    // scopes because they are different promises.
-    assert_eq!(
-        decide(
-            &create,
-            SessionMode::Chat,
-            Origin::InApp,
-            Some(PermissionScope::BoardWrite)
-        ),
-        PolicyDecision::RequiresApproval,
-        "a board grant is not a study grant"
-    );
-    assert_eq!(
-        decide(
-            &create,
-            SessionMode::Chat,
-            Origin::InApp,
-            Some(PermissionScope::StudyContent)
-        ),
-        PolicyDecision::Allow
-    );
-}
-
-#[test]
-fn a_chapter_write_is_gated_the_same_way() {
-    let chapter = spec("add_chapter");
-    assert_eq!(
-        decide(&chapter, SessionMode::Chat, Origin::InApp, None),
-        PolicyDecision::RequiresApproval
-    );
-    let text = spec("write_study_text");
-    assert_eq!(
-        decide(
-            &text,
-            SessionMode::Chat,
-            Origin::InApp,
-            Some(PermissionScope::BoardWrite)
-        ),
-        PolicyDecision::RequiresApproval,
-        "text is study content"
-    );
+    for tool in ["create_study", "add_chapter", "write_study_text"] {
+        // No grant: it waits for a person.
+        assert_eq!(decide(tool, &[]), PolicyDecision::RequiresApproval);
+        // They are different scopes because they are different promises.
+        assert_eq!(
+            decide(tool, &[PermissionScope::BoardWrite]),
+            PolicyDecision::RequiresApproval,
+            "{tool}: a board grant is not a study grant"
+        );
+        assert_eq!(
+            decide(tool, &[PermissionScope::StudyContent]),
+            PolicyDecision::Allow
+        );
+    }
 }
 
 #[test]

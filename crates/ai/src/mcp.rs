@@ -17,7 +17,7 @@
 use serde_json::{Value, json};
 
 use crate::agent::ToolHost;
-use crate::policy::{Origin, PermissionProfile, PolicyDecision, decide};
+use crate::policy::{Origin, PermissionProfile, PolicyDecision};
 use crate::protocol::{SessionMode, ToolCall, result_code};
 use crate::tools::ToolRegistry;
 
@@ -231,16 +231,7 @@ fn tools_call(
     // The policy is applied here, not by the caller and not by the host: an MCP
     // call is not a privileged path. MCP has no session mode, which the policy
     // already knows, so the mode passed here only ever matters to in-app calls.
-    // `decide` takes the one scope a write needs, so ask the profile for each
-    // scope the tool's effect maps to and pass along whether any is granted.
-    let granted = [
-        crate::policy::PermissionScope::BoardWrite,
-        crate::policy::PermissionScope::StudyContent,
-        crate::policy::PermissionScope::Destructive,
-    ]
-    .into_iter()
-    .find(|scope| profile.grants(Origin::Mcp, *scope));
-    let result = match decide(spec, SessionMode::Chat, Origin::Mcp, granted) {
+    let result = match profile.decide(spec, SessionMode::Chat, Origin::Mcp) {
         PolicyDecision::Deny => crate::result::refused(
             &call,
             result_code::DENIED,
