@@ -202,8 +202,21 @@ pub fn Board(
         Effect::new(move |_| {
             if let Some((fen, variant)) = load_fen.get() {
                 widget.update(|w| {
+                    // On a board that takes premoves, the position changes under you as the
+                    // other side moves. A piece you picked up stays picked up while it still
+                    // stands on its square and can move.
+                    let held = premove.and_then(|_| {
+                        let square = w.selection()?.to_owned();
+                        let piece = w.scene().board[name_to_index(&square)?]?;
+                        Some((square, piece))
+                    });
                     w.apply(Command::SetVariant { variant });
                     w.apply(Command::LoadFen { fen });
+                    if let Some((square, piece)) = held
+                        && name_to_index(&square).and_then(|at| w.scene().board[at]) == Some(piece)
+                    {
+                        w.apply(Command::Select { square });
+                    }
                 });
             }
         });
