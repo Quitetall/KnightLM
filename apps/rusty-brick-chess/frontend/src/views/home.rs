@@ -55,15 +55,10 @@ pub fn hub(ctx: AppCtx, tab: Tab, tabs: &'static [Tab]) -> impl IntoView {
 
 pub fn home(ctx: AppCtx) -> impl IntoView {
     let AppState {
-        account_busy,
         account_import_max,
         account_msg,
-        accounts,
-        chesscom_user_input,
         home_recent,
         language,
-        lichess_token_input,
-        lichess_user_input,
         players,
         profile_name,
         profile_player,
@@ -83,13 +78,10 @@ pub fn home(ctx: AppCtx) -> impl IntoView {
             let _ = profile.try_set(Some(crate::api::profile(&player).await));
         });
     });
-    let import_account = move |a| ctx.import_account.run(a);
-    let link_account = move |a| ctx.link_account.run(a);
     let new_workspace = move || ctx.new_workspace.run(());
     let open_game = move |a| ctx.open_game.run(a);
     let persist_settings = move || ctx.persist_settings.run(());
     let switch_tab = move |a| ctx.switch_tab.run(a);
-    let unlink_account = move |a| ctx.unlink_account.run(a);
     view! {
         <section class="home">
             {crate::views::you::your_chess(ctx)}
@@ -175,139 +167,8 @@ pub fn home(ctx: AppCtx) -> impl IntoView {
             <div class="panel accounts">
                 <div class="panel-head"><h2>{move || i18n::t(&language.get(), "home.accounts")}</h2></div>
                 <div class="account-grid">
-                    {move || {
-                        let list = accounts.get();
-                        let lichess = list.iter().find(|a| a.provider == "lichess");
-                        let profile = lichess.and_then(|a| a.profile.clone());
-                        if lichess.map(|a| a.linked).unwrap_or(false) {
-                            view! {
-                                <div class="account-card">
-                                    <div class="account-head">
-                                        <span class="account-name">"Lichess"</span>
-                                        <span class="best">{profile.as_ref().map(|p| p.username.clone()).unwrap_or_default()}</span>
-                                    </div>
-                                    <div class="muted">
-                                        {profile
-                                            .as_ref()
-                                            .map(|p| {
-                                                let mut parts = Vec::new();
-                                                if let Some(name) = p.name.clone() { parts.push(name); }
-                                                if let Some(rating) = p.rating { parts.push(format!("{rating} blitz/rapid")); }
-                                                if let Some(games) = p.games { parts.push(format!("{games} games")); }
-                                                parts.join(" · ")
-                                            })
-                                            .unwrap_or_default()}
-                                    </div>
-                                    <div class="row-btns">
-                                        <button
-                                            disabled=move || account_busy.get()
-                                            on:click=move |_| import_account("lichess")
-                                        >
-                                            {move || i18n::t(&language.get(), "home.import_games")}
-                                        </button>
-                                        <button on:click=move |_| unlink_account("lichess")>{move || i18n::t(&language.get(), "home.unlink")}</button>
-                                    </div>
-                                </div>
-                            }
-                                .into_any()
-                        } else {
-                            view! {
-                                <div class="account-card">
-                                    <div class="account-head">
-                                        <span class="account-name">"Lichess"</span>
-                                    </div>
-                                    <div class="account-form">
-                                        <input
-                                            type="text"
-                                            placeholder=move || i18n::t(&language.get(), "home.lichess_user")
-                                            prop:value=move || lichess_user_input.get()
-                                            on:input=move |ev| lichess_user_input.set(event_target_value(&ev))
-                                        />
-                                        <input
-                                            type="text"
-                                            autocomplete="off"
-                                            placeholder=move || i18n::t(&language.get(), "home.token")
-                                            prop:value=move || lichess_token_input.get()
-                                            on:input=move |ev| lichess_token_input.set(event_target_value(&ev))
-                                        />
-                                        <button
-                                            disabled=move || account_busy.get()
-                                            on:click=move |_| link_account("lichess")
-                                        >
-                                            {move || i18n::t(&language.get(), "home.link")}
-                                        </button>
-                                    </div>
-                                    <div class="muted">
-                                        {move || i18n::t(&language.get(), "home.lichess_hint")}
-                                    </div>
-                                </div>
-                            }
-                                .into_any()
-                        }
-                    }}
-                    {move || {
-                        let list = accounts.get();
-                        let chesscom = list.iter().find(|a| a.provider == "chesscom");
-                        let profile = chesscom.and_then(|a| a.profile.clone());
-                        if chesscom.map(|a| a.linked).unwrap_or(false) {
-                            view! {
-                                <div class="account-card">
-                                    <div class="account-head">
-                                        <span class="account-name">"Chess.com"</span>
-                                        <span class="best">{profile.as_ref().map(|p| p.username.clone()).unwrap_or_default()}</span>
-                                    </div>
-                                    <div class="muted">
-                                        {profile
-                                            .as_ref()
-                                            .map(|p| {
-                                                let mut parts = Vec::new();
-                                                if let Some(name) = p.name.clone() { parts.push(name); }
-                                                if let Some(rating) = p.rating { parts.push(format!("{rating} blitz/rapid")); }
-                                                if let Some(status) = p.status.clone() { parts.push(status); }
-                                                parts.join(" · ")
-                                            })
-                                            .unwrap_or_default()}
-                                    </div>
-                                    <div class="row-btns">
-                                        <button
-                                            disabled=move || account_busy.get()
-                                            on:click=move |_| import_account("chesscom")
-                                        >
-                                            {move || i18n::t(&language.get(), "home.import_month")}
-                                        </button>
-                                        <button on:click=move |_| unlink_account("chesscom")>{move || i18n::t(&language.get(), "home.unlink")}</button>
-                                    </div>
-                                </div>
-                            }
-                                .into_any()
-                        } else {
-                            view! {
-                                <div class="account-card">
-                                    <div class="account-head">
-                                        <span class="account-name">"Chess.com"</span>
-                                    </div>
-                                    <div class="account-form">
-                                        <input
-                                            type="text"
-                                            placeholder=move || i18n::t(&language.get(), "home.chesscom_user")
-                                            prop:value=move || chesscom_user_input.get()
-                                            on:input=move |ev| chesscom_user_input.set(event_target_value(&ev))
-                                        />
-                                        <button
-                                            disabled=move || account_busy.get()
-                                            on:click=move |_| link_account("chesscom")
-                                        >
-                                            {move || i18n::t(&language.get(), "home.link")}
-                                        </button>
-                                    </div>
-                                    <div class="muted">
-                                        {move || i18n::t(&language.get(), "home.chesscom_hint")}
-                                    </div>
-                                </div>
-                            }
-                                .into_any()
-                        }
-                    }}
+                    {account_card(ctx, LICHESS, ctx.lichess_user_input, Some(ctx.lichess_token_input))}
+                    {account_card(ctx, CHESSCOM, ctx.chesscom_user_input, None)}
                 </div>
                 <div class="account-actions">
                     <label>
@@ -388,5 +249,131 @@ pub fn home(ctx: AppCtx) -> impl IntoView {
                 </div>
             </details>
         </section>
+    }
+}
+
+/// What differs between the account cards on Home.
+#[derive(Clone, Copy)]
+struct AccountKind {
+    provider: &'static str,
+    label: &'static str,
+    user_key: &'static str,
+    import_key: &'static str,
+    hint_key: &'static str,
+    /// The provider's own line about the player: Lichess counts games,
+    /// Chess.com says whether they are online.
+    detail: fn(&crate::api::AccountProfile) -> Option<String>,
+}
+
+const LICHESS: AccountKind = AccountKind {
+    provider: "lichess",
+    label: "Lichess",
+    user_key: "home.lichess_user",
+    import_key: "home.import_games",
+    hint_key: "home.lichess_hint",
+    detail: |p| p.games.map(|games| format!("{games} games")),
+};
+
+const CHESSCOM: AccountKind = AccountKind {
+    provider: "chesscom",
+    label: "Chess.com",
+    user_key: "home.chesscom_user",
+    import_key: "home.import_month",
+    hint_key: "home.chesscom_hint",
+    detail: |p| p.status.clone(),
+};
+
+/// A linked account with its import, or the form that links one. Only
+/// Lichess takes a token.
+fn account_card(
+    ctx: AppCtx,
+    kind: AccountKind,
+    user: RwSignal<String>,
+    token: Option<RwSignal<String>>,
+) -> impl IntoView {
+    let AppState {
+        account_busy,
+        accounts,
+        language,
+        ..
+    } = ctx.state;
+    let tr = move |key: &'static str| i18n::t(&language.get(), key);
+    move || {
+        let account =
+            accounts.with(|list| list.iter().find(|a| a.provider == kind.provider).cloned());
+        match account.filter(|a| a.linked) {
+            Some(account) => {
+                let profile = account.profile;
+                let username = profile
+                    .as_ref()
+                    .map(|p| p.username.clone())
+                    .unwrap_or_default();
+                let about = profile
+                    .as_ref()
+                    .map(|p| {
+                        [
+                            p.name.clone(),
+                            p.rating.map(|r| format!("{r} blitz/rapid")),
+                            (kind.detail)(p),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(" · ")
+                    })
+                    .unwrap_or_default();
+                view! {
+                    <div class="account-card">
+                        <div class="account-head">
+                            <span class="account-name">{kind.label}</span>
+                            <span class="best">{username}</span>
+                        </div>
+                        <div class="muted">{about}</div>
+                        <div class="row-btns">
+                            <button
+                                disabled=move || account_busy.get()
+                                on:click=move |_| ctx.import_account.run(kind.provider)
+                            >
+                                {move || tr(kind.import_key)}
+                            </button>
+                            <button on:click=move |_| ctx.unlink_account.run(kind.provider)>{move || tr("home.unlink")}</button>
+                        </div>
+                    </div>
+                }
+                .into_any()
+            }
+            None => view! {
+                <div class="account-card">
+                    <div class="account-head">
+                        <span class="account-name">{kind.label}</span>
+                    </div>
+                    <div class="account-form">
+                        <input
+                            type="text"
+                            placeholder=move || tr(kind.user_key)
+                            prop:value=move || user.get()
+                            on:input=move |ev| user.set(event_target_value(&ev))
+                        />
+                        {token.map(|token| view! {
+                            <input
+                                type="text"
+                                autocomplete="off"
+                                placeholder=move || tr("home.token")
+                                prop:value=move || token.get()
+                                on:input=move |ev| token.set(event_target_value(&ev))
+                            />
+                        })}
+                        <button
+                            disabled=move || account_busy.get()
+                            on:click=move |_| ctx.link_account.run(kind.provider)
+                        >
+                            {move || tr("home.link")}
+                        </button>
+                    </div>
+                    <div class="muted">{move || tr(kind.hint_key)}</div>
+                </div>
+            }
+            .into_any(),
+        }
     }
 }
