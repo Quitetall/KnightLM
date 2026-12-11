@@ -98,13 +98,13 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
             });
         }
     };
-    let add_engine = move |a| ctx.add_engine.run(a);
-    let download_vision = move |a| ctx.download_vision.run(a);
-    let persist_settings = move || ctx.persist_settings.run(());
-    let run_engine_test = move |a| ctx.run_engine_test.run(a);
-    let set_engine_option = move |a, b, c| ctx.set_engine_option.run((a, b, c));
-    let upload_piece_set = move |a| ctx.upload_piece_set.run(a);
-    let upload_sound = move |a| ctx.upload_sound.run(a);
+    let add_engine = crate::handlers::add_engine(ctx.state);
+    let download_vision = crate::handlers::download_vision(ctx.state);
+    let persist_settings = crate::handlers::persist_settings(ctx.state);
+    let run_engine_test = crate::handlers::run_engine_test(ctx.state);
+    let set_engine_option = crate::handlers::set_engine_option(ctx.state);
+    let upload_piece_set = crate::handlers::upload_piece_set(ctx.state);
+    let upload_sound = crate::handlers::upload_sound(ctx.state);
     // --- providers ------------------------------------------------------
     // A provider row names where an endpoint is and which secret it needs. The
     // secret is never typed here: `key_ref` is the *name* of an environment

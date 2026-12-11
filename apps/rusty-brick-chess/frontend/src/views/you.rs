@@ -62,9 +62,7 @@ impl Page {
 
     fn review(self, id: i64, white: &str, black: &str) {
         let lang = self.ctx.state.language.get_untracked();
-        self.ctx
-            .open_review
-            .run((id, review_title(&lang, white, black)));
+        crate::handlers::open_review(self.ctx.state)((id, review_title(&lang, white, black)));
     }
 
     fn load_live(self) {
@@ -173,10 +171,10 @@ fn hero(page: Page, last: Option<YourGame>) -> AnyView {
             <div class="home-card home-start">
                 <h2>{move || page.tr("you.start")}</h2>
                 <div class="home-actions">
-                    <button class="btn primary" data-home="play" on:click=move |_| ctx.switch_tab.run(Tab::Play)>
+                    <button class="btn primary" data-home="play" on:click=move |_| crate::handlers::switch_tab(ctx.state)(Tab::Play)>
                         {move || page.tr("you.play")}
                     </button>
-                    <button class="btn" data-home="puzzles" on:click=move |_| ctx.switch_tab.run(Tab::Puzzles)>
+                    <button class="btn" data-home="puzzles" on:click=move |_| crate::handlers::switch_tab(ctx.state)(Tab::Puzzles)>
                         {move || page.tr("home.solve")}
                     </button>
                 </div>
@@ -214,7 +212,7 @@ fn hero(page: Page, last: Option<YourGame>) -> AnyView {
                         data-home="resume"
                         on:click=move |_| {
                             ctx.state.play_match_id.set(Some(id.clone()));
-                            ctx.switch_tab.run(Tab::Play);
+                            crate::handlers::switch_tab(ctx.state)(Tab::Play);
                         }
                     >
                         {move || page.tr("you.resume")}
@@ -253,7 +251,7 @@ fn last_hero(page: Page, game: YourGame) -> impl IntoView {
                     {opening.map(|name| format!(" {name}."))}
                 </p>
                 <div class="home-actions">
-                    <button class="btn primary" data-home="play" on:click=move |_| ctx.switch_tab.run(Tab::Play)>
+                    <button class="btn primary" data-home="play" on:click=move |_| crate::handlers::switch_tab(ctx.state)(Tab::Play)>
                         {move || page.tr("you.play")}
                     </button>
                     <button class="btn" data-home="review-last" on:click=move |_| page.review(id, &white, &black)>
@@ -462,7 +460,7 @@ fn study_card(page: Page, study: InStudy) -> impl IntoView {
                     class="btn"
                     on:click=move |_| {
                         crate::views::study::open_next(&id);
-                        page.ctx.switch_tab.run(Tab::Study);
+                        crate::handlers::switch_tab(page.ctx.state)(Tab::Study);
                     }
                 >
                     {move || page.tr("you.study_open")}

@@ -143,7 +143,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
         ..
     } = ctx.state;
     let tasks = Tasks::new();
-    let pin_session = ctx.pin_session;
+    let pin_session = crate::handlers::pin_session(ctx.state);
     // The conversation this tab is pinned to, when it is a pinned tab.
     let active = active_ws.get_untracked();
     let pinned = workspaces.with_untracked(|list| {
@@ -857,7 +857,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                         <button
                                             title=move || i18n::t(&language.get(), "assistant.pin")
                                             aria-label=move || i18n::t(&language.get(), "assistant.pin")
-                                            on:click=move |_| pin_session.run(id_pin.clone())
+                                            on:click=move |_| pin_session(id_pin.clone())
                                         >
                                             "⧉"
                                         </button>
@@ -1649,7 +1649,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                         "KnightLM (LAMU)"
                     </button>
                     <button type="button" class="composer-play"
-                        on:click=move |_| ctx.switch_tab.run(crate::model::Tab::Play)>
+                        on:click=move |_| crate::handlers::switch_tab(ctx.state)(crate::model::Tab::Play)>
                         {move || i18n::t(&language.get(), "play.from_assistant")}
                     </button>
                     <label class="composer-temperature">

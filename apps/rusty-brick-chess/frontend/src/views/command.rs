@@ -141,7 +141,7 @@ fn items(ctx: AppCtx, query: &str) -> Vec<Item> {
 fn run(ctx: AppCtx, action: Action) {
     let state = ctx.state;
     match action {
-        Action::Go(tab) => ctx.switch_tab.run(tab),
+        Action::Go(tab) => crate::handlers::switch_tab(ctx.state)(tab),
         Action::NewTab => crate::handlers::new_blank_tab(state)(),
         Action::CloseTab => {
             let key = state.active_ws.get_untracked();
@@ -153,7 +153,7 @@ fn run(ctx: AppCtx, action: Action) {
         Action::TextMode(enabled) => {
             crate::views::text_mode::set(enabled);
             if enabled {
-                ctx.switch_tab.run(Tab::Analysis);
+                crate::handlers::switch_tab(ctx.state)(Tab::Analysis);
             }
         }
         Action::Look(look) => crate::handlers::set_look(state, look.to_string(), state.status),

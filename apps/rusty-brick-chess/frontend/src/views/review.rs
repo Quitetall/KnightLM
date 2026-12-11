@@ -133,7 +133,7 @@ fn choose(ctx: AppCtx) -> impl IntoView {
                                     <button
                                         class="newtab-game"
                                         data-review-game=g.id.to_string()
-                                        on:click=move |_| ctx.open_review.run((g.id, title.clone()))
+                                        on:click=move |_| crate::handlers::open_review(ctx.state)((g.id, title.clone()))
                                     >
                                         <span class="players">{label}</span>
                                         <span class="result">{g.result.clone()}</span>
@@ -145,7 +145,7 @@ fn choose(ctx: AppCtx) -> impl IntoView {
                         .collect_view()
                 }}
             </ul>
-            <button class="btn" on:click=move |_| ctx.switch_tab.run(Tab::Database)>
+            <button class="btn" on:click=move |_| crate::handlers::switch_tab(ctx.state)(Tab::Database)>
                 {move || tr("review.library")}
             </button>
         </section>
@@ -568,7 +568,7 @@ fn coach(rv: Review) -> impl IntoView {
                         <p>{tr("review.failed")}" "{error}</p>
                         <div class="row">
                             <button type="button" class="btn primary sm" on:click=move |_| rv.load()>{tr("review.retry")}</button>
-                            <button type="button" class="btn sm" on:click=move |_| rv.ctx.switch_tab.run(Tab::Settings)>{tr("review.settings")}</button>
+                            <button type="button" class="btn sm" on:click=move |_| crate::handlers::switch_tab(rv.ctx.state)(Tab::Settings)>{tr("review.settings")}</button>
                         </div>
                     </div>
                 }.into_any(),

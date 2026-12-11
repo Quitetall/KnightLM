@@ -101,38 +101,38 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
         vs_engine,
         ..
     } = ctx.state;
-    let add_game_to_collection = move |a| ctx.add_game_to_collection.run(a);
-    let add_game_to_repertoire = move |a| ctx.add_game_to_repertoire.run(a);
-    let add_line_to_repertoire = move |a| ctx.add_line_to_repertoire.run(a);
-    let annotate_game = move |a| ctx.annotate_game.run(a);
-    let apply_editor = move |a| ctx.apply_editor.run(a);
-    let apply_moves = move |a| ctx.apply_moves.run(a);
-    let choose_side = move |a| ctx.choose_side.run(a);
-    let classify = move |a| ctx.classify.run(a);
-    let console_send = move || ctx.console_send.run(());
-    let console_start = move |a| ctx.console_start.run(a);
-    let console_stop = move |a| ctx.console_stop.run(a);
-    let delete_current = move |a| ctx.delete_current.run(a);
-    let delete_tree_from_here = move |a| ctx.delete_tree_from_here.run(a);
-    let export_report = move |a| ctx.export_report.run(a);
-    let fetch_cloud = move |a| ctx.fetch_cloud.run(a);
-    let fetch_engine_lines = move |a| ctx.fetch_engine_lines.run(a);
-    let fetch_lines = move |a| ctx.fetch_lines.run(a);
-    let on_board_move = move |args| ctx.on_board_move.run(args);
-    let on_engine_play = move |args| ctx.on_engine_play.run(args);
-    let open_editor = move |a| ctx.open_editor.run(a);
-    let persist_settings = move || ctx.persist_settings.run(());
-    let probe_tablebase = move |a| ctx.probe_tablebase.run(a);
-    let promote_selected = move |a| ctx.promote_selected.run(a);
-    let run_analysis = move |a| ctx.run_analysis.run(a);
-    let save_annotation = move |a| ctx.save_annotation.run(a);
-    let save_tags = move |a| ctx.save_tags.run(a);
-    let scan_image = move |a| ctx.scan_image.run(a);
-    let select_node = move |a| ctx.select_node.run(a);
-    let send_chat = move || ctx.send_chat.run(());
-    let toggle_vs_engine = move |a| ctx.toggle_vs_engine.run(a);
-    let tree_nodes = move || ctx.tree_nodes.run(());
-    let truncate_moves = move |a| ctx.truncate_moves.run(a);
+    let add_game_to_collection = crate::handlers::add_game_to_collection(ctx.state);
+    let add_game_to_repertoire = crate::handlers::add_game_to_repertoire(ctx.state);
+    let add_line_to_repertoire = crate::handlers::add_line_to_repertoire(ctx.state);
+    let annotate_game = crate::handlers::annotate_game(ctx.state);
+    let apply_editor = crate::handlers::apply_editor(ctx.state);
+    let apply_moves = crate::handlers::apply_moves(ctx.state);
+    let choose_side = crate::handlers::choose_side(ctx.state);
+    let classify = crate::handlers::classify(ctx.state);
+    let console_send = crate::handlers::console_send(ctx.state);
+    let console_start = crate::handlers::console_start(ctx.state);
+    let console_stop = crate::handlers::console_stop(ctx.state);
+    let delete_current = crate::handlers::delete_current(ctx.state);
+    let delete_tree_from_here = crate::handlers::delete_tree_from_here(ctx.state);
+    let export_report = crate::handlers::export_report(ctx.state);
+    let fetch_cloud = crate::handlers::fetch_cloud(ctx.state, ctx.analysis_position);
+    let fetch_engine_lines = crate::handlers::fetch_engine_lines(ctx.state, ctx.analysis_position);
+    let fetch_lines = crate::handlers::fetch_lines(ctx.state, ctx.analysis_position);
+    let on_board_move = crate::handlers::on_board_move(ctx.state);
+    let on_engine_play = crate::handlers::on_engine_play(ctx.state);
+    let open_editor = crate::handlers::open_editor(ctx.state);
+    let persist_settings = crate::handlers::persist_settings(ctx.state);
+    let probe_tablebase = crate::handlers::probe_tablebase(ctx.state, ctx.analysis_position);
+    let promote_selected = crate::handlers::promote_selected(ctx.state);
+    let run_analysis = crate::handlers::run_analysis(ctx.state, ctx.analysis_position);
+    let save_annotation = crate::handlers::save_annotation(ctx.state);
+    let save_tags = crate::handlers::save_tags(ctx.state);
+    let scan_image = crate::handlers::scan_image(ctx.state);
+    let select_node = crate::handlers::select_node(ctx.state);
+    let send_chat = crate::handlers::send_chat(ctx.state, ctx.analysis_position);
+    let toggle_vs_engine = crate::handlers::toggle_vs_engine(ctx.state);
+    let tree_nodes = crate::handlers::tree_nodes(ctx.state);
+    let truncate_moves = crate::handlers::truncate_moves(ctx.state);
     let moves_box_open = move || {
         let open = edit_moves_for.get();
         open.is_some() && open == selected_game_id.get()
@@ -290,7 +290,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                             &language.get_untracked(), "review.tab_named",
                             &[("title", selected_title.get_untracked())],
                         );
-                        ctx.open_review.run((id, title));
+                        crate::handlers::open_review(ctx.state)((id, title));
                     }
                 }
             >
@@ -743,7 +743,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                     <button on:click=move |_| {
                         ctx.spar_fen.set(fen.get_untracked());
                         ctx.practice_mode.set(PracticeMode::Spar);
-                        ctx.switch_tab.run(Tab::Practice);
+                        crate::handlers::switch_tab(ctx.state)(Tab::Practice);
                     }>{move || i18n::t(&language.get(), "practice.spar_from_here")}</button>
                     <button on:click=fetch_lines disabled=move || variant_only.get()>
                         {move || i18n::t(&language.get(), "analysis.lines")}
@@ -757,7 +757,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                     <button on:click=move |_| {
                         ctx.opening_fen.set(fen.get_untracked());
                         ctx.opening_mode.set(OpeningMode::Explorer);
-                        ctx.switch_tab.run(Tab::Openings);
+                        crate::handlers::switch_tab(ctx.state)(Tab::Openings);
                     }>{move || i18n::t(&language.get(), "analysis.open_openings")}</button>
                 </div>
                 {move || {

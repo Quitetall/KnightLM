@@ -485,7 +485,7 @@ impl Mine {
                         <p>{move || self.tr(if loading { "puzzles.mine_loading" } else { "puzzles.mine_none" })}</p>
                         <p class="muted">{move || self.tr("puzzles.mine_none_sub")}</p>
                         <div class="row-btns">
-                            <button class="primary" on:click=move |_| self.ctx.switch_tab.run(Tab::Review)>
+                            <button class="primary" on:click=move |_| crate::handlers::switch_tab(self.ctx.state)(Tab::Review)>
                                 {move || self.tr("newtab.review")}
                             </button>
                         </div>
@@ -529,7 +529,7 @@ impl Mine {
                                 let (white, black) = (white.clone(), black.clone());
                                 move |_| {
                                     let lang = self.ctx.state.language.get_untracked();
-                                    self.ctx.open_review.run((id, crate::views::review::review_title(&lang, &white, &black)));
+                                    crate::handlers::open_review(self.ctx.state)((id, crate::views::review::review_title(&lang, &white, &black)));
                                 }
                             }>{move || self.tr("review.open")}</button>
                         </div>

@@ -163,7 +163,7 @@ pub fn CompareView(ctx: AppCtx) -> impl IntoView {
                             name(&l),
                             name(&r)
                         ));
-                        ctx.switch_tab.run(Tab::Assistant);
+                        crate::handlers::switch_tab(ctx.state)(Tab::Assistant);
                     }
                 >
                     {move || t("compare.ask")}

@@ -32,7 +32,7 @@ fn destinations(ctx: AppCtx, tabs: &'static [Tab]) -> impl IntoView {
             {tabs.iter().map(|&tab| {
                 let (ico, sub) = about(tab);
                 view! {
-                    <button class="newtab-card" data-open-view=tab_name(tab) on:click=move |_| ctx.switch_tab.run(tab)>
+                    <button class="newtab-card" data-open-view=tab_name(tab) on:click=move |_| crate::handlers::switch_tab(ctx.state)(tab)>
                         {crate::views::icons::icon(ico)}
                         <span class="newtab-title">{move || i18n::t(&language.get(), tab.label())}</span>
                         <span class="newtab-sub">{move || i18n::t(&language.get(), sub)}</span>
@@ -84,10 +84,10 @@ pub fn home(ctx: AppCtx) -> impl IntoView {
             }
         });
     });
-    let new_workspace = move || ctx.new_workspace.run(());
-    let open_game = move |a| ctx.open_game.run(a);
-    let persist_settings = move || ctx.persist_settings.run(());
-    let switch_tab = move |a| ctx.switch_tab.run(a);
+    let new_workspace = crate::handlers::new_workspace(ctx.state);
+    let open_game = crate::handlers::open_game(ctx.state);
+    let persist_settings = crate::handlers::persist_settings(ctx.state);
+    let switch_tab = crate::handlers::switch_tab(ctx.state);
     view! {
         <section class="home">
             {crate::views::you::your_chess(ctx)}
@@ -341,11 +341,11 @@ fn account_card(
                         <div class="row-btns">
                             <button
                                 disabled=move || account_busy.get()
-                                on:click=move |_| ctx.import_account.run(kind.provider)
+                                on:click=move |_| crate::handlers::import_account(ctx.state)(kind.provider)
                             >
                                 {move || tr(kind.import_key)}
                             </button>
-                            <button on:click=move |_| ctx.unlink_account.run(kind.provider)>{move || tr("home.unlink")}</button>
+                            <button on:click=move |_| crate::handlers::unlink_account(ctx.state)(kind.provider)>{move || tr("home.unlink")}</button>
                         </div>
                     </div>
                 }
@@ -374,7 +374,7 @@ fn account_card(
                         })}
                         <button
                             disabled=move || account_busy.get()
-                            on:click=move |_| ctx.link_account.run(kind.provider)
+                            on:click=move |_| crate::handlers::link_account(ctx.state)(kind.provider)
                         >
                             {move || tr("home.link")}
                         </button>

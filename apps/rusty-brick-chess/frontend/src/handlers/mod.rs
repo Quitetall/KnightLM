@@ -1,5 +1,5 @@
 //! The app's event handlers, grouped by area. Each takes the shared `AppState` and
-//! returns the closure a view or `App()` wires up; a handler that calls another
+//! returns the closure a view calls; a handler that calls another
 //! rebuilds it the same way, so nothing here needs `App()`'s locals.
 
 mod analysis;

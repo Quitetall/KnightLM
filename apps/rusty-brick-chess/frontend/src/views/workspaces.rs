@@ -35,11 +35,11 @@ pub fn workspaces_bar(ctx: AppCtx) -> impl IntoView {
         drag_ws,
         ..
     } = state;
-    let activate_workspace = move |key| ctx.activate_workspace.run(key);
-    let commit_rename = move || ctx.commit_rename.run(());
-    let move_workspace = move |key, delta| ctx.move_workspace.run((key, delta));
-    let new_workspace = move || ctx.new_workspace.run(());
-    let open_page_tab = move |kind| ctx.open_page_tab.run(kind);
+    let activate_workspace = crate::handlers::activate_workspace(ctx.state);
+    let commit_rename = crate::handlers::commit_rename(ctx.state);
+    let move_workspace = crate::handlers::move_workspace(ctx.state);
+    let new_workspace = crate::handlers::new_workspace(ctx.state);
+    let open_page_tab = crate::handlers::open_page_tab(ctx.state);
     let new_blank_tab = crate::handlers::new_blank_tab(state);
     let request_close = crate::handlers::request_close(state);
     let reorder = crate::handlers::reorder_workspace(state);

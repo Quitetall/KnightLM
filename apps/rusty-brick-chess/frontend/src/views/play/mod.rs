@@ -785,9 +785,9 @@ impl Play {
             match db_api::get_game_summary(id).await {
                 Ok(game) if then == Then::Review => {
                     let title = crate::views::review::review_title(&lang, &game.white, &game.black);
-                    ctx.open_review.run((id, title));
+                    crate::handlers::open_review(ctx.state)((id, title));
                 }
-                Ok(game) => ctx.open_game_at.run((game, ply)),
+                Ok(game) => crate::handlers::open_game_at(ctx.state)((game, ply)),
                 Err(error) => self.message.set(plain(&error)),
             }
         });

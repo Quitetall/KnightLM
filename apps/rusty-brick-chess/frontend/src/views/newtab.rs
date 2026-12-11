@@ -45,9 +45,9 @@ pub fn new_tab(ctx: AppCtx) -> impl IntoView {
                                 data-newtab=kind.as_str()
                                 on:click=move |_| {
                                     match kind {
-                                        WorkspaceKind::Analysis => ctx.new_workspace.run(()),
-                                        WorkspaceKind::Review => ctx.switch_tab.run(Tab::Review),
-                                        kind => ctx.open_page_tab.run(kind),
+                                        WorkspaceKind::Analysis => crate::handlers::new_workspace(ctx.state)(),
+                                        WorkspaceKind::Review => crate::handlers::switch_tab(ctx.state)(Tab::Review),
+                                        kind => crate::handlers::open_page_tab(ctx.state)(kind),
                                     }
                                 }
                             >
@@ -75,7 +75,7 @@ pub fn new_tab(ctx: AppCtx) -> impl IntoView {
                                     <button
                                         class="newtab-game"
                                         data-game-id=g.id.to_string()
-                                        on:click=move |_| ctx.open_game.run(summary.clone())
+                                        on:click=move |_| crate::handlers::open_game(ctx.state)(summary.clone())
                                     >
                                         <span class="players">{format!("{} – {}", g.white, g.black)}</span>
                                         <span class="result">{g.result.clone()}</span>

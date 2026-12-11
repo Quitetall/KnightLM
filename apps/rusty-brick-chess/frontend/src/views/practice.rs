@@ -49,14 +49,14 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
         ..
     } = ctx.state;
     let tasks = Tasks::new();
-    let on_match_play = move |args| ctx.on_match_play.run(args);
-    let on_practice_move = move |args| ctx.on_practice_move.run(args);
-    let on_spar_move = move |args| ctx.on_spar_move.run(args);
-    let pause_match = move |a| ctx.pause_match.run(a);
-    let reset_match = move |a| ctx.reset_match.run(a);
-    let start_guess = move |a| ctx.start_guess.run(a);
-    let start_match = move |a| ctx.start_match.run(a);
-    let start_spar = move |a| ctx.start_spar.run(a);
+    let on_match_play = crate::handlers::on_match_play(ctx.state);
+    let on_practice_move = crate::handlers::on_practice_move(ctx.state);
+    let on_spar_move = crate::handlers::on_spar_move(ctx.state);
+    let pause_match = crate::handlers::pause_match(ctx.state);
+    let reset_match = crate::handlers::reset_match(ctx.state);
+    let start_guess = crate::handlers::start_guess(ctx.state);
+    let start_match = crate::handlers::start_match(ctx.state);
+    let start_spar = crate::handlers::start_spar(ctx.state);
     // The games to practise on, for what the filter says. Only the newest
     // filter's search applies.
     let search = Latest::new();
