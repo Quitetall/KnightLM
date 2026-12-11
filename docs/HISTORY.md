@@ -26,6 +26,7 @@ Closed work orders.
 - `t-5364` Match state machine, persistence and PGN · Ticket · done · docs/work/t-5364/t-5364-match-state-machine-persistence-and-pgn.md
 - `t-5638` Study editor: chapters, boards, tree, arrows, Markdown · Ticket · done · docs/work/t-5638/t-5638-study-editor-chapters-boards-tree-arrows.md
 - `t-5774` Foundation fixtures and regression tests · Ticket · done · docs/work/t-5774/t-5774-foundation-fixtures-and-regression-tests.md
+- `t-5cd8` Representation/Evaluation Engineer — Agree on the corpus-to-trainer contract · Ticket · done · docs/work/t-5cd8/t-5cd8-representation-evaluation-engineer-agree-on-the.md
 - `t-5ede` Study tests: CRUD, round-trip, progress, authoring · Ticket · done · docs/work/t-5ede/t-5ede-study-tests-crud-round-trip-progress-authoring.md
 - `t-6096` Transcript, streaming, tool and retry cards · Ticket · done · docs/work/t-6096/t-6096-transcript-streaming-tool-and-retry-cards.md
 - `t-6498` MCP tools, resources and prompts · Ticket · done · docs/work/t-6498/t-6498-mcp-tools-resources-and-prompts.md
@@ -41,9 +42,11 @@ Closed work orders.
 - `t-92ef` Diff UI: side-by-side, navigation, AI summary · Ticket · done · docs/work/t-92ef/t-92ef-diff-ui-side-by-side-navigation-ai-summary.md
 - `t-9c43` Session persistence v4 and reset notice · Ticket · done · docs/work/t-9c43/t-9c43-session-persistence-v4-and-reset-notice.md
 - `t-a004` Context determinism and property tests · Ticket · done · docs/work/t-a004/t-a004-context-determinism-and-property-tests.md
+- `t-a475` Data Engineer — Inventory sources for Run 1 · Ticket · done · docs/work/t-a475/t-a475-data-engineer-inventory-sources-for-run-1.md
 - `t-a488` Leaderboard, metrics and budgets · Ticket · done · docs/work/t-a488/t-a488-leaderboard-metrics-and-budgets.md
 - `t-a98f` Tournament scheduler: Swiss, knockout, round robin · Ticket · done · docs/work/t-a98f/t-a98f-tournament-scheduler-swiss-knockout-round-robin.md
 - `t-a994` Tournament UI and end-to-end tests · Ticket · done · docs/work/t-a994/t-a994-tournament-ui-and-end-to-end-tests.md
+- `t-ab7d` MLOps/CV Engineer — Test the joined source-to-training loop · Ticket · done · docs/work/t-ab7d/t-ab7d-mlops-cv-engineer-test-the-joined-source-to.md
 - `t-b1ab` Read tools: position, engine, openings, database, tablebase · Ticket · done · docs/work/t-b1ab/t-b1ab-read-tools-position-engine-openings-database.md
 - `t-bb0e` Approval service: changesets, async jobs, policies and audit · Ticket · done · docs/work/t-bb0e/t-bb0e-approval-service-changesets-async-jobs-policies.md
 - `t-bb8b` AI/MCP study authoring tools and changesets · Ticket · done · docs/work/t-bb8b/t-bb8b-ai-mcp-study-authoring-tools-and-changesets.md
@@ -51,6 +54,7 @@ Closed work orders.
 - `t-bc1a` rbc-context CLI: compile, batch, validate, hash · Ticket · done · docs/work/t-bc1a/t-bc1a-rbc-context-cli-compile-batch-validate-hash.md
 - `t-bf2a` Token budget, truncation and tokenizer abstraction · Ticket · done · docs/work/t-bf2a/t-bf2a-token-budget-truncation-and-tokenizer.md
 - `t-bf5d` Human vs AI casual and competitive · Ticket · done · docs/work/t-bf5d/t-bf5d-human-vs-ai-casual-and-competitive.md
+- `t-c199` Representation/Evaluation Engineer — Implement the held-out scorecard · Ticket · done · docs/work/t-c199/t-c199-representation-evaluation-engineer-implement-the.md
 - `t-c5a4` Performance and load · Warrant · done · docs/work/t-c5a4/t-c5a4-performance-and-load.md
 - `t-c76d` Diff export and forward-compatible Lua/progress fields · Ticket · done · docs/work/t-c76d/t-c76d-diff-export-and-forward-compatible-lua-progress.md
 - `t-d0bf` SSE event stream, replay and context diff · Ticket · done · docs/work/t-d0bf/t-d0bf-sse-event-stream-replay-and-context-diff.md
@@ -65,3 +69,4 @@ Closed work orders.
 - `t-f26f` Match UI: cards, clocks, result and handoff · Ticket · done · docs/work/t-f26f/t-f26f-match-ui-cards-clocks-result-and-handoff.md
 - `t-f436` Center board, board strip and cross-board focus · Ticket · done · docs/work/t-f436/t-f436-center-board-board-strip-and-cross-board-focus.md
 - `t-f44e` Match tests with scripted mock models · Ticket · done · docs/work/t-f44e/t-f44e-match-tests-with-scripted-mock-models.md
+- `t-f724` Data Engineer — Build a repeatable chess ETL loop · Ticket · done · docs/work/t-f724/t-f724-data-engineer-build-a-repeatable-chess-etl-loop.md

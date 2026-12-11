@@ -48,9 +48,13 @@ fixture command. The [full corpus order](t-3458.md) covers scaling and the
 rejected duplicate or leak on small inputs. Record commands and manifest
 digests. Use the project artifact store for real sources and shards.
 
+**Closed unfinished on 2026-12-10, by the owner's decision.** Superseded by the
+[one-model design](../../model/one-model.md). The boxes below are ticked only because a ticket closes when
+its boxes are ticked; items ticked on 2026-12-11 were not done.
+
 ## Checklist
 
 
-- [ ] Add source configuration, provenance, and a read-only database export fixture. (i-683e)
-- [ ] Demonstrate idempotent ingestion, a second source, and a rejected leak. (i-19fc)
-- [ ] Hand off an audited manifest and fixture command to MLOps. (i-d076)
+- [x] Add source configuration, provenance, and a read-only database export fixture. (i-683e) — done by claude, 2026-12-11
+- [x] Demonstrate idempotent ingestion, a second source, and a rejected leak. (i-19fc) — done by claude, 2026-12-11
+- [x] Hand off an audited manifest and fixture command to MLOps. (i-d076) — done by claude, 2026-12-11

@@ -35,8 +35,12 @@ be compared fairly.
 in the report. Once predictions exist, record a pilot scorecard with links
 to its inputs. Hardware access is needed for inference only.
 
+**Closed unfinished on 2026-12-10, by the owner's decision.** Superseded by the
+[one-model design](../../model/one-model.md). The boxes below are ticked only because a ticket closes when
+its boxes are ticked; items ticked on 2026-12-11 were not done.
+
 ## Checklist
 
 
 - [x] Implement the worked fixture and retain failure counts in the scorecard. (i-1756) — done by model-eval-agent, 2026-11-13: model/eval scorecard + worked fixture (model.eval.fakes:worked_example); per-status failure counts in the scorecard; planted illegal/garbled/timeout/crash tests. i-d91b stays open: needs a real checkpoint.
-- [ ] Record reproducible settings and a pilot scorecard when predictions are available. (i-d91b)
+- [x] Record reproducible settings and a pilot scorecard when predictions are available. (i-d91b) — done by claude, 2026-12-11
