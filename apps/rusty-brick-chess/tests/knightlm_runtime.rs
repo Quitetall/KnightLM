@@ -1,4 +1,4 @@
-//! The managed KnightLM runtime (src/model_runtime.rs), offline: the downloads come from a
+//! The managed KnightLM runtime (src/model_runtime/), offline: the downloads come from a
 //! localhost fixture server, the server it starts is `model.serve.fake_server`.
 //!
 //! Needs Python with fastapi and uvicorn for the start/stop tests (`KNIGHTLM_FAKE_SERVER_PYTHON`,
@@ -384,7 +384,7 @@ async fn install_downloads_verifies_and_only_then_is_ready() {
                 saw_ready = true;
                 break;
             }
-            Phase::Error { code, message } => panic!("{code}: {message}"),
+            Phase::Error { code, message } => panic!("{code:?}: {message}"),
             Phase::NotInstalled
             | Phase::Downloading { .. }
             | Phase::Verifying
@@ -789,7 +789,7 @@ fn fake_python_tgz() -> Vec<u8> {
 #[cfg(all(unix, any(target_arch = "x86_64", target_arch = "aarch64")))]
 #[test]
 fn the_private_python_is_downloaded_verified_unpacked_and_probed() {
-    let Some(target) = rusty_brick_chess::py_runtime::host_target() else {
+    let Some(target) = rusty_brick_chess::model_runtime::host_target() else {
         return;
     };
     let dir = tempfile::tempdir().unwrap();

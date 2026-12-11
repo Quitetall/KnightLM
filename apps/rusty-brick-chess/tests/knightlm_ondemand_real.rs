@@ -74,7 +74,7 @@ fn the_real_install_works_with_no_system_python() {
                     break;
                 }
             }
-            Phase::Error { code, message } => panic!("{code}: {message}"),
+            Phase::Error { code, message } => panic!("{code:?}: {message}"),
             _ => {}
         }
         std::thread::sleep(Duration::from_millis(500));

@@ -19,7 +19,6 @@ pub mod net;
 mod pieces;
 mod provider_api;
 mod providers;
-pub mod py_runtime;
 mod vision;
 
 use axum::{
