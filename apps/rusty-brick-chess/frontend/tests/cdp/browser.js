@@ -229,12 +229,22 @@ async function withBrowser(test, { url = base, width = 1400, height = 900 } = {}
       const { data } = await command("Page.captureScreenshot", { format:"png" });
       writeFileSync(join(evidence, name + ".png"), Buffer.from(data, "base64"));
     };
+    // A page that panicked stays painted but is dead. The panic hook logs before it
+    // puts up #crash-notice, and a reload takes the notice away but not the log.
+    // Runtime.enable also reports what the page logged before it.
+    let panic;
+    on("Runtime.consoleAPICalled", ({ type, args }) => {
+      const text = args[0]?.value;
+      if (type === "error" && typeof text === "string" && text.startsWith("panicked at")) panic ??= text.split("\n\nStack:")[0];
+    });
+    await command("Runtime.enable");
     await test({
       base: url, command, on, evaluate, click, clickText, press, setField, view, destination, open,
       squareCenter, clickSquare, drag, watchFetch, fetched, hold, release, screenshot,
     });
-    // The panic hook puts this up: a page that panicked stays painted but is dead.
-    if (await evaluate('!!document.getElementById("crash-notice")')) throw new Error("the app panicked during the suite");
+    // The page's events arrive before this answer, so a late panic is in by then.
+    await evaluate("0");
+    if (panic) throw new Error("the app panicked during the suite: " + panic);
   } finally {
     ws?.close();
     if (browser.exitCode === null && browser.signalCode === null) {
