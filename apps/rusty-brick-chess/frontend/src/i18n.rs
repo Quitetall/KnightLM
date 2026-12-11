@@ -73,7 +73,7 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("nav.openings", "Openings", "Aperturas"),
     ("nav.puzzles", "Puzzles", "Problemas"),
     ("nav.stats", "Stats", "Estadísticas"),
-    ("play.side_turn", "{side} to move", "Juegan: {side}"),
+    ("play.side_turn", "{side} to move", "Juegan {side}"),
     ("play.return_live", "Return to live", "Volver a la partida"),
     (
         "play.reviewing_ply",
@@ -379,12 +379,9 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("text.bishop", "Bishop", "Alfil"),
     ("text.knight", "Knight", "Caballo"),
     ("text.pawn", "Pawn", "Peón"),
-    ("text.white", "White", "Blancas"),
-    ("text.black", "Black", "Negras"),
     ("text.empty", "empty", "vacía"),
     ("text.file", "{line}-file", "columna {line}"),
     ("text.rank", "rank {line}", "fila {line}"),
-    ("text.to_move", "{side} to move.", "Juegan {side}."),
     ("text.new_position", "New position.", "Nueva posición."),
     ("text.no_moves", "No moves yet.", "Aún no hay jugadas."),
     (
@@ -1609,8 +1606,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("review.next", "Next move", "Jugada siguiente"),
     ("review.last", "Last move", "Última jugada"),
     ("review.flip", "Flip", "Girar"),
-    ("review.white", "White", "Blancas"),
-    ("review.black", "Black", "Negras"),
     ("cmd.label", "Command bar", "Barra de comandos"),
     ("cmd.hint", "Search or command", "Buscar o ejecutar"),
     (
@@ -1756,8 +1751,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     ("puzzles.mine", "From your games", "De tus partidas"),
     ("puzzles.library", "Puzzle library", "Biblioteca de puzzles"),
-    ("puzzles.white_to_move", "White to move", "Juegan blancas"),
-    ("puzzles.black_to_move", "Black to move", "Juegan negras"),
     ("puzzles.hint", "Hint", "Pista"),
     (
         "puzzles.mine_all_done",
@@ -2063,7 +2056,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "finished — {result} ({over})",
         "terminado — {result} ({over})",
     ),
-    ("status.d26", "{turn} to move", "{turn} juega"),
     (
         "status.d27",
         "Finished — {hits} of {total} moves matched",
@@ -2454,6 +2446,18 @@ pub fn tn<N: PartialEq + From<u8> + ToString>(
     let mut all = vec![("n", n.to_string())];
     all.extend_from_slice(args);
     tf(lang, key, &all)
+}
+
+/// "White" or "Black".
+pub fn side(lang: &str, white: bool) -> &'static str {
+    t(
+        lang,
+        if white {
+            "common.white"
+        } else {
+            "common.black"
+        },
+    )
 }
 
 pub fn t(lang: &str, key: &str) -> &'static str {

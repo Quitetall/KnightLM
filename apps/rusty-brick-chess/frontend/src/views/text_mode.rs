@@ -96,8 +96,11 @@ fn piece_name(lang: &str, c: char) -> String {
     i18n::t(lang, key).to_owned()
 }
 
-fn side_name(lang: &str, white: bool) -> &'static str {
-    i18n::t(lang, if white { "text.white" } else { "text.black" })
+/// "Black to move.", read out as a sentence.
+fn to_move(lang: &str, fen: &str) -> String {
+    let side = i18n::side(lang, white_to_move(fen));
+    let line = i18n::tf(lang, "play.side_turn", &[("side", side.to_owned())]);
+    format!("{line}.")
 }
 
 /// "White: King e1, Queen d1, …" then Black, pieces by value then square.
@@ -123,7 +126,7 @@ fn describe_pieces(lang: &str, fen: &str) -> Vec<String> {
                     format!("{} {}", piece_name(lang, p), index_to_name(i))
                 })
                 .collect();
-            format!("{}: {}", side_name(lang, white), items.join(", "))
+            format!("{}: {}", i18n::side(lang, white), items.join(", "))
         })
         .collect()
 }
@@ -133,7 +136,7 @@ fn describe_square(lang: &str, squares: &[Option<char>; 64], index: usize) -> St
         Some(p) => format!(
             "{} {} {}",
             index_to_name(index),
-            side_name(lang, p.is_ascii_uppercase()).to_lowercase(),
+            i18n::side(lang, p.is_ascii_uppercase()).to_lowercase(),
             piece_name(lang, p).to_lowercase()
         ),
         None => format!("{} {}", index_to_name(index), i18n::t(lang, "text.empty")),
@@ -239,11 +242,7 @@ pub fn panel(ctx: AppCtx) -> impl IntoView {
             return;
         }
         let lang = language.get_untracked();
-        let turn = i18n::tf(
-            &lang,
-            "text.to_move",
-            &[("side", side_name(&lang, white_to_move(&pos.fen)).to_owned())],
-        );
+        let turn = to_move(&lang, &pos.fen);
         match move_between(&before, &pos.fen, &pos.variant) {
             Some(san) => say(format!("{san}. {turn}")),
             None => say(format!("{} {turn}", i18n::t(&lang, "text.new_position"))),
@@ -258,11 +257,7 @@ pub fn panel(ctx: AppCtx) -> impl IntoView {
             Query::Pieces => describe_pieces(&lang, &pos.fen).into_iter().for_each(say),
             Query::Scan(line) => say(scan(&lang, &pos.fen, line)),
             Query::Square(index) => say(square(&lang, &pos.fen, index)),
-            Query::Turn => say(i18n::tf(
-                &lang,
-                "text.to_move",
-                &[("side", side_name(&lang, white_to_move(&pos.fen)).to_owned())],
-            )),
+            Query::Turn => say(to_move(&lang, &pos.fen)),
             Query::Moves => {
                 let moves = state.selected_moves.get_untracked();
                 let upto = pos.ply.min(moves.len());

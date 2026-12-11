@@ -617,7 +617,7 @@ fn openings(page: Page) -> Option<impl IntoView> {
                             view! {
                                 <tr>
                                     <th scope="row">{o.name}</th>
-                                    <td>{move || page.tr(if o.as_white { "review.white" } else { "review.black" })}</td>
+                                    <td>{move || i18n::side(&page.ctx.state.language.get(), o.as_white)}</td>
                                     <td class="r">{n}</td>
                                     <td class="r">{format!("{score:.0}%")}</td>
                                     <td>

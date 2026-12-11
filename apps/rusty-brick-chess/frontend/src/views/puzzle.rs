@@ -252,7 +252,11 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
                             view! {
                                 <div class="engine-body puzzle-now">
                                     <h2 class="best puzzle-turn">
-                                        {move || tr(if puzzle_orientation.get() == "black" { "puzzles.black_to_move" } else { "puzzles.white_to_move" })}
+                                        {move || {
+                                            let lang = language.get();
+                                            let side = i18n::side(&lang, puzzle_orientation.get() != "black");
+                                            i18n::tf(&lang, "play.side_turn", &[("side", side.to_string())])
+                                        }}
                                     </h2>
                                     <div class="muted">{format!("Puzzle {} · Lichess rating {}", p.id, p.rating)}</div>
                                     <div class="muted puzzle-themes">{themes}</div>
@@ -497,14 +501,13 @@ impl Mine {
                 } else {
                     (m.game_id, m.opponent.clone(), self.tr("you.you").to_owned())
                 };
-                let to_move = if m.as_white {
-                    "puzzles.white_to_move"
-                } else {
-                    "puzzles.black_to_move"
-                };
+                let as_white = m.as_white;
                 view! {
                     <div class="puzzle-now mine-now" data-state=move || solver.state.get().as_str()>
-                        <h2 class="puzzle-turn">{move || self.tr(to_move)}</h2>
+                        <h2 class="puzzle-turn">{move || {
+                            let side = i18n::side(&self.ctx.state.language.get(), as_white);
+                            self.tf("play.side_turn", &[("side", side.to_string())])
+                        }}</h2>
                         <div class="muted">{move || self.tf("you.puzzle_from", &[("name", name.clone())])}</div>
                         <p role="status" class="mine-said">{move || solver.said(&shown)}</p>
                         <div class="row-btns">

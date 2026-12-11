@@ -1806,20 +1806,16 @@ fn game_panel(play: Play, payload: Value) -> impl IntoView {
     let state = payload["state"].as_str().unwrap_or("").replace('_', " ");
     let status = move || {
         let lang = language.get();
+        let side_turn = || {
+            let side = i18n::side(&lang, turn != "black");
+            i18n::tf(&lang, "play.side_turn", &[("side", side.to_string())])
+        };
         if tournament {
             i18n::t(&lang, "play.tournament_step_hint").to_string()
         } else if watching {
-            format!("{state} · {turn} to move")
+            format!("{state} · {}", side_turn())
         } else if local {
-            let side = i18n::t(
-                &lang,
-                if turn == "black" {
-                    "common.black"
-                } else {
-                    "common.white"
-                },
-            );
-            i18n::tf(&lang, "play.side_turn", &[("side", side.to_string())])
+            side_turn()
         } else if !machine_turn {
             i18n::t(&lang, "play.your_turn").to_string()
         } else if play.busy.get() {

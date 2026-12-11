@@ -679,15 +679,12 @@ pub(crate) fn on_match_play(s: AppState) -> impl Fn((String, String, String)) + 
         if !match_running.get_untracked() {
             return;
         }
-        let turn = if white_to_move(&fen_after) {
-            i18n::t(&language.get(), "common.white")
-        } else {
-            i18n::t(&language.get(), "common.black")
-        };
+        let lang = language.get();
+        let side = i18n::side(&lang, white_to_move(&fen_after));
         match_status.set(i18n::tf(
-            &language.get(),
-            "status.d26",
-            &[("turn", turn.to_string())],
+            &lang,
+            "play.side_turn",
+            &[("side", side.to_string())],
         ));
         let epoch = match_epoch.get_untracked();
         spawn_local(async move {
