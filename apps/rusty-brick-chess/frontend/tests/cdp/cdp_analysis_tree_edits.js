@@ -32,6 +32,7 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, view, open, 
   const fen = () => evaluate('document.querySelector(".recorded-board .fen-line code")?.textContent');
   const action = text => clickText(".detailed-analysis button", text);
   const boardClick = square => clickSquare(".recorded-board", square);
+  const editor = ".detailed-analysis .pgn-box textarea";
   await openGame(first);
   const record = '.detailed-analysis label.checkline:has(input)';
   await evaluate(`(() => {
@@ -42,9 +43,13 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, view, open, 
   })()`);
   await node("e4");
   await waitFor(async () => (await fen())?.includes(" b ") && (await fen())?.includes("/4P3/"), "e4 position not selected");
+  // Saving the PGN editor's text after a recorded move would erase that move.
+  await action("Edit moves");
+  await waitFor(() => evaluate(`document.querySelector(${JSON.stringify(editor)})?.value.includes("e4 e5")`), "editor did not load the branch fixture");
   await boardClick("c7");
   await boardClick("c5");
   await waitFor(async () => (await pgn(first)).includes("(1... c5)"), "recorded move did not become a branch");
+  await waitFor(() => evaluate(`!document.querySelector(${JSON.stringify(editor)})`), "the PGN editor stayed open without the recorded move");
   if ((await game(first)).moves !== "e4 e5 Nf3 Nc6") throw new Error("recording branch changed main line");
   // The next move continues the branch from c5, not from the e5 it replaces.
   await waitFor(() => evaluate('document.querySelector(".tree .tnode.current.variation")?.textContent.includes("c5")'), "the recorded branch move is not current");
@@ -68,7 +73,6 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, view, open, 
   await waitFor(async () => (await game(second)).moves === "d4 d5", "truncation did not retain exactly the selected ply");
   if (!(await pgn(second)).includes("Nf6")) throw new Error("truncation dropped a variation before the cut");
   await action("Edit moves");
-  const editor = ".detailed-analysis .pgn-box textarea";
   await waitFor(() => evaluate(`document.querySelector(${JSON.stringify(editor)})?.value.includes("d4 d5")`), "editor did not load recorded PGN");
   await setField(editor, "1. d4 d5 2. Nf3 (2. c4 e6) *");
   await action("Save moves");
