@@ -4,6 +4,7 @@ use crate::i18n;
 use crate::latest::{Latest, Tasks};
 use crate::model::*;
 use crate::views::AppState;
+use crate::views::PracticeState;
 use crate::views::SettingsState;
 use crate::views::number_input::{on_number_commit, on_number_input};
 use leptos::prelude::*;
@@ -11,6 +12,10 @@ use leptos::prelude::*;
 pub fn practice(ctx: AppState) -> impl IntoView {
     let AppState {
         fen,
+        selected_game_id,
+        ..
+    } = ctx;
+    let PracticeState {
         match_black,
         match_depth,
         match_epoch,
@@ -34,7 +39,6 @@ pub fn practice(ctx: AppState) -> impl IntoView {
         practice_query,
         practice_sans,
         practice_step,
-        selected_game_id,
         spar_color,
         spar_player,
         spar_finished,
@@ -44,7 +48,7 @@ pub fn practice(ctx: AppState) -> impl IntoView {
         spar_status,
         spar_thinking,
         ..
-    } = ctx;
+    } = ctx.practice;
     let SettingsState {
         engines,
         keybinds,

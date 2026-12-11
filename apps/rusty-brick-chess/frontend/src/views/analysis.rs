@@ -748,8 +748,8 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
                         }}
                     </button>
                     <button on:click=move |_| {
-                        ctx.spar_fen.set(fen.get_untracked());
-                        ctx.practice_mode.set(PracticeMode::Spar);
+                        ctx.practice.spar_fen.set(fen.get_untracked());
+                        ctx.practice.practice_mode.set(PracticeMode::Spar);
                         crate::handlers::switch_tab(ctx)(Tab::Practice);
                     }>{move || i18n::t(&language.get(), "practice.spar_from_here")}</button>
                     <button on:click=fetch_lines disabled=move || variant_only.get()>

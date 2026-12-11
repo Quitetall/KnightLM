@@ -6,6 +6,7 @@ use leptos::prelude::*;
 
 use crate::model::*;
 use crate::views::AppState;
+use crate::views::PracticeState;
 use crate::views::SettingsState;
 use crate::{api, i18n};
 use leptos::ev::MouseEvent;
@@ -382,21 +383,22 @@ fn normalize_san(san: &str) -> String {
 
 /// Guessing `game`'s moves starts again from its first move.
 pub(crate) fn reset_guess(s: AppState, game: &api::GameDetail) {
-    s.practice_step.set(0);
-    s.practice_hits.set(0);
-    s.practice_misses.set(0);
-    s.practice_pgn
+    s.practice.practice_step.set(0);
+    s.practice.practice_hits.set(0);
+    s.practice.practice_misses.set(0);
+    s.practice
+        .practice_pgn
         .set(line_pgn(&game.fen, &[], game.variant_name()));
-    s.practice_goto.set(Some(0));
+    s.practice.practice_goto.set(Some(0));
 }
 
 pub(crate) fn start_guess(s: AppState) -> impl Fn(i64) + Copy + 'static {
-    let AppState {
+    let PracticeState {
         practice_feedback,
         practice_game,
         practice_sans,
         ..
-    } = s;
+    } = s.practice;
     let SettingsState { language, .. } = s.settings;
     // Only the game asked for last is shown, whichever answer comes first.
     let load = crate::latest::Latest::new();
@@ -435,7 +437,7 @@ pub(crate) fn start_guess(s: AppState) -> impl Fn(i64) + Copy + 'static {
 }
 
 pub(crate) fn on_practice_move(s: AppState) -> impl Fn((String, String, String)) + Copy + 'static {
-    let AppState {
+    let PracticeState {
         practice_feedback,
         practice_goto,
         practice_hits,
@@ -443,7 +445,7 @@ pub(crate) fn on_practice_move(s: AppState) -> impl Fn((String, String, String))
         practice_sans,
         practice_step,
         ..
-    } = s;
+    } = s.practice;
     let SettingsState { language, .. } = s.settings;
     move |(_uci, san, _fen): (String, String, String)| {
         let sans = practice_sans.get_untracked();
@@ -484,7 +486,7 @@ pub(crate) fn on_practice_move(s: AppState) -> impl Fn((String, String, String))
 }
 
 pub(crate) fn advance_spar(s: AppState) -> impl Fn(String) + Copy + 'static {
-    let AppState {
+    let PracticeState {
         spar_epoch,
         spar_finished,
         spar_play,
@@ -492,7 +494,7 @@ pub(crate) fn advance_spar(s: AppState) -> impl Fn(String) + Copy + 'static {
         spar_status,
         spar_thinking,
         ..
-    } = s;
+    } = s.practice;
     let SettingsState {
         language,
         settings_depth,
@@ -551,7 +553,7 @@ pub(crate) fn advance_spar(s: AppState) -> impl Fn(String) + Copy + 'static {
 }
 
 pub(crate) fn start_spar(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
-    let AppState {
+    let PracticeState {
         spar_color,
         spar_epoch,
         spar_fen,
@@ -561,7 +563,7 @@ pub(crate) fn start_spar(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
         spar_player,
         spar_status,
         ..
-    } = s;
+    } = s.practice;
     let advance_spar = crate::handlers::advance_spar(s);
     move |_| {
         let entered = spar_fen.get_untracked();
@@ -591,7 +593,7 @@ pub(crate) fn on_spar_move(s: AppState) -> impl Fn((String, String, String)) + C
 }
 
 pub(crate) fn request_match_move(s: AppState) -> impl Fn(String, u32) + Copy + 'static {
-    let AppState {
+    let PracticeState {
         match_black,
         match_depth,
         match_epoch,
@@ -601,7 +603,7 @@ pub(crate) fn request_match_move(s: AppState) -> impl Fn(String, u32) + Copy + '
         match_status,
         match_white,
         ..
-    } = s;
+    } = s.practice;
     let SettingsState {
         engines, language, ..
     } = s.settings;
@@ -679,13 +681,13 @@ pub(crate) fn request_match_move(s: AppState) -> impl Fn(String, u32) + Copy + '
 }
 
 pub(crate) fn on_match_play(s: AppState) -> impl Fn((String, String, String)) + Copy + 'static {
-    let AppState {
+    let PracticeState {
         match_epoch,
         match_moves,
         match_running,
         match_status,
         ..
-    } = s;
+    } = s.practice;
     let SettingsState { language, .. } = s.settings;
     let request_match_move = crate::handlers::request_match_move(s);
     move |(_uci, san, fen_after): (String, String, String)| {
@@ -709,8 +711,8 @@ pub(crate) fn on_match_play(s: AppState) -> impl Fn((String, String, String)) + 
 }
 
 pub(crate) fn start_match(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
-    let AppState {
-        fen,
+    let AppState { fen, .. } = s;
+    let PracticeState {
         match_epoch,
         match_moves,
         match_pgn,
@@ -720,7 +722,7 @@ pub(crate) fn start_match(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy
         match_start_fen,
         match_status,
         ..
-    } = s;
+    } = s.practice;
     let SettingsState { language, .. } = s.settings;
     let request_match_move = crate::handlers::request_match_move(s);
     move |_: leptos::ev::MouseEvent| {
@@ -764,13 +766,13 @@ pub(crate) fn start_match(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy
 }
 
 pub(crate) fn pause_match(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
-    let AppState {
+    let PracticeState {
         match_epoch,
         match_result,
         match_running,
         match_status,
         ..
-    } = s;
+    } = s.practice;
     let SettingsState { language, .. } = s.settings;
     move |_: leptos::ev::MouseEvent| {
         match_epoch.update(|epoch| *epoch = epoch.wrapping_add(1));
@@ -782,7 +784,7 @@ pub(crate) fn pause_match(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy
 }
 
 pub(crate) fn reset_match(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
-    let AppState {
+    let PracticeState {
         match_epoch,
         match_moves,
         match_pgn,
@@ -792,7 +794,7 @@ pub(crate) fn reset_match(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy
         match_start_fen,
         match_status,
         ..
-    } = s;
+    } = s.practice;
     move |_: leptos::ev::MouseEvent| {
         match_epoch.update(|epoch| *epoch = epoch.wrapping_add(1));
         match_running.set(false);

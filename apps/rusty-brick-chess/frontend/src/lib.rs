@@ -38,6 +38,7 @@ mod source_rules;
 mod store;
 use crate::views::AccountsState;
 use crate::views::LibraryState;
+use crate::views::PracticeState;
 use crate::views::SettingsState;
 use model::*;
 use views::AppState;
@@ -91,7 +92,6 @@ pub fn App() -> impl IntoView {
         board_variant,
         record_moves,
         engine_results,
-        practice_mode,
         fen,
         analysis,
         selected_game_id,
@@ -107,6 +107,7 @@ pub fn App() -> impl IntoView {
         session_save,
         ..
     } = state;
+    let PracticeState { practice_mode, .. } = state.practice;
     let AccountsState { accounts, .. } = state.accounts;
     let LibraryState {
         home_recent,
