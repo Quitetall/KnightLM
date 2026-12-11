@@ -7,6 +7,7 @@ use crate::model::*;
 use crate::views::AnalysisState;
 use crate::views::AppState;
 use crate::views::EditorState;
+use crate::views::LibraryState;
 use crate::views::SettingsState;
 use crate::views::ShellState;
 use crate::{api, i18n};
@@ -114,20 +115,24 @@ pub(crate) fn save_workspace(s: AppState) -> impl Fn() + Copy + 'static {
 
 pub(crate) fn remember_workspace(
     s: AppState,
-) -> impl Fn(Option<i64>, String, String, Vec<String>, String, bool) + Copy + 'static {
+) -> impl Fn(i64, String, String, Vec<String>, String, bool) + Copy + 'static {
     let ShellState {
         active_ws,
         workspaces,
         ..
     } = s.shell;
-    move |game_id: Option<i64>,
+    let LibraryState { db_list, .. } = s.library;
+    move |game_id: i64,
           title: String,
           pgn: String,
           moves: Vec<String>,
           variant: String,
           preview_only: bool| {
+        let database = db_list.with_untracked(|list| open_database(list));
         let existing = workspaces.with_untracked(|list| {
-            game_id.and_then(|id| list.iter().find(|w| w.game_id == Some(id)).map(|w| w.key))
+            list.iter()
+                .find(|w| w.game_id() == Some(game_id))
+                .map(|w| w.key)
         });
         let key = match existing {
             Some(key) => key,
@@ -138,20 +143,14 @@ pub(crate) fn remember_workspace(
                     place_tab(
                         list,
                         active,
-                        Workspace {
-                            game_id,
-                            pgn: pgn.clone(),
-                            variant: variant.clone(),
-                            preview_only,
-                            moves: moves.clone(),
-                            ..Workspace::new(key, WorkspaceKind::Analysis, title.clone())
-                        },
+                        Workspace::new(key, WorkspaceKind::Analysis, title.clone()),
                     )
                 });
                 key
             }
         };
         update_workspace(workspaces, key, |ws| {
+            ws.show_game(game_id, database);
             ws.title = title;
             ws.pgn = pgn;
             ws.moves = moves;
@@ -551,7 +550,7 @@ pub(crate) fn activate_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
         }
         selected_pgn.set(ws.pgn.clone());
         selected_title.set(ws.title.clone());
-        selected_game_id.set(ws.game_id);
+        selected_game_id.set(ws.game_id());
         selected_moves.set(ws.moves.clone());
         board_variant.set(ws.variant.clone());
         editor_variant.set(ws.variant.clone());
@@ -559,7 +558,7 @@ pub(crate) fn activate_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
         tree_ply.set(ws.ply);
         goto_sig.set(Some(ws.ply));
         reset_analysis_view(s);
-        if let Some(id) = ws.game_id {
+        if let Some(id) = ws.game_id() {
             load_game_extras(s, id);
         }
         tab.set(Tab::Analysis);
@@ -638,19 +637,12 @@ pub(crate) fn create_analysis_workspace(
         save_workspace();
         let key = next_ws_key(s);
         let active = active_ws.get_untracked();
-        workspaces.update(|list| {
-            place_tab(
-                list,
-                active,
-                Workspace {
-                    pgn: pgn.clone(),
-                    ply,
-                    variant: variant.clone(),
-                    moves: moves.clone(),
-                    ..Workspace::new(key, WorkspaceKind::Analysis, title.clone())
-                },
-            )
-        });
+        let mut ws = Workspace::new(key, WorkspaceKind::Analysis, title.clone());
+        ws.pgn = pgn.clone();
+        ws.ply = ply;
+        ws.variant = variant.clone();
+        ws.moves = moves.clone();
+        workspaces.update(|list| place_tab(list, active, ws));
         // Create the server side straight away. Without it the strip's board
         // actions can only refuse ("the workspace has no server side yet"),
         // which left a fresh tab unable to store a board at all.
@@ -727,20 +719,10 @@ pub(crate) fn pin_session(s: AppState) -> impl Fn(String) + Copy + 'static {
             None => {
                 let key = next_ws_key(s);
                 let active = active_ws.get_untracked();
-                workspaces.update(|list| {
-                    place_tab(
-                        list,
-                        active,
-                        Workspace {
-                            session_id: Some(session_id.clone()),
-                            ..Workspace::new(
-                                key,
-                                WorkspaceKind::Assistant,
-                                i18n::t(&language.get_untracked(), "nav.assistant").to_string(),
-                            )
-                        },
-                    )
-                });
+                let title = i18n::t(&language.get_untracked(), "nav.assistant").to_string();
+                let mut ws = Workspace::new(key, WorkspaceKind::Assistant, title);
+                ws.session_id = Some(session_id.clone());
+                workspaces.update(|list| place_tab(list, active, ws));
                 key
             }
         };
@@ -795,13 +777,14 @@ pub(crate) fn open_review(s: AppState) -> impl Fn((i64, String)) + Copy + 'stati
         workspaces,
         ..
     } = s.shell;
+    let LibraryState { db_list, .. } = s.library;
     let save_workspace = crate::handlers::save_workspace(s);
     move |(game, title): (i64, String)| {
         save_workspace();
         let active = active_ws.get_untracked();
         let existing = workspaces.with_untracked(|list| {
             list.iter()
-                .find(|w| w.kind == WorkspaceKind::Review && w.game_id == Some(game))
+                .find(|w| w.kind == WorkspaceKind::Review && w.game_id() == Some(game))
                 .map(|w| w.key)
         });
         let key = match existing {
@@ -813,16 +796,9 @@ pub(crate) fn open_review(s: AppState) -> impl Fn((i64, String)) + Copy + 'stati
             }
             None => {
                 let key = next_ws_key(s);
-                workspaces.update(|list| {
-                    place_tab(
-                        list,
-                        active,
-                        Workspace {
-                            game_id: Some(game),
-                            ..Workspace::new(key, WorkspaceKind::Review, title)
-                        },
-                    )
-                });
+                let mut ws = Workspace::new(key, WorkspaceKind::Review, title);
+                ws.show_game(game, db_list.with_untracked(|list| open_database(list)));
+                workspaces.update(|list| place_tab(list, active, ws));
                 key
             }
         };
@@ -991,7 +967,7 @@ pub(crate) fn open_game_at(s: AppState) -> impl Fn((api::GameSummary, usize)) + 
             g.variant.as_deref(),
         ));
         remember_workspace(
-            Some(g.id),
+            g.id,
             selected_title.get_untracked(),
             selected_pgn.get_untracked(),
             sans.clone(),
@@ -1028,7 +1004,7 @@ pub(crate) fn place_tab(list: &mut Vec<Workspace>, active: u32, ws: Workspace) {
 /// Whether closing this tab would lose moves: an analysis tab whose moves are
 /// not a Library game.
 pub(crate) fn has_unsaved_moves(ws: &Workspace) -> bool {
-    ws.kind == WorkspaceKind::Analysis && ws.game_id.is_none() && !ws.moves.is_empty()
+    ws.kind == WorkspaceKind::Analysis && ws.game_id().is_none() && !ws.moves.is_empty()
 }
 
 /// A blank tab showing the New tab page. Reuses the blank tab if there is one.
