@@ -9,18 +9,18 @@
 //! Needs Python with fastapi, uvicorn and httpx: `KNIGHTLM_FAKE_SERVER_PYTHON` names it, else
 //! `python3`. Without them the tests skip, unless `RBC_REQUIRE_FAKE_SERVER=1` (CI sets it).
 
+mod common;
+
 use std::collections::VecDeque;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
-use axum::body::Body;
 use axum::extract::State;
-use axum::http::{Request, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use http_body_util::BodyExt;
+use common::{call, state};
 use serde_json::{Value, json};
-use tower::ServiceExt;
 
 /// A running fake server; killed on drop.
 struct FakeServer {
@@ -45,21 +45,10 @@ fn free_port() -> u16 {
 
 /// Start the fake server, or `None` when Python lacks its dependencies and skipping is allowed.
 fn fake_server(illegal: bool) -> Option<FakeServer> {
-    let python = std::env::var("KNIGHTLM_FAKE_SERVER_PYTHON").unwrap_or_else(|_| "python3".into());
-    let required = std::env::var("RBC_REQUIRE_FAKE_SERVER").is_ok_and(|v| v == "1");
-    let ready = Command::new(&python)
-        .args(["-c", "import fastapi, uvicorn, httpx"])
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success());
-    if !ready {
-        assert!(
-            !required,
-            "RBC_REQUIRE_FAKE_SERVER=1 but `{python}` lacks fastapi, uvicorn or httpx"
-        );
-        eprintln!("skipped: `{python}` lacks fastapi, uvicorn or httpx");
+    if !common::fake_server_ready("fastapi, uvicorn, httpx") {
         return None;
     }
+    let python = common::fake_server_python();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let port = free_port();
     let mut command = Command::new(&python);
@@ -88,48 +77,6 @@ fn fake_server(illegal: bool) -> Option<FakeServer> {
     panic!("the fake KnightLM server did not start");
 }
 
-fn state() -> rusty_brick_chess::api::AppState {
-    rusty_brick_chess::api::AppState {
-        tournament_actions: Default::default(),
-        db: rbc_db::Db::open_memory().expect("memory database"),
-        db_dir: std::env::temp_dir(),
-        data_dir: std::env::temp_dir(),
-        engine_path: None,
-        model_url: None,
-        default_depth: 12,
-        console: Default::default(),
-        turn_cancels: Default::default(),
-        lamu_child: Default::default(),
-    }
-}
-
-async fn call(
-    state: &rusty_brick_chess::api::AppState,
-    method: &str,
-    path: &str,
-    body: Option<Value>,
-) -> (StatusCode, Value) {
-    let mut request = Request::builder().method(method).uri(path);
-    let request = match body {
-        Some(json) => {
-            request = request.header("content-type", "application/json");
-            request.body(Body::from(json.to_string())).unwrap()
-        }
-        None => request.body(Body::empty()).unwrap(),
-    };
-    let response = rusty_brick_chess::router(state.clone())
-        .oneshot(request)
-        .await
-        .unwrap();
-    let status = response.status();
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let text = String::from_utf8_lossy(&bytes).to_string();
-    (
-        status,
-        serde_json::from_str(&text).unwrap_or(Value::String(text)),
-    )
-}
-
 /// Register the server through the KnightLM preset (only the base URL is ours).
 async fn register_knightlm(state: &rusty_brick_chess::api::AppState, base: &str) -> String {
     let (status, row) = call(
@@ -147,20 +94,14 @@ async fn register_knightlm(state: &rusty_brick_chess::api::AppState, base: &str)
 
 /// A human-versus-model match with the model as black, after the human's 1. e4.
 async fn new_match(state: &rusty_brick_chess::api::AppState, provider: &str) -> String {
-    let (status, body) = call(
+    let id = common::new_match(
         state,
-        "POST",
-        "/api/ai/matches",
-        Some(json!({"config": {
-            "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        json!({
             "white": {"kind": "human", "name": "You"},
             "black": {"kind": "model", "provider": provider, "model": "knightlm"},
-            "max_plies": 300, "rated": false
-        }})),
+        }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let id = body["id"].as_str().unwrap().to_string();
     human_moves(state, &id, "e2e4").await;
     id
 }

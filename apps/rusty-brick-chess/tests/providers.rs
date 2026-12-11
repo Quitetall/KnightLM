@@ -9,30 +9,17 @@
 //! router under `oneshot` exercises the same handlers, extractors and policies
 //! without a socket.
 
+mod common;
+
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::state;
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
 const SECRET: &str = "sk-not-a-real-key-but-shaped-like-one";
 const KEY_REF: &str = "RBC_TEST_PROVIDER_KEY";
 const OTHER_KEY_REF: &str = "RBC_TEST_PROVIDER_KEY_FOR_DB";
-
-fn state() -> rusty_brick_chess::api::AppState {
-    let db = rbc_db::Db::open_memory().expect("memory database");
-    rusty_brick_chess::api::AppState {
-        db,
-        db_dir: std::env::temp_dir(),
-        data_dir: std::env::temp_dir(),
-        engine_path: None,
-        model_url: None,
-        default_depth: 12,
-        console: Default::default(),
-        turn_cancels: Default::default(),
-        lamu_child: Default::default(),
-        tournament_actions: Default::default(),
-    }
-}
 
 async fn call(
     state: rusty_brick_chess::api::AppState,
@@ -157,12 +144,36 @@ async fn a_label_is_required_and_a_duplicate_is_refused() {
     )
     .await;
     assert_eq!(first, StatusCode::OK);
-    let (second, _) = add(
-        state,
+    let (second, body) = add(
+        state.clone(),
         r#"{"label":"One","base_url":"http://127.0.0.1:9/v2"}"#,
     )
     .await;
-    assert_ne!(second, StatusCode::OK, "two providers cannot share a label");
+    assert_eq!(
+        second,
+        StatusCode::CONFLICT,
+        "two providers cannot share a label"
+    );
+    assert!(!body.contains("UNIQUE"), "{body}");
+
+    let (_, body) = add(
+        state.clone(),
+        r#"{"label":"Two","base_url":"http://127.0.0.1:9/v2"}"#,
+    )
+    .await;
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let path = format!("/api/providers/{id}");
+    let (status, _) = call(state.clone(), "PUT", &path, Some(r#"{"label":"  "}"#)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "a label cannot be blanked");
+    let (status, _) = call(state.clone(), "PUT", &path, Some(r#"{"label":" One "}"#)).await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "a padded label is the same label"
+    );
 }
 
 #[tokio::test]

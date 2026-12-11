@@ -5,6 +5,8 @@
 //! harness), including the structured marks a coach turn returns for the board.
 //! No KnightLM code and no model weights are involved.
 
+mod common;
+
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -13,6 +15,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use common::state;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -104,21 +107,6 @@ async fn serve_fake(replies: &[String]) -> (String, Shared) {
     (base, fake)
 }
 
-fn state() -> rusty_brick_chess::api::AppState {
-    rusty_brick_chess::api::AppState {
-        db: rbc_db::Db::open_memory().expect("memory database"),
-        db_dir: std::env::temp_dir(),
-        data_dir: std::env::temp_dir(),
-        engine_path: None,
-        model_url: None,
-        default_depth: 12,
-        console: Default::default(),
-        turn_cancels: Default::default(),
-        lamu_child: Default::default(),
-        tournament_actions: Default::default(),
-    }
-}
-
 async fn call(
     state: &rusty_brick_chess::api::AppState,
     method: &str,
@@ -169,20 +157,15 @@ async fn new_match(
     seat_provider: &str,
     rated: bool,
 ) -> String {
-    let (status, body, text) = call(
+    let id = common::new_match(
         state,
-        "POST",
-        "/api/ai/matches",
-        Some(json!({"config": {
-            "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        json!({
             "white": {"kind": "human", "name": "You"},
             "black": {"kind": "model", "provider": seat_provider, "model": "fake-model"},
-            "max_plies": 300, "rated": rated
-        }})),
+            "rated": rated,
+        }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{text}");
-    let id = body["id"].as_str().unwrap().to_string();
     let (status, _, text) = call(
         state,
         "POST",
@@ -253,32 +236,52 @@ async fn the_connection_test_returns_typed_errors() {
         "{unresolved}"
     );
 
+    let dead = register(&state, "Dead", "http://127.0.0.1:1/v1", None).await;
     let (_, gone, _) = call(
         &state,
         "POST",
-        "/api/providers/probe",
-        Some(json!({"base_url": "http://127.0.0.1:1/v1"})),
+        &format!("/api/providers/{dead}/test"),
+        Some(json!({})),
     )
     .await;
     assert_eq!(gone["error"]["code"], "unreachable", "{gone}");
 
+    let wrong = register(&state, "Wrong", &format!("{base}/nope"), Some(KEY_NAME)).await;
     let (_, wrong_path, _) = call(
         &state,
         "POST",
-        "/api/providers/probe",
-        Some(json!({"base_url": format!("{base}/nope"), "key_ref": KEY_NAME})),
+        &format!("/api/providers/{wrong}/test"),
+        Some(json!({})),
     )
     .await;
     assert_eq!(wrong_path["error"]["code"], "not_found", "{wrong_path}");
+}
 
-    let (_, bad_url, _) = call(
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_model_refresh_keeps_the_stored_list_and_says_why() {
+    unsafe { std::env::set_var(KEY_NAME, KEY_VALUE) };
+    let (base, _) = serve_fake(&[]).await;
+    let state = state();
+    let id = register(&state, "Fake", &base, Some(KEY_NAME)).await;
+    let refresh = format!("/api/providers/{id}/models");
+    let (status, _, text) = call(&state, "POST", &refresh, None).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let models = || state.db.provider(&id).unwrap().unwrap().models_json;
+    let stored = models();
+    assert!(stored.contains("fake-model"), "{stored}");
+
+    let (status, _, _) = call(
         &state,
-        "POST",
-        "/api/providers/probe",
-        Some(json!({"base_url": "ftp://x"})),
+        "PUT",
+        &format!("/api/providers/{id}"),
+        Some(json!({"base_url": "http://127.0.0.1:9/v1"})),
     )
     .await;
-    assert_eq!(bad_url["error"]["code"], "invalid_url");
+    assert_eq!(status, StatusCode::OK);
+    let (status, failed, _) = call(&state, "POST", &refresh, None).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{failed}");
+    assert!(failed["error"].is_string(), "{failed}");
+    assert_eq!(models(), stored, "the models it had are kept");
 }
 
 #[tokio::test]
@@ -302,8 +305,6 @@ async fn a_key_value_in_place_of_a_reference_is_refused_and_never_echoed() {
 #[tokio::test]
 async fn the_knightlm_preset_fills_a_provider_row_with_the_local_chat_base() {
     let state = state();
-    let (_, presets, _) = call(&state, "GET", "/api/providers/presets", None).await;
-    assert_eq!(presets["presets"][0]["id"], "knightlm");
     let (status, row, text) = call(
         &state,
         "POST",
@@ -351,6 +352,58 @@ async fn seats_are_chosen_per_side_and_a_dangling_provider_is_refused() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_local_seat_must_name_a_provider_a_match_can_reach() {
+    let state = state();
+    let seat = |provider: &str| Some(json!({"coach": {"provider": provider, "model": "m"}}));
+    let (status, _, text) = call(&state, "PUT", "/api/model-seats", seat("local:Foo")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
+    for provider in [
+        "local:Ollama",
+        "local:LAMU",
+        "local:rbc-test-bot",
+        "local:knightlm-serve",
+    ] {
+        let (status, _, text) = call(&state, "PUT", "/api/model-seats", seat(provider)).await;
+        assert_eq!(status, StatusCode::OK, "{provider}: {text}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleting_a_provider_clears_the_seats_that_name_it() {
+    let state = state();
+    let (base, _) = serve_fake(&[]).await;
+    let gone = register(&state, "Gone", &base, None).await;
+    let kept = register(&state, "Kept", &base, None).await;
+    let seat = |id: &str| json!({"provider": format!("provider:{id}"), "model": "fake-model"});
+    let (status, _, text) = call(
+        &state,
+        "PUT",
+        "/api/model-seats",
+        Some(
+            json!({"white": seat(&gone), "black": seat(&kept), "coach": seat(&gone), "chat": true}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let (status, _, _) = call(&state, "DELETE", &format!("/api/providers/{gone}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, seats, _) = call(&state, "GET", "/api/model-seats", None).await;
+    assert_eq!(seats["white"], Value::Null, "{seats}");
+    assert_eq!(seats["coach"], Value::Null, "{seats}");
+    assert_eq!(seats["black"]["provider"], format!("provider:{kept}"));
+    assert_eq!(seats["chat"], true);
+    let (status, _, text) = call(
+        &state,
+        "PUT",
+        "/api/model-seats",
+        Some(json!({"chat": false})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{text}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -450,6 +503,28 @@ async fn chat_on_runs_a_coach_turn_and_chat_off_runs_the_play_harness() {
     )
     .await;
     assert_eq!(turn["chat_on"], false, "{text}");
+    assert_eq!(turn["reasoning"], Value::Null, "{text}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rated_match_refuses_chat_and_takeback_before_asking_a_model() {
+    let state = state();
+    let rated = new_match(&state, "local:rbc-test-bot", true).await;
+    for (route, body) in [
+        ("chat", json!({"message": "what now?"})),
+        ("takeback", json!({})),
+    ] {
+        let path = format!("/api/ai/matches/{rated}/{route}");
+        let (status, _, text) = call(&state, "POST", &path, Some(body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{route}: {text}");
+        assert!(text.contains("competitive"), "{route}: {text}");
+    }
+    let (_, game, _) = call(&state, "GET", &format!("/api/ai/matches/{rated}"), None).await;
+    assert_eq!(
+        game["moves"].as_array().unwrap().len(),
+        1,
+        "nothing was taken back"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

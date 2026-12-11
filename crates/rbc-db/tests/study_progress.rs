@@ -41,6 +41,30 @@ fn progress_is_per_user_and_does_not_leak_between_them() {
 }
 
 #[test]
+fn deleting_a_chapter_deletes_its_progress_and_only_its_progress() {
+    let db = Db::open_memory().expect("db");
+    let (study, one, two) = study_with_two_chapters(&db);
+    for chapter in [&one, &two] {
+        db.set_study_progress(&study, chapter, "", "you", true, 1, None, 0, None)
+            .expect("ticked");
+    }
+    assert!(db.delete_chapter(&study, &one).expect("deleted"));
+    // Counted in the table itself: study_progress() already hides the rows of a
+    // chapter that is gone.
+    let stored = |chapter: &str| -> i64 {
+        db.connection_for_test()
+            .query_row(
+                "SELECT COUNT(*) FROM study_progress WHERE study_id = ?1 AND chapter_id = ?2",
+                [study.as_str(), chapter],
+                |row| row.get(0),
+            )
+            .expect("count")
+    };
+    assert_eq!(stored(&one), 0);
+    assert_eq!(stored(&two), 1);
+}
+
+#[test]
 fn progress_keeps_the_reserved_fields_for_later() {
     // Score, hints and mastery are recorded now and unused by the UI: a schema
     // that records them cannot be retrofitted without a migration.

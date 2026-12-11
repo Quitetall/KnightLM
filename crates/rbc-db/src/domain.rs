@@ -122,9 +122,7 @@ pub struct StudyVersion {
     pub study_id: String,
     pub version: i64,
     pub bundle_json: String,
-    pub provenance: Option<String>,
     pub created: i64,
-    pub published: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -207,9 +205,7 @@ fn version_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StudyVersion> {
         study_id: row.get(1)?,
         version: row.get(2)?,
         bundle_json: row.get(3)?,
-        provenance: row.get(4)?,
-        created: row.get(5)?,
-        published: row.get(6)?,
+        created: row.get(4)?,
     })
 }
 
@@ -222,7 +218,7 @@ const STUDY_COLUMNS: &str = "id, title, description_md, lifecycle, current_versi
 const CHAPTER_COLUMNS: &str = "id, study_id, ordinal, title, primary_board_id, \
     board_ids_json, notes_md, metadata_json";
 
-const VERSION_COLUMNS: &str = "id, study_id, version, bundle_json, provenance, created, published";
+const VERSION_COLUMNS: &str = "id, study_id, version, bundle_json, created";
 
 /// The three JSON blobs an AI session is created with.
 ///
@@ -1004,12 +1000,21 @@ impl Db {
 
     /// Remove a chapter; its boards stay in the database.
     pub fn delete_chapter(&self, study_id: &str, chapter_id: &str) -> Result<bool> {
-        let conn = self.conn();
-        editable_study(&conn, study_id)?;
-        Ok(conn.execute(
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        editable_study(&tx, study_id)?;
+        // Its progress goes with it, as a deleted study's does: nothing reads
+        // the rows of a chapter that is gone, so they would only pile up.
+        tx.execute(
+            "DELETE FROM study_progress WHERE study_id = ?1 AND chapter_id = ?2",
+            params![study_id, chapter_id],
+        )?;
+        let removed = tx.execute(
             "DELETE FROM study_chapters WHERE id = ?1 AND study_id = ?2",
             params![chapter_id, study_id],
-        )? > 0)
+        )? > 0;
+        tx.commit()?;
+        Ok(removed)
     }
 
     /// Copy a chapter, its notes and its board links, placed after the original.

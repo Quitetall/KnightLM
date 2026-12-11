@@ -13,8 +13,6 @@ use crate::api::{ApiError, AppState};
 use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
 
-pub(crate) const KNIGHTLM_MODEL: &str = "knightlm-smolvlm-500m";
-
 async fn healthy(base: &str) -> bool {
     let url = format!("{base}/health");
     tokio::task::spawn_blocking(move || {
@@ -116,7 +114,7 @@ pub(crate) async fn knightlm_move_endpoint(child: &Mutex<Option<Child>>) -> Resu
             .body_mut().read_json()?;
         let port = vram["loaded"].as_array()
             .and_then(|entries| entries.iter().find(|entry| {
-                entry["model"] == KNIGHTLM_MODEL && entry["state"] == "loaded"
+                entry["model"] == rbc_ai::provider::LAMU_KNIGHTLM_MODEL && entry["state"] == "loaded"
             }))
             .and_then(|entry| entry["port"].as_u64())
             .and_then(|port| u16::try_from(port).ok())
@@ -167,13 +165,12 @@ pub(crate) async fn manage_model(
     } else {
         base_url()?
     };
-    tokio::task::spawn_blocking(move || {
+    crate::domain_api::blocking(move || {
         model_action(&base, &action, &selection.model)
             .map(Json)
             .map_err(upstream)
     })
-    .await
-    .context("LAMU model management task failed")?
+    .await?
 }
 
 fn model_action(base: &str, action: &str, model: &str) -> Result<Value> {

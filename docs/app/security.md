@@ -86,8 +86,8 @@ the host directly, so an MCP client bypassed the policy entirely. It now goes
 through `decide()` with `Origin::Mcp`; a write without a grant returns
 `approval_required` with a changeset summary and runs nothing.
 
-**Rate limit.** 240 requests a minute per connection, measured: 240 answered,
-then 429s.
+**Rate limit.** 240 requests a minute per client address (every local client
+shares one budget), measured: 240 answered, then 429s.
 
 ## Destructive actions
 

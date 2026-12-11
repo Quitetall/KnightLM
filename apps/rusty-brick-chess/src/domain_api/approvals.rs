@@ -2,12 +2,12 @@ use super::*;
 
 // --- session permissions ---------------------------------------------------
 
+/// The scopes an in-app session may take without asking. MCP's grants are the
+/// app-wide `mcp_auto_approve` setting, not a session's.
 #[derive(Deserialize)]
 pub struct SetPermissions {
     #[serde(default)]
-    pub in_app: Vec<String>,
-    #[serde(default)]
-    pub mcp: Vec<String>,
+    pub in_app: Vec<rbc_ai::policy::PermissionScope>,
 }
 
 /// `PUT /api/ai/sessions/{id}/permissions`
@@ -20,23 +20,16 @@ pub async fn set_ai_permissions(
     Path(id): Path<String>,
     Json(body): Json<SetPermissions>,
 ) -> Result<Json<rbc_db::AiSession>, ApiError> {
-    let parse = |scopes: &[String]| -> Result<Vec<rbc_ai::policy::PermissionScope>, ApiError> {
-        scopes
-            .iter()
-            .map(|scope| match scope.as_str() {
-                "board-write" => Ok(rbc_ai::policy::PermissionScope::BoardWrite),
-                "study-content" => Ok(rbc_ai::policy::PermissionScope::StudyContent),
-                "destructive" => Ok(rbc_ai::policy::PermissionScope::Destructive),
-                other => Err(ApiError::BadRequest(format!("unknown scope {other}"))),
-            })
-            .collect()
-    };
     let profile = rbc_ai::policy::PermissionProfile {
-        in_app: parse(&body.in_app)?,
-        mcp: parse(&body.mcp)?,
+        in_app: body.in_app,
+        ..Default::default()
     };
     let json = serde_json::to_string(&profile)?;
-    Ok(Json(state.db.set_ai_session_permissions(&id, &json)?))
+    Ok(Json(
+        state
+            .with_db(move |db| db.set_ai_session_permissions(&id, &json))
+            .await?,
+    ))
 }
 
 // --- approval queue --------------------------------------------------------
@@ -45,23 +38,22 @@ pub async fn set_ai_permissions(
 pub async fn list_approvals(
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let store = rbc_ai::approval::ApprovalStore::new(&state.db);
-    let pending = store
-        .pending(crate::ai_host::now_ms())
-        .map_err(|error| ApiError::Internal(anyhow::anyhow!(error)))?;
+    let pending = state
+        .with_db(|db| rbc_ai::approval::ApprovalStore::new(db).pending(crate::ai_host::now_ms()))
+        .await?;
     Ok(Json(serde_json::json!({"pending": pending})))
 }
 
-/// `GET /api/ai/approvals/{id}` — the status an MCP client polls.
+/// `GET /api/ai/approvals/{id}` — one request's status. MCP clients poll the
+/// `approval_status` tool instead.
 pub async fn get_approval(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let store = rbc_ai::approval::ApprovalStore::new(&state.db);
-    match store
-        .get(&id)
-        .map_err(|error| ApiError::Internal(anyhow::anyhow!(error)))?
-    {
+    let request = state
+        .with_db(move |db| rbc_ai::approval::ApprovalStore::new(db).get(&id))
+        .await?;
+    match request {
         Some(request) => Ok(Json(serde_json::json!(request))),
         None => Err(ApiError::NotFound),
     }
@@ -72,7 +64,7 @@ pub async fn approve_approval(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    resolve_approval(&state, &id, true)
+    resolve_approval(&state, id, true).await
 }
 
 /// `POST /api/ai/approvals/{id}/deny`
@@ -80,35 +72,39 @@ pub async fn deny_approval(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    resolve_approval(&state, &id, false)
+    resolve_approval(&state, id, false).await
 }
 
 /// Answer a pending request, reporting a lost race by name.
-fn resolve_approval(
+async fn resolve_approval(
     state: &AppState,
-    id: &str,
+    id: String,
     approve: bool,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let store = rbc_ai::approval::ApprovalStore::new(&state.db);
-    let now = crate::ai_host::now_ms();
-    let request = if approve {
-        store.approve(id, now)?
-    } else {
-        store.deny(id, now)?
-    };
-    // Approving means "do it": the reviewed call is replayed here, with the
-    // arguments the person saw. A refused write leaves the approval approved
-    // (the decision stands) and reports why nothing was written, so the answer
-    // is never a silent no-op.
-    let result = if approve {
-        execute_approved(&state.db, &request)
-    } else {
-        None
-    };
-    Ok(Json(serde_json::json!({
-        "approval": request,
-        "result": result,
-    })))
+    state
+        .with_db(move |db| {
+            let store = rbc_ai::approval::ApprovalStore::new(db);
+            let now = crate::ai_host::now_ms();
+            let request = if approve {
+                store.approve(&id, now)?
+            } else {
+                store.deny(&id, now)?
+            };
+            // Approving means "do it": the reviewed call is replayed here, with the
+            // arguments the person saw. A refused write leaves the approval approved
+            // (the decision stands) and reports why nothing was written, so the answer
+            // is never a silent no-op.
+            let result = if approve {
+                execute_approved(db, &request)
+            } else {
+                None
+            };
+            Ok(Json(serde_json::json!({
+                "approval": request,
+                "result": result,
+            })))
+        })
+        .await
 }
 
 /// Replay the call an approval was granted for.
@@ -142,7 +138,7 @@ pub async fn cancel_ai_turn(
     let cancel = state
         .turn_cancels
         .lock()
-        .expect("turn registry")
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(&id)
         .cloned();
     let cancelled = match cancel {

@@ -1,5 +1,6 @@
-//! The page's stylesheets and fonts ship in public/ as deploy.sh copies them, and
-//! every font the stylesheets name is a real woff2 with its licence beside it.
+//! index.html links every stylesheet, and every font the stylesheets name is a
+//! real woff2 with its licence beside it. The public/ copies are checked by
+//! frontend/src/source_rules.rs.
 use std::path::{Path, PathBuf};
 
 fn frontend() -> PathBuf {
@@ -13,27 +14,6 @@ fn files(dir: &Path) -> Vec<String> {
         .collect();
     out.sort();
     out
-}
-
-#[test]
-fn public_copies_match_sources() {
-    let root = frontend();
-    let a = std::fs::read(root.join("index.html")).unwrap();
-    let p = std::fs::read(root.join("public/index.html")).unwrap();
-    assert!(
-        a == p,
-        "public/index.html differs from index.html; run deploy.sh"
-    );
-    for dir in ["styles", "fonts"] {
-        let src = files(&root.join(dir));
-        let public = files(&root.join("public").join(dir));
-        assert_eq!(src, public, "public/{dir} lists different files from {dir}");
-        for name in src {
-            let a = std::fs::read(root.join(dir).join(&name)).unwrap();
-            let p = std::fs::read(root.join("public").join(dir).join(&name)).unwrap();
-            assert!(a == p, "public/{dir}/{name} differs from {dir}/{name}");
-        }
-    }
 }
 
 #[test]

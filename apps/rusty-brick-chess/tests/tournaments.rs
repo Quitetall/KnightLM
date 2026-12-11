@@ -1,23 +1,11 @@
+mod common;
+
 use axum::{
     Json,
     extract::{Path, State},
 };
+use common::state;
 use rusty_brick_chess::{api::AppState, domain_api};
-
-fn state() -> AppState {
-    AppState {
-        db: rbc_db::Db::open_memory().unwrap(),
-        db_dir: std::env::temp_dir(),
-        data_dir: std::env::temp_dir(),
-        engine_path: None,
-        model_url: None,
-        lamu_child: Default::default(),
-        tournament_actions: Default::default(),
-        default_depth: 5,
-        console: Default::default(),
-        turn_cancels: Default::default(),
-    }
-}
 
 async fn create(state: &AppState) -> String {
     let body = serde_json::from_value(serde_json::json!({
@@ -31,6 +19,38 @@ async fn create(state: &AppState) -> String {
         .unwrap()
         .0
         .id
+}
+
+async fn create_with(
+    state: &AppState,
+    competitors: usize,
+    concurrency: u32,
+) -> Result<rbc_ai::tournament::Running, rusty_brick_chess::api::ApiError> {
+    let competitors: Vec<String> = (0..competitors)
+        .map(|i| format!("llm:fixture:M{i}:v1"))
+        .collect();
+    let body = serde_json::from_value(serde_json::json!({
+        "name": "Bounds",
+        "format": "double-round-robin",
+        "competitors": competitors,
+        "concurrency": concurrency,
+    }))
+    .unwrap();
+    domain_api::create_tournament(State(state.clone()), Json(body))
+        .await
+        .map(|Json(running)| running)
+}
+
+#[tokio::test]
+async fn a_tournament_has_at_most_64_competitors_and_8_games_at_once() {
+    let state = state();
+    assert!(matches!(
+        create_with(&state, 65, 1).await,
+        Err(rusty_brick_chess::api::ApiError::BadRequest(_))
+    ));
+    assert!(create_with(&state, 64, 1).await.is_ok());
+    let running = create_with(&state, 2, 1000).await.unwrap();
+    assert_eq!(running.concurrency, 8);
 }
 
 async fn step(state: &AppState, id: &str) -> serde_json::Value {

@@ -24,12 +24,11 @@ A provider is a row in Settings > Providers (`/api/providers`): a label, a base 
   `http://127.0.0.1:8000/v1/chat/completions`, with model name `knightlm`. It is an
   row you can edit or delete like any other, but its `kind` is `knightlm` (others are
   `openai_compatible`), which makes RBC speak the seam contract to it (next section).
-  `GET /api/providers/presets` lists presets. A server added by hand is recognised the
+  A server added by hand is recognised the
   first time its connection test (or model refresh) sees `owned_by: "knightlm"` in
   `/v1/models`; the test answer carries `knightlm: true` and the row's kind is stored.
-- **Connection test**: `POST /api/providers/{id}/test` (optional body `{"model": "..."}`)
-  or, before saving, `POST /api/providers/probe {"base_url", "key_ref", "model"}`. The
-  answer is `{ok, error, models, model_ids, latency_ms}`; on failure `error` is
+- **Connection test**: `POST /api/providers/{id}/test` (optional body `{"model": "..."}`).
+  The answer is `{ok, error, models, model_ids, latency_ms}`; on failure `error` is
   `{code, message}` with one of `invalid_url`, `key_unusable`, `key_unresolved`,
   `timeout`, `unreachable`, `unauthorized`, `not_found` (usually a base URL missing
   `/v1`), `server_error`, `bad_response`, `model_missing`.
@@ -42,7 +41,8 @@ registered provider; the existing `local:<name>` seats keep working. A third sea
 **coach**, answers chat and coach turns and defaults to the model that is playing.
 
 `GET` and `PUT /api/model-seats` store `{white, black, coach, chat}` as defaults
-(a seat naming a provider that is not registered is a 400). A model move or chat
+(a seat naming a provider that is not registered, or a `local:` provider the app does
+not scan for, is a 400). Deleting a provider clears a stored seat that names it. A model move or chat
 request may carry its own `coach` and `chat`, which win over the stored values.
 
 The chat toggle sits with the play controls on the Play tab.
@@ -115,12 +115,12 @@ Choosing **An AI model** on Play is the short path to an opponent that talks. It
 ordinary match routes (`model-move` with chat on, `chat`), so everything above applies. Two of
 its choices need nothing set up:
 
-- **Test bot** (`local:rbc-test-bot`, label "Test bot (random moves)"; `GET /api/ai/test-bot`).
+- **Test bot** (`local:rbc-test-bot`, label "Test bot (random moves)").
   Built into the app (`crates/ai/src/provider/test_bot.rs`): needs no Python, model, GPU or
   network. It speaks the seam contract in process: seeded random legal moves (`RBC_TEST_BOT_SEED`
   fixes the seed), and in chat a short canned reply that says it is a test bot with random moves,
   a `Provisional:` line and one mark on the board. It is labelled as a test bot in the API
-  (`is_model: false`, `knightlm.manifest_hash: "rbc-test-bot"`) and in the UI, never as the model.
+  (`knightlm.manifest_hash: "rbc-test-bot"`) and in the UI, never as the model.
 - **KnightLM model**, managed by `apps/rusty-brick-chess/src/model_runtime.rs`:
 
 | Route | What it does |
