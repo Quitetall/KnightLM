@@ -83,8 +83,9 @@ function getJson(port, path) {
     assertive: document.querySelectorAll('[aria-live="assertive"]').length,
   }))()`);
 
-  // The no-provider banner appears when no provider is configured.
+  // The no-provider banner appears exactly when no model URL is configured.
   const providerBanner = await ev(`Boolean(document.querySelector(".provider-missing"))`);
+  const modelUrl = await ev(`fetch("/api/settings").then(r=>r.json()).then(s=>(s.model_url||"").trim())`);
 
   // Switching to Spanish changes the Assistant's own strings.
   const englishPlaceholder = await ev(`document.querySelector(".composer")?.getAttribute("placeholder") || ""`);
@@ -103,7 +104,7 @@ function getJson(port, path) {
   await setLanguage("en");
   await sleep(800);
 
-  console.log(JSON.stringify({ skipLink, mainLandmark, skipTargetsMain, skipFocusable, focusRule, composer, palette, chipLabel, liveRegions, providerBanner, englishPlaceholder, spanishPlaceholder, translated }));
+  console.log(JSON.stringify({ skipLink, mainLandmark, skipTargetsMain, skipFocusable, focusRule, composer, palette, chipLabel, liveRegions, providerBanner, modelUrl, englishPlaceholder, spanishPlaceholder, translated }));
   const ok = Boolean(skipLink && skipLink.href)
     && mainLandmark !== "none" && skipTargetsMain && skipFocusable
     && focusRule
@@ -112,7 +113,7 @@ function getJson(port, path) {
     && palette.firstRole === "option" && palette.selected === 1 && palette.expanded === "true"
     && chipLabel.length > 0
     && liveRegions.alert >= 0 && (liveRegions.status >= 1 || liveRegions.polite >= 1)
-    && providerBanner === true
+    && providerBanner === !modelUrl
     && translated === true;
   console.log(ok ? "AI_I18N_A11Y_PASS" : "AI_I18N_A11Y_FAIL");
   ws.close(); chrome.kill(); process.exit(ok ? 0 : 1);
