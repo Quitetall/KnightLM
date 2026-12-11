@@ -1,6 +1,6 @@
 name = "s1-head"
 extends = "main"
-status = "proposed"
+status = "rejected"
 run = "s1-head-a"
 compare = "main"
 hypothesis = "A move head over 1,968 legal-masked moves, trained jointly with the adapter on human moves, plays better than the language move (lower CPL) and the language explains the head's move"
@@ -33,4 +33,4 @@ env = { KNIGHTLM_HEAD_DIR = "$R/{run}/head" }
 extra = ["--move-head"]
 
 [results]
-summary = "warm-up only (frozen host): masked CPL 330.5 against Run 1 short's 409.7 (random floor 417), NLL 3.21 (keep/eval-s1-warmup-20261201T091653Z); the joint arm has not run"
+summary = "warm-up only (frozen host): masked CPL 330.5 against Run 1 short's 409.7 (random floor 417), NLL 3.21 (keep/eval-s1-warmup-20261201T091653Z); the joint arm has not run. Dropped after that: the one model chooses moves with its own tokens (docs/model/one-model.md)"

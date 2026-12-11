@@ -101,6 +101,9 @@ Status values: `main`, `proposed`, `queued`, `running`, `done`, `promoted`, `rej
 
 ## Today's arms
 
+**The arms below predate [one model](../docs/model/one-model.md) (2026-12-10).** Those that had not run are `rejected`,
+each with its reason; the new arms are added when their trainer exists.
+
 `just arm list` prints them. Main is Run 1 short. The S0 probes (`s0-*`) are scored on the `s0` suite
 against `s0-t0`; the play arms (`s1-head`, `t4-encoder`, `t5-encoder-cgt`, `r2a`, `r2b`) on the `play`
 suite against main; `p0-encoder` and `perceiver` score themselves. The [training gate](../docs/model/training-gate.md)
