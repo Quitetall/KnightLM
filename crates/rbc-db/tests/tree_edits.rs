@@ -203,13 +203,25 @@ fn saving_the_exported_moves_keeps_each_note_once() {
     assert!(!cleared.contains("Good"), "{cleared}");
 }
 
-/// Playing a move that is already a variation adds it again, so a game can
-/// hold two copies of one line. Each copy keeps its own note.
+#[test]
+fn replaying_a_recorded_variation_goes_to_it() {
+    let db = Db::open_memory().unwrap();
+    let id = game(&db, "1. e4 e5 (1... d5) (1... c5 2. Nf3)");
+    let (after, path) = db.add_tree_move(id, "0", "c5", Some("0:04:58")).unwrap();
+    assert_eq!(path, "1~1.0");
+    assert_eq!(after.moves, "e4 e5");
+    assert_eq!(db.add_tree_move(id, &path, "Nf3", None).unwrap().1, "1~1.1");
+    let pgn = db.export_pgn(id).unwrap().unwrap();
+    assert_eq!(pgn.matches("c5").count(), 1, "{pgn}");
+    assert!(pgn.contains("c5 {[%clk 0:04:58]} 2. Nf3)"), "{pgn}");
+}
+
+/// An imported game can hold two copies of one line. Each copy keeps its own
+/// note.
 #[test]
 fn each_copy_of_a_repeated_variation_keeps_its_own_note() {
     let db = Db::open_memory().unwrap();
-    let id = game(&db, "1. e4 e5 (1... c5)");
-    assert_eq!(db.add_tree_move(id, "0", "c5", None).unwrap().1, "1~1.0");
+    let id = game(&db, "1. e4 e5 (1... c5) (1... c5)");
     note(&db, id, 1, Some("1~0.0"), "first");
     note(&db, id, 1, Some("1~1.0"), "second");
 
