@@ -186,10 +186,10 @@ retry count and fallback use are recorded per move. **Implemented:**
 is `request_move` unchanged, so KnightLM and every existing provider behave as
 before; `Play` and `Coach` are opt-in, return a `HarnessMove` (attempts, rejected,
 `fallback`, read calls, provisional revisions, reply) and fall back to the same
-grammar-constrained request that KnightLM uses. `play::select_harness` picks the harness by mode where RBC asks a model
-for a move (`model_match_move`): a competitive game gets `Play`, a game with chat allowed gets `Coach`,
-but only for a KnightLM seat and only when the app enables it (`RBC_TOOLS_HARNESS=1`), because the model
-has not been trained on the tools format; every other seat or setting keeps `Default`.
+grammar-constrained request that KnightLM uses. The app picks the harness where it asks a model for a move
+(`model_match_move` in `apps/rusty-brick-chess/src/domain_api/match_chat.rs`): a KnightLM server gets `ServedCoach`
+with chat on and `ServedPlay` with it off. Any other seat gets `Coach` or `Play` the same way, but only when the
+person chose chat on or off, the seat is a registered provider, or `RBC_TOOLS_HARNESS=1`; otherwise it keeps `Default`.
 
 ## 6. Packet fields for repetition and the 50-move rule
 
@@ -249,7 +249,7 @@ Implemented:
 
 Also implemented: `crates/ai/src/coach.rs` unit tests (scratch isolation, all-or-nothing steps, typed
 errors, marks as UI effects, the call budget); `play_harness.rs` coach end to end with a scripted provider
-(provisional lines, tool calls, marks, committed move) and `select_harness` by mode;
+(provisional lines, tool calls, marks, committed move);
 `crates/ai/tests/coach_seam.rs` (a served coach completion run on the Rust executors);
 `provisional_cases.json` (Rust generates, `model/serve/test_coach.py` reproduces); the serve chat turn
 (`model/serve/test_coach.py`).
