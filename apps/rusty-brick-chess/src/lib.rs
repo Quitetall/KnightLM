@@ -3,11 +3,11 @@
 //! Leptos/BrickChess frontend (static WASM) + an En-Croissant-shaped backend
 //! (games database, engine analysis, classification) + AI chat.
 
-pub mod accounts;
-pub mod ai_host;
+mod accounts;
+mod ai_host;
 pub mod api;
 pub mod archive;
-pub mod console;
+mod console;
 pub mod domain_api;
 pub mod engine_locate;
 pub mod importer;
@@ -16,11 +16,11 @@ pub mod launch_guard;
 mod mcp;
 pub mod model_runtime;
 pub mod net;
-pub mod pieces;
+mod pieces;
 mod provider_api;
 mod providers;
 pub mod py_runtime;
-pub mod vision;
+mod vision;
 
 use axum::{
     Router,
@@ -442,16 +442,28 @@ pub fn default_db_path() -> std::path::PathBuf {
     default_data_root().join("rusty-brick-chess.db")
 }
 
-/// Directory that holds the selectable `.db` files.
+/// The database file: `RBC_DB`, else [`default_db_path`].
+pub fn db_path_from_env() -> std::path::PathBuf {
+    std::env::var("RBC_DB")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| default_db_path())
+}
+
+/// Bind address used when `RBC_ADDR` is unset.
+pub const DEFAULT_ADDR: &str = "127.0.0.1:8090";
+
+/// The bind address: `RBC_ADDR`, else [`DEFAULT_ADDR`].
+pub fn addr_from_env() -> String {
+    std::env::var("RBC_ADDR").unwrap_or_else(|_| DEFAULT_ADDR.to_owned())
+}
+
+/// Directory that holds the selectable `.db` files: the database file's own.
 pub fn db_dir_from_env() -> std::path::PathBuf {
-    if let Ok(db_path) = std::env::var("RBC_DB") {
-        return std::path::Path::new(&db_path)
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .map(|p| p.to_path_buf())
-            .unwrap_or_else(|| std::path::PathBuf::from("."));
-    }
-    default_data_root()
+    db_path_from_env()
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
 }
 
 /// Directory for downloaded models and uploaded sounds.
@@ -463,10 +475,7 @@ pub fn data_dir_from_env() -> std::path::PathBuf {
 
 /// State and paths assembled from the environment (`RBC_DB`, `RBC_DATA`, ...).
 pub fn state_from_env() -> anyhow::Result<(api::AppState, String)> {
-    let db_path = std::env::var("RBC_DB")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| default_db_path());
-    let db_path = db_path.display().to_string();
+    let db_path = db_path_from_env().display().to_string();
     if let Some(parent) = std::path::Path::new(&db_path).parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -534,9 +543,9 @@ pub async fn serve_listener(
     Ok(())
 }
 
-/// Serve using `RBC_ADDR` (default `127.0.0.1:8090`).
+/// Serve on [`addr_from_env`].
 pub async fn serve_from_env() -> anyhow::Result<()> {
-    let addr = std::env::var("RBC_ADDR").unwrap_or_else(|_| "127.0.0.1:8090".into());
+    let addr = addr_from_env();
     let served = serve_on(&addr).await;
     // A managed model server must not outlive the app.
     model_runtime::shutdown_all();
