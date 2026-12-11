@@ -17,6 +17,7 @@ mod approvals;
 mod boards;
 mod catalogs;
 mod collections;
+mod compare;
 mod evals;
 mod explorer;
 mod games;
@@ -49,7 +50,7 @@ pub use rbc_wire::{
     Repertoire, RepertoireCard, Stats, Study, StudyProgress, StudyVersion, Workspace,
 };
 pub use refusal::Refusal;
-pub use studies::{COMPARE_SCOPE, NewBoard, NewChapter, NewStudy};
+pub use studies::{NewBoard, NewChapter, NewStudy};
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, TransactionBehavior};

@@ -321,34 +321,66 @@ fn delete_game_removes_dependents() {
 }
 
 #[test]
+fn a_comparison_names_two_studies_that_exist() {
+    let db = Db::open_memory().unwrap();
+    let [a, b] = ["A", "B"].map(|title| db.create_study(title, "").unwrap().id);
+    let scope = |left: &str, right: &str| rbc_wire::CompareScope {
+        left: left.into(),
+        right: right.into(),
+    };
+    let refusal = |left: &str, right: &str| {
+        let error = db.set_compare_scope(&scope(left, right)).unwrap_err();
+        error.downcast_ref::<rbc_db::Refusal>().cloned()
+    };
+
+    assert_eq!(db.compare_scope().unwrap(), None);
+    assert_eq!(
+        refusal(&a, &a),
+        Some(rbc_db::Refusal::Invalid(
+            "a study cannot be compared with itself".into()
+        ))
+    );
+    assert!(matches!(
+        refusal(&a, "no-such-study"),
+        Some(rbc_db::Refusal::NotFound(_))
+    ));
+    assert_eq!(db.compare_scope().unwrap(), None, "a refused scope is kept");
+
+    db.set_compare_scope(&scope(&a, &b)).unwrap();
+    assert_eq!(db.compare_scope().unwrap(), Some(scope(&a, &b)));
+    db.clear_compare_scope().unwrap();
+    assert_eq!(db.compare_scope().unwrap(), None);
+}
+
+#[test]
 fn deleting_a_study_clears_a_comparison_that_names_it() {
     let db = Db::open_memory().unwrap();
     let [a, b, c] = ["A", "B", "C"].map(|title| db.create_study(title, "").unwrap().id);
-    let scope = |left: &str, right: &str| format!(r#"{{"left":"{left}","right":"{right}"}}"#);
-    let stored = || db.setting(rbc_db::COMPARE_SCOPE).unwrap();
+    let scope = |left: &str, right: &str| rbc_wire::CompareScope {
+        left: left.into(),
+        right: right.into(),
+    };
 
-    db.set_setting(rbc_db::COMPARE_SCOPE, &scope(&a, &b))
-        .unwrap();
+    db.set_compare_scope(&scope(&a, &b)).unwrap();
     assert!(db.delete_study(&c).unwrap());
     assert_eq!(
-        stored(),
+        db.compare_scope().unwrap(),
         Some(scope(&a, &b)),
         "a scope of other studies stays"
     );
     assert!(db.delete_study(&b).unwrap());
     assert_eq!(
-        stored().as_deref(),
-        Some(""),
+        db.compare_scope().unwrap(),
+        None,
         "the right-hand study was deleted"
     );
 
     let d = db.create_study("D", "").unwrap().id;
-    db.set_setting(rbc_db::COMPARE_SCOPE, &scope(&a, &d))
-        .unwrap();
+    db.set_compare_scope(&scope(&a, &d)).unwrap();
     assert!(db.delete_study(&a).unwrap());
     assert_eq!(
-        stored().as_deref(),
-        Some(""),
+        db.compare_scope().unwrap(),
+        None,
         "the left-hand study was deleted"
     );
 }
