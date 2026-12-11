@@ -116,20 +116,20 @@ mod tests {
 
     #[test]
     fn bad_input_and_missing_pieces_are_the_callers_problem() {
-        let dir = std::env::temp_dir().join(format!("rbc-pieces-{}", std::process::id()));
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
         let refusal = |error: anyhow::Error| error.downcast::<Refusal>().unwrap();
         for (name, code) in [("none", "K"), ("../x", "K"), ("none", "../K")] {
-            let error = refusal(read(&dir, name, code).unwrap_err());
+            let error = refusal(read(dir, name, code).unwrap_err());
             assert_eq!(error, Refusal::NotFound("not found".into()));
         }
         let mut files = BTreeMap::from(CODES.map(|code| (code.to_owned(), "<svg/>".to_owned())));
-        save(&dir, "mine", &files).unwrap();
-        assert_eq!(read(&dir, "mine", "K").unwrap(), b"<svg/>");
+        save(dir, "mine", &files).unwrap();
+        assert_eq!(read(dir, "mine", "K").unwrap(), b"<svg/>");
         files.insert("K".into(), "not a picture".into());
         assert_eq!(
-            refusal(save(&dir, "mine", &files).unwrap_err()),
+            refusal(save(dir, "mine", &files).unwrap_err()),
             Refusal::Invalid("piece K is not an SVG".into())
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

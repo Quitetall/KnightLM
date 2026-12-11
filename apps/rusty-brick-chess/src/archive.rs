@@ -191,13 +191,10 @@ mod tests {
 
     #[test]
     fn parquet_round_trip() {
-        let dir = std::env::temp_dir().join(format!("rbc-archive-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let source = dir.join("source.db");
-        let target = dir.join("target.db");
-        let file = dir.join("games.parquet");
-        let _ = std::fs::remove_file(&source);
-        let _ = std::fs::remove_file(&target);
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.db");
+        let target = dir.path().join("target.db");
+        let file = dir.path().join("games.parquet");
 
         let db = Db::open(&source.display().to_string()).unwrap();
         db.import_pgn(
@@ -222,22 +219,20 @@ mod tests {
         );
         assert_eq!(target_db.schema_version().unwrap(), rbc_db::SCHEMA_VERSION);
     }
-    /// A file of one game whose columns are `fields`, all text.
-    fn import_error(name: &str, fields: &[(&str, ArrayRef)]) -> String {
-        let dir = std::env::temp_dir().join(format!("rbc-archive-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("games.parquet");
+    /// Why a file with these columns is refused; nothing of it is stored.
+    fn import_error(fields: &[(&str, ArrayRef)]) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("games.parquet");
         let batch = RecordBatch::try_from_iter(fields.iter().cloned()).unwrap();
         let mut writer =
             ArrowWriter::try_new(std::fs::File::create(&file).unwrap(), batch.schema(), None)
                 .unwrap();
         writer.write(&batch).unwrap();
         writer.close().unwrap();
-        let target = dir.join("target.db").display().to_string();
+        let target = dir.path().join("target.db").display().to_string();
         let error = import(&target, &file, false).unwrap_err();
         let games = Db::open(&target).unwrap().query(&GameQuery::default());
         assert_eq!(games.unwrap().total, 0);
-        std::fs::remove_dir_all(&dir).unwrap();
         format!("{error:#}")
     }
 
@@ -251,14 +246,14 @@ mod tests {
             ("result", text("1-0")),
             ("moves", text("e4")),
         ];
-        let error = import_error("missing", &fields);
+        let error = import_error(&fields);
         assert!(error.contains("no `fen` column"), "{error}");
         fields.push(("fen", text(start)));
         fields[0].1 = Arc::new(arrow_array::LargeStringArray::from(vec!["W"]));
-        let error = import_error("type", &fields);
+        let error = import_error(&fields);
         assert!(error.contains("column `white` has type"), "{error}");
         fields[0].1 = Arc::new(StringArray::from(vec![None::<&str>]));
-        let error = import_error("null", &fields);
+        let error = import_error(&fields);
         assert!(error.contains("column `white` has empty cells"), "{error}");
     }
 }

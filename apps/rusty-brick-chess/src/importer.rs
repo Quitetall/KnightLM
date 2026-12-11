@@ -268,45 +268,45 @@ mod tests {
         )
     }
 
-    fn write_dump(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
-        write_pgn(name, &sample_pgn())
+    /// Compress `pgn` as a dump and import it into a new database.
+    fn import(
+        pgn: &str,
+        configure: impl FnOnce(&mut DumpOptions),
+        filters: &DumpFilters,
+    ) -> (tempfile::TempDir, Db) {
+        let dir = tempfile::tempdir().unwrap();
+        let dump = dir.path().join("slice.pgn.zst");
+        std::fs::write(&dump, zstd::stream::encode_all(pgn.as_bytes(), 3).unwrap()).unwrap();
+        let db_path = dir.path().join("out.db");
+        let mut options = DumpOptions::new(&dump, &db_path);
+        configure(&mut options);
+        import_dump(&options, filters).unwrap();
+        let db = Db::open(&db_path.display().to_string()).unwrap();
+        (dir, db)
     }
 
-    fn write_pgn(name: &str, pgn: &str) -> (std::path::PathBuf, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("rbc-import-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let dump = dir.join("slice.pgn.zst");
-        let compressed = zstd::stream::encode_all(pgn.as_bytes(), 3).unwrap();
-        std::fs::write(&dump, compressed).unwrap();
-        let db = dir.join("out.db");
-        (dump, db)
+    fn total(db: &Db) -> i64 {
+        db.query(&GameQuery::default()).unwrap().total
     }
 
     #[test]
     fn imports_a_capped_slice() {
-        let (dump, db_path) = write_dump("cap");
-        let mut options = DumpOptions::new(&dump, &db_path);
-        options.max_games = 2;
-        import_dump(&options, &DumpFilters::default()).unwrap();
-
-        let db = Db::open(&db_path.display().to_string()).unwrap();
-        let all = db.query(&GameQuery::default()).unwrap();
-        assert_eq!(all.total, 2);
+        let (_dir, db) = import(
+            &sample_pgn(),
+            |options| options.max_games = 2,
+            &DumpFilters::default(),
+        );
+        assert_eq!(total(&db), 2);
     }
 
     #[test]
     fn filters_by_player_and_date() {
-        let (dump, db_path) = write_dump("player");
-        let mut options = DumpOptions::new(&dump, &db_path);
-        options.max_games = 0;
         let filters = DumpFilters {
             player: Some("alpha".into()),
             date_from: Some("2026-09-01".into()),
             ..DumpFilters::default()
         };
-        import_dump(&options, &filters).unwrap();
-
-        let db = Db::open(&db_path.display().to_string()).unwrap();
+        let (_dir, db) = import(&sample_pgn(), |_| {}, &filters);
         let all = db.query(&GameQuery::default()).unwrap();
         assert_eq!(all.total, 2);
         assert!(
@@ -318,15 +318,13 @@ mod tests {
 
     #[test]
     fn a_crlf_dump_is_split_and_filtered_game_by_game() {
-        let (dump, db_path) = write_pgn("crlf", &sample_pgn().replace('\n', "\r\n"));
         let filters = DumpFilters {
             player: Some("alpha".into()),
             ..DumpFilters::default()
         };
-        import_dump(&DumpOptions::new(&dump, &db_path), &filters).unwrap();
-
-        let db = Db::open(&db_path.display().to_string()).unwrap();
-        assert_eq!(db.query(&GameQuery::default()).unwrap().total, 2);
+        let crlf = sample_pgn().replace('\n', "\r\n");
+        let (_dir, db) = import(&crlf, |_| {}, &filters);
+        assert_eq!(total(&db), 2);
     }
 
     #[test]
@@ -335,22 +333,18 @@ mod tests {
             "[Event \"Long\"]\n[White \"L\"]\n[Black \"M\"]\n[Result \"1-0\"]\n\n1. e4 {{{}}} e5 1-0\n\n",
             "word ".repeat(MAX_GAME_BYTES / 4)
         );
-        let (dump, db_path) = write_pgn("long", &format!("{}{long}{}", sample_pgn(), sample_pgn()));
-        import_dump(&DumpOptions::new(&dump, &db_path), &DumpFilters::default()).unwrap();
-
-        let db = Db::open(&db_path.display().to_string()).unwrap();
-        assert_eq!(db.query(&GameQuery::default()).unwrap().total, 6);
+        let dump = format!("{}{long}{}", sample_pgn(), sample_pgn());
+        let (_dir, db) = import(&dump, |_| {}, &DumpFilters::default());
+        assert_eq!(total(&db), 6);
     }
 
     #[test]
     fn indexing_makes_positions_searchable() {
-        let (dump, db_path) = write_dump("index");
-        let mut options = DumpOptions::new(&dump, &db_path);
-        options.max_games = 0;
-        options.index_positions = true;
-        import_dump(&options, &DumpFilters::default()).unwrap();
-
-        let db = Db::open(&db_path.display().to_string()).unwrap();
+        let (_dir, db) = import(
+            &sample_pgn(),
+            |options| options.index_positions = true,
+            &DumpFilters::default(),
+        );
         let fen = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2";
         let hits = db.search_position_variant(fen, "standard").unwrap();
         assert!(

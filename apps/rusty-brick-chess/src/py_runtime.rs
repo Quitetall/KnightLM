@@ -326,9 +326,8 @@ mod tests {
     #[test]
     fn probing_a_real_store_stub_script_finds_no_version() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("rbc-pystub-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
         let write = |name: &str, body: &str| {
             let path = dir.join(name);
             std::fs::write(&path, body).unwrap();
@@ -358,7 +357,6 @@ mod tests {
             },
         ];
         assert_eq!(select(&list, &probe_version).unwrap().0.path, good);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -407,9 +405,8 @@ mod tests {
 
     #[test]
     fn the_python_archive_unpacks_under_python_and_refuses_strays() {
-        let dir = std::env::temp_dir().join(format!("rbc-pyextract-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
 
         let good = dir.join("good.tgz");
         std::fs::write(
@@ -447,6 +444,5 @@ mod tests {
         let empty = dir.join("empty.tgz");
         std::fs::write(&empty, tgz_of(&[])).unwrap();
         assert!(extract_python(&empty, &dir.join("out3")).is_err());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
