@@ -1493,25 +1493,16 @@ fn board_px_item(key: &str) -> String {
 
 /// The board width chosen with the grip for `key`, if any.
 fn read_board_px(key: &str) -> Option<f64> {
-    let storage = web_sys::window()?.local_storage().ok().flatten()?;
-    let value: f64 = storage
-        .get_item(&board_px_item(key))
-        .ok()
-        .flatten()?
-        .parse()
-        .ok()?;
+    let value: f64 = crate::store::get(&board_px_item(key))?.parse().ok()?;
     (value.is_finite() && value >= MIN_BOARD_PX).then_some(value.min(MAX_BOARD_PX))
 }
 
 fn write_board_px(key: &str, px: Option<f64>) {
-    let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
-        return;
-    };
     let item = board_px_item(key);
-    let _ = match px {
-        Some(px) => storage.set_item(&item, &format!("{px:.0}")),
-        None => storage.remove_item(&item),
-    };
+    match px {
+        Some(px) => crate::store::set(&item, &format!("{px:.0}")),
+        None => crate::store::remove(&item),
+    }
 }
 
 /// The colour a square highlight tints its square: the look's own last-move and

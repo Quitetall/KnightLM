@@ -24,6 +24,7 @@ mod model;
 mod review;
 #[cfg(test)]
 mod source_rules;
+mod store;
 use model::*;
 use views::AppState;
 

@@ -70,16 +70,9 @@ pub const CHOICES: [Choice; 8] = [
     },
 ];
 
-fn storage() -> Option<web_sys::Storage> {
-    web_sys::window()?.local_storage().ok().flatten()
-}
-
 /// The colours you have chosen, by variable.
 pub fn saved() -> BTreeMap<String, String> {
-    storage()
-        .and_then(|s| s.get_item(KEY).ok().flatten())
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default()
+    crate::store::get_json(KEY).unwrap_or_default()
 }
 
 fn valid(hex: &str) -> bool {
@@ -129,11 +122,7 @@ pub fn set(var: &str, hex: Option<&str>) {
             chosen.remove(var);
         }
     }
-    if let Some(s) = storage()
-        && let Ok(raw) = serde_json::to_string(&chosen)
-    {
-        let _ = s.set_item(KEY, &raw);
-    }
+    crate::store::set_json(KEY, &chosen);
     apply_saved();
 }
 

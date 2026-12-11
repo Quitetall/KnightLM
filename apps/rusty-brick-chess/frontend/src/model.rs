@@ -1,6 +1,6 @@
 //! Pure data types and helpers shared by the app (no reactive state).
 
-use crate::api;
+use crate::{api, store};
 use wasm_bindgen::JsCast;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -241,21 +241,14 @@ fn remember_cookie(id: &str) {
 /// of them; holding both means "clear localStorage and reload" still finds the
 /// session the server is holding, which is the whole point of storing it.
 pub fn client_id() -> String {
-    let storage = web_sys::window().and_then(|w| w.local_storage().ok().flatten());
-    if let Some(id) = storage
-        .as_ref()
-        .and_then(|storage| storage.get_item(CLIENT_KEY).ok().flatten())
-        .filter(|id| id.len() >= 8)
-    {
+    if let Some(id) = store::get(CLIENT_KEY).filter(|id| id.len() >= 8) {
         remember_cookie(&id);
         return id;
     }
     if let Some(id) = cookie_client_id() {
         // Restore the id the browser forgot, so the server session is reused
         // rather than abandoned under a new name.
-        if let Some(storage) = storage.as_ref() {
-            let _ = storage.set_item(CLIENT_KEY, &id);
-        }
+        store::set(CLIENT_KEY, &id);
         return id;
     }
     let id = format!(
@@ -263,9 +256,7 @@ pub fn client_id() -> String {
         js_sys::Date::now() as u64,
         (js_sys::Math::random() * 1_000_000_000.0) as u64
     );
-    if let Some(storage) = storage.as_ref() {
-        let _ = storage.set_item(CLIENT_KEY, &id);
-    }
+    store::set(CLIENT_KEY, &id);
     remember_cookie(&id);
     id
 }
@@ -320,39 +311,19 @@ pub fn tab_from_name(name: &str) -> Option<Tab> {
 }
 
 pub fn read_session() -> Option<Session> {
-    let storage = web_sys::window()?.local_storage().ok().flatten()?;
-    let raw = storage.get_item(SESSION_KEY).ok().flatten()?;
-    serde_json::from_str(&raw).ok()
+    store::get_json(SESSION_KEY)
 }
 
 pub fn read_recent_files() -> Vec<(String, usize)> {
-    let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
-        return Vec::new();
-    };
-    storage
-        .get_item(RECENT_FILES_KEY)
-        .ok()
-        .flatten()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default()
+    store::get_json(RECENT_FILES_KEY).unwrap_or_default()
 }
 
 pub fn write_recent_files(files: &[(String, usize)]) {
-    let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
-        return;
-    };
-    if let Ok(raw) = serde_json::to_string(files) {
-        let _ = storage.set_item(RECENT_FILES_KEY, &raw);
-    }
+    store::set_json(RECENT_FILES_KEY, files);
 }
 
 pub fn write_session(session: &Session) {
-    let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
-        return;
-    };
-    if let Ok(raw) = serde_json::to_string(session) {
-        let _ = storage.set_item(SESSION_KEY, &raw);
-    }
+    store::set_json(SESSION_KEY, session);
 }
 
 #[derive(Clone, Debug)]
@@ -688,22 +659,14 @@ pub fn eval_point(row: &api::EvalRow) -> (f64, f64) {
 
 /// The assistant session the tab was last showing, if any.
 pub fn read_active_ai_session() -> Option<String> {
-    let storage = web_sys::window()?.local_storage().ok().flatten()?;
-    storage.get_item(ACTIVE_AI_SESSION_KEY).ok().flatten()
+    store::get(ACTIVE_AI_SESSION_KEY)
 }
 
 /// Remember which assistant session is open, so a reload returns to it.
 pub fn write_active_ai_session(id: Option<&str>) {
-    let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
-        return;
-    };
     match id {
-        Some(id) => {
-            let _ = storage.set_item(ACTIVE_AI_SESSION_KEY, id);
-        }
-        None => {
-            let _ = storage.remove_item(ACTIVE_AI_SESSION_KEY);
-        }
+        Some(id) => store::set(ACTIVE_AI_SESSION_KEY, id),
+        None => store::remove(ACTIVE_AI_SESSION_KEY),
     }
 }
 

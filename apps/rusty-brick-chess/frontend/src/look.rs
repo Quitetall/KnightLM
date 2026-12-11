@@ -19,15 +19,13 @@ pub fn current() -> String {
 /// Puts `look` on the page and remembers it for the next start.
 pub fn apply(look: &str) {
     let look = if LOOKS.contains(&look) { look } else { "deep" };
-    let Some(window) = web_sys::window() else {
-        return;
-    };
-    if let Some(el) = window.document().and_then(|d| d.document_element()) {
+    if let Some(el) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.document_element())
+    {
         let _ = el.set_attribute("data-look", look);
     }
-    if let Ok(Some(storage)) = window.local_storage() {
-        let _ = storage.set_item("rbc-look", look);
-    }
+    crate::store::set("rbc-look", look);
 }
 
 /// The piece animation speeds Settings offers, in milliseconds, with their labels.
