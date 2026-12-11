@@ -9,7 +9,7 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
     return (await response.json()).imported?.[0];
   })()`);
   const first = await seed("Branch fixture", "1. e4 e5 2. Nf3 Nc6");
-  const second = await seed("Truncation fixture", "1. d4 d5 2. c4 e6");
+  const second = await seed("Truncation fixture", "1. d4 d5 (1... Nf6) 2. c4 e6");
   if (!first || !second) throw new Error("could not seed tree fixtures");
   const game = id => evaluate(`fetch("/api/games/${id}").then(response => response.json())`);
   const pgn = id => evaluate(`fetch("/api/games/${id}/pgn").then(response => response.text())`);
@@ -56,19 +56,25 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
   await boardClick("c5");
   await waitFor(async () => (await pgn(first)).includes("(1... c5)"), "recorded move did not become a branch");
   if ((await game(first)).moves !== "e4 e5 Nf3 Nc6") throw new Error("recording branch changed main line");
+  // The next move continues the branch from c5, not from the e5 it replaces.
+  await waitFor(() => evaluate('document.querySelector(".tree .tnode.current.variation")?.textContent.includes("c5")'), "the recorded branch move is not current");
+  await boardClick("g1");
+  await boardClick("f3");
+  await waitFor(async () => (await pgn(first)).includes("(1... c5 2. Nf3)"), "second recorded move did not continue the branch");
 
   await node("c5", true);
   await action("Promote variation");
-  await waitFor(async () => (await game(first)).moves === "e4 c5" && (await pgn(first)).includes("e5 2. Nf3 Nc6"), "promote did not preserve previous main line");
+  await waitFor(async () => (await game(first)).moves === "e4 c5 Nf3" && (await pgn(first)).includes("e5 2. Nf3 Nc6"), "promote did not preserve previous main line");
   await node("e5", true);
   await action("Delete from here");
-  await waitFor(async () => (await game(first)).moves === "e4 c5" && !(await pgn(first)).includes("e5"), "delete did not remove only selected branch");
+  await waitFor(async () => (await game(first)).moves === "e4 c5 Nf3" && !(await pgn(first)).includes("e5"), "delete did not remove only selected branch");
 
   await open(second);
   await node("d5");
   await waitFor(async () => (await fen())?.includes(" w ") && (await fen())?.includes("/3p4/"), "d5 position not selected");
   await action("Keep up to current move");
   await waitFor(async () => (await game(second)).moves === "d4 d5", "truncation did not retain exactly the selected ply");
+  if (!(await pgn(second)).includes("Nf6")) throw new Error("truncation dropped a variation before the cut");
   await action("Edit moves");
   const editor = ".detailed-analysis .pgn-box textarea";
   await waitFor(() => evaluate(`document.querySelector(${JSON.stringify(editor)})?.value.includes("d4 d5")`), "editor did not load recorded PGN");
