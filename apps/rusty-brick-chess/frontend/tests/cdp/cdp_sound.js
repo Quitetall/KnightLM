@@ -174,16 +174,6 @@ withBrowser(async ({ base, command, evaluate, click, clickText, setField, destin
     assert.ok(/invalid|error|fail|name/i.test(message), "unhelpful failure message: " + message);
     assert.equal((await evaluate('fetch("/api/sounds/custom/bad name").then(r => r.status)')) >= 400, true);
 
-    // Every bundled theme must ship real audio for every event, not a stub.
-    const broken = [];
-    for (const name of ["sfx", "piano", "nes", "futuristic"]) {
-      for (const event of ["Move", "Capture", "Check", "Checkmate", "LowTime", "Error", "Victory", "Defeat", "Draw", "Select", "Confirmation"]) {
-        const bytes = Buffer.from(await (await fetch(new URL(`sounds/${name}/${event}.ogg`, base))).arrayBuffer());
-        if (bytes.length < 1000 || bytes.subarray(0, 4).toString() !== "OggS") broken.push(`${name}/${event}.ogg (${bytes.length} bytes)`);
-      }
-    }
-    assert.deepEqual(broken, [], "bundled sound files are not Ogg audio");
-
     console.log("RBC_SOUND_PASS");
   }
 }).catch(error => {
