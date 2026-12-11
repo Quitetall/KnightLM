@@ -24,7 +24,8 @@ pub mod vision;
 
 use axum::{
     Router,
-    routing::{get, post},
+    extract::DefaultBodyLimit,
+    routing::{any, get, post},
 };
 use tower_http::services::{ServeDir, ServeFile};
 
@@ -89,14 +90,17 @@ pub fn router(state: api::AppState) -> Router {
         .route("/api/databases/switch", post(api::switch_database))
         .route(
             "/api/sounds/custom/{name}",
-            // A sound may be 8 MiB; sent as base64 JSON that is ~11 MiB, past
-            // axum's 2 MiB default, which refused it with a bare 413.
             get(api::custom_sound)
                 .post(api::upload_sound)
-                .layer(axum::extract::DefaultBodyLimit::max(12 * 1024 * 1024)),
+                .layer(DefaultBodyLimit::max(api::SOUND_BODY_LIMIT)),
         )
         .route("/api/accounts", get(api::accounts))
-        .route("/api/session", get(api::get_session).put(api::put_session))
+        .route(
+            "/api/session",
+            get(api::get_session)
+                .put(api::put_session)
+                .layer(DefaultBodyLimit::max(api::SESSION_BODY_LIMIT)),
+        )
         .route("/api/session/notice", get(api::session_notice))
         .route(
             "/api/workspaces",
@@ -287,7 +291,9 @@ pub fn router(state: api::AppState) -> Router {
         .route("/api/ai/context/compile", post(domain_api::compile_context))
         .route(
             "/api/pieces",
-            get(api::piece_sets).post(api::upload_piece_set),
+            get(api::piece_sets)
+                .post(api::upload_piece_set)
+                .layer(DefaultBodyLimit::max(pieces::UPLOAD_BODY_LIMIT)),
         )
         .route(
             "/api/pieces/{name}",
@@ -342,13 +348,21 @@ pub fn router(state: api::AppState) -> Router {
             post(lamu_runtime::manage_model),
         )
         .route("/api/vision/download", post(api::download_vision))
-        .route("/api/vision/recognize", post(api::recognize_image))
+        .route(
+            "/api/vision/recognize",
+            post(api::recognize_image).layer(DefaultBodyLimit::max(api::VISION_BODY_LIMIT)),
+        )
         .route(
             "/api/settings",
             get(api::get_settings).put(api::put_settings),
         )
         .route("/api/analyze/lines", get(api::analyze_lines))
-        .route("/api/games", get(api::list_games).post(api::import_game))
+        .route(
+            "/api/games",
+            get(api::list_games)
+                .post(api::import_game)
+                .layer(DefaultBodyLimit::max(api::PGN_IMPORT_LIMIT)),
+        )
         .route("/api/profile", get(api::profile))
         .route("/api/you", get(api::you))
         .route("/api/import/lichess", post(api::import_lichess))
@@ -397,7 +411,14 @@ pub fn router(state: api::AppState) -> Router {
         .route("/api/analyze", post(api::analyze))
         .route("/api/analyze/engine", post(api::analyze_engine))
         .route("/api/chat", post(api::chat))
+        // An API path no route matches is a JSON 404 for any method, not the
+        // app page with 200 (GET) or an empty 405 (anything else).
+        .route("/api/{*rest}", any(|| async { api::ApiError::NotFound }))
         .fallback_service(ServeDir::new(static_dir).fallback(ServeFile::new(index)))
+        .layer(axum::middleware::map_response(api::json_payload_too_large))
+        .layer(tower_http::catch_panic::CatchPanicLayer::custom(
+            api::panic_response,
+        ))
         .with_state(state)
 }
 

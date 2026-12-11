@@ -52,6 +52,9 @@ mod custom_sound_tests {
 
 /// The largest custom sound accepted.
 pub const MAX_SOUND_BYTES: usize = 8 * 1024 * 1024;
+/// The request body limit of a sound upload: base64 makes the file a third
+/// larger, and the data URL adds a short prefix.
+pub const SOUND_BODY_LIMIT: usize = 12 * 1024 * 1024;
 
 pub async fn upload_sound(
     State(state): State<AppState>,

@@ -144,6 +144,81 @@ async fn an_annotation_goes_on_the_game_in_the_path() {
 }
 
 #[tokio::test]
+async fn an_unknown_api_path_is_a_json_404_for_any_method() {
+    let state = state();
+    for (method, path) in [
+        ("GET", "/api/nope"),
+        ("GET", "/api/games/1/nope"),
+        ("POST", "/api/games/1/nope"),
+    ] {
+        let (status, body) = call(&state, method, path, Some(json!({}))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}: {body}");
+        assert_eq!(body["error"], "not found", "{method} {path}");
+    }
+    let (status, _) = call(&state, "GET", "/api/analyze", None).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    let (status, _) = call(&state, "GET", "/", None).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+/// A body is refused by size only past what its route can use, and then in
+/// the API's error shape.
+#[tokio::test]
+async fn upload_routes_take_what_their_handlers_accept() {
+    let state = state();
+    let (status, body) = call(
+        &state,
+        "POST",
+        "/api/vision/recognize",
+        Some(json!({ "image": "@".repeat(3 << 20) })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"], "The image could not be read.");
+
+    let (status, body) = call(
+        &state,
+        "POST",
+        "/api/vision/recognize",
+        Some(json!({ "image": "A".repeat(13 << 20) })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(body["error"].as_str().unwrap().contains("too large"), "{body}");
+
+    // A saved session is JSON in a JSON string: its quotes double on the wire.
+    let client = "client-0123456789";
+    let payload = serde_json::to_string(&vec!["\"q\""; 230_000]).unwrap();
+    assert!(payload.len() < 2_000_000);
+    let (status, body) = call(
+        &state,
+        "PUT",
+        "/api/session",
+        Some(json!({ "client": client, "payload": payload })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call(
+        &state,
+        "PUT",
+        "/api/session",
+        Some(json!({ "client": client, "payload": "x".repeat(2_000_001) })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    let (status, body) = call(
+        &state,
+        "POST",
+        "/api/games",
+        Some(json!({ "pgn": " ".repeat(5 << 19) })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(body["error"].as_str().unwrap().contains("too large"), "{body}");
+}
+
+#[tokio::test]
 async fn recognition_without_the_model_is_unavailable() {
     let mut state = state();
     state.data_dir = std::path::PathBuf::from("/nonexistent/rbc-vision-test");

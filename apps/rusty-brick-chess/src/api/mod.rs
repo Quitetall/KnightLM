@@ -120,6 +120,36 @@ impl IntoResponse for ApiError {
     }
 }
 
+/// The answer to a request whose handler panicked: the API's error shape with
+/// a fixed message. The panic hook has already printed the payload to stderr;
+/// it is not the client's to read.
+pub fn panic_response(_panic: Box<dyn std::any::Any + Send + 'static>) -> Response {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(serde_json::json!({ "error": "internal error" })),
+    )
+        .into_response()
+}
+
+/// A body over a route's limit is refused by axum before any handler runs,
+/// as plain text; this gives it the API's error shape.
+pub async fn json_payload_too_large(response: Response) -> Response {
+    let is_json = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .is_some_and(|value| value.as_bytes().starts_with(b"application/json"));
+    if response.status() != StatusCode::PAYLOAD_TOO_LARGE || is_json {
+        return response;
+    }
+    (
+        StatusCode::PAYLOAD_TOO_LARGE,
+        Json(serde_json::json!({
+            "error": "That is too large to send in one request; try a smaller file."
+        })),
+    )
+        .into_response()
+}
+
 /// The database says which of its errors are the caller's: those get a 4xx, and
 /// everything else is ours.
 fn internal_status(e: &anyhow::Error) -> StatusCode {
@@ -347,5 +377,42 @@ mod tests {
             409
         );
         assert_eq!(status(anyhow::anyhow!("disk I/O error")), 500);
+    }
+
+    /// A panicking handler answers 500 in the API's shape without its
+    /// message, and the layer leaves every other answer alone.
+    #[tokio::test]
+    async fn a_panic_answers_500_without_its_message() {
+        use http_body_util::BodyExt;
+        use tower::ServiceExt;
+        async fn boom() -> &'static str {
+            panic!("secret /home/x/db.sqlite")
+        }
+        let app = axum::Router::new()
+            .route("/boom", axum::routing::get(boom))
+            .route("/ok", axum::routing::get(|| async { "ok" }))
+            .layer(tower_http::catch_panic::CatchPanicLayer::custom(
+                panic_response,
+            ));
+        let answer = |path: &'static str| {
+            let app = app.clone();
+            async move {
+                let request = axum::http::Request::get(path)
+                    .body(axum::body::Body::empty())
+                    .unwrap();
+                let response = app.oneshot(request).await.unwrap();
+                let status = response.status();
+                let body = response.into_body().collect().await.unwrap().to_bytes();
+                (status, String::from_utf8_lossy(&body).to_string())
+            }
+        };
+        assert_eq!(
+            answer("/boom").await,
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                r#"{"error":"internal error"}"#.to_owned()
+            )
+        );
+        assert_eq!(answer("/ok").await, (StatusCode::OK, "ok".to_owned()));
     }
 }
