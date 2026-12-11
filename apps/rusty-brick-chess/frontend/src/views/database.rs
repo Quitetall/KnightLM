@@ -147,7 +147,7 @@ pub fn database(ctx: AppState) -> impl IntoView {
                     {move || i18n::t(&language.get(), "study.studies")}
                 </button>
                 <button on:click=move |_| {
-                    ctx.opening_mode.set(crate::model::OpeningMode::Repertoire);
+                    ctx.openings.opening_mode.set(crate::model::OpeningMode::Repertoire);
                     crate::handlers::switch_tab(ctx)(Tab::Openings);
                 }>{move || i18n::t(&language.get(), "openings.repertoires")}</button>
                 <button on:click=move |_| crate::handlers::switch_tab(ctx)(Tab::Compare)>

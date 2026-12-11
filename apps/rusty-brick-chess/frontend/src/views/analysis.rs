@@ -5,6 +5,7 @@ use crate::latest::{Latest, Tasks, spawn_detached};
 use crate::model::*;
 use crate::views::AppState;
 use crate::views::LibraryState;
+use crate::views::OpeningState;
 use crate::views::SettingsState;
 use crate::views::number_input::{on_number_commit, on_number_input};
 use brick_chess::scene::index_to_name;
@@ -66,7 +67,6 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
         record_moves,
         report,
         reporting,
-        reps,
         selected_game_id,
         selected_moves,
         selected_pgn,
@@ -92,6 +92,7 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
         vs_engine,
         ..
     } = ctx;
+    let OpeningState { reps, .. } = ctx.openings;
     let LibraryState {
         add_collection,
         collections,
@@ -762,8 +763,8 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
                         {move || i18n::t(&language.get(), "analysis.cloud_eval")}
                     </button>
                     <button on:click=move |_| {
-                        ctx.opening_fen.set(fen.get_untracked());
-                        ctx.opening_mode.set(OpeningMode::Explorer);
+                        ctx.openings.opening_fen.set(fen.get_untracked());
+                        ctx.openings.opening_mode.set(OpeningMode::Explorer);
                         crate::handlers::switch_tab(ctx)(Tab::Openings);
                     }>{move || i18n::t(&language.get(), "analysis.open_openings")}</button>
                 </div>

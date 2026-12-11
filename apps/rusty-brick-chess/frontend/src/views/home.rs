@@ -147,7 +147,7 @@ pub fn home(ctx: AppState) -> impl IntoView {
                     <button on:click=move |_| new_workspace()>{move || i18n::t(&language.get(), "home.new_analysis")}</button>
                     <button on:click=move |_| switch_tab(Tab::Puzzles)>{move || i18n::t(&language.get(), "home.solve")}</button>
                     <button on:click=move |_| {
-                        ctx.opening_mode.set(crate::model::OpeningMode::Repertoire);
+                        ctx.openings.opening_mode.set(crate::model::OpeningMode::Repertoire);
                         switch_tab(Tab::Openings);
                     }>{move || i18n::t(&language.get(), "home.train")}</button>
                     <button on:click=move |_| switch_tab(Tab::Settings)>{move || i18n::t(&language.get(), "nav.settings")}</button>

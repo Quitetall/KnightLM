@@ -5,6 +5,7 @@ use leptos::prelude::*;
 
 use crate::model::*;
 use crate::views::AppState;
+use crate::views::OpeningState;
 use crate::views::SettingsState;
 use crate::{api, i18n};
 use leptos::ev::MouseEvent;
@@ -58,11 +59,11 @@ pub(crate) fn add_line_to_repertoire(
     let AppState {
         analysis_rep,
         game_detail,
-        reps,
         status,
         tree_current,
         ..
     } = s;
+    let OpeningState { reps, .. } = s.openings;
     let SettingsState { language, .. } = s.settings;
     move |_: leptos::ev::MouseEvent| {
         let Some(repertoire) = Some(analysis_rep.get()).filter(|id| *id > 0) else {
@@ -282,11 +283,11 @@ pub(crate) fn add_game_to_repertoire(
 ) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
     let AppState {
         analysis_rep,
-        reps,
         selected_game_id,
         status,
         ..
     } = s;
+    let OpeningState { reps, .. } = s.openings;
     let SettingsState { language, .. } = s.settings;
     move |_: leptos::ev::MouseEvent| {
         let Some(repertoire) = Some(analysis_rep.get()).filter(|id| *id > 0) else {

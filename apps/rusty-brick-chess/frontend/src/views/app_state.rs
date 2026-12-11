@@ -77,18 +77,7 @@ pub struct AppState {
     pub board_variant: RwSignal<String>,
     pub editor_variant: RwSignal<String>,
     pub record_moves: RwSignal<bool>,
-    pub opening_source: RwSignal<String>,
     pub engine_results: RwSignal<Vec<EngineAnalysis>>,
-    pub opening_mode: RwSignal<OpeningMode>,
-    pub reps: RwSignal<Vec<Repertoire>>,
-    pub rep_name: RwSignal<String>,
-    pub rep_color: RwSignal<String>,
-    pub rep_selected: RwSignal<i64>,
-    pub rep_pgn_input: RwSignal<String>,
-    pub rep_id: RwSignal<i64>,
-    pub rep_card: RwSignal<Option<RepertoireCard>>,
-    pub rep_board: RwSignal<String>,
-    pub rep_feedback: RwSignal<String>,
     pub analysis_rep: RwSignal<i64>,
     /// The game whose moves the Edit moves box holds; the box shows only
     /// while that game is selected.
@@ -100,7 +89,6 @@ pub struct AppState {
     pub selected_game_id: RwSignal<Option<i64>>,
     pub report: RwSignal<Option<GameReport>>,
     pub reporting: RwSignal<bool>,
-    pub opening: RwSignal<Option<Explorer>>,
     pub selected_moves: RwSignal<Vec<String>>,
     pub selected_title: RwSignal<String>,
     pub tree_ply: RwSignal<usize>,
@@ -145,7 +133,6 @@ pub struct AppState {
     /// The position the engine panes answer for: an answer for another one is
     /// stale.
     pub analysis_position: Memo<AnalysisPosition>,
-    pub opening_fen: RwSignal<String>,
     /// The workspaces that show the detailed analysis layout.
     pub detailed_workspaces: RwSignal<std::collections::BTreeSet<u32>>,
     /// The board the assistant is writing to, when it is not the visible one.
@@ -155,6 +142,7 @@ pub struct AppState {
     pub accounts: AccountsState,
     pub practice: PracticeState,
     pub puzzles: PuzzlesState,
+    pub openings: OpeningState,
 }
 
 impl AppState {
@@ -241,18 +229,7 @@ impl AppState {
             board_variant,
             editor_variant: RwSignal::new("standard".to_string()),
             record_moves: RwSignal::new(false),
-            opening_source: RwSignal::new("local".to_string()),
             engine_results: RwSignal::new(Vec::<api::EngineAnalysis>::new()),
-            opening_mode: RwSignal::new(OpeningMode::Explorer),
-            reps: RwSignal::new(Vec::<api::Repertoire>::new()),
-            rep_name: RwSignal::new(String::new()),
-            rep_color: RwSignal::new("white".to_string()),
-            rep_selected: RwSignal::new(0i64),
-            rep_pgn_input: RwSignal::new(String::new()),
-            rep_id: RwSignal::new(0i64),
-            rep_card: RwSignal::new(None::<api::RepertoireCard>),
-            rep_board: RwSignal::new(String::new()),
-            rep_feedback: RwSignal::new(String::new()),
             analysis_rep: RwSignal::new(0i64),
             edit_moves_for: RwSignal::new(None),
             moves_text: RwSignal::new(String::new()),
@@ -262,7 +239,6 @@ impl AppState {
             selected_game_id: RwSignal::new(None::<i64>),
             report: RwSignal::new(None::<api::GameReport>),
             reporting: RwSignal::new(false),
-            opening: RwSignal::new(None::<api::Explorer>),
             selected_moves: RwSignal::new(Vec::<String>::new()),
             selected_title: RwSignal::new(String::new()),
             tree_ply,
@@ -293,7 +269,6 @@ impl AppState {
             engine_reply: crate::latest::Latest::new(),
             ai_session_id: RwSignal::new(read_active_ai_session()),
             analysis_position,
-            opening_fen: RwSignal::new(START_FEN.to_string()),
             detailed_workspaces: RwSignal::new(std::collections::BTreeSet::new()),
             ai_target_board: RwSignal::new(None::<String>),
             settings: SettingsState::new(crate::look::current()),
@@ -301,6 +276,7 @@ impl AppState {
             accounts: AccountsState::new(),
             practice: PracticeState::new(),
             puzzles: PuzzlesState::new(),
+            openings: OpeningState::new(),
         }
     }
 }
@@ -781,6 +757,44 @@ impl PuzzlesState {
             puzzle: RwSignal::new(None::<api::Puzzle>),
             show_solution: RwSignal::new(false),
             puzzle_csv: RwSignal::new(String::new()),
+        }
+    }
+}
+
+/// The Openings page: the explorer and the repertoire trainer.
+#[derive(Clone, Copy)]
+pub struct OpeningState {
+    pub opening_source: RwSignal<String>,
+    pub opening_mode: RwSignal<OpeningMode>,
+    pub reps: RwSignal<Vec<Repertoire>>,
+    pub rep_name: RwSignal<String>,
+    pub rep_color: RwSignal<String>,
+    pub rep_selected: RwSignal<i64>,
+    pub rep_pgn_input: RwSignal<String>,
+    pub rep_id: RwSignal<i64>,
+    pub rep_card: RwSignal<Option<RepertoireCard>>,
+    pub rep_board: RwSignal<String>,
+    pub rep_feedback: RwSignal<String>,
+    pub opening: RwSignal<Option<Explorer>>,
+    pub opening_fen: RwSignal<String>,
+}
+
+impl OpeningState {
+    fn new() -> Self {
+        Self {
+            opening_source: RwSignal::new("local".to_string()),
+            opening_mode: RwSignal::new(OpeningMode::Explorer),
+            reps: RwSignal::new(Vec::<api::Repertoire>::new()),
+            rep_name: RwSignal::new(String::new()),
+            rep_color: RwSignal::new("white".to_string()),
+            rep_selected: RwSignal::new(0i64),
+            rep_pgn_input: RwSignal::new(String::new()),
+            rep_id: RwSignal::new(0i64),
+            rep_card: RwSignal::new(None::<api::RepertoireCard>),
+            rep_board: RwSignal::new(String::new()),
+            rep_feedback: RwSignal::new(String::new()),
+            opening: RwSignal::new(None::<api::Explorer>),
+            opening_fen: RwSignal::new(START_FEN.to_string()),
         }
     }
 }
