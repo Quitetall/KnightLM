@@ -16,3 +16,5 @@ uuid.workspace = true
 knightlm-notation = { path = "../notation" }
 knightlm-core = { path = "../core" }
 
+[dev-dependencies]
+rusqlite = { version = "0.43", features = ["trace"] }

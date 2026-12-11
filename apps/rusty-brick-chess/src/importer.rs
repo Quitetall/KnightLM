@@ -144,10 +144,10 @@ pub fn import_dump(options: &DumpOptions, filters: &DumpFilters) -> Result<()> {
     }
     db.commit_bulk()?;
     eprintln!("  building indexes…");
-    db.ensure_indexes()?;
+    db.finish_bulk()?;
     if options.index_positions {
         eprintln!("  building opening index…");
-        let rows = db.build_opening_index(12)?;
+        let rows = db.build_opening_index()?;
         eprintln!("  opening index: {rows} continuations");
     }
 

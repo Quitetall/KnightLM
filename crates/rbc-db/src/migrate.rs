@@ -1,32 +1,38 @@
 //! Schema migrations.
 use super::*;
 
-/// Additive migrations for databases created by older builds.
 /// Current schema version. Bump this and add a `migrate_vN` step for changes
 /// that `CREATE ... IF NOT EXISTS` cannot express.
-pub const SCHEMA_VERSION: i64 = 13;
+pub const SCHEMA_VERSION: i64 = 14;
 
 /// One schema step: brings the database from the version before it to its own.
 type MigrationStep = fn(&Connection) -> Result<()>;
 
+/// The version a database says it is at; 0 when it says none.
+pub(crate) fn stored_version(conn: &Connection) -> Result<i64> {
+    Ok(conn
+        .query_row(
+            "SELECT CAST(value AS INTEGER) FROM schema_meta WHERE key = 'version'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(0))
+}
+
+/// Additive migrations for databases created by older builds.
 pub(crate) fn migrate(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS schema_meta (
              key TEXT PRIMARY KEY, value TEXT NOT NULL
          ) WITHOUT ROWID;",
     )?;
-    let version: i64 = conn
-        .query_row(
-            "SELECT CAST(value AS INTEGER) FROM schema_meta WHERE key = 'version'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap_or(0);
+    let version = stored_version(conn)?;
     // Each step commits together with the version it reaches, so a step that
     // fails leaves the database at the last finished step, and the next start
     // runs only what is left. (Recording the version once at the end re-ran
     // every step after a failure: v4 then cleared saved sessions again.)
-    let steps: [(i64, MigrationStep); 13] = [
+    let steps: [(i64, MigrationStep); 14] = [
         (1, migrate_v1),
         (2, migrate_v2),
         (3, migrate_v3),
@@ -40,13 +46,19 @@ pub(crate) fn migrate(conn: &Connection) -> Result<()> {
         (11, migrate_v11),
         (12, migrate_v12),
         (13, migrate_v13),
+        (14, migrate_v14),
     ];
     debug_assert_eq!(steps.last().map(|(v, _)| *v), Some(SCHEMA_VERSION));
     for (target, step) in steps {
         if version >= target {
             continue;
         }
+        // Another process may be opening the same file: leave out a step it has
+        // done while this one waited for the write lock.
         let tx = conn.unchecked_transaction()?;
+        if stored_version(&tx)? >= target {
+            continue;
+        }
         step(&tx).with_context(|| format!("schema migration to v{target}"))?;
         tx.execute(
             "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('version', ?1)",
@@ -57,34 +69,30 @@ pub(crate) fn migrate(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// `ALTER TABLE ... ADD COLUMN` has no IF NOT EXISTS: add the column unless the
+/// table has it. Any other failure is an error, so the step is not recorded as
+/// done with a column missing.
+fn add_column(conn: &Connection, table: &str, column: &str, declaration: &str) -> Result<()> {
+    let present: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+        params![table, column],
+        |row| row.get(0),
+    )?;
+    if !present {
+        conn.execute_batch(&format!(
+            "ALTER TABLE {table} ADD COLUMN {column} {declaration}"
+        ))
+        .with_context(|| format!("add column {table}.{column}"))?;
+    }
+    Ok(())
+}
+
 /// v1: columns added after the first release and annotation de-duplication.
 pub(crate) fn migrate_v1(conn: &Connection) -> Result<()> {
-    let mut stmt = conn.prepare("PRAGMA table_info(positions)")?;
-    let cols: Vec<String> = stmt
-        .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    if !cols.iter().any(|c| c == "uci") {
-        conn.execute("ALTER TABLE positions ADD COLUMN uci TEXT", [])?;
-    }
-    let game_cols: Vec<String> = {
-        let mut stmt = conn.prepare("PRAGMA table_info(games)")?;
-        stmt.query_map([], |row| row.get::<_, String>(1))?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-    };
-    if !game_cols.iter().any(|c| c == "movetext") {
-        conn.execute("ALTER TABLE games ADD COLUMN movetext TEXT", [])?;
-    }
-    if !game_cols.iter().any(|c| c == "variant") {
-        conn.execute("ALTER TABLE games ADD COLUMN variant TEXT", [])?;
-    }
-    let ann_cols: Vec<String> = {
-        let mut stmt = conn.prepare("PRAGMA table_info(annotations)")?;
-        stmt.query_map([], |row| row.get::<_, String>(1))?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-    };
-    if !ann_cols.iter().any(|c| c == "path") {
-        conn.execute("ALTER TABLE annotations ADD COLUMN path TEXT", [])?;
-    }
+    add_column(conn, "positions", "uci", "TEXT")?;
+    add_column(conn, "games", "movetext", "TEXT")?;
+    add_column(conn, "games", "variant", "TEXT")?;
+    add_column(conn, "annotations", "path", "TEXT")?;
     conn.execute(
         "DELETE FROM annotations WHERE id NOT IN
          (SELECT MAX(id) FROM annotations GROUP BY game_id, ply, COALESCE(path, ''))",
@@ -288,37 +296,6 @@ pub(crate) fn migrate_v4(conn: &Connection) -> Result<()> {
          );
          CREATE INDEX IF NOT EXISTS idx_ai_matches_session ON ai_matches(session_id);
 
-         CREATE TABLE IF NOT EXISTS ai_tournaments (
-             id TEXT PRIMARY KEY,
-             name TEXT NOT NULL,
-             format TEXT NOT NULL,
-             config_json TEXT NOT NULL DEFAULT '{}',
-             state_json TEXT NOT NULL DEFAULT '{}',
-             created INTEGER NOT NULL,
-             ended INTEGER
-         );
-
-         CREATE TABLE IF NOT EXISTS ai_ratings (
-             model_id TEXT PRIMARY KEY,
-             rating REAL NOT NULL,
-             rd REAL NOT NULL,
-             volatility REAL NOT NULL,
-             games INTEGER NOT NULL,
-             updated INTEGER NOT NULL,
-             algorithm TEXT NOT NULL,
-             pool TEXT NOT NULL
-         ) WITHOUT ROWID;
-
-         CREATE TABLE IF NOT EXISTS ai_rating_history (
-             id INTEGER PRIMARY KEY AUTOINCREMENT,
-             model_id TEXT NOT NULL,
-             match_id TEXT,
-             before_json TEXT NOT NULL,
-             after_json TEXT NOT NULL,
-             created INTEGER NOT NULL
-         );
-         CREATE INDEX IF NOT EXISTS idx_ai_rating_history_model ON ai_rating_history(model_id, created);
-
          CREATE TABLE IF NOT EXISTS ai_approvals (
              id TEXT PRIMARY KEY,
              origin TEXT NOT NULL,
@@ -332,17 +309,6 @@ pub(crate) fn migrate_v4(conn: &Connection) -> Result<()> {
              resolved INTEGER
          );
          CREATE INDEX IF NOT EXISTS idx_ai_approvals_status ON ai_approvals(status, created);
-
-         CREATE TABLE IF NOT EXISTS ai_providers (
-             id TEXT PRIMARY KEY,
-             name TEXT NOT NULL,
-             kind TEXT NOT NULL,
-             base_url TEXT NOT NULL DEFAULT '',
-             key_ref TEXT,
-             models_json TEXT NOT NULL DEFAULT '[]',
-             created INTEGER NOT NULL,
-             updated INTEGER NOT NULL
-         );
 
          INSERT OR IGNORE INTO legacy_sessions (client, payload, updated)
              SELECT client, payload, updated FROM sessions;
@@ -372,15 +338,50 @@ pub(crate) fn migrate_v5(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// v6: the approval queue's own fields.
+/// v14: the player and event catalogs and the opening index are now kept in step
+/// with every write, so make them right once: an older build left both stale.
+/// The catalogs are rebuilt by the next read.
 ///
-/// The v4 table knew an approval's origin, target, action and changeset. The
-/// service also needs the tool that asked, the one-line summary a queue shows,
-/// and when an untouched request stops being actionable.
-/// v11: a manual lock on a study, independent of whether it is published.
-///
-/// Lifecycle already says whether a study has versions; a lock says "do not
-/// change this", which is a different decision and can be taken at any time.
+/// Also drops the v4 tables that v7 (ratings), v8 (tournaments) and v12
+/// (providers) replaced. Nothing ever wrote to them; one that holds rows stays.
+pub(crate) fn migrate_v14(conn: &Connection) -> Result<()> {
+    conn.execute_batch("DELETE FROM player_stats; DELETE FROM event_stats;")?;
+    let indexed: bool =
+        conn.query_row("SELECT EXISTS(SELECT 1 FROM opening_moves)", [], |row| {
+            row.get(0)
+        })?;
+    if indexed {
+        // Only a bulk import builds this index, so there may be a million games to
+        // go through, and nothing else shows what a start is waiting for.
+        eprintln!(
+            "rbc-db: counting the openings of every game again, once; this can take a few minutes"
+        );
+        build_opening_index(conn)?;
+    }
+    for table in [
+        "ai_tournaments",
+        "ai_ratings",
+        "ai_rating_history",
+        "ai_providers",
+    ] {
+        let exists: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+            params![table],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            continue;
+        }
+        let rows: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+            row.get(0)
+        })?;
+        if rows == 0 {
+            conn.execute_batch(&format!("DROP TABLE {table}"))?;
+        }
+    }
+    Ok(())
+}
+
 /// v13: the latest engine review of each game, so accuracy and mistakes outlive
 /// the session that worked them out.
 pub(crate) fn migrate_v13(conn: &Connection) -> Result<()> {
@@ -415,12 +416,12 @@ pub(crate) fn migrate_v12(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// v11: a manual lock on a study, independent of whether it is published.
+///
+/// Lifecycle already says whether a study has versions; a lock says "do not
+/// change this", which is a different decision and can be taken at any time.
 pub(crate) fn migrate_v11(conn: &Connection) -> Result<()> {
-    let _ = conn.execute(
-        "ALTER TABLE studies ADD COLUMN locked INTEGER NOT NULL DEFAULT 0",
-        [],
-    );
-    Ok(())
+    add_column(conn, "studies", "locked", "INTEGER NOT NULL DEFAULT 0")
 }
 
 /// v10: the audit log. `ToolResult.audit_id` has been a field since the protocol
@@ -445,14 +446,13 @@ pub(crate) fn migrate_v10(conn: &Connection) -> Result<()> {
 /// v9: a session's own spend ceiling, so a runaway conversation stops on its own
 /// budget rather than only on the provider's kindness.
 pub(crate) fn migrate_v9(conn: &Connection) -> Result<()> {
-    for column in [
-        "token_budget INTEGER",
-        "tokens_used INTEGER NOT NULL DEFAULT 0",
-    ] {
-        // `ALTER TABLE ... ADD COLUMN` has no IF NOT EXISTS.
-        let _ = conn.execute(&format!("ALTER TABLE ai_sessions ADD COLUMN {column}"), []);
-    }
-    Ok(())
+    add_column(conn, "ai_sessions", "token_budget", "INTEGER")?;
+    add_column(
+        conn,
+        "ai_sessions",
+        "tokens_used",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
 }
 
 /// v8: tournaments — the state a restart has to resume from, and the standings
@@ -532,16 +532,15 @@ pub(crate) fn migrate_v7(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// v6: the approval queue's own fields.
+///
+/// The v4 table knew an approval's origin, target, action and changeset. The
+/// service also needs the tool that asked, the one-line summary a queue shows,
+/// and when an untouched request stops being actionable.
 pub(crate) fn migrate_v6(conn: &Connection) -> Result<()> {
-    for column in [
-        "tool TEXT NOT NULL DEFAULT ''",
-        "summary TEXT NOT NULL DEFAULT ''",
-        "expires INTEGER",
-    ] {
-        // `ALTER TABLE ... ADD COLUMN` has no IF NOT EXISTS; adding a column
-        // that is already there is the only failure tolerated here.
-        let _ = conn.execute(&format!("ALTER TABLE ai_approvals ADD COLUMN {column}"), []);
-    }
+    add_column(conn, "ai_approvals", "tool", "TEXT NOT NULL DEFAULT ''")?;
+    add_column(conn, "ai_approvals", "summary", "TEXT NOT NULL DEFAULT ''")?;
+    add_column(conn, "ai_approvals", "expires", "INTEGER")?;
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_ai_approvals_session
              ON ai_approvals(session_id, status, created);",
@@ -550,7 +549,7 @@ pub(crate) fn migrate_v6(conn: &Connection) -> Result<()> {
 }
 
 #[cfg(test)]
-mod v4_migration_tests {
+mod tests {
     use super::*;
 
     #[test]
@@ -568,14 +567,7 @@ mod v4_migration_tests {
         )
         .unwrap();
         migrate(&conn).unwrap();
-        let version: i64 = conn
-            .query_row(
-                "SELECT CAST(value AS INTEGER) FROM schema_meta WHERE key = 'version'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(version, SCHEMA_VERSION);
+        assert_eq!(stored_version(&conn).unwrap(), SCHEMA_VERSION);
         let active: i64 = conn
             .query_row("SELECT COUNT(*) FROM sessions", [], |row| row.get(0))
             .unwrap();
@@ -599,11 +591,7 @@ mod v4_migration_tests {
             "ai_sessions",
             "ai_turns",
             "ai_matches",
-            "ai_tournaments",
-            "ai_ratings",
-            "ai_rating_history",
             "ai_approvals",
-            "ai_providers",
         ] {
             let count: i64 = conn
                 .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
@@ -612,5 +600,63 @@ mod v4_migration_tests {
                 .unwrap();
             assert_eq!(count, 0, "{table}");
         }
+    }
+
+    /// A step that only tolerated "column already there" used to swallow every
+    /// other failure too, and was then recorded as done.
+    #[test]
+    fn a_column_is_added_once_and_a_failure_is_an_error() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE t (id INTEGER)").unwrap();
+        add_column(&conn, "t", "extra", "TEXT").unwrap();
+        add_column(&conn, "t", "extra", "TEXT").unwrap();
+        conn.execute("INSERT INTO t (id, extra) VALUES (1, 'x')", [])
+            .unwrap();
+        assert!(add_column(&conn, "no_such_table", "extra", "TEXT").is_err());
+    }
+
+    #[test]
+    fn a_version_that_cannot_be_read_is_an_error_not_a_new_database() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE schema_meta (key TEXT, other TEXT)")
+            .unwrap();
+        assert!(stored_version(&conn).is_err());
+    }
+
+    #[test]
+    fn v14_drops_only_empty_replaced_tables_and_corrects_the_counts() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        migrate(&conn).unwrap();
+        conn.execute_batch(
+            "UPDATE schema_meta SET value = '13' WHERE key = 'version';
+             CREATE TABLE ai_ratings (model_id TEXT);
+             CREATE TABLE ai_providers (id TEXT);
+             INSERT INTO ai_providers VALUES ('kept');
+             INSERT INTO player_stats VALUES ('Deleted long ago', NULL, 3);
+             INSERT INTO games (white, black, result, fen, moves, ply_count)
+                 VALUES ('A', 'B', '1-0', 'f', 'e4', 1);
+             INSERT INTO positions VALUES (1, 0, 'k', NULL), (1, 1, 'k2', 'e2e4');
+             INSERT INTO opening_moves VALUES ('stale', 'a2a3', 9, 9, 0, 0);",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        let text = |sql: &str| -> Option<String> {
+            conn.query_row(sql, [], |row| row.get(0))
+                .optional()
+                .unwrap()
+        };
+        let table = |name: &str| {
+            text(&format!(
+                "SELECT name FROM sqlite_master WHERE name = '{name}'"
+            ))
+        };
+        assert_eq!(table("ai_ratings"), None);
+        assert_eq!(text("SELECT id FROM ai_providers").as_deref(), Some("kept"));
+        assert_eq!(text("SELECT name FROM player_stats"), None);
+        assert_eq!(
+            text("SELECT group_concat(key || uci || games || white) FROM opening_moves").as_deref(),
+            Some("ke2e411")
+        );
     }
 }

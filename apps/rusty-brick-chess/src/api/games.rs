@@ -35,7 +35,7 @@ pub async fn profile(
         limit: Some(q.limit.unwrap_or(12).clamp(1, 100)),
         ..Default::default()
     };
-    let record = state.db.player_record(&name)?;
+    let record = state.db.player_record(std::slice::from_ref(&name))?;
     let mut out = Profile {
         name,
         games: record.games as _,
@@ -78,11 +78,6 @@ pub async fn update_game(
         return Err(ApiError::NotFound);
     }
     state.db.get(id)?.map(Json).ok_or(ApiError::NotFound)
-}
-
-#[derive(Deserialize)]
-pub struct MovesBody {
-    pub moves: String,
 }
 
 #[derive(Deserialize)]
@@ -148,17 +143,6 @@ pub async fn promote_variation(
     state.db.get(id)?.map(Json).ok_or(ApiError::NotFound)
 }
 
-pub async fn update_moves(
-    State(state): State<AppState>,
-    Path(id): Path<i64>,
-    Json(body): Json<MovesBody>,
-) -> Result<Json<Game>, ApiError> {
-    if !state.db.update_moves(id, &body.moves)? {
-        return Err(ApiError::NotFound);
-    }
-    state.db.get(id)?.map(Json).ok_or(ApiError::NotFound)
-}
-
 #[derive(Deserialize)]
 pub struct TruncateBody {
     pub ply: usize,
@@ -169,9 +153,7 @@ pub async fn truncate_moves(
     Path(id): Path<i64>,
     Json(body): Json<TruncateBody>,
 ) -> Result<Json<Game>, ApiError> {
-    let game = state.db.get(id)?.ok_or(ApiError::NotFound)?;
-    let kept: Vec<&str> = game.moves.split_whitespace().take(body.ply).collect();
-    if !state.db.update_moves(id, &kept.join(" "))? {
+    if !state.db.truncate_mainline(id, body.ply)? {
         return Err(ApiError::NotFound);
     }
     state.db.get(id)?.map(Json).ok_or(ApiError::NotFound)

@@ -365,10 +365,6 @@ pub fn router(state: api::AppState) -> Router {
                 .patch(api::update_game)
                 .delete(api::delete_game),
         )
-        .route(
-            "/api/games/{id}/moves",
-            axum::routing::post(api::update_moves),
-        )
         .route("/api/games/{id}/moves/truncate", post(api::truncate_moves))
         .route("/api/games/{id}/tree", axum::routing::put(api::update_tree))
         .route("/api/games/{id}/tree/delete", post(api::delete_tree_node))
