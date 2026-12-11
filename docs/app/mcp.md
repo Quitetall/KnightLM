@@ -79,8 +79,8 @@ Without it the answer is `401` and nothing else. `POST /api/mcp/rotate` issues a
 new token and invalidates the old one immediately. The listener binds loopback;
 there is no `0.0.0.0` option, which is deliberate.
 
-A connection gets 240 requests a minute; past that it gets `429`. A message over
-1 MiB is refused.
+A client address gets 240 requests a minute (all local clients share one
+budget); past that it gets `429`. A message over 1 MiB is refused.
 
 ## The surface
 
