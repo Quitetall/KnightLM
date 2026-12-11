@@ -234,13 +234,7 @@ pub fn StudyView(
         // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
             match api::set_study_progress(&study, &chapter, &board_id, true).await {
-                Ok(()) => progress.update(|rows| {
-                    if let Some(row) = rows.iter_mut().find(|(c, _)| *c == chapter) {
-                        row.1 = true;
-                    } else {
-                        rows.push((chapter.clone(), true));
-                    }
-                }),
+                Ok(()) => record_progress(progress, open_study, &study, chapter, true),
                 Err(error) => message.set(error),
             }
         });
@@ -456,15 +450,7 @@ pub fn StudyView(
                                                                     )
                                                                     .await
                                                                     {
-                                                                        Ok(()) => {
-                                                                            progress.update(|rows| {
-                                                                                if let Some(row) = rows.iter_mut().find(|(c, _)| c == &chapter_id) {
-                                                                                    row.1 = completed;
-                                                                                } else {
-                                                                                    rows.push((chapter_id.clone(), completed));
-                                                                                }
-                                                                            });
-                                                                        }
+                                                                        Ok(()) => record_progress(progress, open_study, &study_id, chapter_id, completed),
                                                                         Err(error) => message.set(error),
                                                                     }
                                                                 });
@@ -998,6 +984,27 @@ fn adopt_study(
     });
 }
 
+/// Takes a progress write that landed, if its study is still the one open:
+/// the list holds the open study's rows.
+fn record_progress(
+    progress: RwSignal<Vec<(String, bool)>>,
+    open_study: RwSignal<Option<StudyInfo>>,
+    study: &str,
+    chapter: String,
+    completed: bool,
+) {
+    if !open_study
+        .try_with_untracked(|open| open.as_ref().is_some_and(|s| s.id == study))
+        .unwrap_or(false)
+    {
+        return;
+    }
+    progress.update(|rows| match rows.iter_mut().find(|(c, _)| *c == chapter) {
+        Some(row) => row.1 = completed,
+        None => rows.push((chapter, completed)),
+    });
+}
+
 /// How many of `chapters` are ticked done. Progress rows of chapters no longer
 /// in the study, or a chapter ticked on two boards, count once at most.
 fn chapters_done(chapters: &[ChapterInfo], progress: &[(String, bool)]) -> usize {
@@ -1074,6 +1081,19 @@ mod tests {
             adopt_study(studies, open_study, renamed);
             assert_eq!(open_study.get_untracked().unwrap().id, "a");
             assert_eq!(studies.get_untracked()[1].title, "renamed");
+        });
+    }
+
+    #[test]
+    fn a_progress_answer_applies_only_to_the_study_still_open() {
+        Owner::new().with(|| {
+            let progress = RwSignal::new(Vec::new());
+            let open_study = RwSignal::new(Some(study("b")));
+            record_progress(progress, open_study, "a", "a1".to_owned(), true);
+            assert!(progress.get_untracked().is_empty(), "study a was left");
+            record_progress(progress, open_study, "b", "b1".to_owned(), true);
+            record_progress(progress, open_study, "b", "b1".to_owned(), false);
+            assert_eq!(progress.get_untracked(), [("b1".to_owned(), false)]);
         });
     }
 
