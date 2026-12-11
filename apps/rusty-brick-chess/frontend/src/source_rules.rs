@@ -126,35 +126,83 @@ fn board_timers_stop_with_their_board() {
     assert_eq!(timers, 1, "only `later` in board/mod.rs sets a timer");
 }
 
-/// A view's async work is cancelled with the view (`spawn_in_view`), so it
-/// can never read the view's signals after they are gone; that read panics
-/// and takes the whole app down. A task that must finish anyway (a write, or a
-/// load into state that outlives the view) uses `spawn_detached`, says why with
-/// an "Outlives the view" comment just above, and checks an `alive()` ticket or
-/// uses `try_` reads after each await.
+/// Only `latest` spawns. A task spawned under whatever owner is current at the
+/// call ends with the innermost block, so one whose own answer redraws that
+/// block dies half done (this shipped three times). A view's task goes through
+/// its `Tasks`; one that must outlive the view says so with `spawn_detached`.
 #[test]
-fn view_tasks_are_cancelled_with_their_view_or_say_why_not() {
+fn tasks_are_spawned_through_latest() {
     let mut files = Vec::new();
-    rust_sources(&root().join("src/views"), &mut files);
+    rust_sources(&root().join("src"), &mut files);
     let mut offenders = Vec::new();
     for path in files {
+        if path.ends_with("latest.rs") || path.ends_with("source_rules.rs") {
+            continue;
+        }
         let text = std::fs::read_to_string(&path).expect("read source");
-        let lines: Vec<&str> = text.lines().collect();
-        for (n, line) in lines.iter().enumerate() {
-            if !line.contains("spawn_detached(") {
-                continue;
-            }
-            let said = lines[n.saturating_sub(3)..n]
-                .iter()
-                .any(|above| above.contains("Outlives the view"));
-            if !said {
-                offenders.push(format!("{}:{}", path.display(), n + 1));
+        for (n, line) in text.lines().enumerate() {
+            if [
+                "spawn_local",
+                "leptos::task",
+                "reactive::spawn",
+                "Executor::",
+            ]
+            .iter()
+            .any(|spawn| line.contains(spawn))
+            {
+                offenders.push(format!("{}:{}: {}", path.display(), n + 1, line.trim()));
             }
         }
     }
     assert!(
         offenders.is_empty(),
-        "use spawn_in_view, or mark the task \"Outlives the view\":\n{}",
+        "spawn through the view's Tasks, or spawn_detached:\n{}",
+        offenders.join("\n")
+    );
+}
+
+/// `Tasks::new()` and `alive()` hold on to the owner current where they run.
+/// In a closure (an event handler, an effect, a block the view redraws) that
+/// is the closure's block, which a redraw ends early: they are statements of
+/// the view function itself.
+#[test]
+fn view_lifetimes_are_taken_at_the_top_of_a_view() {
+    let mut files = Vec::new();
+    rust_sources(&root().join("src"), &mut files);
+    let mut offenders = Vec::new();
+    for path in files {
+        if path.ends_with("latest.rs") || path.ends_with("source_rules.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("read source");
+        // The signature of the top-level function the line is in.
+        let mut signature = String::new();
+        let mut in_signature = false;
+        for (n, line) in text.lines().enumerate() {
+            if line == "#[cfg(test)]" {
+                break;
+            }
+            let item = line
+                .trim_start_matches("pub(crate) ")
+                .trim_start_matches("pub ");
+            if item.starts_with("fn ") {
+                signature.clear();
+                in_signature = true;
+            }
+            if in_signature {
+                signature.push_str(line);
+                in_signature = !line.trim_end().ends_with('{');
+            }
+            let takes = line.contains("Tasks::new()") || line.contains("alive()");
+            // rustfmt indents a function body's own statements by four spaces.
+            if takes && !(line.starts_with("    let ") && signature.contains("IntoView")) {
+                offenders.push(format!("{}:{}: {}", path.display(), n + 1, line.trim()));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "make these with `let` at the top of the view function:\n{}",
         offenders.join("\n")
     );
 }
