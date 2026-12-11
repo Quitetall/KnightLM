@@ -121,7 +121,7 @@ its choices need nothing set up:
   fixes the seed), and in chat a short canned reply that says it is a test bot with random moves,
   a `Provisional:` line and one mark on the board. It is labelled as a test bot in the API
   (`knightlm.manifest_hash: "rbc-test-bot"`) and in the UI, never as the model.
-- **KnightLM model**, managed by `apps/rusty-brick-chess/src/model_runtime.rs`:
+- **KnightLM model**, managed by `apps/rusty-brick-chess/src/model_runtime/`:
 
 | Route | What it does |
 |---|---|
@@ -143,7 +143,7 @@ unlisted names or wrong hashes.
 ### Swapping in a new checkpoint (no code change)
 
 A checkpoint is a `model-*` release of this repository holding one adapter tarball; the manifest
-names it, and `model_runtime.rs` accepts any URL of the form
+names it, and `model_runtime/manifest.rs` accepts any URL of the form
 `https://github.com/Quitetall/KnightLM/releases/download/model-<tag>/<file>.tar.gz` (nothing else).
 After training:
 
@@ -159,8 +159,8 @@ After training:
 `just check` tests both scripts offline; `just check-torch` runs the contract check against the fake
 predictor. Run 1 short on this machine: wire PASS, `NO CHAT` (it was not trained to coach).
 
-Python (`src/py_runtime.rs`). The model needs no Python on your machine. The interpreter that
-builds the environment is chosen in this order, and the first one that qualifies wins:
+Python (`src/model_runtime/python.rs`). The model needs no Python on your machine. The interpreter
+that builds the environment is chosen in this order, and the first one that qualifies wins:
 
 1. `RBC_KNIGHTLM_PYTHON`, if set: used as is (any CPython 3.10 or newer); nothing is downloaded.
 2. The app's **private Python** under `<RBC_DATA>/knightlm/python/`, if it is already there.
@@ -209,10 +209,11 @@ downloading; they are still hash-checked), `RBC_KNIGHTLM_PYTHON`.
 - `apps/rusty-brick-chess/tests/test_bot.rs`, `knightlm_runtime.rs`: the test bot through the
   routes, and the runtime offline (pinned manifest, corrupt and partial downloads, tarball
   attacks, start and stop with the fake server, no orphan, routes).
-- `apps/rusty-brick-chess/src/py_runtime.rs` and `src/engine_locate.rs` (unit tests): Python
-  selection with a fake Windows Store stub, 3.9 and 3.14, layouts per OS, the archive unpacker;
-  engine resolution order and the deb, rpm, AppImage, macOS and install.sh layouts as fixtures.
-  `knightlm_runtime.rs` also covers the pinned Python entries and a fixture Python download.
+- `apps/rusty-brick-chess/src/model_runtime/python.rs`, `extract.rs` and `src/engine_locate.rs`
+  (unit tests): Python selection with a fake Windows Store stub, 3.9 and 3.14, layouts per OS, the
+  archive unpacker; engine resolution order and the deb, rpm, AppImage, macOS and install.sh
+  layouts as fixtures. `knightlm_runtime.rs` also covers the pinned Python entries and a fixture
+  Python download.
 - `apps/rusty-brick-chess/tests/knightlm_ondemand_real.rs` (ignored; real network, run by hand, see
   its header): the whole install with no system Python visible, optionally starting the real server.
 - `apps/rusty-brick-chess/frontend/tests/cdp/cdp_play_ai.js`: an AI opponent on Play in headless
