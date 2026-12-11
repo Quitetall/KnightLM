@@ -2,7 +2,8 @@
 // position and what to do with it), pointing at another game previews that one,
 // Open in Analysis and Review work from the preview, importing and managing
 // databases are folded away, the page fits three window sizes, and a new
-// database drops the tabs' links to the old one's games but keeps their lines.
+// database drops the tabs' links to the old one's games but keeps their lines,
+// and drops the old one's list before the new list arrives.
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
@@ -62,8 +63,28 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, view, open, 
   await activate(analysis.key);
   await view("analysis");
   await open("workbench", "database");
+  // Hold the new file's list in the page: until it lands, a row of the old
+  // file's list would open the game with that id in the new file.
+  await evaluate(`(() => {
+    const fetchOriginal = window.fetch.bind(window);
+    window.heldLists = [];
+    window.fetch = async (...args) => {
+      const response = await fetchOriginal(...args);
+      const path = new URL(args[0].url || args[0], location.href).pathname;
+      const method = (args[0].method || args[1]?.method || "GET").toUpperCase();
+      if (window.holdLists && method === "GET" && path === "/api/games") {
+        await new Promise(resolve => window.heldLists.push(resolve));
+      }
+      return response;
+    };
+  })()`);
+  await waitFor(() => evaluate('document.querySelectorAll(".library [data-game-id]").length >= 2'), "the old database's games are not listed");
+  await evaluate("window.holdLists = true");
   await setField('input[placeholder="New database…"]', "Library v2 second");
   await clickText('.dbs:has(input[placeholder="New database…"]) button', "Create");
+  await waitFor(async () => (await evaluate("window.heldLists.length")) > 0, "the new database's games were not asked for");
+  await waitFor(() => evaluate('!document.querySelector(".library [data-game-id]") && !document.querySelector(".lib-preview")'), "the Library still offers the old database's games");
+  await evaluate("window.holdLists = false; window.heldLists.splice(0).forEach(release => release()); true");
   await waitFor(async () => (await tabs()).every(tab => tab.game_id === null), "a tab kept a game id of the old database");
   await open("workbench", "analysis");
   await activate(review.key);

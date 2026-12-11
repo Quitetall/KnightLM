@@ -131,13 +131,17 @@ pub(crate) fn add_collection_clicked(s: AppState) -> impl Fn(MouseEvent) + Copy 
 
 /// After the server opened the database file `name`, an existing one or a new
 /// one. Game ids are SQLite rowids, so the same number names a different game
-/// in the new file: no tab or selection may keep one, or an edit or Delete
-/// would hit that other game. Tabs keep their moves, the active one too, so a
+/// in the new file: no tab, list or selection may keep one, or an edit or
+/// Delete would hit that other game, and a row clicked before the reload
+/// answers would open it. Tabs keep their moves, the active one too, so a
 /// game tab becomes an unsaved analysis line.
 fn forget_old_database(s: AppState, name: &str) {
     s.shell
         .workspaces
         .update(|list| list.iter_mut().for_each(Workspace::forget_game));
+    s.library.games.set(Vec::new());
+    s.library.total.set(0);
+    s.library.home_recent.set(Vec::new());
     // Until the list comes back, a game opened is recorded in the file named,
     // or in no file when the file is new, never in the old one.
     s.library
