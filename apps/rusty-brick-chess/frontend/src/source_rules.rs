@@ -205,7 +205,7 @@ fn handlers_keep_their_state_in_app_state() {
 /// block reads cancels itself: such a part takes its page's `Tasks` instead.
 const VIEW_LIFETIMES: [(&str, &str); 14] = [
     ("board/mod.rs", "Board"), // its own move animations
-    ("views/analysis.rs", "analysis"),
+    ("views/analysis/mod.rs", "analysis"),
     ("views/assistant.rs", "assistant"),
     ("views/compare.rs", "CompareView"),
     ("views/home.rs", "home"),
