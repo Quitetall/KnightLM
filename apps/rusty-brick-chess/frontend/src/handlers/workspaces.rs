@@ -4,6 +4,7 @@ use crate::latest::spawn_detached;
 use leptos::prelude::*;
 
 use crate::model::*;
+use crate::views::AnalysisState;
 use crate::views::AppState;
 use crate::views::EditorState;
 use crate::views::SettingsState;
@@ -63,31 +64,31 @@ fn next_ws_key(s: AppState) -> u32 {
 /// Clears what the analysis view shows for the previous line or game, and
 /// drops that game's extras still in flight, so they never land on this one.
 fn reset_analysis_view(s: AppState) {
-    s.report.set(None);
-    s.evals.set(Vec::new());
-    s.lines.set(Vec::new());
-    s.analysis.set(None);
-    s.annotations.set(Vec::new());
-    s.shapes.set(Vec::new());
-    s.tree_current.set(String::new());
-    s.ann_ply.set(0);
-    s.vs_engine.set(false);
-    s.play_uci.set(None);
-    s.thinking.set(false);
-    s.tb_result.set(None);
-    s.tb_status.set(String::new());
+    s.analysis.report.set(None);
+    s.analysis.evals.set(Vec::new());
+    s.analysis.lines.set(Vec::new());
+    s.analysis.analysis.set(None);
+    s.analysis.annotations.set(Vec::new());
+    s.analysis.shapes.set(Vec::new());
+    s.analysis.tree_current.set(String::new());
+    s.analysis.ann_ply.set(0);
+    s.analysis.vs_engine.set(false);
+    s.analysis.play_uci.set(None);
+    s.analysis.thinking.set(false);
+    s.analysis.tb_result.set(None);
+    s.analysis.tb_status.set(String::new());
     s.library.add_collection.set(0);
-    s.game_detail.set(None);
-    s.game_load.cancel();
+    s.analysis.game_detail.set(None);
+    s.analysis.game_load.cancel();
 }
 
 pub(crate) fn save_workspace(s: AppState) -> impl Fn() + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         selected_moves,
         selected_pgn,
         tree_ply,
         ..
-    } = s;
+    } = s.analysis;
     let ShellState {
         active_ws,
         workspaces,
@@ -291,7 +292,7 @@ pub(crate) fn ensure_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
 }
 
 pub(crate) fn select_board(s: AppState) -> impl Fn(usize) + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         goto_sig,
         selected_game_id,
         selected_moves,
@@ -300,7 +301,7 @@ pub(crate) fn select_board(s: AppState) -> impl Fn(usize) + Copy + 'static {
         tree_ply,
         variant_only,
         ..
-    } = s;
+    } = s.analysis;
     let ShellState {
         active_ws,
         boards_msg,
@@ -331,7 +332,7 @@ pub(crate) fn select_board(s: AppState) -> impl Fn(usize) + Copy + 'static {
 }
 
 pub(crate) fn new_board(s: AppState) -> impl Fn() + Copy + 'static {
-    let AppState { fen, .. } = s;
+    let AnalysisState { fen, .. } = s.analysis;
     let ShellState {
         active_ws,
         boards_busy,
@@ -513,7 +514,7 @@ pub(crate) fn toggle_active_board_lock(s: AppState) -> impl Fn() + Copy + 'stati
 }
 
 pub(crate) fn activate_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         board_variant,
         goto_sig,
         selected_game_id,
@@ -523,7 +524,7 @@ pub(crate) fn activate_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
         tree_ply,
         variant_only,
         ..
-    } = s;
+    } = s.analysis;
     let ShellState {
         active_ws,
         tab,
@@ -566,14 +567,14 @@ pub(crate) fn activate_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
 }
 
 pub(crate) fn close_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         selected_game_id,
         selected_moves,
         selected_pgn,
         selected_title,
         tree_ply,
         ..
-    } = s;
+    } = s.analysis;
     let ShellState {
         active_ws,
         workspaces,
@@ -613,7 +614,7 @@ pub(crate) fn close_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
 pub(crate) fn create_analysis_workspace(
     s: AppState,
 ) -> impl Fn(String, String, Vec<String>, String, usize) + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         board_variant,
         goto_sig,
         selected_game_id,
@@ -623,7 +624,7 @@ pub(crate) fn create_analysis_workspace(
         tree_ply,
         variant_only,
         ..
-    } = s;
+    } = s.analysis;
     let ShellState {
         active_ws,
         boards_msg,
@@ -846,7 +847,7 @@ pub(crate) fn move_workspace(s: AppState) -> impl Fn(u32, i32) + Copy + 'static 
 }
 
 pub(crate) fn commit_rename(s: AppState) -> impl Fn() + Copy + 'static {
-    let AppState { selected_title, .. } = s;
+    let AnalysisState { selected_title, .. } = s.analysis;
     let ShellState {
         active_ws,
         rename_text,
@@ -874,9 +875,9 @@ pub(crate) fn commit_rename(s: AppState) -> impl Fn() + Copy + 'static {
 }
 
 pub(crate) fn switch_tab(s: AppState) -> impl Fn(Tab) + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         goto_sig, tree_ply, ..
-    } = s;
+    } = s.analysis;
     let ShellState {
         active_ws,
         tab,
@@ -943,7 +944,7 @@ pub(crate) fn switch_tab(s: AppState) -> impl Fn(Tab) + Copy + 'static {
 }
 
 pub(crate) fn open_game_at(s: AppState) -> impl Fn((api::GameSummary, usize)) + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         ann_ply,
         board_variant,
         goto_sig,
@@ -954,7 +955,7 @@ pub(crate) fn open_game_at(s: AppState) -> impl Fn((api::GameSummary, usize)) + 
         tree_ply,
         variant_only,
         ..
-    } = s;
+    } = s.analysis;
     let ShellState { status, tab, .. } = s.shell;
     let EditorState { editor_variant, .. } = s.editor;
     let SettingsState { language, .. } = s.settings;
@@ -1227,14 +1228,14 @@ pub(crate) fn resolve_close(s: AppState) -> impl Fn(CloseChoice) + Copy + 'stati
 /// before these arrive makes them stale, so game A's data never lands on B,
 /// and neither does it on a tab that left the game some other way.
 pub(crate) fn load_game_extras(s: AppState, id: i64) {
-    let ticket = s.game_load.ticket();
-    let AppState {
+    let ticket = s.analysis.game_load.ticket();
+    let AnalysisState {
         annotations,
         game_detail,
         evals,
         selected_game_id,
         ..
-    } = s;
+    } = s.analysis;
     let open = move || ticket.current() && selected_game_id.get_untracked() == Some(id);
     spawn_detached(async move {
         let found = api::annotations(id).await;

@@ -3,6 +3,7 @@ use crate::board::Board;
 use crate::i18n;
 use crate::latest::{Latest, Tasks};
 use crate::model::*;
+use crate::views::AnalysisState;
 use crate::views::AppState;
 use crate::views::PracticeState;
 use crate::views::SettingsState;
@@ -10,11 +11,11 @@ use crate::views::number_input::{on_number_commit, on_number_input};
 use leptos::prelude::*;
 
 pub fn practice(ctx: AppState) -> impl IntoView {
-    let AppState {
+    let AnalysisState {
         fen,
         selected_game_id,
         ..
-    } = ctx;
+    } = ctx.analysis;
     let PracticeState {
         match_black,
         match_depth,

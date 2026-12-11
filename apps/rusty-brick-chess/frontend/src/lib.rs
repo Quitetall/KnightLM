@@ -37,6 +37,7 @@ mod review;
 mod source_rules;
 mod store;
 use crate::views::AccountsState;
+use crate::views::AnalysisState;
 use crate::views::ClockState;
 use crate::views::LibraryState;
 use crate::views::PracticeState;
@@ -57,7 +58,7 @@ pub fn App() -> impl IntoView {
         coords: state.settings.settings_coords.into(),
         lang: state.settings.language.into(),
     });
-    let AppState {
+    let AnalysisState {
         analysis_position,
         selected_pgn,
         game_detail,
@@ -92,7 +93,7 @@ pub fn App() -> impl IntoView {
         ann_nag,
         lines,
         ..
-    } = state;
+    } = state.analysis;
     let ShellState {
         tab,
         workspaces,

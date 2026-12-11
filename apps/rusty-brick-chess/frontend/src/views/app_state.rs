@@ -1,8 +1,10 @@
-//! Every signal the app shares, created once in `AppState::new()`.
+//! Every signal the app shares, created once in `AppState::new()`, grouped by
+//! the part of the app that owns it.
 //!
-//! Signals are `Copy`, so the whole struct is too: pass it by value to a view or a
-//! handler. A new piece of shared state is one field and one initialiser here; views
-//! reach it through `AppState` (which derefs to `AppState`).
+//! Signals are `Copy`, so each area and the whole state are too: pass `AppState`
+//! by value to a view or a handler, which names the areas it uses
+//! (`let ShellState { status, .. } = ctx.shell;`). A new piece of shared state
+//! is one field and one initialiser in its area.
 
 use leptos::prelude::*;
 
@@ -14,171 +16,36 @@ use brick_chess::Shape;
 
 #[derive(Clone, Copy)]
 pub struct AppState {
-    pub selected_pgn: RwSignal<String>,
-    pub game_detail: RwSignal<Option<GameDetail>>,
-    pub tree_current: RwSignal<String>,
-    pub ann_ply: RwSignal<i64>,
-    pub evals: RwSignal<Vec<EvalRow>>,
-    pub eval_hover: RwSignal<Option<usize>>,
-    pub shapes: RwSignal<Vec<Shape>>,
-    pub cloud: RwSignal<Option<CloudEval>>,
-    pub annotating: RwSignal<bool>,
-    pub show_tags: RwSignal<bool>,
-    pub tag_event: RwSignal<String>,
-    pub tag_site: RwSignal<String>,
-    pub tag_date: RwSignal<String>,
-    pub tag_round: RwSignal<String>,
-    pub tag_white: RwSignal<String>,
-    pub tag_black: RwSignal<String>,
-    pub tag_result: RwSignal<String>,
-    pub tag_white_elo: RwSignal<String>,
-    pub tag_black_elo: RwSignal<String>,
-    pub tag_time_control: RwSignal<String>,
-    pub vs_engine: RwSignal<bool>,
-    pub play_as: RwSignal<String>,
-    pub play_uci: RwSignal<Option<String>>,
-    pub thinking: RwSignal<bool>,
-    pub load_fen_sig: RwSignal<Option<(String, String)>>,
-    pub tb_result: RwSignal<Option<Tablebase>>,
-    pub tb_status: RwSignal<String>,
-    pub variant_only: RwSignal<bool>,
-    pub board_variant: RwSignal<String>,
-    pub engine_results: RwSignal<Vec<EngineAnalysis>>,
-    pub analysis_rep: RwSignal<i64>,
-    /// The game whose moves the Edit moves box holds; the box shows only
-    /// while that game is selected.
-    pub edit_moves_for: RwSignal<Option<i64>>,
-    pub moves_text: RwSignal<String>,
-    pub fen: RwSignal<String>,
-    pub analysis: RwSignal<Option<Analysis>>,
-    pub analyzing: RwSignal<bool>,
-    pub selected_game_id: RwSignal<Option<i64>>,
-    pub report: RwSignal<Option<GameReport>>,
-    pub reporting: RwSignal<bool>,
-    pub selected_moves: RwSignal<Vec<String>>,
-    pub selected_title: RwSignal<String>,
-    pub tree_ply: RwSignal<usize>,
-    pub goto_sig: RwSignal<Option<usize>>,
-    pub annotations: RwSignal<Vec<api::Annotation>>,
-    pub ann_text: RwSignal<String>,
-    pub ann_nag: RwSignal<i64>,
-    pub lines: RwSignal<Vec<Analysis>>,
-    /// Loads of the open game's annotations, details and evals: only the
-    /// newest game's answers are applied.
-    pub game_load: crate::latest::Latest,
-    /// The engine's reply move in a game against it: a newer position or a
-    /// stopped game makes an older reply stale.
-    pub engine_reply: crate::latest::Latest,
-    /// The position the engine panes answer for: an answer for another one is
-    /// stale.
-    pub analysis_position: Memo<AnalysisPosition>,
-    /// The workspaces that show the detailed analysis layout.
-    pub detailed_workspaces: RwSignal<std::collections::BTreeSet<u32>>,
+    pub shell: ShellState,
     pub settings: SettingsState,
+    pub analysis: AnalysisState,
+    pub editor: EditorState,
+    pub clock: ClockState,
+    pub dock: DockState,
     pub library: LibraryState,
     pub accounts: AccountsState,
     pub practice: PracticeState,
     pub puzzles: PuzzlesState,
     pub openings: OpeningState,
     pub assistant: AssistantState,
-    pub dock: DockState,
-    pub editor: EditorState,
-    pub clock: ClockState,
-    pub shell: ShellState,
 }
 
 impl AppState {
     pub fn new() -> Self {
         let shell = ShellState::new();
-        let ShellState {
-            workspaces,
-            active_ws,
-            ..
-        } = shell;
-        let fen = RwSignal::new(String::new());
-        let board_variant = RwSignal::new("standard".to_string());
-        let tree_ply = RwSignal::new(0usize);
-        let tree_current = RwSignal::new(String::new());
-        let analysis_position = Memo::new(move |_| {
-            let workspace = active_ws.get();
-            AnalysisPosition {
-                workspace,
-                board: workspaces.with(|items| {
-                    items
-                        .iter()
-                        .find(|item| item.key == workspace)
-                        .and_then(Workspace::active_board_ref)
-                        .map(|board| board.id.clone())
-                }),
-                fen: fen.get(),
-                variant: board_variant.get(),
-                ply: tree_ply.get(),
-                node: tree_current.get(),
-            }
-        });
         Self {
-            selected_pgn: RwSignal::new(String::new()),
-            game_detail: RwSignal::new(None::<api::GameDetail>),
-            tree_current,
-            ann_ply: RwSignal::new(0i64),
-            evals: RwSignal::new(Vec::<api::EvalRow>::new()),
-            eval_hover: RwSignal::new(None::<usize>),
-            shapes: RwSignal::new(Vec::<brick_chess::Shape>::new()),
-            cloud: RwSignal::new(None::<api::CloudEval>),
-            annotating: RwSignal::new(false),
-            show_tags: RwSignal::new(false),
-            tag_event: RwSignal::new(String::new()),
-            tag_site: RwSignal::new(String::new()),
-            tag_date: RwSignal::new(String::new()),
-            tag_round: RwSignal::new(String::new()),
-            tag_white: RwSignal::new(String::new()),
-            tag_black: RwSignal::new(String::new()),
-            tag_result: RwSignal::new(String::new()),
-            tag_white_elo: RwSignal::new(String::new()),
-            tag_black_elo: RwSignal::new(String::new()),
-            tag_time_control: RwSignal::new(String::new()),
-            vs_engine: RwSignal::new(false),
-            play_as: RwSignal::new("white".to_string()),
-            play_uci: RwSignal::new(None::<String>),
-            thinking: RwSignal::new(false),
-            load_fen_sig: RwSignal::new(None::<(String, String)>),
-            tb_result: RwSignal::new(None::<api::Tablebase>),
-            tb_status: RwSignal::new(String::new()),
-            variant_only: RwSignal::new(false),
-            board_variant,
-            engine_results: RwSignal::new(Vec::<api::EngineAnalysis>::new()),
-            analysis_rep: RwSignal::new(0i64),
-            edit_moves_for: RwSignal::new(None),
-            moves_text: RwSignal::new(String::new()),
-            fen,
-            analysis: RwSignal::new(None::<api::Analysis>),
-            analyzing: RwSignal::new(false),
-            selected_game_id: RwSignal::new(None::<i64>),
-            report: RwSignal::new(None::<api::GameReport>),
-            reporting: RwSignal::new(false),
-            selected_moves: RwSignal::new(Vec::<String>::new()),
-            selected_title: RwSignal::new(String::new()),
-            tree_ply,
-            goto_sig: RwSignal::new(None::<usize>),
-            annotations: RwSignal::new(Vec::<api::Annotation>::new()),
-            ann_text: RwSignal::new(String::new()),
-            ann_nag: RwSignal::new(0i64),
-            lines: RwSignal::new(Vec::<api::Analysis>::new()),
-            game_load: crate::latest::Latest::new(),
-            engine_reply: crate::latest::Latest::new(),
-            analysis_position,
-            detailed_workspaces: RwSignal::new(std::collections::BTreeSet::new()),
+            shell,
             settings: SettingsState::new(crate::look::current()),
+            analysis: AnalysisState::new(shell),
+            editor: EditorState::new(),
+            clock: ClockState::new(),
+            dock: DockState::new(),
             library: LibraryState::new(),
             accounts: AccountsState::new(),
             practice: PracticeState::new(),
             puzzles: PuzzlesState::new(),
             openings: OpeningState::new(),
             assistant: AssistantState::new(),
-            dock: DockState::new(),
-            editor: EditorState::new(),
-            clock: ClockState::new(),
-            shell,
         }
     }
 }
@@ -872,6 +739,157 @@ impl ShellState {
             board_move_target: RwSignal::new(String::new()),
             reset_notice: RwSignal::new(None),
             session_save: crate::latest::Latest::new(),
+        }
+    }
+}
+
+/// The Analysis board: the open game or line, its move tree, annotations and
+/// tags, what the engine says about it, and a game against the engine.
+#[derive(Clone, Copy)]
+pub struct AnalysisState {
+    pub selected_pgn: RwSignal<String>,
+    pub game_detail: RwSignal<Option<GameDetail>>,
+    pub tree_current: RwSignal<String>,
+    pub ann_ply: RwSignal<i64>,
+    pub evals: RwSignal<Vec<EvalRow>>,
+    pub eval_hover: RwSignal<Option<usize>>,
+    pub shapes: RwSignal<Vec<Shape>>,
+    pub cloud: RwSignal<Option<CloudEval>>,
+    pub annotating: RwSignal<bool>,
+    pub show_tags: RwSignal<bool>,
+    pub tag_event: RwSignal<String>,
+    pub tag_site: RwSignal<String>,
+    pub tag_date: RwSignal<String>,
+    pub tag_round: RwSignal<String>,
+    pub tag_white: RwSignal<String>,
+    pub tag_black: RwSignal<String>,
+    pub tag_result: RwSignal<String>,
+    pub tag_white_elo: RwSignal<String>,
+    pub tag_black_elo: RwSignal<String>,
+    pub tag_time_control: RwSignal<String>,
+    pub vs_engine: RwSignal<bool>,
+    pub play_as: RwSignal<String>,
+    pub play_uci: RwSignal<Option<String>>,
+    pub thinking: RwSignal<bool>,
+    pub load_fen_sig: RwSignal<Option<(String, String)>>,
+    pub tb_result: RwSignal<Option<Tablebase>>,
+    pub tb_status: RwSignal<String>,
+    pub variant_only: RwSignal<bool>,
+    pub board_variant: RwSignal<String>,
+    pub engine_results: RwSignal<Vec<EngineAnalysis>>,
+    pub analysis_rep: RwSignal<i64>,
+    /// The game whose moves the Edit moves box holds; the box shows only
+    /// while that game is selected.
+    pub edit_moves_for: RwSignal<Option<i64>>,
+    pub moves_text: RwSignal<String>,
+    pub fen: RwSignal<String>,
+    pub analysis: RwSignal<Option<Analysis>>,
+    pub analyzing: RwSignal<bool>,
+    pub selected_game_id: RwSignal<Option<i64>>,
+    pub report: RwSignal<Option<GameReport>>,
+    pub reporting: RwSignal<bool>,
+    pub selected_moves: RwSignal<Vec<String>>,
+    pub selected_title: RwSignal<String>,
+    pub tree_ply: RwSignal<usize>,
+    pub goto_sig: RwSignal<Option<usize>>,
+    pub annotations: RwSignal<Vec<api::Annotation>>,
+    pub ann_text: RwSignal<String>,
+    pub ann_nag: RwSignal<i64>,
+    pub lines: RwSignal<Vec<Analysis>>,
+    /// Loads of the open game's annotations, details and evals: only the
+    /// newest game's answers are applied.
+    pub game_load: crate::latest::Latest,
+    /// The engine's reply move in a game against it: a newer position or a
+    /// stopped game makes an older reply stale.
+    pub engine_reply: crate::latest::Latest,
+    /// The position the engine panes answer for: an answer for another one is
+    /// stale.
+    pub analysis_position: Memo<AnalysisPosition>,
+    /// The workspaces that show the detailed analysis layout.
+    pub detailed_workspaces: RwSignal<std::collections::BTreeSet<u32>>,
+}
+
+impl AnalysisState {
+    /// `analysis_position` follows the board in front, which `shell` holds.
+    fn new(shell: ShellState) -> Self {
+        let ShellState {
+            workspaces,
+            active_ws,
+            ..
+        } = shell;
+        let fen = RwSignal::new(String::new());
+        let board_variant = RwSignal::new("standard".to_string());
+        let tree_ply = RwSignal::new(0usize);
+        let tree_current = RwSignal::new(String::new());
+        let analysis_position = Memo::new(move |_| {
+            let workspace = active_ws.get();
+            AnalysisPosition {
+                workspace,
+                board: workspaces.with(|items| {
+                    items
+                        .iter()
+                        .find(|item| item.key == workspace)
+                        .and_then(Workspace::active_board_ref)
+                        .map(|board| board.id.clone())
+                }),
+                fen: fen.get(),
+                variant: board_variant.get(),
+                ply: tree_ply.get(),
+                node: tree_current.get(),
+            }
+        });
+        Self {
+            selected_pgn: RwSignal::new(String::new()),
+            game_detail: RwSignal::new(None::<api::GameDetail>),
+            tree_current,
+            ann_ply: RwSignal::new(0i64),
+            evals: RwSignal::new(Vec::<api::EvalRow>::new()),
+            eval_hover: RwSignal::new(None::<usize>),
+            shapes: RwSignal::new(Vec::<brick_chess::Shape>::new()),
+            cloud: RwSignal::new(None::<api::CloudEval>),
+            annotating: RwSignal::new(false),
+            show_tags: RwSignal::new(false),
+            tag_event: RwSignal::new(String::new()),
+            tag_site: RwSignal::new(String::new()),
+            tag_date: RwSignal::new(String::new()),
+            tag_round: RwSignal::new(String::new()),
+            tag_white: RwSignal::new(String::new()),
+            tag_black: RwSignal::new(String::new()),
+            tag_result: RwSignal::new(String::new()),
+            tag_white_elo: RwSignal::new(String::new()),
+            tag_black_elo: RwSignal::new(String::new()),
+            tag_time_control: RwSignal::new(String::new()),
+            vs_engine: RwSignal::new(false),
+            play_as: RwSignal::new("white".to_string()),
+            play_uci: RwSignal::new(None::<String>),
+            thinking: RwSignal::new(false),
+            load_fen_sig: RwSignal::new(None::<(String, String)>),
+            tb_result: RwSignal::new(None::<api::Tablebase>),
+            tb_status: RwSignal::new(String::new()),
+            variant_only: RwSignal::new(false),
+            board_variant,
+            engine_results: RwSignal::new(Vec::<api::EngineAnalysis>::new()),
+            analysis_rep: RwSignal::new(0i64),
+            edit_moves_for: RwSignal::new(None),
+            moves_text: RwSignal::new(String::new()),
+            fen,
+            analysis: RwSignal::new(None::<api::Analysis>),
+            analyzing: RwSignal::new(false),
+            selected_game_id: RwSignal::new(None::<i64>),
+            report: RwSignal::new(None::<api::GameReport>),
+            reporting: RwSignal::new(false),
+            selected_moves: RwSignal::new(Vec::<String>::new()),
+            selected_title: RwSignal::new(String::new()),
+            tree_ply,
+            goto_sig: RwSignal::new(None::<usize>),
+            annotations: RwSignal::new(Vec::<api::Annotation>::new()),
+            ann_text: RwSignal::new(String::new()),
+            ann_nag: RwSignal::new(0i64),
+            lines: RwSignal::new(Vec::<api::Analysis>::new()),
+            game_load: crate::latest::Latest::new(),
+            engine_reply: crate::latest::Latest::new(),
+            analysis_position,
+            detailed_workspaces: RwSignal::new(std::collections::BTreeSet::new()),
         }
     }
 }

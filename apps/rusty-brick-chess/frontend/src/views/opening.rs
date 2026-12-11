@@ -5,13 +5,14 @@ use crate::api;
 use crate::board::Board;
 use crate::i18n;
 use crate::model::*;
+use crate::views::AnalysisState;
 use crate::views::AppState;
 use crate::views::OpeningState;
 use crate::views::SettingsState;
 use crate::views::ShellState;
 
 pub fn opening(ctx: AppState) -> impl IntoView {
-    let AppState { fen, .. } = ctx;
+    let AnalysisState { fen, .. } = ctx.analysis;
     let ShellState { status, .. } = ctx.shell;
     let OpeningState {
         opening_fen,

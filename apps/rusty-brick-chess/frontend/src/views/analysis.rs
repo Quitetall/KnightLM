@@ -3,6 +3,7 @@ use crate::board::Board;
 use crate::i18n;
 use crate::latest::{Latest, Tasks, spawn_detached};
 use crate::model::*;
+use crate::views::AnalysisState;
 use crate::views::AppState;
 use crate::views::ClockState;
 use crate::views::DockState;
@@ -22,7 +23,7 @@ struct LinePreview {
 }
 
 pub fn analysis(ctx: AppState) -> impl IntoView {
-    let AppState {
+    let AnalysisState {
         analysis,
         analysis_rep,
         analyzing,
@@ -69,7 +70,7 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
         variant_only,
         vs_engine,
         ..
-    } = ctx;
+    } = ctx.analysis;
     let ClockState {
         clock,
         clock_active,
@@ -168,12 +169,13 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
     let white_first =
         move || game_detail.with(|d| d.as_ref().is_none_or(|d| white_to_move(&d.fen)));
     let is_detailed = move || {
-        ctx.detailed_workspaces
+        ctx.analysis
+            .detailed_workspaces
             .with(|set| set.contains(&ctx.shell.active_ws.get()))
     };
     let select_mode = move |detailed| {
         let active = ctx.shell.active_ws.get_untracked();
-        ctx.detailed_workspaces.update(|set| {
+        ctx.analysis.detailed_workspaces.update(|set| {
             if detailed {
                 set.insert(active);
             } else {
@@ -187,11 +189,11 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
         is_detailed()
             && preview.with(|line| {
                 line.as_ref()
-                    .is_some_and(|line| line.position == ctx.analysis_position.get())
+                    .is_some_and(|line| line.position == ctx.analysis.analysis_position.get())
             })
     };
     Effect::new(move |_| {
-        ctx.analysis_position.track();
+        ctx.analysis.analysis_position.track();
         is_detailed();
         preview.set(None);
     });
@@ -199,7 +201,7 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
     // are drawn on the board as numbered arrows, as Nibbler does.
     let hover_line = RwSignal::new(Vec::<String>::new());
     Effect::new(move |_| {
-        ctx.analysis_position.track();
+        ctx.analysis.analysis_position.track();
         hover_line.set(Vec::new());
     });
     let pane = RwSignal::new("engine");
@@ -231,7 +233,7 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
         if pane.get() != "explorer" {
             return;
         }
-        let position = ctx.analysis_position.get();
+        let position = ctx.analysis.analysis_position.get();
         explored.set(None);
         tasks.spawn(async move {
             let result = api::explore(&position.fen, None).await;
@@ -322,7 +324,7 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
         // Shown as numbered SAN from the position the line was computed for;
         // the raw UCI only if it does not replay (a stale or odd line).
         let label = {
-            let position = ctx.analysis_position.get_untracked();
+            let position = ctx.analysis.analysis_position.get_untracked();
             crate::review::line_text(&position.fen, &moves, &position.variant)
                 .unwrap_or_else(|| moves.join(" "))
         };
@@ -348,7 +350,7 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
                         preview.set(None);
                         return;
                     }
-                    let position = ctx.analysis_position.get_untracked();
+                    let position = ctx.analysis.analysis_position.get_untracked();
                     let fens = (!moves.is_empty())
                         .then(|| crate::review::play_line(&position.fen, &moves, &position.variant))
                         .flatten()
@@ -1465,7 +1467,7 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
 /// The move tree: the main line and its variations, each a button that
 /// selects its node.
 fn tree_nodes(s: AppState) -> impl Fn() -> AnyView + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         ann_ply,
         annotations,
         game_detail,
@@ -1477,7 +1479,7 @@ fn tree_nodes(s: AppState) -> impl Fn() -> AnyView + Copy + 'static {
         tree_ply,
         variant_only,
         ..
-    } = s;
+    } = s.analysis;
     let SettingsState { language, .. } = s.settings;
     let select_node = crate::handlers::select_node(s);
     move || {

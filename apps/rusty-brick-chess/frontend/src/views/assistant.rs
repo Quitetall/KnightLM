@@ -17,6 +17,7 @@ use crate::ai_api;
 use crate::board::Board;
 use crate::i18n;
 use crate::model::{START_FEN, line_pgn};
+use crate::views::AnalysisState;
 use crate::views::AppState;
 use crate::views::AssistantState;
 use crate::views::SettingsState;
@@ -132,9 +133,9 @@ fn newest_with_context(turns: &[ai_api::AiTurnInfo]) -> Option<&ai_api::AiTurnIn
 }
 
 pub fn assistant(ctx: AppState) -> impl IntoView {
-    let AppState {
+    let AnalysisState {
         fen, selected_pgn, ..
-    } = ctx;
+    } = ctx.analysis;
     let ShellState {
         workspaces,
         active_ws,

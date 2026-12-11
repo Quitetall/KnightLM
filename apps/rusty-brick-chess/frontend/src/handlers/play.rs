@@ -5,6 +5,7 @@ use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 
 use crate::model::*;
+use crate::views::AnalysisState;
 use crate::views::AppState;
 use crate::views::ClockState;
 use crate::views::DockState;
@@ -15,7 +16,7 @@ use crate::{api, i18n};
 use leptos::ev::MouseEvent;
 
 pub(crate) fn apply_ai_action(s: AppState) -> impl Fn(serde_json::Value) + Copy + 'static {
-    let AppState { play_uci, .. } = s;
+    let AnalysisState { play_uci, .. } = s.analysis;
     let DockState { ai_shapes, .. } = s.dock;
     move |action: serde_json::Value| match action.get("kind").and_then(|v| v.as_str()) {
         Some("arrow") => {
@@ -76,9 +77,9 @@ pub(crate) fn apply_ai_action(s: AppState) -> impl Fn(serde_json::Value) + Copy 
 }
 
 pub(crate) fn send_chat(s: AppState) -> impl Fn() + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         analysis_position, ..
-    } = s;
+    } = s.analysis;
     let ShellState { tab, .. } = s.shell;
     let DockState {
         chat_messages,
@@ -123,11 +124,11 @@ pub(crate) fn send_chat(s: AppState) -> impl Fn() + Copy + 'static {
 }
 
 pub(crate) fn cancel_engine_reply(s: AppState) -> impl Fn() + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         engine_reply,
         thinking,
         ..
-    } = s;
+    } = s.analysis;
     move || {
         engine_reply.cancel();
         thinking.set(false);
@@ -135,7 +136,7 @@ pub(crate) fn cancel_engine_reply(s: AppState) -> impl Fn() + Copy + 'static {
 }
 
 pub(crate) fn ask_engine(s: AppState) -> impl Fn(String) + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         board_variant,
         engine_reply,
         fen,
@@ -145,7 +146,7 @@ pub(crate) fn ask_engine(s: AppState) -> impl Fn(String) + Copy + 'static {
         thinking,
         vs_engine,
         ..
-    } = s;
+    } = s.analysis;
     let ShellState {
         active_ws,
         status,
@@ -203,14 +204,14 @@ thread_local! {
 }
 
 pub(crate) fn record_played_move(s: AppState) -> impl Fn(&str, bool) + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         edit_moves_for,
         game_detail,
         selected_game_id,
         selected_moves,
         tree_current,
         ..
-    } = s;
+    } = s.analysis;
     let ShellState { status, .. } = s.shell;
     let ClockState {
         clock,
@@ -292,9 +293,9 @@ fn engine_to_move(fen: &str, play_as: &str) -> bool {
 }
 
 pub(crate) fn on_board_move(s: AppState) -> impl Fn((String, String, String)) + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         play_as, vs_engine, ..
-    } = s;
+    } = s.analysis;
     let ClockState {
         clock,
         clock_active,
@@ -322,7 +323,7 @@ pub(crate) fn on_board_move(s: AppState) -> impl Fn((String, String, String)) + 
 }
 
 pub(crate) fn on_engine_play(s: AppState) -> impl Fn((String, String, String)) + Copy + 'static {
-    let AppState { play_uci, .. } = s;
+    let AnalysisState { play_uci, .. } = s.analysis;
     let ClockState {
         clock, clock_inc, ..
     } = s.clock;
@@ -342,12 +343,12 @@ pub(crate) fn on_engine_play(s: AppState) -> impl Fn((String, String, String)) +
 }
 
 pub(crate) fn toggle_vs_engine(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         fen,
         play_as,
         vs_engine,
         ..
-    } = s;
+    } = s.analysis;
     let ask_engine = crate::handlers::ask_engine(s);
     let cancel_engine_reply = crate::handlers::cancel_engine_reply(s);
     move |ev: leptos::ev::Event| {
@@ -362,12 +363,12 @@ pub(crate) fn toggle_vs_engine(s: AppState) -> impl Fn(leptos::ev::Event) + Copy
 }
 
 pub(crate) fn choose_side(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         fen,
         play_as,
         vs_engine,
         ..
-    } = s;
+    } = s.analysis;
     let ask_engine = crate::handlers::ask_engine(s);
     let cancel_engine_reply = crate::handlers::cancel_engine_reply(s);
     move |ev: leptos::ev::Event| {
@@ -718,7 +719,7 @@ pub(crate) fn on_match_play(s: AppState) -> impl Fn((String, String, String)) + 
 }
 
 pub(crate) fn start_match(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
-    let AppState { fen, .. } = s;
+    let AnalysisState { fen, .. } = s.analysis;
     let PracticeState {
         match_epoch,
         match_moves,

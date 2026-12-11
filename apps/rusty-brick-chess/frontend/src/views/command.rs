@@ -122,8 +122,8 @@ fn items(ctx: AppState, query: &str) -> Vec<Item> {
     ranked.sort_by_key(|(s, _)| std::cmp::Reverse(*s));
     let mut out: Vec<Item> = ranked.into_iter().map(|(_, item)| item).take(8).collect();
     // A move on the Analysis board goes first when the text is one.
-    if ctx.shell.tab.get_untracked() == Tab::Analysis && !ctx.vs_engine.get_untracked() {
-        let pos = ctx.analysis_position.get_untracked();
+    if ctx.shell.tab.get_untracked() == Tab::Analysis && !ctx.analysis.vs_engine.get_untracked() {
+        let pos = ctx.analysis.analysis_position.get_untracked();
         if brick_chess::move_text::parse_move_text(&pos.fen, &pos.variant, query).is_some() {
             out.insert(
                 0,
@@ -159,11 +159,11 @@ fn run(state: AppState, action: Action) {
             crate::handlers::set_look(state, look.to_string(), state.shell.status)
         }
         Action::Move(text) => {
-            let pos = state.analysis_position.get_untracked();
+            let pos = state.analysis.analysis_position.get_untracked();
             if let Some(uci) =
                 brick_chess::move_text::parse_move_text(&pos.fen, &pos.variant, &text)
             {
-                state.play_uci.set(Some(uci));
+                state.analysis.play_uci.set(Some(uci));
             }
         }
     }

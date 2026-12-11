@@ -6,6 +6,7 @@ use wasm_bindgen::JsCast;
 
 use crate::model::*;
 use crate::views::AccountsState;
+use crate::views::AnalysisState;
 use crate::views::AppState;
 use crate::views::LibraryState;
 use crate::views::OpeningState;
@@ -130,18 +131,18 @@ pub(crate) fn add_collection_clicked(s: AppState) -> impl Fn(MouseEvent) + Copy 
 /// Tabs keep their moves, the active one too, so a game tab becomes an unsaved
 /// analysis line.
 fn forget_old_database(s: AppState) {
-    s.game_load.cancel();
+    s.analysis.game_load.cancel();
     s.shell
         .workspaces
         .update(|list| list.iter_mut().for_each(|ws| ws.game_id = None));
     s.library.query.set(String::new());
     s.library.active_collection.set(None);
     s.library.event_filter.set(None);
-    s.selected_game_id.set(None);
-    s.game_detail.set(None);
+    s.analysis.selected_game_id.set(None);
+    s.analysis.game_detail.set(None);
     s.clock.clock_game.set(None);
-    s.edit_moves_for.set(None);
-    s.moves_text.set(String::new());
+    s.analysis.edit_moves_for.set(None);
+    s.analysis.moves_text.set(String::new());
 }
 
 pub(crate) fn switch_db(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + 'static {
@@ -305,9 +306,9 @@ pub(crate) fn search_position(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + 
 pub(crate) fn add_game_to_collection(
     s: AppState,
 ) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         selected_game_id, ..
-    } = s;
+    } = s.analysis;
     let ShellState { status, .. } = s.shell;
     let LibraryState { add_collection, .. } = s.library;
     let SettingsState { language, .. } = s.settings;
@@ -493,13 +494,13 @@ pub(crate) fn import_online(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Co
 }
 
 pub(crate) fn classify(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         evals,
         report,
         reporting,
         selected_game_id,
         ..
-    } = s;
+    } = s.analysis;
     let ShellState { status, .. } = s.shell;
     let SettingsState { settings_depth, .. } = s.settings;
     move |_| {
@@ -536,7 +537,7 @@ pub(crate) fn classify(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
 }
 
 pub(crate) fn save_tags(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         game_detail,
         selected_game_id,
         show_tags,
@@ -551,7 +552,7 @@ pub(crate) fn save_tags(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy +
         tag_white,
         tag_white_elo,
         ..
-    } = s;
+    } = s.analysis;
     let ShellState { status, .. } = s.shell;
     let SettingsState { language, .. } = s.settings;
     let reload = crate::handlers::reload(s);
@@ -604,12 +605,12 @@ pub(crate) fn save_tags(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy +
 }
 
 pub(crate) fn delete_current(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         game_detail,
         selected_game_id,
         selected_pgn,
         ..
-    } = s;
+    } = s.analysis;
     let ShellState { status, tab, .. } = s.shell;
     let SettingsState { language, .. } = s.settings;
     let reload = crate::handlers::reload(s);
@@ -755,11 +756,11 @@ pub(crate) fn import_account(s: AppState) -> impl Fn(&'static str) + Copy + 'sta
 }
 
 pub(crate) fn export_report(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         report,
         selected_title,
         ..
-    } = s;
+    } = s.analysis;
     let ShellState { status, .. } = s.shell;
     let SettingsState { language, .. } = s.settings;
     move |_: leptos::ev::MouseEvent| {
@@ -798,13 +799,13 @@ pub(crate) fn export_report(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Co
 }
 
 pub(crate) fn annotate_game(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
-    let AppState {
+    let AnalysisState {
         annotating,
         annotations,
         report,
         selected_game_id,
         ..
-    } = s;
+    } = s.analysis;
     let ShellState { status, .. } = s.shell;
     let SettingsState { language, .. } = s.settings;
     move |_: leptos::ev::MouseEvent| {

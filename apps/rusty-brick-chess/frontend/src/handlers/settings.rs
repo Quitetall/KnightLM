@@ -5,6 +5,7 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use crate::model::*;
+use crate::views::AnalysisState;
 use crate::views::AppState;
 use crate::views::DockState;
 use crate::views::EditorState;
@@ -422,7 +423,7 @@ pub(crate) fn download_vision(s: AppState) -> impl Fn(MouseEvent) + Copy + 'stat
 }
 
 pub(crate) fn scan_image(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + 'static {
-    let AppState { board_variant, .. } = s;
+    let AnalysisState { board_variant, .. } = s.analysis;
     let EditorState {
         editor_castling,
         editor_ep,
