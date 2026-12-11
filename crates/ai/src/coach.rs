@@ -13,6 +13,7 @@
 use std::fmt;
 
 use knightlm_core::state::{GameRecord, GameState};
+use serde::de::value::BorrowedStrDeserializer;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use shakmaty::Square;
@@ -36,16 +37,16 @@ pub enum MarkColor {
     Yellow,
 }
 
-impl MarkColor {
-    fn parse(name: &str) -> Option<Self> {
-        match name {
-            "green" => Some(Self::Green),
-            "red" => Some(Self::Red),
-            "blue" => Some(Self::Blue),
-            "yellow" => Some(Self::Yellow),
-            _ => None,
-        }
-    }
+/// The coach tools, named as `tools::model_tool_specs(ModelMode::Coach)` names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CoachTool {
+    ScratchSet,
+    ScratchStep,
+    ShowGameMove,
+    MarkArrow,
+    MarkSquare,
+    ClearMarks,
 }
 
 /// One thing the model drew on the board.
@@ -174,7 +175,6 @@ pub struct CoachSession {
     real: GameState,
     scratch: GameState,
     marks: Vec<Mark>,
-    shown_ply: Option<usize>,
     calls: usize,
 }
 
@@ -187,7 +187,6 @@ impl CoachSession {
             real,
             record,
             marks: Vec::new(),
-            shown_ply: None,
             calls: 0,
         })
     }
@@ -210,38 +209,24 @@ impl CoachSession {
         &self.marks
     }
 
-    /// The ply the model last pointed at, if any.
-    pub fn shown_ply(&self) -> Option<usize> {
-        self.shown_ply
-    }
-
     /// Run one call. The call is charged against the budget first, so a bad
     /// request spends it like a good one.
     pub fn execute(&mut self, call: &ModelCall) -> Result<CoachReply, CoachError> {
-        if !matches!(
-            call.name.as_str(),
-            "scratch_set"
-                | "scratch_step"
-                | "show_game_move"
-                | "mark_arrow"
-                | "mark_square"
-                | "clear_marks"
-        ) {
-            return Err(CoachError::NotCoachTool(call.name.clone()));
-        }
+        let tool: CoachTool =
+            named(&call.name).ok_or_else(|| CoachError::NotCoachTool(call.name.clone()))?;
         if self.calls >= COACH_CALL_BUDGET {
             return Err(CoachError::CallBudget);
         }
         self.calls += 1;
         let number = self.calls;
         let args = &call.arguments;
-        let (result, ui) = match call.name.as_str() {
-            "scratch_set" => (self.scratch_set(text(args, "fen")?)?, None),
-            "scratch_step" => (self.scratch_step(&texts(args, "moves")?)?, None),
-            "show_game_move" => self.show_game_move(args)?,
-            "mark_arrow" => self.mark_arrow(args)?,
-            "mark_square" => self.mark_square(args)?,
-            _ => {
+        let (result, ui) = match tool {
+            CoachTool::ScratchSet => (self.scratch_set(text(args, "fen")?)?, None),
+            CoachTool::ScratchStep => (self.scratch_step(&texts(args, "moves")?)?, None),
+            CoachTool::ShowGameMove => self.show_game_move(args)?,
+            CoachTool::MarkArrow => self.mark_arrow(args)?,
+            CoachTool::MarkSquare => self.mark_square(args)?,
+            CoachTool::ClearMarks => {
                 self.marks.clear();
                 (json!({"marks": 0}), Some(UiEffect::ClearMarks))
             }
@@ -298,7 +283,6 @@ impl CoachSession {
         let state = GameState::replay(&prefix)
             .map_err(|err| CoachError::BadArguments(err.root_cause().to_string()))?;
         let fen = state.fen();
-        self.shown_ply = Some(ply);
         let played = (ply > 0).then(|| self.record.moves[ply - 1].clone());
         Ok((
             json!({"ply": ply, "fen": fen, "move": played}),
@@ -336,6 +320,14 @@ impl CoachSession {
     }
 }
 
+/// The variant of `T` that serde spells `name`.
+fn named<'a, T: Deserialize<'a>>(name: &'a str) -> Option<T> {
+    T::deserialize(BorrowedStrDeserializer::<serde::de::value::Error>::new(
+        name,
+    ))
+    .ok()
+}
+
 fn text<'a>(args: &'a Value, key: &str) -> Result<&'a str, CoachError> {
     args.get(key)
         .and_then(Value::as_str)
@@ -367,9 +359,7 @@ fn square(name: &str) -> Result<String, CoachError> {
 fn color(args: &Value) -> Result<MarkColor, CoachError> {
     match args.get("color") {
         None | Some(Value::Null) => Ok(MarkColor::Green),
-        Some(Value::String(name)) => {
-            MarkColor::parse(name).ok_or_else(|| CoachError::BadColor(name.clone()))
-        }
+        Some(Value::String(name)) => named(name).ok_or_else(|| CoachError::BadColor(name.clone())),
         Some(_) => Err(CoachError::BadArguments("`color` must be a string".into())),
     }
 }
@@ -399,47 +389,41 @@ pub fn format_coach_result(outcome: &Result<CoachReply, CoachError>) -> String {
 /// A coach turn may hold several (unlike a play completion); an unclosed block
 /// at the end is [`ModelCallError::NotOneCall`].
 pub fn extract_tool_calls(text: &str) -> Vec<Result<ModelCall, ModelCallError>> {
-    let mut out = Vec::new();
-    let mut rest = text;
-    while let Some(start) = rest.find(TOOL_CALL_OPEN) {
-        let after = &rest[start..];
-        match after.find(TOOL_CALL_CLOSE) {
-            Some(end) => {
-                let end = end + TOOL_CALL_CLOSE.len();
-                out.push(parse_model_call(&after[..end]));
-                rest = &after[end..];
-            }
-            None => {
-                out.push(Err(ModelCallError::NotOneCall));
-                break;
-            }
-        }
-    }
-    out
+    split_tool_calls(text)
+        .1
+        .into_iter()
+        .map(|block| block.map_or(Err(ModelCallError::NotOneCall), parse_model_call))
+        .collect()
 }
 
 /// Coach text with the `<tool_call>` blocks removed.
 pub fn strip_tool_calls(text: &str) -> String {
-    let mut out = String::new();
+    split_tool_calls(text).0
+}
+
+/// The text outside the `<tool_call>` blocks, and each block with its tags, in
+/// order. An unclosed block runs to the end of the text and is `None`.
+fn split_tool_calls(text: &str) -> (String, Vec<Option<&str>>) {
+    let mut prose = String::new();
+    let mut blocks = Vec::new();
     let mut rest = text;
     while let Some(start) = rest.find(TOOL_CALL_OPEN) {
-        out.push_str(&rest[..start]);
-        let after = &rest[start..];
-        match after.find(TOOL_CALL_CLOSE) {
-            Some(end) => rest = &after[end + TOOL_CALL_CLOSE.len()..],
-            None => {
-                rest = "";
-                break;
-            }
-        }
+        prose.push_str(&rest[..start]);
+        let block = &rest[start..];
+        let end = block
+            .find(TOOL_CALL_CLOSE)
+            .map(|at| at + TOOL_CALL_CLOSE.len());
+        blocks.push(end.map(|end| &block[..end]));
+        rest = end.map_or("", |end| &block[end..]);
     }
-    out.push_str(rest);
-    out
+    prose.push_str(rest);
+    (prose, blocks)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::{ModelMode, model_tool_specs};
     use knightlm_core::SCHEMA_VERSION;
     use knightlm_core::state::START_FEN;
 
@@ -546,7 +530,6 @@ mod tests {
                 fen: r.result["fen"].as_str().unwrap().into()
             })
         );
-        assert_eq!(s.shown_ply(), Some(1));
         let r0 = s
             .execute(&call("show_game_move", json!({"ply": 0})))
             .unwrap();
@@ -677,6 +660,28 @@ mod tests {
             s.execute(&call("clear_marks", json!({}))).unwrap_err(),
             CoachError::CallBudget
         );
+    }
+
+    #[test]
+    fn the_executor_and_the_schemas_name_the_same_tools_and_colours() {
+        let specs = model_tool_specs(ModelMode::Coach);
+        assert_eq!(specs.len(), 6);
+        for spec in &specs {
+            assert!(named::<CoachTool>(&spec.name).is_some(), "{}", spec.name);
+        }
+        for tool in ["mark_arrow", "mark_square"] {
+            let spec = specs.iter().find(|spec| spec.name == tool).unwrap();
+            assert_eq!(
+                spec.parameters["properties"]["color"]["enum"],
+                json!([
+                    MarkColor::Green,
+                    MarkColor::Red,
+                    MarkColor::Blue,
+                    MarkColor::Yellow
+                ]),
+                "{tool}"
+            );
+        }
     }
 
     #[test]

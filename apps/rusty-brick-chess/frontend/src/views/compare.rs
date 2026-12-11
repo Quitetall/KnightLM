@@ -74,7 +74,7 @@ pub fn CompareView(
             match api::set_compare_scope(&l, &r).await {
                 Ok(_) => {
                     active_scope.set(Some((l.clone(), r.clone())));
-                    match api::compare(&l, &r, "you").await {
+                    match api::compare(&l, &r).await {
                         Ok(diff) => report.set(Some(diff)),
                         Err(error) => message.set(error),
                     }
@@ -164,7 +164,7 @@ pub fn CompareView(
                         };
                         // Outlives the view: a write is finished even if the view closes.
                         spawn_local(async move {
-                            match api::compare_markdown(&l, &r, "you").await {
+                            match api::compare_markdown(&l, &r).await {
                                 Ok(markdown) => download_markdown(&markdown),
                                 Err(error) => message.set(error),
                             }
@@ -370,7 +370,7 @@ pub fn CompareView(
                                             })
                                             .count(),
                                     );
-                                let goto = Signal::derive(move || Some((0u32, ply.get())));
+                                let goto = Signal::derive(move || Some(ply.get()));
                                 view! {
                                     <div class="compare-boards">
                                         <div class="compare-side">

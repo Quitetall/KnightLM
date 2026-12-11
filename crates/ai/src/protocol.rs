@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use crate::policy::{Origin, PermissionProfile, PermissionScope};
+use crate::policy::Origin;
 
 /// The interaction mode of an assistant session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -29,6 +29,13 @@ impl SessionMode {
             Self::Play => "play",
             Self::Watch => "watch",
         }
+    }
+
+    /// The mode a stored spelling names, if this build knows it.
+    pub fn parse(spelling: &str) -> Option<Self> {
+        [Self::Chat, Self::Play, Self::Watch]
+            .into_iter()
+            .find(|mode| mode.as_str() == spelling)
     }
 }
 
@@ -87,91 +94,10 @@ impl ModelRef {
             display_name: None,
         }
     }
-
-    /// The `provider/model` key used by ratings and logs.
-    pub fn qualified_id(&self) -> String {
-        format!("{}/{}", self.provider, self.model)
-    }
 }
 
-/// The provider protocol spoken by an endpoint.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum ProviderKind {
-    /// OpenAI-compatible chat completions (the default and first implementation).
-    #[serde(rename = "openai_compatible")]
-    OpenAiCompatible,
-    Anthropic,
-    Google,
-    Ollama,
-    Custom,
-}
-
-impl ProviderKind {
-    /// Stable wire/database spelling.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::OpenAiCompatible => "openai_compatible",
-            Self::Anthropic => "anthropic",
-            Self::Google => "google",
-            Self::Ollama => "ollama",
-            Self::Custom => "custom",
-        }
-    }
-}
-
-impl std::fmt::Display for ProviderKind {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-/// A configured provider endpoint.
-///
-/// Secrets never live in this struct: `key_ref` points at an OS-keyring entry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProviderConfig {
-    pub id: String,
-    pub name: String,
-    pub kind: ProviderKind,
-    /// Base URL including any API prefix, for example `http://localhost:11434/v1`.
-    pub base_url: String,
-    /// Reference to the keyring entry, never the key itself.
-    #[serde(default)]
-    pub key_ref: Option<String>,
-    /// Model ids advertised by the provider, if known.
-    #[serde(default)]
-    pub models: Vec<String>,
-    #[serde(default)]
-    pub created_at: i64,
-    #[serde(default)]
-    pub updated_at: i64,
-}
-
-/// A stable reference to a context specification and template revision.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct ContextSpecRef {
-    /// Specification id, for example `chat-v1`.
-    pub id: String,
-    /// Specification revision, recorded on every turn.
-    pub version: String,
-    /// Optional prompt-template revision.
-    #[serde(default)]
-    pub template_version: Option<String>,
-}
-
-impl ContextSpecRef {
-    /// Build a reference without a template revision.
-    pub fn new(id: impl Into<String>, version: impl Into<String>) -> Self {
-        Self {
-            id: id.into(),
-            version: version.into(),
-            template_version: None,
-        }
-    }
-}
-
-/// Token, latency and cost accounting for one turn.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
+/// Token and latency accounting for one turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct Usage {
     #[serde(default)]
     pub tokens_in: u32,
@@ -179,9 +105,6 @@ pub struct Usage {
     pub tokens_out: u32,
     #[serde(default)]
     pub latency_ms: u64,
-    /// Estimated USD cost, when the model has pricing metadata.
-    #[serde(default)]
-    pub cost_estimate: Option<f64>,
 }
 
 /// A normalized error, suitable for both provider and tool failures.
@@ -198,9 +121,6 @@ pub struct ErrorInfo {
     #[serde(default)]
     pub provider_code: Option<String>,
 }
-
-/// The historical name for a turn-level error.
-pub type TurnError = ErrorInfo;
 
 /// A tool invocation proposed by the model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -266,71 +186,6 @@ pub mod result_code {
     pub const UNAVAILABLE: &str = "unavailable";
 }
 
-/// A named assistant conversation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct AiSession {
-    pub id: String,
-    pub title: String,
-    pub mode: SessionMode,
-    /// The board the session started from, when it has one.
-    #[serde(default)]
-    pub home_board_id: Option<String>,
-    /// The board tools currently target by default.
-    #[serde(default)]
-    pub target_board_id: Option<String>,
-    pub model: ModelRef,
-    pub context_spec: ContextSpecRef,
-    #[serde(default)]
-    pub permissions: PermissionProfile,
-    #[serde(default)]
-    pub created_at: i64,
-    #[serde(default)]
-    pub updated_at: i64,
-    #[serde(default)]
-    pub archived: bool,
-}
-
-/// One append-only entry in a session transcript.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct AiTurn {
-    pub id: String,
-    pub session_id: String,
-    /// Monotonic sequence number within the session.
-    pub seq: u64,
-    pub role: TurnRole,
-    pub content: String,
-    /// Optional model reasoning, kept separately from user-visible content.
-    #[serde(default)]
-    pub reasoning: Option<String>,
-    #[serde(default)]
-    pub tool_calls: Vec<ToolCall>,
-    #[serde(default)]
-    pub tool_results: Vec<ToolResult>,
-    /// The exact compiled context JSON sent to the provider.
-    #[serde(default)]
-    pub context_json: String,
-    /// SHA-256 of `context_json`, used for replay comparison.
-    #[serde(default)]
-    pub context_sha256: String,
-    #[serde(default)]
-    pub spec_version: String,
-    #[serde(default)]
-    pub template_version: String,
-    #[serde(default)]
-    pub tool_schema_version: String,
-    /// Engine binary/build fingerprint when analysis contributed to context.
-    #[serde(default)]
-    pub engine_fingerprint: Option<String>,
-    pub model: ModelRef,
-    #[serde(default)]
-    pub usage: Usage,
-    /// Terminal turn error, if any.
-    #[serde(default)]
-    pub error: Option<ErrorInfo>,
-    #[serde(default)]
-    pub created_at: i64,
-}
-
 /// Lifecycle of an approval job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -340,6 +195,25 @@ pub enum ApprovalStatus {
     Approved,
     Denied,
     Expired,
+}
+
+impl ApprovalStatus {
+    /// Stable wire/database spelling.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Approved => "approved",
+            Self::Denied => "denied",
+            Self::Expired => "expired",
+        }
+    }
+
+    /// The status a stored spelling names, if this build knows it.
+    pub fn parse(spelling: &str) -> Option<Self> {
+        [Self::Pending, Self::Approved, Self::Denied, Self::Expired]
+            .into_iter()
+            .find(|status| status.as_str() == spelling)
+    }
 }
 
 /// A request that a person approve a tool's changeset.
@@ -438,7 +312,7 @@ pub enum AiEventPayload {
     },
 }
 
-/// An event on a session or match stream.
+/// An event on an assistant session's stream.
 ///
 /// `event_id` increases monotonically per stream; clients reconnect with the
 /// last id they saw. The payload is flattened so the wire shape is
@@ -460,75 +334,6 @@ impl AiEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-
-    fn model() -> ModelRef {
-        ModelRef::new("openai", "gpt-4.1")
-    }
-
-    #[test]
-    fn session_round_trips() {
-        let session = AiSession {
-            id: "s1".into(),
-            title: "Analysis".into(),
-            mode: SessionMode::Chat,
-            home_board_id: Some("b1".into()),
-            target_board_id: Some("b2".into()),
-            model: model(),
-            context_spec: ContextSpecRef::new("chat-v1", "1"),
-            permissions: PermissionProfile::default(),
-            created_at: 10,
-            updated_at: 20,
-            archived: false,
-        };
-        let encoded = serde_json::to_string(&session).unwrap();
-        let decoded: AiSession = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(decoded, session);
-        assert!(encoded.contains("\"mode\":\"chat\""));
-    }
-
-    #[test]
-    fn turn_round_trips() {
-        let turn = AiTurn {
-            id: "t1".into(),
-            session_id: "s1".into(),
-            seq: 1,
-            role: TurnRole::Assistant,
-            content: "Nf3".into(),
-            reasoning: Some("developing".into()),
-            tool_calls: vec![ToolCall::new("c1", "play_move", json!({"move": "Nf3"}))],
-            tool_results: vec![ToolResult {
-                call_id: "c1".into(),
-                tool: "play_move".into(),
-                ok: true,
-                code: result_code::APPLIED.into(),
-                summary: "played Nf3".into(),
-                data: None,
-                revision: Some(2),
-                audit_id: Some("a1".into()),
-                error: None,
-            }],
-            context_json: "{}".into(),
-            context_sha256: "abc".into(),
-            spec_version: "1".into(),
-            template_version: "1".into(),
-            tool_schema_version: "1.0.0".into(),
-            engine_fingerprint: None,
-            model: model(),
-            usage: Usage {
-                tokens_in: 12,
-                tokens_out: 4,
-                latency_ms: 30,
-                cost_estimate: Some(0.001),
-            },
-            error: None,
-            created_at: 30,
-        };
-        let encoded = serde_json::to_string(&turn).unwrap();
-        let decoded: AiTurn = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(decoded, turn);
-        assert_eq!(decoded.usage.tokens_in, 12);
-    }
 
     #[test]
     fn event_wire_shape_and_round_trip() {
@@ -556,7 +361,6 @@ mod tests {
                     tokens_in: 3,
                     tokens_out: 5,
                     latency_ms: 9,
-                    cost_estimate: None,
                 },
             },
         );
@@ -592,7 +396,6 @@ mod tests {
                     tokens_in: 3,
                     tokens_out: 5,
                     latency_ms: 9,
-                    cost_estimate: None,
                 },
             },
         );
@@ -601,12 +404,48 @@ mod tests {
         assert!(value.get("usage").is_none());
     }
 
+    /// `as_str`, `parse` and serde must agree: rows are written with one and
+    /// read with another.
     #[test]
-    fn provider_and_approval_serialize_stably() {
-        assert_eq!(
-            serde_json::to_value(ProviderKind::OpenAiCompatible).unwrap(),
-            json!("openai_compatible")
+    fn spellings_agree_with_serde_and_parse_back() {
+        fn check<T>(all: &[T], as_str: fn(T) -> &'static str, parse: fn(&str) -> Option<T>)
+        where
+            T: Copy + Serialize + PartialEq + std::fmt::Debug,
+        {
+            for value in all {
+                let spelling = as_str(*value);
+                assert_eq!(serde_json::to_value(value).unwrap(), spelling);
+                assert_eq!(parse(spelling), Some(*value));
+            }
+            assert_eq!(parse("something new"), None);
+        }
+        use crate::policy::PermissionScope as Scope;
+        use {ApprovalStatus as Status, SessionMode as Mode};
+        check(
+            &[Mode::Chat, Mode::Play, Mode::Watch],
+            Mode::as_str,
+            Mode::parse,
         );
+        check(
+            &[
+                Status::Pending,
+                Status::Approved,
+                Status::Denied,
+                Status::Expired,
+            ],
+            Status::as_str,
+            Status::parse,
+        );
+        check(&[Origin::InApp, Origin::Mcp], Origin::as_str, Origin::parse);
+        check(
+            &[Scope::BoardWrite, Scope::StudyContent, Scope::Destructive],
+            Scope::as_str,
+            Scope::parse,
+        );
+    }
+
+    #[test]
+    fn approval_serializes_stably() {
         let approval = ApprovalRequest {
             id: "ap1".into(),
             origin: Origin::InApp,

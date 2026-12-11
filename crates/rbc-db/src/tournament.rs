@@ -5,7 +5,7 @@
 //! schedule is a domain object and the database's job is to keep it whole.
 
 use anyhow::Result;
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
 use crate::Db;
 
@@ -17,7 +17,18 @@ pub struct TournamentRow {
     pub format: String,
     pub status: String,
     pub state_json: String,
-    pub pgn: String,
+}
+
+const TOURNAMENT_COLUMNS: &str = "id, name, format, status, state_json";
+
+fn tournament_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TournamentRow> {
+    Ok(TournamentRow {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        format: row.get(2)?,
+        status: row.get(3)?,
+        state_json: row.get(4)?,
+    })
 }
 
 /// One projected standing.
@@ -32,28 +43,43 @@ pub struct StandingRow {
 }
 
 impl Db {
-    /// Create or replace a tournament's stored state.
-    pub fn save_tournament(&self, row: &TournamentRow) -> Result<()> {
-        let conn = self.conn();
-        conn.execute(
-            "INSERT INTO tournaments (id, name, format, status, state_json, pgn, created, updated)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, unixepoch(), unixepoch())
+    /// Create or replace a tournament's stored state and the standings
+    /// projected from it, together.
+    pub fn save_tournament(&self, row: &TournamentRow, standings: &[StandingRow]) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT INTO tournaments (id, name, format, status, state_json, created, updated)
+             VALUES (?1, ?2, ?3, ?4, ?5, unixepoch(), unixepoch())
              ON CONFLICT(id) DO UPDATE SET
                  name = excluded.name,
                  format = excluded.format,
                  status = excluded.status,
                  state_json = excluded.state_json,
-                 pgn = excluded.pgn,
                  updated = excluded.updated",
-            params![
-                row.id,
-                row.name,
-                row.format,
-                row.status,
-                row.state_json,
-                row.pgn
-            ],
+            params![row.id, row.name, row.format, row.status, row.state_json],
         )?;
+        tx.execute(
+            "DELETE FROM tournament_standings WHERE tournament_id = ?1",
+            params![row.id],
+        )?;
+        for standing in standings {
+            tx.execute(
+                "INSERT INTO tournament_standings
+                 (tournament_id, competitor, points, played, wins, buchholz, sonneborn_berger, calculated)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, unixepoch())",
+                params![
+                    row.id,
+                    standing.competitor,
+                    standing.points,
+                    standing.played,
+                    standing.wins,
+                    standing.buchholz,
+                    standing.sonneborn_berger
+                ],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -62,70 +88,23 @@ impl Db {
         let conn = self.conn();
         Ok(conn
             .query_row(
-                "SELECT id, name, format, status, state_json, pgn FROM tournaments WHERE id = ?1",
+                &format!("SELECT {TOURNAMENT_COLUMNS} FROM tournaments WHERE id = ?1"),
                 params![id],
-                |row| {
-                    Ok(TournamentRow {
-                        id: row.get(0)?,
-                        name: row.get(1)?,
-                        format: row.get(2)?,
-                        status: row.get(3)?,
-                        state_json: row.get(4)?,
-                        pgn: row.get(5)?,
-                    })
-                },
+                tournament_row,
             )
-            .ok())
+            .optional()?)
     }
 
     /// Every tournament, newest first.
     pub fn tournaments(&self) -> Result<Vec<TournamentRow>> {
         let conn = self.conn();
-        let mut statement = conn.prepare(
-            "SELECT id, name, format, status, state_json, pgn FROM tournaments ORDER BY created DESC",
-        )?;
+        let mut statement = conn.prepare(&format!(
+            "SELECT {TOURNAMENT_COLUMNS} FROM tournaments ORDER BY created DESC"
+        ))?;
         let rows = statement
-            .query_map([], |row| {
-                Ok(TournamentRow {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                    format: row.get(2)?,
-                    status: row.get(3)?,
-                    state_json: row.get(4)?,
-                    pgn: row.get(5)?,
-                })
-            })?
+            .query_map([], tournament_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
-    }
-
-    /// Replace a tournament's projected standings.
-    pub fn save_standings(&self, tournament_id: &str, rows: &[StandingRow]) -> Result<()> {
-        let guard = self.conn();
-        // One transaction: these writes land together or not at all.
-        let conn = guard.unchecked_transaction()?;
-        conn.execute(
-            "DELETE FROM tournament_standings WHERE tournament_id = ?1",
-            params![tournament_id],
-        )?;
-        for row in rows {
-            conn.execute(
-                "INSERT INTO tournament_standings
-                 (tournament_id, competitor, points, played, wins, buchholz, sonneborn_berger, calculated)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, unixepoch())",
-                params![
-                    tournament_id,
-                    row.competitor,
-                    row.points,
-                    row.played,
-                    row.wins,
-                    row.buchholz,
-                    row.sonneborn_berger
-                ],
-            )?;
-        }
-        conn.commit()?;
-        Ok(())
     }
 
     /// The standings as last projected, best first.

@@ -338,8 +338,8 @@ server and frontend. It uses Tauri's own mechanisms:
 - **Open PGN.** File -> Open PGN..., dragging `.pgn` files onto the window, and
   opening a `.pgn` from the file manager (`fileAssociations`; macOS uses
   `RunEvent::Opened`) all import into the open database. File -> Open
-  database... switches to a `.db`/`.sqlite` file. Imports refresh the UI via the
-  `rbc-imported` DOM event.
+  database... copies a `.db`/`.sqlite` file next to the app's own databases and
+  switches to the copy. Imports refresh the UI via the `rbc-imported` DOM event.
 - **Menus.** File, Edit (so copy/paste work on macOS), View, Window, Help, plus
   the macOS app menu, with native About and Quit.
 - **Links** to other sites open in the system browser (`tauri-plugin-opener`).

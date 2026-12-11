@@ -65,18 +65,33 @@ pub fn combined_prefix() -> String {
     )
 }
 
+/// Who said a chat line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatRole {
+    User,
+    Assistant,
+}
+
+impl ChatRole {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Assistant => "assistant",
+        }
+    }
+}
+
 /// One chat message kept verbatim in the recent window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatLine {
-    /// `user` or `assistant`.
-    pub role: String,
+    pub role: ChatRole,
     pub text: String,
 }
 
 impl ChatLine {
-    pub fn new(role: &str, text: &str) -> Self {
+    pub fn new(role: ChatRole, text: &str) -> Self {
         Self {
-            role: role.into(),
+            role,
             text: text.into(),
         }
     }
@@ -94,13 +109,10 @@ pub fn chat_context(summary: Option<&str>, recent: &[ChatLine]) -> Result<String
     }
     let skip = recent.len().saturating_sub(MAX_RECENT_MESSAGES);
     for message in &recent[skip..] {
-        if message.role != "user" && message.role != "assistant" {
-            return Err(format!("unknown chat role {:?}", message.role));
-        }
         if message.text.chars().count() > MAX_MESSAGE_CHARS {
             return Err("chat message exceeds MAX_MESSAGE_CHARS".into());
         }
-        out.push_str(&format!("{}: {}\n", message.role, message.text));
+        out.push_str(&format!("{}: {}\n", message.role.as_str(), message.text));
     }
     Ok(out)
 }
@@ -144,8 +156,8 @@ pub fn combined_prompt(
 /// Everything Python must agree with, generated from the Rust values.
 pub fn model_prompts_json() -> Value {
     let recent = [
-        ChatLine::new("user", "Why not Nf3?"),
-        ChatLine::new("assistant", "It blocks the f-pawn."),
+        ChatLine::new(ChatRole::User, "Why not Nf3?"),
+        ChatLine::new(ChatRole::Assistant, "It blocks the f-pawn."),
     ];
     let packet = r#"{"fen":"8/8/8/8/8/8/8/K6k w - - 0 1"}"#;
     json!({
@@ -282,14 +294,7 @@ fn is_uci_shape(mv: &str) -> bool {
 /// Legality is the gate's job, not the parser's.
 pub fn parse_play_completion(text: &str) -> Result<PlayCompletion, PlayCompletionError> {
     use PlayCompletionError as E;
-    if text.matches(TOOL_CALL_OPEN).count() != 1 || text.matches(TOOL_CALL_CLOSE).count() != 1 {
-        return Err(E::NotOneCall);
-    }
-    let start = text.find(TOOL_CALL_OPEN).expect("counted above");
-    let end = text.find(TOOL_CALL_CLOSE).expect("counted above");
-    if end < start {
-        return Err(E::NotOneCall);
-    }
+    let (start, end) = crate::tools::single_tool_call_span(text).ok_or(E::NotOneCall)?;
     let after = end + TOOL_CALL_CLOSE.len();
     if !text[..start].trim().is_empty() || !text[after..].trim().is_empty() {
         return Err(E::ExtraText);
@@ -503,7 +508,10 @@ pub fn summarize_chat(previous: Option<&str>, dropped: &[ChatLine]) -> String {
         .into_iter()
         .collect();
     for message in dropped {
-        let tag = if message.role == "user" { "U" } else { "A" };
+        let tag = match message.role {
+            ChatRole::User => "U",
+            ChatRole::Assistant => "A",
+        };
         parts.push(format!("{tag}: {}", excerpt(&message.text)));
     }
     let joined = parts.join(" | ");
@@ -765,7 +773,11 @@ mod tests {
         let msgs: Vec<ChatLine> = (0..40)
             .map(|i| {
                 ChatLine::new(
-                    if i % 2 == 0 { "user" } else { "assistant" },
+                    if i % 2 == 0 {
+                        ChatRole::User
+                    } else {
+                        ChatRole::Assistant
+                    },
                     &format!("{i} {long}"),
                 )
             })
@@ -778,7 +790,7 @@ mod tests {
         assert!(a.contains("A: 39 ") && !a.contains("U: 0 "));
         let small = summarize_chat(
             Some("U: hi"),
-            &[ChatLine::new("assistant", "  hello \n there ")],
+            &[ChatLine::new(ChatRole::Assistant, "  hello \n there ")],
         );
         assert_eq!(small, "U: hi | A: hello there");
         let (summary, recent) = roll_chat(None, &msgs[..3]);
@@ -791,10 +803,9 @@ mod tests {
     #[test]
     fn chat_context_enforces_its_bounds() {
         assert!(chat_context(Some(&"x".repeat(1201)), &[]).is_err());
-        assert!(chat_context(None, &[ChatLine::new("user", &"x".repeat(801))]).is_err());
-        assert!(chat_context(None, &[ChatLine::new("system", "x")]).is_err());
+        assert!(chat_context(None, &[ChatLine::new(ChatRole::User, &"x".repeat(801))]).is_err());
         let many: Vec<ChatLine> = (0..10)
-            .map(|i| ChatLine::new("user", &format!("m{i}")))
+            .map(|i| ChatLine::new(ChatRole::User, &format!("m{i}")))
             .collect();
         let ctx = chat_context(None, &many).unwrap();
         assert!(ctx.contains("m9") && !ctx.contains("m3"));
@@ -847,7 +858,7 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(
             &on_disk, generated,
-            "regenerate with UPDATE_MODEL_TOOLS=1 cargo test -p rbc-ai --features core model_turn"
+            "regenerate with UPDATE_MODEL_TOOLS=1 cargo test -p rbc-ai model_turn"
         );
     }
 
@@ -946,7 +957,14 @@ mod tests {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .map(|m| ChatLine::new(m["role"].as_str().unwrap(), m["text"].as_str().unwrap()))
+                    .map(|m| {
+                        let role = match m["role"].as_str() {
+                            Some("user") => ChatRole::User,
+                            Some("assistant") => ChatRole::Assistant,
+                            other => panic!("fixture role {other:?}"),
+                        };
+                        ChatLine::new(role, m["text"].as_str().unwrap())
+                    })
                     .collect();
                 json!({"previous": prev, "messages": msgs, "summary": summarize_chat(prev.as_str(), &lines)})
             })

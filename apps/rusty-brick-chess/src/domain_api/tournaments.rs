@@ -91,7 +91,7 @@ pub async fn create_tournament(
         running.concurrency = concurrency.max(1);
     }
     let _action = state.tournament_actions.lock().await;
-    rbc_ai::tournament_store::save(&state.db, &running, "")?;
+    rbc_ai::tournament_store::save(&state.db, &running)?;
     Ok(Json(running))
 }
 
@@ -156,7 +156,7 @@ pub async fn tournament_action(
             let batch = running.next_batch();
             // Persist the round before inserting any match. A retry uses the
             // same round and board IDs even if only some inserts succeeded.
-            rbc_ai::tournament_store::save(&state.db, &running, "")?;
+            rbc_ai::tournament_store::save(&state.db, &running)?;
             let mut results = Vec::new();
             if let Some(round) = running.schedule.rounds.last() {
                 for (board, pairing) in round.games.iter().enumerate() {
@@ -193,13 +193,11 @@ pub async fn tournament_action(
                             }
                         }
                         if let Some(result) = game.result() {
-                            use rbc_ai::tournament::Outcome;
-                            let outcome = match result.score.as_str() {
-                                "1-0" => Outcome::White,
-                                "0-1" => Outcome::Black,
-                                _ => Outcome::Draw,
-                            };
-                            results.push((pairing.white.clone(), pairing.black.clone(), outcome));
+                            results.push((
+                                pairing.white.clone(),
+                                pairing.black.clone(),
+                                result.score,
+                            ));
                         }
                     } else {
                         let game = Match::new(MatchConfig {
@@ -231,7 +229,7 @@ pub async fn tournament_action(
         }
         other => return Err(ApiError::BadRequest(format!("unknown action {other}"))),
     }
-    rbc_ai::tournament_store::save(&state.db, &running, "")?;
+    rbc_ai::tournament_store::save(&state.db, &running)?;
     Ok(Json(serde_json::json!({
         "status": running.status.as_str(),
         "started": started,

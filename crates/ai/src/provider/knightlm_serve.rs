@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::protocol::{ErrorInfo, StopReason, Usage};
 use crate::provider::{
     Cancellation, CompletionRequest, CompletionResponse, Provider, ProviderEvent, error,
-    error_code, error_for_status,
+    error_code, error_for_status, transport_error,
 };
 
 /// The seat provider id that selects this adapter.
@@ -72,11 +72,11 @@ fn packet_of(request: &CompletionRequest) -> Result<Value, ErrorInfo> {
     })
 }
 
-impl Provider for KnightLmServeProvider {
-    fn name(&self) -> &str {
-        "knightlm_serve"
-    }
+fn token_count(value: &Value) -> u32 {
+    u32::try_from(value.as_u64().unwrap_or(0)).unwrap_or(u32::MAX)
+}
 
+impl Provider for KnightLmServeProvider {
     fn complete(
         &self,
         request: &CompletionRequest,
@@ -95,18 +95,14 @@ impl Provider for KnightLmServeProvider {
             .agent
             .post(&self.url)
             .send_json(body)
-            .map_err(|failure| {
-                error(
-                    error_code::NETWORK,
-                    format!("could not reach the KnightLM move server: {failure}"),
-                    true,
-                )
-            })?;
+            .map_err(transport_error)?;
         let status = response.status().as_u16();
-        let text = response.body_mut().read_to_string().unwrap_or_default();
+        let text = response.body_mut().read_to_string();
         if status >= 400 {
-            return Err(error_for_status(status, &text));
+            // The status is the error; its body is only a diagnostic.
+            return Err(error_for_status(status, &text.unwrap_or_default()));
         }
+        let text = text.map_err(transport_error)?;
         let value: Value = serde_json::from_str(&text).map_err(|_| {
             error(
                 error_code::PROTOCOL,
@@ -126,10 +122,9 @@ impl Provider for KnightLmServeProvider {
             reasoning: None,
             tool_calls: Vec::new(),
             usage: Usage {
-                tokens_in: value["input_tokens"].as_u64().unwrap_or(0) as u32,
-                tokens_out: value["output_tokens"].as_u64().unwrap_or(0) as u32,
+                tokens_in: token_count(&value["input_tokens"]),
+                tokens_out: token_count(&value["output_tokens"]),
                 latency_ms: value["latency_ms"].as_f64().unwrap_or(0.0) as u64,
-                ..Default::default()
             },
             stop_reason: StopReason::EndTurn,
             provider_request_id: None,

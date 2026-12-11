@@ -74,7 +74,11 @@ pub enum SecretSource {
     Keyring,
 }
 
-/// Resolve a `key_ref` into a secret.
+/// How long the keyring may take: a locked one asks the person to unlock it.
+const KEYRING_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Resolve a `key_ref` into a secret. Blocking: a keyring lookup waits for its
+/// answer, so async code calls this from `spawn_blocking`.
 ///
 /// The chain is deliberately short and explicit:
 /// - `keyring:<service>/<account>` asks `secret-tool` for that entry;
@@ -92,10 +96,15 @@ pub fn resolve_secret(key_ref: &str) -> Result<Option<(String, SecretSource)>, S
         let (service, account) = rest
             .split_once('/')
             .ok_or_else(|| "a keyring reference is keyring:<service>/<account>".to_string())?;
-        let output = std::process::Command::new("secret-tool")
-            .args(["lookup", "service", service, "account", account])
-            .output()
-            .map_err(|error| format!("secret-tool is not available: {error}"))?;
+        let output = crate::py_runtime::output_within(
+            std::process::Command::new("secret-tool")
+                .args(["lookup", "service", service, "account", account]),
+            KEYRING_WAIT,
+        )
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::TimedOut => "the keyring did not answer in time".to_string(),
+            _ => format!("secret-tool is not available: {error}"),
+        })?;
         if !output.status.success() {
             return Ok(None);
         }
@@ -243,9 +252,11 @@ pub fn validate_key_ref(reference: &str) -> Result<(), String> {
         .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
     let rest_ok = chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
     let lower = reference.to_ascii_lowercase();
-    let key_shaped = ["sk_", "pk_", "rk_", "ghp_", "gho_", "xox", "aiza", "bearer"]
-        .iter()
-        .any(|prefix| lower.starts_with(prefix));
+    let key_shaped = [
+        "sk_", "pk_", "rk_", "ghp_", "gho_", "lip_", "xox", "aiza", "bearer",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix));
     if first_ok && rest_ok && reference.len() <= 128 && !key_shaped {
         Ok(())
     } else {
@@ -323,12 +334,10 @@ pub fn probe_endpoint_models(
         }
         None => None,
     };
-    let agent = ureq::Agent::new_with_config(
-        ureq::config::Config::builder()
-            .http_status_as_error(false)
-            .timeout_global(Some(std::time::Duration::from_secs(4)))
-            .build(),
-    );
+    let agent: ureq::Agent = crate::net::config(std::time::Duration::from_secs(4))
+        .http_status_as_error(false)
+        .build()
+        .into();
     let mut request = agent
         .get(&models_url(base_url))
         .header("accept", "application/json");
@@ -424,7 +433,6 @@ mod tests {
             base_url: "http://127.0.0.1:11434/v1".into(),
             key_ref: Some("RBC_TEST_KEY_NAME".into()),
             models_json: "[]".into(),
-            caps_json: "{}".into(),
             created: 0,
             updated: 0,
         };
@@ -502,6 +510,7 @@ mod tests {
             "keyring:/acct",
             "1LEADING_DIGIT",
             "ghp_abcdef",
+            "LIP_abcdef",
         ] {
             let error = validate_key_ref(bad).expect_err(bad);
             assert!(

@@ -1,7 +1,7 @@
 //! A Stockfish (or any UCI) client.
 //!
 //! Protocol parsing is delegated to `vampirc-uci`; this crate owns the process,
-//! timeouts, and the typed `Analysis`/`Label` results. `STOCKFISH_PATH` is an
+//! timeouts, and the typed `Analysis` results. `STOCKFISH_PATH` is an
 //! operator contract: nothing is downloaded here.
 
 use anyhow::{Context, Result, bail, ensure};
@@ -29,38 +29,17 @@ pub struct Analysis {
     pub multipv: Option<u16>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Label {
-    pub position_key: String,
-    pub fen: String,
-    pub best_move: String,
-    pub score_cp: Option<i32>,
-    pub mate: Option<i32>,
-    pub pv: Vec<String>,
-    pub depth: u32,
-    pub engine: String,
-    pub version: String,
-}
-
 /// Operator-provided UCI options. Nothing is downloaded or guessed.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default)]
 pub struct EngineOptions {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threads: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hash_mb: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub syzygy_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub multipv: Option<u32>,
-    #[serde(default)]
     pub chess960: bool,
     /// `UCI_Variant` value for Fairy-Stockfish et al. (None for standard).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variant: Option<String>,
     /// Arbitrary `setoption` pairs from the engine's own settings
     /// (Skill Level, UCI_Elo, Ponder, ...).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra: Vec<(String, String)>,
 }
 
@@ -76,9 +55,6 @@ impl EngineOptions {
         }
         if let Some(path) = self.syzygy_path.as_deref().filter(|p| !p.trim().is_empty()) {
             out.push(format!("setoption name SyzygyPath value {}", path.trim()));
-        }
-        if let Some(n) = self.multipv.filter(|n| *n > 0) {
-            out.push(format!("setoption name MultiPV value {n}"));
         }
         if self.chess960 {
             out.push("setoption name UCI_Chess960 value true".to_owned());
@@ -103,22 +79,23 @@ pub struct Engine {
     stdin: std::process::ChildStdin,
     rx: Receiver<String>,
     name: String,
-    version: String,
     timeout: Duration,
     /// `go nodes N` instead of `go depth N` (Leela and Maia net engines search by nodes).
     limit_nodes: bool,
+    /// A `go` was sent whose `bestmove` has not been read yet.
+    searching: bool,
 }
 
-/// One MultiPV line as the engine reported it: depth, score, mate score,
-/// principal variation, nodes and time.
-type MultiPvLine = (
-    u32,
-    Option<i32>,
-    Option<i32>,
-    Vec<String>,
-    Option<u64>,
-    Option<u64>,
-);
+/// What the engine has said about one MultiPV line so far.
+#[derive(Default)]
+struct PvLine {
+    depth: u32,
+    score_cp: Option<i32>,
+    mate: Option<i32>,
+    pv: Vec<String>,
+    nodes: Option<u64>,
+    nps: Option<u64>,
+}
 
 impl Engine {
     pub fn spawn(path: &str, timeout_secs: u64) -> Result<Self> {
@@ -153,15 +130,14 @@ impl Engine {
             stdin,
             rx,
             name: String::new(),
-            version: String::new(),
             timeout: Duration::from_secs(timeout_secs),
             limit_nodes: false,
+            searching: false,
         };
         eng.handshake()?;
         for cmd in options.commands() {
             eng.send(&cmd)?;
         }
-        eng.send("isready")?;
         eng.wait_ready()?;
         Ok(eng)
     }
@@ -181,17 +157,23 @@ impl Engine {
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
+                if self.searching {
+                    let _ = self.send("stop");
+                }
                 bail!("engine timeout");
             }
             match self.rx.recv_timeout(remaining.min(Duration::from_secs(2))) {
                 Ok(line) => {
-                    // Terminal positions answer `bestmove (none)`, which the UCI
-                    // parser cannot represent; fail fast instead of waiting for
-                    // the timeout.
-                    if line.starts_with("bestmove") && line.contains("(none)") {
-                        bail!("no best move");
+                    if line.starts_with("bestmove") {
+                        self.searching = false;
+                        // Terminal positions answer `bestmove (none)`, which the
+                        // UCI parser cannot represent; fail fast instead of
+                        // waiting for the timeout.
+                        if line.contains("(none)") {
+                            bail!("no best move");
+                        }
                     }
-                    return Ok(parse_one(&line));
+                    return Ok(parse_line(&line));
                 }
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => bail!("engine closed its output"),
@@ -204,23 +186,11 @@ impl Engine {
         let deadline = Instant::now() + self.timeout;
         loop {
             match self.recv_until(deadline)? {
-                UciMessage::Id { name, author } => {
-                    if let Some(n) = name {
-                        self.name = n;
-                    }
-                    if let Some(a) = author {
-                        let _ = a;
-                    }
-                }
-                UciMessage::UciOk => break,
+                UciMessage::Id { name: Some(n), .. } => self.name = n,
+                UciMessage::UciOk => return Ok(()),
                 _ => {}
             }
         }
-        self.wait_ready()?;
-        if self.version.is_empty() {
-            self.version = self.name.clone();
-        }
-        Ok(())
     }
 
     fn wait_ready(&mut self) -> Result<()> {
@@ -234,9 +204,34 @@ impl Engine {
         Ok(())
     }
 
+    /// End a search that timed out. Its `bestmove` is still to come, and would
+    /// otherwise be read as the answer for the next position.
+    fn settle(&mut self) -> Result<()> {
+        if !self.searching {
+            return Ok(());
+        }
+        let _ = self.send("stop");
+        let deadline = Instant::now() + QUIT_GRACE;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match self.rx.recv_timeout(remaining) {
+                Ok(line) if line.starts_with("bestmove") => {
+                    self.searching = false;
+                    return Ok(());
+                }
+                Ok(_) => {}
+                Err(RecvTimeoutError::Timeout) => {
+                    bail!("the engine did not stop its last search")
+                }
+                Err(RecvTimeoutError::Disconnected) => bail!("engine closed its output"),
+            }
+        }
+    }
+
     /// Clear the transposition table and search history (`ucinewgame`), so the
     /// next fixed-depth search does not depend on earlier queries.
     pub fn new_game(&mut self) -> Result<()> {
+        self.settle()?;
         self.send("ucinewgame")?;
         self.wait_ready()
     }
@@ -259,184 +254,106 @@ impl Engine {
     pub fn name(&self) -> &str {
         &self.name
     }
-    pub fn version(&self) -> &str {
-        &self.version
-    }
 
-    #[allow(unused_assignments)]
-    pub fn analyse(&mut self, fen: &str, depth: u32) -> Result<Analysis> {
-        self.send("setoption name MultiPV value 1")?;
+    /// Search `fen` and return what was said about each line, plus `bestmove`.
+    /// A field an info line leaves out keeps its earlier value.
+    fn search(
+        &mut self,
+        fen: &str,
+        depth: u32,
+        lines: u32,
+    ) -> Result<(BTreeMap<u16, PvLine>, String)> {
+        self.settle()?;
+        self.send(&format!("setoption name MultiPV value {lines}"))?;
         self.send(&format!("position fen {fen}"))?;
         let go = self.go_command(depth);
         self.send(&go)?;
-
-        let mut best_move = String::new();
-        let mut score_cp = None;
-        let mut mate = None;
-        let mut pv = Vec::new();
-        let mut cur_depth = 0u32;
-        let mut nodes = None;
-        let mut nps = None;
+        self.searching = true;
+        let mut best: BTreeMap<u16, PvLine> = BTreeMap::new();
         let deadline = Instant::now() + self.timeout;
         loop {
             match self.recv_until(deadline)? {
                 UciMessage::Info(attrs) => {
-                    let line_depth = attrs
-                        .iter()
-                        .find_map(|a| match a {
-                            UciInfoAttribute::Depth(d) => Some(u32::from(*d)),
-                            _ => None,
-                        })
-                        .unwrap_or(0);
-                    if line_depth >= cur_depth {
-                        if line_depth > 0 {
-                            cur_depth = line_depth;
+                    let mut index = 1;
+                    let mut line_depth = 0;
+                    for attr in &attrs {
+                        match attr {
+                            UciInfoAttribute::MultiPv(k) => index = *k,
+                            UciInfoAttribute::Depth(d) => line_depth = u32::from(*d),
+                            _ => {}
                         }
-                        for attr in attrs {
-                            match attr {
-                                UciInfoAttribute::Score { cp, mate: m, .. } => {
-                                    score_cp = cp;
-                                    mate = m.map(i32::from);
-                                }
-                                UciInfoAttribute::Pv(v) => {
-                                    pv = v.iter().map(|m| m.to_string()).collect();
-                                }
-                                UciInfoAttribute::Nodes(n) => nodes = Some(n),
-                                UciInfoAttribute::Nps(n) => nps = Some(n),
-                                _ => {}
+                    }
+                    let line = best.entry(index).or_default();
+                    if line_depth < line.depth {
+                        continue;
+                    }
+                    line.depth = line_depth;
+                    for attr in attrs {
+                        match attr {
+                            UciInfoAttribute::Score { cp, mate, .. } => {
+                                line.score_cp = cp;
+                                line.mate = mate.map(i32::from);
                             }
+                            UciInfoAttribute::Pv(v) => {
+                                line.pv = v.iter().map(|m| m.to_string()).collect();
+                            }
+                            UciInfoAttribute::Nodes(n) => line.nodes = Some(n),
+                            UciInfoAttribute::Nps(n) => line.nps = Some(n),
+                            _ => {}
                         }
                     }
                 }
-                UciMessage::BestMove { best_move: bm, .. } => {
-                    best_move = bm.to_string();
-                    break;
+                UciMessage::BestMove { best_move, .. } => {
+                    return Ok((best, best_move.to_string()));
                 }
                 _ => {}
             }
         }
-        ensure!(
-            !best_move.is_empty() && best_move != "(none)",
-            "no best move"
-        );
-        Ok(Analysis {
+    }
+
+    fn analysis(
+        &self,
+        line: PvLine,
+        depth: u32,
+        best_move: String,
+        multipv: Option<u16>,
+    ) -> Analysis {
+        Analysis {
             engine: self.name.clone(),
-            version: self.version.clone(),
-            depth: cur_depth.max(depth),
+            version: self.name.clone(),
+            depth: line.depth.max(depth),
             best_move,
-            score_cp,
-            mate,
-            pv,
-            nodes,
-            nps,
-            multipv: None,
-        })
+            score_cp: line.score_cp,
+            mate: line.mate,
+            pv: line.pv,
+            nodes: line.nodes,
+            nps: line.nps,
+            multipv,
+        }
+    }
+
+    pub fn analyse(&mut self, fen: &str, depth: u32) -> Result<Analysis> {
+        let (mut lines, best_move) = self.search(fen, depth, 1)?;
+        let line = lines.remove(&1).unwrap_or_default();
+        Ok(self.analysis(line, depth, best_move, None))
     }
 
     /// MultiPV analysis: `lines` best lines at `depth`, each as an `Analysis`.
     pub fn analyse_lines(&mut self, fen: &str, depth: u32, lines: u32) -> Result<Vec<Analysis>> {
-        let n = lines.clamp(1, 8);
-        self.send(&format!("setoption name MultiPV value {n}"))?;
-        self.send(&format!("position fen {fen}"))?;
-        let go = self.go_command(depth);
-        self.send(&go)?;
-        let mut best: BTreeMap<u16, MultiPvLine> = BTreeMap::new();
-        let deadline = Instant::now() + self.timeout;
-        let bestmove = loop {
-            match self.recv_until(deadline)? {
-                UciMessage::Info(attrs) => {
-                    let idx = attrs
-                        .iter()
-                        .find_map(|a| match a {
-                            UciInfoAttribute::MultiPv(k) => Some(*k),
-                            _ => None,
-                        })
-                        .unwrap_or(1);
-                    let d = attrs
-                        .iter()
-                        .find_map(|a| match a {
-                            UciInfoAttribute::Depth(x) => Some(u32::from(*x)),
-                            _ => None,
-                        })
-                        .unwrap_or(0);
-                    let prev = best.get(&idx).map(|v| v.0).unwrap_or(0);
-                    if d < prev {
-                        continue;
-                    }
-                    let mut score = None;
-                    let mut mate = None;
-                    let mut pv = Vec::new();
-                    let mut nodes = None;
-                    let mut nps = None;
-                    for attr in attrs {
-                        match attr {
-                            UciInfoAttribute::Score { cp, mate: m, .. } => {
-                                score = cp;
-                                mate = m.map(i32::from);
-                            }
-                            UciInfoAttribute::Pv(v) => {
-                                pv = v.iter().map(|m| m.to_string()).collect();
-                            }
-                            UciInfoAttribute::Nodes(x) => nodes = Some(x),
-                            UciInfoAttribute::Nps(x) => nps = Some(x),
-                            _ => {}
-                        }
-                    }
-                    best.insert(idx, (d, score, mate, pv, nodes, nps));
-                }
-                UciMessage::BestMove { best_move: bm, .. } => break bm.to_string(),
-                _ => {}
-            }
-        };
-        let _ = self.send("setoption name MultiPV value 1");
+        let (mut best, bestmove) = self.search(fen, depth, lines.clamp(1, 8))?;
         // An engine that answers `bestmove` without a usable info line (a
         // one-node policy search) still names its first line.
-        let first = best
-            .entry(1)
-            .or_insert((0, None, None, Vec::new(), None, None));
-        if first.3.is_empty() {
-            first.3 = vec![bestmove];
+        let first = best.entry(1).or_default();
+        if first.pv.is_empty() {
+            first.pv = vec![bestmove];
         }
         Ok(best
             .into_iter()
-            .map(|(idx, (d, score, mate, pv, nodes, nps))| Analysis {
-                engine: self.name.clone(),
-                version: self.version.clone(),
-                depth: d.max(depth),
-                best_move: pv.first().cloned().unwrap_or_default(),
-                score_cp: score,
-                mate,
-                pv,
-                nodes,
-                nps,
-                multipv: Some(idx),
+            .map(|(index, line)| {
+                let best_move = line.pv.first().cloned().unwrap_or_default();
+                self.analysis(line, depth, best_move, Some(index))
             })
             .collect())
-    }
-
-    pub fn label(&mut self, fen: &str, depth: u32) -> Result<Label> {
-        let a = self.analyse(fen, depth)?;
-        let fields: Vec<&str> = fen.split_whitespace().collect();
-        let key = if fields.len() >= 4 {
-            format!("{} {} {} {}", fields[0], fields[1], fields[2], fields[3])
-        } else {
-            fen.to_owned()
-        };
-        Ok(Label {
-            position_key: key,
-            fen: fen.to_owned(),
-            best_move: a.best_move,
-            score_cp: a.score_cp,
-            mate: a.mate,
-            pv: a.pv,
-            depth: a.depth,
-            engine: a.engine,
-            version: a.version,
-        })
-    }
-
-    pub fn stop(&mut self) {
-        let _ = self.send("stop");
     }
 }
 
@@ -447,7 +364,16 @@ impl Drop for Engine {
     }
 }
 
-/// How long an engine gets to exit after `quit` before it is killed.
+/// Parse one engine line. vampirc-uci 0.11 reads `depth` and `seldepth` as a
+/// `u8` and unwraps, so a third-party engine that reports 256 or more panics
+/// inside `parse_one`; such a line is skipped like any other unknown line.
+fn parse_line(line: &str) -> UciMessage {
+    std::panic::catch_unwind(|| parse_one(line))
+        .unwrap_or_else(|_| UciMessage::Unknown(line.to_owned(), None))
+}
+
+/// How long an engine gets to exit after `quit` (or to end a search after
+/// `stop`) before it is given up on.
 pub const QUIT_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Wait up to `grace` for a child to exit, then kill it. An engine that
@@ -525,7 +451,6 @@ mod option_tests {
             threads: Some(4),
             hash_mb: Some(512),
             syzygy_path: Some("/data/syzygy".into()),
-            multipv: Some(3),
             chess960: true,
             variant: Some("atomic".into()),
         };
@@ -535,11 +460,97 @@ mod option_tests {
                 "setoption name Threads value 4".to_owned(),
                 "setoption name Hash value 512".to_owned(),
                 "setoption name SyzygyPath value /data/syzygy".to_owned(),
-                "setoption name MultiPV value 3".to_owned(),
                 "setoption name UCI_Chess960 value true".to_owned(),
                 "setoption name UCI_Variant value atomic".to_owned(),
             ]
         );
         assert!(EngineOptions::default().commands().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod parse_line_tests {
+    use super::parse_line;
+    use vampirc_uci::{UciInfoAttribute, UciMessage};
+
+    #[test]
+    fn a_depth_the_parser_cannot_hold_is_skipped_not_a_panic() {
+        assert!(matches!(
+            parse_line("info depth 300 seldepth 300 score cp 5 pv e2e4"),
+            UciMessage::Unknown(..)
+        ));
+        assert!(matches!(
+            parse_line("info depth 20 seldepth 31 score cp 5 pv e2e4"),
+            UciMessage::Info(attrs) if attrs.contains(&UciInfoAttribute::Depth(20))
+        ));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod search_tests {
+    use super::Engine;
+    use std::os::unix::fs::PermissionsExt;
+
+    const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    const AFTER_E4: &str = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
+
+    /// A shell-script engine; `on_go` runs for each `go`, with `$n` counting them.
+    fn fake_engine(name: &str, timeout_secs: u64, on_go: &str) -> Engine {
+        // A script cannot run while another test's child still holds it open
+        // for writing, so writing and spawning happen one test at a time.
+        static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = ONE_AT_A_TIME.lock();
+        let dir = std::env::temp_dir().join(format!("rbc-engine-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("engine.sh");
+        std::fs::write(
+            &path,
+            format!(
+                "#!/bin/sh\nn=0\nwhile read -r line; do case \"$line\" in\n\
+                 uci) echo 'id name Fake'; echo uciok;;\n\
+                 isready) echo readyok;;\n\
+                 quit) exit 0;;\n\
+                 go*) n=$((n+1)); {on_go};;\n\
+                 esac; done\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let engine = Engine::spawn(path.to_str().unwrap(), timeout_secs);
+        std::fs::remove_dir_all(&dir).unwrap();
+        engine.unwrap()
+    }
+
+    #[test]
+    fn a_search_that_timed_out_does_not_answer_the_next_one() {
+        let mut engine = fake_engine(
+            "late",
+            1,
+            "if [ $n = 1 ]; then sleep 2; echo 'bestmove e2e4'; else echo 'bestmove d7d5'; fi",
+        );
+        let error = engine.analyse(START, 5).unwrap_err();
+        assert!(error.to_string().contains("timeout"), "{error}");
+        assert_eq!(engine.analyse(AFTER_E4, 5).unwrap().best_move, "d7d5");
+    }
+
+    #[test]
+    fn an_engine_that_never_stops_fails_the_next_search() {
+        let mut engine = fake_engine("stuck", 1, ":");
+        engine.analyse(START, 5).unwrap_err();
+        let error = engine.analyse(AFTER_E4, 5).unwrap_err();
+        assert!(error.to_string().contains("did not stop"), "{error}");
+    }
+
+    #[test]
+    fn an_info_line_without_a_score_keeps_the_earlier_one() {
+        let mut engine = fake_engine(
+            "currmove",
+            5,
+            "echo 'info depth 5 multipv 1 score cp 31 pv e2e4 e7e5'; \
+             echo 'info depth 5 currmove d2d4 currmovenumber 2'; echo 'bestmove e2e4'",
+        );
+        let lines = engine.analyse_lines(START, 5, 1).unwrap();
+        assert_eq!(lines[0].score_cp, Some(31));
+        assert_eq!(lines[0].pv, ["e2e4", "e7e5"]);
     }
 }

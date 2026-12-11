@@ -6,7 +6,7 @@
 //! dependency direction honest and lets the maths be tested without a database.
 
 use anyhow::Result;
-use rusqlite::{Connection, params};
+use rusqlite::{OptionalExtension, params};
 
 use crate::Db;
 
@@ -150,7 +150,7 @@ impl Db {
                 params![competitor],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
-            .ok())
+            .optional()?)
     }
 
     pub fn append_rating_ledger(&self, row: &LedgerRow) -> Result<()> {
@@ -237,8 +237,3 @@ impl Db {
         Ok(())
     }
 }
-
-/// Nothing here reads the connection directly; this keeps `Connection` in the
-/// import list for the helpers above that need its type.
-#[allow(dead_code)]
-fn _connection_marker(_conn: &Connection) {}

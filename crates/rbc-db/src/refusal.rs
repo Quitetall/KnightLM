@@ -28,3 +28,10 @@ impl fmt::Display for Refusal {
 }
 
 impl std::error::Error for Refusal {}
+
+/// Blame the caller's input for `error`, keeping its text.
+pub(crate) fn invalid(error: impl Into<anyhow::Error>) -> anyhow::Error {
+    let error = error.into();
+    let message = error.to_string();
+    error.context(Refusal::Invalid(message))
+}

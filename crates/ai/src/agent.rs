@@ -8,7 +8,7 @@
 //!    then the host: a denied call returns `denied`, a call that needs a person
 //!    returns `approval_required`, an allowed call runs;
 //! 4. feeds each result back to the model and asks again, up to
-//!    [`TurnLimits::max_rounds`];
+//!    [`TurnLimits::max_rounds`] rounds and [`TurnLimits::max_tool_calls`] calls;
 //! 5. stops early when the caller cancels — and, crucially, executes no further
 //!    writes once cancelled.
 //!
@@ -23,16 +23,17 @@
 
 use std::collections::HashMap;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::policy::{Origin, PermissionProfile, PolicyDecision};
 use crate::protocol::{
-    AiEventPayload, AiTurn, ErrorInfo, ModelRef, SessionMode, StopReason, ToolCall, ToolResult,
-    TurnRole, Usage, result_code,
+    AiEventPayload, ErrorInfo, ModelRef, SessionMode, StopReason, ToolCall, ToolResult, TurnRole,
+    Usage, result_code,
 };
 use crate::provider::{
     Cancellation, ChatMessage, CompletionRequest, Provider, ProviderEvent, ToolDefinition,
 };
+use crate::result::{not_queued, refused, refused_with};
 use crate::tools::ToolRegistry;
 
 /// Stable codes the loop itself produces.
@@ -41,27 +42,20 @@ pub mod loop_code {
     pub const ROUNDS_EXHAUSTED: &str = "agent_rounds_exhausted";
     /// The same tool kept failing; the loop stopped asking it again.
     pub const TOOL_RETRIES_EXHAUSTED: &str = "agent_tool_retries_exhausted";
-    /// The model asked for a tool that is not registered.
-    pub const UNKNOWN_TOOL: &str = "agent_unknown_tool";
+    /// The model asked for more tool calls in one turn than
+    /// [`super::TurnLimits::max_tool_calls`]; the rest were not run.
+    pub const TOOL_CALLS_EXHAUSTED: &str = "agent_tool_calls_exhausted";
 }
 
-/// The compiled context for one turn.
-///
-/// Produced by the context compiler and carried through to the stored turn, so
-/// a transcript can be replayed and its hash compared byte for byte.
+/// What one turn needs of its compiled context: the system message and what
+/// `ContextReady` announces. The host stores the context itself with the turn.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TurnContext {
     /// The context as the system message the model reads.
     pub system: String,
-    /// Canonical JSON of the compiled context.
-    pub context_json: String,
-    /// SHA-256 of [`TurnContext::context_json`].
+    /// SHA-256 of the compiled context.
     pub context_sha256: String,
     pub spec_version: String,
-    pub template_version: String,
-    pub tool_schema_version: String,
-    /// Engine binary fingerprint when analysis contributed to the context.
-    pub engine_fingerprint: Option<String>,
     /// Estimated tokens of the compiled context.
     pub tokens_estimate: u32,
 }
@@ -73,6 +67,9 @@ pub struct TurnLimits {
     pub max_rounds: u32,
     /// How many times one tool may fail before the loop stops asking it.
     pub max_tool_retries: u32,
+    /// Tool calls per turn across every round, whatever came of them. One answer
+    /// can carry any number, and each write among them can queue an approval.
+    pub max_tool_calls: usize,
 }
 
 impl Default for TurnLimits {
@@ -80,6 +77,7 @@ impl Default for TurnLimits {
         Self {
             max_rounds: 6,
             max_tool_retries: 2,
+            max_tool_calls: 32,
         }
     }
 }
@@ -143,14 +141,24 @@ pub trait ToolHost {
     /// [`crate::protocol::result_code`], because the model needs to read it.
     fn call(&mut self, call: &ToolCall) -> ToolResult;
 
+    /// Whether this host can serve `tool` at all. A tool whose service was never
+    /// attached is not offered, so nobody spends a call finding that out.
+    fn serves(&self, _tool: &str) -> bool {
+        true
+    }
+
     /// Queue a person's approval for a call the policy will not auto-approve.
     ///
-    /// Returns the approval id when a request was recorded, so the transcript
-    /// can point at it. A host without a queue returns `None` and the call is
-    /// simply refused — never executed.
-    fn request_approval(&mut self, call: &ToolCall, summary: String) -> Option<String> {
-        let _ = (call, summary);
-        None
+    /// `Ok(Some(id))` names the recorded request, so the transcript can point at
+    /// it. A host without a queue returns `Ok(None)` and the call is simply
+    /// refused, never executed. An `Err` means the request could not be recorded:
+    /// nobody may be told to wait for it.
+    fn request_approval(
+        &mut self,
+        _call: &ToolCall,
+        _summary: String,
+    ) -> anyhow::Result<Option<String>> {
+        Ok(None)
     }
 }
 
@@ -166,36 +174,9 @@ pub struct TurnDraft {
     pub error: Option<ErrorInfo>,
 }
 
-impl TurnDraft {
-    /// The stored-turn shape. The store assigns the id and sequence.
-    pub fn to_turn(&self, plan: &TurnPlan) -> AiTurn {
-        AiTurn {
-            id: String::new(),
-            session_id: plan.session_id.clone(),
-            seq: plan.seq,
-            role: TurnRole::Assistant,
-            content: self.content.clone(),
-            reasoning: self.reasoning.clone(),
-            tool_calls: self.tool_calls.clone(),
-            tool_results: self.tool_results.clone(),
-            context_json: plan.context.context_json.clone(),
-            context_sha256: plan.context.context_sha256.clone(),
-            spec_version: plan.context.spec_version.clone(),
-            template_version: plan.context.template_version.clone(),
-            tool_schema_version: plan.context.tool_schema_version.clone(),
-            engine_fingerprint: plan.context.engine_fingerprint.clone(),
-            model: plan.model.clone(),
-            usage: self.usage,
-            error: self.error.clone(),
-            created_at: 0,
-        }
-    }
-}
-
 /// What one turn produced.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentOutcome {
-    pub turn_id: String,
     /// The assistant turns, in the order they were produced. Usually one; a
     /// round that calls tools closes its own draft and the next round starts
     /// another.
@@ -208,7 +189,6 @@ pub struct AgentOutcome {
     pub error: Option<ErrorInfo>,
     /// How many provider rounds ran.
     pub rounds: u32,
-    pub context: TurnContext,
 }
 
 impl AgentOutcome {
@@ -252,7 +232,8 @@ impl<'a> AgentLoop<'a> {
         self.registry
             .iter()
             .filter(|spec| {
-                plan.permissions.decide(spec, plan.mode, plan.origin) != PolicyDecision::Deny
+                self.host.serves(&spec.name)
+                    && plan.permissions.decide(spec, plan.mode, plan.origin) != PolicyDecision::Deny
             })
             .map(ToolDefinition::from)
             .collect()
@@ -266,14 +247,12 @@ impl<'a> AgentLoop<'a> {
         events: &mut dyn FnMut(AiEventPayload),
     ) -> AgentOutcome {
         let mut outcome = AgentOutcome {
-            turn_id: plan.turn_id.clone(),
             drafts: Vec::new(),
             tool_results: Vec::new(),
             usage: Usage::default(),
             stop_reason: StopReason::EndTurn,
             error: None,
             rounds: 0,
-            context: plan.context.clone(),
         };
 
         events(AiEventPayload::TurnStarted {
@@ -379,6 +358,19 @@ impl<'a> AgentLoop<'a> {
                     stop_after_tools = Some(StopReason::Cancelled);
                     break;
                 }
+                if outcome.tool_results.len() >= plan.limits.max_tool_calls {
+                    stop_after_tools = Some(stop_with(
+                        &mut outcome,
+                        events,
+                        loop_code::TOOL_CALLS_EXHAUSTED,
+                        format!(
+                            "the assistant asked for more than {} tool calls in one turn; the rest were not run",
+                            plan.limits.max_tool_calls
+                        ),
+                        false,
+                    ));
+                    break;
+                }
 
                 let result = self.execute(plan, call, &mut failures, events);
                 events(AiEventPayload::ToolResult {
@@ -387,16 +379,15 @@ impl<'a> AgentLoop<'a> {
                     code: result.code.clone(),
                     summary: result.summary.clone(),
                 });
-                if !result.ok && result.code == result_code::APPROVAL_REQUIRED {
-                    let approval_id = result
+                if result.code == result_code::APPROVAL_REQUIRED
+                    && let Some(approval_id) = result
                         .data
                         .as_ref()
                         .and_then(|data| data.get("approval_id"))
                         .and_then(Value::as_str)
-                        .map(str::to_string)
-                        .unwrap_or_else(|| call.id.clone());
+                {
                     events(AiEventPayload::ApprovalRequired {
-                        approval_id,
+                        approval_id: approval_id.to_string(),
                         changeset_summary: result.summary.clone(),
                     });
                 }
@@ -417,27 +408,23 @@ impl<'a> AgentLoop<'a> {
 
                 messages.push(ChatMessage::tool_result(
                     call.id.clone(),
-                    tool_payload(&result),
+                    serde_json::to_string(&result).unwrap_or_default(),
                 ));
                 draft.tool_results.push(result.clone());
                 outcome.tool_results.push(result);
 
-                if let Some((code, message)) = self.exhausted(&failures, call, plan) {
-                    events(AiEventPayload::Error {
-                        error: ErrorInfo {
-                            code: code.to_string(),
-                            message: message.clone(),
-                            retryable: false,
-                            provider_code: None,
-                        },
-                    });
-                    outcome.error = Some(ErrorInfo {
-                        code: code.to_string(),
-                        message,
-                        retryable: false,
-                        provider_code: None,
-                    });
-                    stop_after_tools = Some(StopReason::Error);
+                let failed = failures.get(&call.name).copied().unwrap_or(0);
+                if failed > plan.limits.max_tool_retries {
+                    stop_after_tools = Some(stop_with(
+                        &mut outcome,
+                        events,
+                        loop_code::TOOL_RETRIES_EXHAUSTED,
+                        format!(
+                            "{} failed {failed} times; the turn stopped rather than repeating it",
+                            call.name
+                        ),
+                        false,
+                    ));
                     break;
                 }
             }
@@ -448,20 +435,16 @@ impl<'a> AgentLoop<'a> {
                 break;
             }
             if outcome.rounds >= plan.limits.max_rounds.max(1) {
-                let error = ErrorInfo {
-                    code: loop_code::ROUNDS_EXHAUSTED.to_string(),
-                    message: format!(
+                outcome.stop_reason = stop_with(
+                    &mut outcome,
+                    events,
+                    loop_code::ROUNDS_EXHAUSTED,
+                    format!(
                         "the assistant used all {} tool rounds without finishing",
                         plan.limits.max_rounds
                     ),
-                    retryable: true,
-                    provider_code: None,
-                };
-                events(AiEventPayload::Error {
-                    error: error.clone(),
-                });
-                outcome.error = Some(error);
-                outcome.stop_reason = StopReason::Error;
+                    true,
+                );
             }
         }
 
@@ -497,36 +480,24 @@ impl<'a> AgentLoop<'a> {
         failures: &mut HashMap<String, u32>,
         events: &mut dyn FnMut(AiEventPayload),
     ) -> ToolResult {
-        let Some(spec) = self.registry.get(&call.name) else {
-            count_failure(failures, &call.name);
-            let result = refused(
-                call,
-                result_code::NOT_FOUND,
-                format!("there is no tool called {}", call.name),
-            );
-            events(AiEventPayload::ToolCall {
-                id: call.id.clone(),
-                name: call.name.clone(),
-                arguments: call.arguments.clone(),
-            });
-            return result;
-        };
-
-        if let Err(error) = crate::tools::validate_arguments(spec, &call.arguments) {
-            count_failure(failures, &call.name);
-            events(AiEventPayload::ToolCall {
-                id: call.id.clone(),
-                name: call.name.clone(),
-                arguments: call.arguments.clone(),
-            });
-            return refused(call, result_code::INVALID_ARGUMENTS, error.to_string());
-        }
-
         events(AiEventPayload::ToolCall {
             id: call.id.clone(),
             name: call.name.clone(),
             arguments: call.arguments.clone(),
         });
+
+        let Some(spec) = self.registry.get(&call.name) else {
+            count_failure(failures, &call.name);
+            return refused(
+                call,
+                result_code::NOT_FOUND,
+                format!("there is no tool called {}", call.name),
+            );
+        };
+        if let Err(error) = crate::tools::validate_arguments(spec, &call.arguments) {
+            count_failure(failures, &call.name);
+            return refused(call, result_code::INVALID_ARGUMENTS, error.to_string());
+        }
 
         match plan.permissions.decide(spec, plan.mode, plan.origin) {
             PolicyDecision::Deny => {
@@ -544,11 +515,18 @@ impl<'a> AgentLoop<'a> {
                     "{} changes stored content and needs approval before it runs",
                     call.name
                 );
-                let mut result = refused(call, result_code::APPROVAL_REQUIRED, summary.clone());
-                if let Some(approval_id) = self.host.request_approval(call, summary) {
-                    result.data = Some(serde_json::json!({"approval_id": approval_id}));
+                match self.host.request_approval(call, summary.clone()) {
+                    Ok(approval_id) => refused_with(
+                        call,
+                        result_code::APPROVAL_REQUIRED,
+                        summary,
+                        approval_id.map_or(Value::Null, |id| json!({"approval_id": id})),
+                    ),
+                    Err(_) => {
+                        count_failure(failures, &call.name);
+                        not_queued(call)
+                    }
                 }
-                result
             }
             PolicyDecision::Allow => {
                 let result = self.host.call(call);
@@ -561,26 +539,6 @@ impl<'a> AgentLoop<'a> {
             }
         }
     }
-
-    /// Whether a tool has failed so often that the loop should stop it.
-    fn exhausted(
-        &self,
-        failures: &HashMap<String, u32>,
-        call: &ToolCall,
-        plan: &TurnPlan,
-    ) -> Option<(&'static str, String)> {
-        let count = failures.get(&call.name).copied().unwrap_or(0);
-        if count > plan.limits.max_tool_retries {
-            return Some((
-                loop_code::TOOL_RETRIES_EXHAUSTED,
-                format!(
-                    "{} failed {count} times; the turn stopped rather than repeating it",
-                    call.name
-                ),
-            ));
-        }
-        None
-    }
 }
 
 fn count_failure(failures: &mut HashMap<String, u32>, tool: &str) {
@@ -591,29 +549,20 @@ fn non_empty(text: &str) -> Option<String> {
     (!text.trim().is_empty()).then(|| text.to_string())
 }
 
-/// The JSON the model reads for a tool result.
-fn tool_payload(result: &ToolResult) -> String {
-    match serde_json::to_string(result) {
-        Ok(json) => json,
-        Err(_) => format!(
-            "{{\"ok\":{},\"code\":\"{}\",\"summary\":\"{}\"}}",
-            result.ok, result.code, result.summary
-        ),
-    }
-}
-
-fn refused(call: &ToolCall, code: &str, summary: String) -> ToolResult {
-    ToolResult {
-        call_id: call.id.clone(),
-        tool: call.name.clone(),
-        ok: false,
-        code: code.to_string(),
-        summary,
-        data: None,
-        revision: None,
-        audit_id: None,
-        error: None,
-    }
+/// End the turn with an error: record it, report it and say why it stopped.
+fn stop_with(
+    outcome: &mut AgentOutcome,
+    events: &mut dyn FnMut(AiEventPayload),
+    code: &str,
+    message: String,
+    retryable: bool,
+) -> StopReason {
+    let error = crate::provider::error(code, message, retryable);
+    events(AiEventPayload::Error {
+        error: error.clone(),
+    });
+    outcome.error = Some(error);
+    StopReason::Error
 }
 
 fn add_usage(total: Usage, next: Usage) -> Usage {
@@ -621,11 +570,5 @@ fn add_usage(total: Usage, next: Usage) -> Usage {
         tokens_in: total.tokens_in.saturating_add(next.tokens_in),
         tokens_out: total.tokens_out.saturating_add(next.tokens_out),
         latency_ms: total.latency_ms.saturating_add(next.latency_ms),
-        cost_estimate: match (total.cost_estimate, next.cost_estimate) {
-            (Some(a), Some(b)) => Some(a + b),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        },
     }
 }

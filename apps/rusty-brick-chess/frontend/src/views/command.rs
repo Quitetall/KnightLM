@@ -172,9 +172,7 @@ fn run(ctx: AppCtx, action: Action) {
             if let Some(uci) =
                 brick_chess::move_text::parse_move_text(&pos.fen, &pos.variant, &text)
             {
-                let seq = state.play_seq.get_untracked() + 1;
-                state.play_seq.set(seq);
-                state.play_uci.set(Some((seq, uci)));
+                state.play_uci.set(Some(uci));
             }
         }
     }

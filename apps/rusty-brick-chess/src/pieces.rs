@@ -5,6 +5,7 @@
 //! board as `<img>` (image contexts never execute SVG scripts).
 
 use anyhow::{Context, Result, bail, ensure};
+use rbc_db::Refusal;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -55,19 +56,28 @@ pub fn list(data_dir: &Path) -> Result<Vec<PieceSet>> {
 }
 
 pub fn save(data_dir: &Path, name: &str, files: &BTreeMap<String, String>) -> Result<usize> {
-    ensure!(valid_name(name), "piece set names use a-z, 0-9, - and _");
+    ensure!(
+        valid_name(name),
+        Refusal::Invalid("piece set names use a-z, 0-9, - and _".into())
+    );
     for code in files.keys() {
-        ensure!(CODES.contains(&code.as_str()), "unknown piece code: {code}");
+        ensure!(
+            CODES.contains(&code.as_str()),
+            Refusal::Invalid(format!("unknown piece code: {code}"))
+        );
     }
     for code in CODES {
         let Some(svg) = files.get(code) else {
-            bail!("missing piece {code}");
+            bail!(Refusal::Invalid(format!("missing piece {code}")));
         };
-        ensure!(svg.len() <= MAX_SVG, "piece {code} is too large");
+        ensure!(
+            svg.len() <= MAX_SVG,
+            Refusal::Invalid(format!("piece {code} is too large"))
+        );
         let trimmed = svg.trim_start();
         ensure!(
             trimmed.starts_with("<svg") || trimmed.starts_with("<?xml"),
-            "piece {code} is not an SVG"
+            Refusal::Invalid(format!("piece {code} is not an SVG"))
         );
     }
     let dir = root(data_dir).join(name);
@@ -79,17 +89,47 @@ pub fn save(data_dir: &Path, name: &str, files: &BTreeMap<String, String>) -> Re
 }
 
 pub fn read(data_dir: &Path, name: &str, code: &str) -> Result<Vec<u8>> {
-    ensure!(valid_name(name), "invalid piece set");
-    ensure!(CODES.contains(&code), "invalid piece code");
-    let path = root(data_dir).join(name).join(format!("{code}.svg"));
-    std::fs::read(&path).with_context(|| format!("read {}", path.display()))
+    let missing = || Refusal::NotFound("not found".into());
+    ensure!(valid_name(name) && CODES.contains(&code), missing());
+    match std::fs::read(root(data_dir).join(name).join(format!("{code}.svg"))) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(missing().into()),
+        // Without the path: it would tell the page where the data folder is.
+        read => read.with_context(|| format!("read piece {code} of {name}")),
+    }
 }
 
 pub fn delete(data_dir: &Path, name: &str) -> Result<()> {
-    ensure!(valid_name(name), "invalid piece set");
+    ensure!(
+        valid_name(name),
+        Refusal::Invalid("invalid piece set".into())
+    );
     let dir = root(data_dir).join(name);
     if dir.exists() {
         std::fs::remove_dir_all(&dir)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bad_input_and_missing_pieces_are_the_callers_problem() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+        let refusal = |error: anyhow::Error| error.downcast::<Refusal>().unwrap();
+        for (name, code) in [("none", "K"), ("../x", "K"), ("none", "../K")] {
+            let error = refusal(read(dir, name, code).unwrap_err());
+            assert_eq!(error, Refusal::NotFound("not found".into()));
+        }
+        let mut files = BTreeMap::from(CODES.map(|code| (code.to_owned(), "<svg/>".to_owned())));
+        save(dir, "mine", &files).unwrap();
+        assert_eq!(read(dir, "mine", "K").unwrap(), b"<svg/>");
+        files.insert("K".into(), "not a picture".into());
+        assert_eq!(
+            refusal(save(dir, "mine", &files).unwrap_err()),
+            Refusal::Invalid("piece K is not an SVG".into())
+        );
+    }
 }

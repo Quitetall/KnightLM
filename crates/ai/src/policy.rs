@@ -53,6 +53,13 @@ impl Origin {
             Self::Mcp => "mcp",
         }
     }
+
+    /// The origin a stored spelling names, if this build knows it.
+    pub fn parse(spelling: &str) -> Option<Self> {
+        [Self::InApp, Self::Mcp]
+            .into_iter()
+            .find(|origin| origin.as_str() == spelling)
+    }
 }
 
 impl std::fmt::Display for Origin {
@@ -83,6 +90,13 @@ impl PermissionScope {
             Self::Destructive => "destructive",
         }
     }
+
+    /// The scope a spelling names, if there is one.
+    pub fn parse(spelling: &str) -> Option<Self> {
+        [Self::BoardWrite, Self::StudyContent, Self::Destructive]
+            .into_iter()
+            .find(|scope| scope.as_str() == spelling)
+    }
 }
 
 impl std::fmt::Display for PermissionScope {
@@ -101,13 +115,6 @@ pub enum PolicyDecision {
     RequiresApproval,
     /// The tool is not available in this mode/origin at all.
     Deny,
-}
-
-impl PolicyDecision {
-    /// Whether the call may run without approval.
-    pub const fn is_allowed(self) -> bool {
-        matches!(self, Self::Allow)
-    }
 }
 
 /// Auto-approve scopes, kept per origin as the settings UI describes.
@@ -148,125 +155,33 @@ impl PermissionProfile {
         }
     }
 
-    /// Revoke a scope if it is present.
-    pub fn revoke(&mut self, origin: Origin, scope: PermissionScope) {
-        let scopes = match origin {
-            Origin::InApp => &mut self.in_app,
-            Origin::Mcp => &mut self.mcp,
-        };
-        scopes.retain(|candidate| *candidate != scope);
-    }
-
-    /// The scope granted for this spec, if any, translated to the profile's origin.
-    fn granted_scope(&self, origin: Origin, spec: &ToolSpec) -> Option<PermissionScope> {
-        let scope = scope_for(spec)?;
-        self.grants(origin, scope).then_some(scope)
-    }
-
-    /// Decide a call using this profile.
+    /// Decide a call under this profile.
     pub fn decide(&self, spec: &ToolSpec, mode: Mode, origin: Origin) -> PolicyDecision {
-        decide(spec, mode, origin, self.granted_scope(origin, spec))
-    }
+        // MCP has no session mode, so its calls are not mode-gated. In-app calls
+        // must use a mode the tool advertises; this is what keeps structural and
+        // study writes out of Play/Watch.
+        if origin == Origin::InApp && !spec.modes.contains(&mode) {
+            return PolicyDecision::Deny;
+        }
 
-    /// Whether a call may run without approval under this profile.
-    pub fn allows(&self, spec: &ToolSpec, mode: Mode, origin: Origin) -> bool {
-        self.decide(spec, mode, origin).is_allowed()
-    }
-}
-
-/// Map a tool class to the scope that would auto-approve it.
-///
-/// Reads and external queries need no scope. Structural workspace/study writes
-/// (`session-write`) are study content for approval purposes.
-pub fn scope_for(spec: &ToolSpec) -> Option<PermissionScope> {
-    match spec.effects {
-        ToolEffect::Read | ToolEffect::External => None,
-        ToolEffect::BoardWrite => Some(PermissionScope::BoardWrite),
-        ToolEffect::SessionWrite => Some(PermissionScope::StudyContent),
-        ToolEffect::Destructive => Some(PermissionScope::Destructive),
-    }
-}
-
-/// Decide a call, where `granted_scope` is the auto-approve scope (if any) the
-/// caller's profile grants for this origin.
-///
-/// This is the primitive behind [`PermissionProfile::decide`]. Most callers
-/// should use the profile method; this function is public so adapters can test
-/// policy without building a profile.
-pub fn decide(
-    spec: &ToolSpec,
-    mode: Mode,
-    origin: Origin,
-    granted_scope: Option<PermissionScope>,
-) -> PolicyDecision {
-    // MCP has no session mode, so its calls are not mode-gated. In-app calls must
-    // use a mode the tool advertises; this is what keeps structural/study writes
-    // out of Play/Watch.
-    if origin == Origin::InApp && !spec.modes.contains(&mode) {
-        return PolicyDecision::Deny;
-    }
-
-    match spec.effects {
-        // Reading a board or querying an external source does not mutate anything.
-        ToolEffect::Read | ToolEffect::External => PolicyDecision::Allow,
-
-        ToolEffect::BoardWrite => {
+        let auto_approved = match spec.effects {
+            // Reading a board or querying an external source does not mutate anything.
+            ToolEffect::Read | ToolEffect::External => true,
             // Moves, arrows, circles, annotations and notes are the flow of a
-            // game, so Play/Watch never interrupt with a prompt. Chat writes
-            // need `board-write` auto-approval. Either reason is enough.
-            if (origin == Origin::InApp && matches!(mode, Mode::Play | Mode::Watch))
-                || granted_scope == Some(PermissionScope::BoardWrite)
-            {
-                PolicyDecision::Allow
-            } else {
-                PolicyDecision::RequiresApproval
+            // game, so Play/Watch never interrupt with a prompt.
+            ToolEffect::BoardWrite => {
+                (origin == Origin::InApp && matches!(mode, Mode::Play | Mode::Watch))
+                    || self.grants(origin, PermissionScope::BoardWrite)
             }
-        }
-
-        // Study content is always review-by-default, in every mode and origin.
-        ToolEffect::SessionWrite => {
-            if granted_scope == Some(PermissionScope::StudyContent) {
-                PolicyDecision::Allow
-            } else {
-                PolicyDecision::RequiresApproval
-            }
-        }
-
-        // Destructive actions need their own grant. A board-write or
-        // study-content grant never authorizes them.
-        ToolEffect::Destructive => {
-            if granted_scope == Some(PermissionScope::Destructive) {
-                PolicyDecision::Allow
-            } else {
-                PolicyDecision::RequiresApproval
-            }
+            ToolEffect::SessionWrite => self.grants(origin, PermissionScope::StudyContent),
+            ToolEffect::Destructive => self.grants(origin, PermissionScope::Destructive),
+        };
+        if auto_approved {
+            PolicyDecision::Allow
+        } else {
+            PolicyDecision::RequiresApproval
         }
     }
-}
-
-/// Whether a call may run without approval.
-///
-/// This is the four-argument convenience form requested by the package spec.
-/// It is exactly `decide(..) == PolicyDecision::Allow`; a `false` result may
-/// mean either "needs approval" or "denied", so callers that need to tell those
-/// apart should use [`decide`].
-pub fn allows(
-    spec: &ToolSpec,
-    mode: Mode,
-    origin: Origin,
-    granted_scope: Option<PermissionScope>,
-) -> bool {
-    decide(spec, mode, origin, granted_scope).is_allowed()
-}
-
-/// Whether a call needs a person's approval (as opposed to being denied).
-pub fn requires_approval(
-    spec: &ToolSpec,
-    mode: Mode,
-    origin: Origin,
-    granted_scope: Option<PermissionScope>,
-) -> bool {
-    decide(spec, mode, origin, granted_scope) == PolicyDecision::RequiresApproval
 }
 
 #[cfg(test)]
@@ -274,6 +189,38 @@ mod tests {
     use super::*;
     use crate::tools::ToolRegistry;
     use serde_json::json;
+
+    /// Decide under a profile that grants `origin` at most this one scope.
+    fn decide(
+        spec: &ToolSpec,
+        mode: Mode,
+        origin: Origin,
+        granted: Option<PermissionScope>,
+    ) -> PolicyDecision {
+        let mut profile = PermissionProfile::default();
+        if let Some(scope) = granted {
+            profile.grant(origin, scope);
+        }
+        profile.decide(spec, mode, origin)
+    }
+
+    fn allows(
+        spec: &ToolSpec,
+        mode: Mode,
+        origin: Origin,
+        granted: Option<PermissionScope>,
+    ) -> bool {
+        decide(spec, mode, origin, granted) == PolicyDecision::Allow
+    }
+
+    fn requires_approval(
+        spec: &ToolSpec,
+        mode: Mode,
+        origin: Origin,
+        granted: Option<PermissionScope>,
+    ) -> bool {
+        decide(spec, mode, origin, granted) == PolicyDecision::RequiresApproval
+    }
 
     fn destructive_spec() -> ToolSpec {
         ToolSpec {
@@ -474,14 +421,15 @@ mod tests {
         let registry = ToolRegistry::builtin();
         let spec = registry.get("play_move").unwrap();
         let mut profile = PermissionProfile::default();
-        assert!(!profile.allows(spec, Mode::Chat, Origin::InApp));
         profile.grant(Origin::InApp, PermissionScope::BoardWrite);
-        assert!(profile.allows(spec, Mode::Chat, Origin::InApp));
-        assert!(!profile.allows(spec, Mode::Chat, Origin::Mcp));
-        profile.grant(Origin::Mcp, PermissionScope::BoardWrite);
-        assert!(profile.allows(spec, Mode::Chat, Origin::Mcp));
-        profile.revoke(Origin::Mcp, PermissionScope::BoardWrite);
-        assert!(!profile.allows(spec, Mode::Chat, Origin::Mcp));
+        assert_eq!(
+            profile.decide(spec, Mode::Chat, Origin::InApp),
+            PolicyDecision::Allow
+        );
+        assert_eq!(
+            profile.decide(spec, Mode::Chat, Origin::Mcp),
+            PolicyDecision::RequiresApproval
+        );
     }
 
     #[test]

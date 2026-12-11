@@ -24,34 +24,13 @@ pub const TOKEN_COOKIE: &str = "rbc_token";
 
 /// A fresh 256-bit token as 64 hex characters, from the OS random source.
 pub fn new_token() -> std::io::Result<String> {
-    use std::io::Read;
     let mut bytes = [0u8; 32];
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut bytes))
-        .or_else(|_| fallback_random(&mut bytes))?;
-    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+    getrandom::fill(&mut bytes)?;
+    Ok(crate::model_runtime::hex(&bytes))
 }
 
-#[cfg(windows)]
-fn fallback_random(bytes: &mut [u8; 32]) -> std::io::Result<()> {
-    // std's HashMap seeds come from the OS CSPRNG (RtlGenRandom/BCryptGenRandom).
-    use std::hash::{BuildHasher, Hasher};
-    for chunk in bytes.chunks_mut(8) {
-        let value = std::collections::hash_map::RandomState::new()
-            .build_hasher()
-            .finish();
-        chunk.copy_from_slice(&value.to_le_bytes()[..chunk.len()]);
-    }
-    Ok(())
-}
-
-#[cfg(not(windows))]
-fn fallback_random(_: &mut [u8; 32]) -> std::io::Result<()> {
-    Err(std::io::Error::other("no OS random source available"))
-}
-
-fn same(a: &str, b: &str) -> bool {
-    // Constant time over the token length; both are hex of fixed length.
+pub(crate) fn same(a: &str, b: &str) -> bool {
+    // Constant time over equal lengths; only the length can be learned.
     a.len() == b.len()
         && a.bytes()
             .zip(b.bytes())

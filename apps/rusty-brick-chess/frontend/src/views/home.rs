@@ -95,7 +95,6 @@ pub fn home(ctx: AppCtx) -> impl IntoView {
                                 .into_iter()
                                 .map(|g| {
                                     let summary = g.clone();
-                                    let title = format!("{} vs {} · {}", g.white, g.black, g.result);
                                     view! {
                                         <button
                                             class="row game"
@@ -110,7 +109,6 @@ pub fn home(ctx: AppCtx) -> impl IntoView {
                                             <span>{g.black}</span>
                                             <span>{g.result}</span>
                                             <span class="muted">{g.event.unwrap_or_default()}</span>
-                                            <span class="hidden-title">{title}</span>
                                         </button>
                                     }
                                 })
@@ -135,7 +133,7 @@ pub fn home(ctx: AppCtx) -> impl IntoView {
                     <button on:click=move |_| new_workspace()>{move || i18n::t(&language.get(), "home.new_analysis")}</button>
                     <button on:click=move |_| switch_tab(Tab::Puzzles)>{move || i18n::t(&language.get(), "home.solve")}</button>
                     <button on:click=move |_| {
-                        ctx.opening_mode.set("repertoire".into());
+                        ctx.opening_mode.set(crate::model::OpeningMode::Repertoire);
                         switch_tab(Tab::Openings);
                     }>{move || i18n::t(&language.get(), "home.train")}</button>
                     <button on:click=move |_| switch_tab(Tab::Settings)>{move || i18n::t(&language.get(), "nav.settings")}</button>

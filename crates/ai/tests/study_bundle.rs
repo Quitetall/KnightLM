@@ -1,9 +1,8 @@
 //! `.rbcstudy` round-trips: export, parse, write back, and what happens to
 //! fields this build has never seen.
-#![cfg(feature = "host")]
 
 use rbc_ai::study_bundle::{self, SCHEMA};
-use rbc_db::Db;
+use rbc_db::{Db, Refusal};
 
 const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
@@ -34,7 +33,7 @@ fn a_study_exports_as_the_schema_the_design_fixes() {
 
     assert_eq!(bundle["schema"], serde_json::json!(SCHEMA));
     assert_eq!(bundle["title"], serde_json::json!("Ruy Lopez"));
-    assert_eq!(bundle["lua"], serde_json::Value::Null, "Lua is R2");
+    assert_eq!(bundle.get("lua"), Some(&serde_json::Value::Null), "R2");
     let chapters = bundle["chapters"].as_array().expect("chapters");
     assert_eq!(chapters.len(), 1);
     assert_eq!(chapters[0]["title"], serde_json::json!("Morphy"));
@@ -48,27 +47,62 @@ fn a_study_exports_as_the_schema_the_design_fixes() {
     assert!(pgn.contains("[Round \"Morphy\"]"), "{pgn}");
 }
 
+/// A duplicated chapter shows the boards of the original one and owns none.
+#[test]
+fn a_duplicated_chapter_exports_with_its_boards() {
+    let db = Db::open_memory().expect("db");
+    let id = study_with_content(&db);
+    let original = db.chapters(&id).expect("chapters").remove(0);
+    db.duplicate_chapter(&id, &original.id).expect("duplicate");
+
+    let bundle = study_bundle::export(&db, &id).expect("export");
+    let chapters = bundle["chapters"].as_array().expect("chapters");
+    assert_eq!(chapters.len(), 2);
+    let (first, copy) = (&chapters[0]["boards"], &chapters[1]["boards"]);
+    assert_eq!(copy.as_array().expect("boards").len(), 1);
+    // The PGN names the chapter, so only that differs.
+    assert_eq!(copy[0]["id"], first[0]["id"]);
+    assert_eq!(copy[0]["arrows"], first[0]["arrows"]);
+}
+
 #[test]
 fn export_then_parse_then_write_is_lossless_for_what_we_know() {
     let db = Db::open_memory().expect("db");
     let id = study_with_content(&db);
     let exported = study_bundle::export(&db, &id).expect("export");
     let parsed = study_bundle::parse(&exported).expect("parse");
-    let written = study_bundle::to_json(&parsed);
 
     assert_eq!(parsed.title, "Ruy Lopez");
     assert_eq!(parsed.chapters.len(), 1);
     assert_eq!(parsed.chapters[0].boards.len(), 1);
-    // The two documents describe the same study.
-    assert_eq!(written["title"], exported["title"]);
+    assert_eq!(study_bundle::to_json(&parsed), exported);
+}
+
+#[test]
+fn a_missing_study_is_refused_as_not_found() {
+    let db = Db::open_memory().expect("db");
+    let error = study_bundle::export(&db, "gone").expect_err("refused");
     assert_eq!(
-        written["chapters"][0]["boards"][0]["pgn"],
-        exported["chapters"][0]["boards"][0]["pgn"]
+        error.downcast_ref(),
+        Some(&Refusal::NotFound("study gone not found".into()))
     );
-    assert_eq!(
-        written["chapters"][0]["notes_md"],
-        exported["chapters"][0]["notes_md"]
+}
+
+#[test]
+fn a_header_survives_any_title() {
+    let db = Db::open_memory().expect("db");
+    let study = db.create_study("Study", "").expect("study").id;
+    db.add_chapter(&study, "The \"main\" line\n\n1. h4", START, "")
+        .expect("chapter");
+    let bundle = study_bundle::export(&db, &study).expect("export");
+    let pgn = bundle["chapters"][0]["boards"][0]["pgn"]
+        .as_str()
+        .expect("pgn");
+    assert!(
+        pgn.contains("[Round \"The \\\"main\\\" line  1. h4\"]\n"),
+        "{pgn}"
     );
+    assert!(pgn.ends_with("\n\n*\n"), "{pgn}");
 }
 
 #[test]

@@ -37,8 +37,10 @@ reading every `format!("SELECT|INSERT|UPDATE|DELETE ...")` site in `rbc-db`.
 ## Policy and approvals
 
 - **A denied tool is not called.** The decision is available before the call, so
-  a refusal is a refusal and not a call whose result was discarded. The test
-  keeps a host that counts calls and asserts the count stays at zero.
+  a refusal is a refusal and not a call whose result was discarded.
+  `agent_loop_refuses_a_denied_tool_without_calling_the_host` in
+  `crates/ai/tests/agent_loop.rs` keeps a host that records calls and asserts
+  that none arrive.
 - **Mode gating is what keeps structural writes out of a game.** `write_note` is
   a *board* write and is legitimately allowed during Play; the tools the policy
   refuses there are the structural study writes (`create_study`,
@@ -100,15 +102,17 @@ destructive actions always prompt:
 | board delete/overwrite | immutability: a locked or published board refuses and offers a copy |
 | approval answer | one answer per request; a second is refused, expiry closes the rest |
 
-No tool in the registry is classified `Destructive` yet, so
-`a_destructive_tool_without_the_scope_is_refused` returns early. That is
-stated rather than counted as a pass, and the test starts asserting the moment
-such a tool is added.
+No tool in the registry is classified `Destructive` yet.
+`destructive_denied_without_destructive_scope` in `crates/ai/src/policy.rs`
+checks the rule on a made-up one: it needs approval until the `destructive`
+scope is granted, and no other scope counts.
+
 - **Transport security** is out of scope: the server binds loopback and has no
   TLS story. That belongs to a deployment decision, not to this code.
 
 ## Reproducing
 
 ```bash
-cargo test -p rbc-ai --all-features security
+cargo test -p rbc-ai --test security --test agent_loop --test approvals --test write_tools
+cargo test -p rbc-ai --lib policy
 ```

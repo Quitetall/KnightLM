@@ -18,64 +18,68 @@ fn rust_sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// A failed request is turned into words in one place, `api::checked`, so no
-/// screen shows a raw JSON body or an empty message. Code that inspects a
-/// response's status by hand would bypass it.
+/// Every request is an `api::Call`, which turns a failure into words in one
+/// place, so no screen shows a raw JSON body, an empty message or a failure as
+/// a success. Code that sends its own request would bypass it.
 #[test]
-fn requests_report_failures_through_api_checked() {
+fn requests_go_through_api_call() {
     let mut files = Vec::new();
     rust_sources(&root().join("src"), &mut files);
-    let mut offenders = Vec::new();
-    for path in files {
-        if path.ends_with("api/mod.rs") || path.ends_with("source_rules.rs") {
-            continue;
-        }
-        let text = std::fs::read_to_string(&path).expect("read source");
-        for (n, line) in text.lines().enumerate() {
-            if line.contains(".ok()") && (line.contains("resp.") || line.contains("response.")) {
-                offenders.push(format!("{}:{}: {}", path.display(), n + 1, line.trim()));
-            }
-        }
-    }
+    files.retain(|path| !path.ends_with("api/mod.rs") && !path.ends_with("source_rules.rs"));
+    let offenders: Vec<_> = files
+        .iter()
+        .filter(|path| {
+            let text = std::fs::read_to_string(path).expect("read source");
+            text.contains("gloo_net")
+        })
+        .collect();
     assert!(
         offenders.is_empty(),
-        "check responses with api::checked instead:\n{}",
-        offenders.join("\n")
+        "send these with the functions in api/mod.rs: {offenders:?}"
     );
 }
 
-/// `public/` keeps tracked copies of the stylesheets, fonts and sounds (the
-/// desktop build reads them before deploy.sh runs). A copy that differs from
-/// its source ships a stale look.
-#[test]
-fn public_copies_match_their_sources() {
-    let pairs = [
-        ("public/styles", "styles"),
-        ("public/fonts", "fonts"),
-        ("public/sounds", "assets/sounds"),
-    ];
-    let mut stale = Vec::new();
-    for (copy, source) in pairs {
-        let mut stack = vec![root().join(copy)];
-        while let Some(dir) = stack.pop() {
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            for entry in entries {
-                let path = entry.expect("entry").path();
-                if path.is_dir() {
-                    stack.push(path);
-                    continue;
-                }
-                let rel = path.strip_prefix(root().join(copy)).expect("under copy");
-                let original = root().join(source).join(rel);
-                if std::fs::read(&path).ok() != std::fs::read(&original).ok() {
-                    stale.push(format!("{copy}/{}", rel.display()));
-                }
+fn files_under(base: &Path) -> std::collections::BTreeSet<PathBuf> {
+    let mut found = std::collections::BTreeSet::new();
+    let mut stack = vec![base.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).expect("read dir") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                found.insert(path.strip_prefix(base).expect("under base").to_owned());
             }
         }
     }
-    stale.sort();
+    found
+}
+
+/// `public/` keeps tracked copies of index.html, the stylesheets, fonts and
+/// sounds: the desktop build reads them before deploy.sh runs. A copy that is
+/// missing, extra or different ships a stale app.
+#[test]
+fn public_copies_match_their_sources() {
+    let same = |copy: &Path, source: &Path| matches!((std::fs::read(copy), std::fs::read(source)), (Ok(a), Ok(b)) if a == b);
+    let mut stale = Vec::new();
+    if !same(
+        &root().join("public/index.html"),
+        &root().join("index.html"),
+    ) {
+        stale.push("public/index.html".to_owned());
+    }
+    for (copy, source) in [
+        ("public/styles", "styles"),
+        ("public/fonts", "fonts"),
+        ("public/sounds", "assets/sounds"),
+    ] {
+        let (copies, sources) = (root().join(copy), root().join(source));
+        for file in files_under(&copies).union(&files_under(&sources)) {
+            if !same(&copies.join(file), &sources.join(file)) {
+                stale.push(format!("{copy}/{}", file.display()));
+            }
+        }
+    }
     assert!(
         stale.is_empty(),
         "copy the sources over these (deploy.sh does): {stale:?}"
@@ -107,11 +111,27 @@ fn keys_are_never_compared_with_translations() {
     );
 }
 
+/// A timer outlives the board that set it, and a gone board's signals panic
+/// the whole app when read: every board timer goes through `later`, which does
+/// nothing once the board is gone.
+#[test]
+fn board_timers_stop_with_their_board() {
+    let mut files = Vec::new();
+    rust_sources(&root().join("src/board"), &mut files);
+    let timers: usize = files
+        .iter()
+        .map(|path| std::fs::read_to_string(path).expect("read source"))
+        .map(|text| text.matches("Timeout::new(").count())
+        .sum();
+    assert_eq!(timers, 1, "only `later` in board/mod.rs sets a timer");
+}
+
 /// A view's async work is cancelled with the view (`spawn_in_view`), so it
 /// can never read the view's signals after they are gone; that read panics
-/// and takes the whole app down. A task that must finish anyway (a write) uses
-/// `spawn_local`, says so with an "Outlives the view" comment just above, and
-/// checks an `alive()` ticket or uses `try_` reads after each await.
+/// and takes the whole app down. A task that must finish anyway (a write, or a
+/// load into state that outlives the view) uses `spawn_local`, says why with an
+/// "Outlives the view" comment just above, and checks an `alive()` ticket or uses
+/// `try_` reads after each await.
 #[test]
 fn view_tasks_are_cancelled_with_their_view_or_say_why_not() {
     let mut files = Vec::new();

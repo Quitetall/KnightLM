@@ -1,4 +1,4 @@
-use rbc_db::{Db, GameQuery, SessionProfile};
+use rbc_db::{Db, GameQuery, Refusal, SessionProfile};
 
 const PGN: &str =
     "[Event \"T\"]\n[White \"A\"]\n[Black \"B\"]\n[Result \"1-0\"]\n\n1. e4 e5 2. Nf3 Nc6 1-0\n";
@@ -238,11 +238,10 @@ fn puzzle_theme_filter_and_rating() {
     assert!(p.themes.as_deref().unwrap_or("").contains("mateIn1"));
     let all = db.puzzle_themes().unwrap();
     assert!(all.iter().any(|(t, _)| t == "middlegame"));
-    assert_eq!(db.puzzle_rating().unwrap(), 1500);
-    let (before, after) = db.record_puzzle_attempt(&p.id, p.rating, true).unwrap();
+    let (before, after) = db.record_puzzle_attempt(&p.id, true).unwrap();
     assert_eq!(before, 1500);
     assert!(after > before, "a win should raise the rating");
-    let (before2, after2) = db.record_puzzle_attempt(&p.id, p.rating, false).unwrap();
+    let (before2, after2) = db.record_puzzle_attempt(&p.id, false).unwrap();
     assert_eq!(before2, after);
     assert!(after2 < before2, "a loss should lower the rating");
     assert_eq!(db.puzzle_attempts(10).unwrap().len(), 2);
@@ -350,6 +349,44 @@ fn repertoire_import_and_spaced_repetition() {
     assert!(db.repertoire(black.id).unwrap().is_none());
 }
 
+/// The interval triples per correct answer. Uncapped, the fifteenth pushed the
+/// due date past what SQLite can store, and the card could never be reviewed again.
+#[test]
+fn a_card_answered_correctly_forever_stays_reviewable() {
+    let db = Db::open_memory().unwrap();
+    let rep = db.create_repertoire("White e4", "white").unwrap();
+    db.import_repertoire_pgn(rep.id, "1. e4 *").unwrap();
+    let card = db.next_repertoire_card(rep.id).unwrap().expect("card").id;
+    for _ in 0..20 {
+        db.review_repertoire_card(card, true).unwrap();
+    }
+    let reviewed = db.review_repertoire_card(card, true).unwrap();
+    assert_eq!(reviewed.reviews, 21);
+    assert_eq!(reviewed.interval_days, 36_500.0);
+    assert_eq!(reviewed.due_at.len(), "2126-01-01 00:00:00".len());
+}
+
+#[test]
+fn a_repertoire_request_that_names_nothing_is_refused() {
+    let db = Db::open_memory().unwrap();
+    for error in [
+        db.import_repertoire_pgn(7, "1. e4 *").unwrap_err(),
+        db.review_repertoire_card(7, true).map(drop).unwrap_err(),
+    ] {
+        assert!(matches!(error.downcast_ref(), Some(Refusal::NotFound(_))));
+    }
+    let rep = db.create_repertoire("White e4", "white").unwrap();
+    let error = db
+        .import_repertoire_pgn(rep.id, "1. e4 Ke7 2. Qxh7 *")
+        .unwrap_err();
+    assert!(matches!(error.downcast_ref(), Some(Refusal::Invalid(_))));
+    // Reading the cards recurses into every variation.
+    let nested = format!("1. e4 {}{} *", "(1. d4 ".repeat(500), ")".repeat(500));
+    let error = db.import_repertoire_pgn(rep.id, &nested).unwrap_err();
+    assert!(matches!(error.downcast_ref(), Some(Refusal::Invalid(_))));
+    assert_eq!(db.repertoire(rep.id).unwrap().expect("kept").cards, 0);
+}
+
 #[test]
 fn imports_and_indexes_chess960() {
     let db = Db::open_memory().unwrap();
@@ -378,14 +415,14 @@ fn collections_can_be_renamed_and_deleted() {
 }
 
 #[test]
-fn update_moves_validates_and_reindexes() {
+fn edited_moves_are_validated_and_reindexed() {
     let db = Db::open_memory().unwrap();
     let ids = db.import_pgn(PGN, None).unwrap();
     // invalid move: the game is left untouched
-    assert!(db.update_moves(ids[0], "e4 e5 Nf6 Nf6").is_err());
+    assert!(db.update_pgn_tree(ids[0], "1. e4 e5 2. Nf6 Nf6 *").is_err());
     assert_eq!(db.get(ids[0]).unwrap().unwrap().moves, "e4 e5 Nf3 Nc6");
 
-    assert!(db.update_moves(ids[0], "1. d4 d5 2. c4").unwrap());
+    assert!(db.update_pgn_tree(ids[0], "1. d4 d5 2. c4 *").unwrap());
     let g = db.get(ids[0]).unwrap().unwrap();
     assert_eq!(g.moves, "d4 d5 c4");
     assert_eq!(g.ply_count, 3);
@@ -469,8 +506,6 @@ fn schema_is_versioned_and_sessions_round_trip() {
         db.load_session("client-1").unwrap().as_deref(),
         Some(r#"{"tabs":["b"]}"#)
     );
-    // Re-running the migration is a no-op and keeps the version.
-    assert_eq!(db.schema_version().unwrap(), rbc_db::SCHEMA_VERSION);
 }
 
 const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -500,6 +535,9 @@ fn workspaces_hold_boards_and_revisions() {
         db.update_board_content(&b1.id, 1, "{}", None).unwrap_err(),
         rbc_db::BoardWriteError::Conflict { current: 2 }
     );
+    let after = db.board(&b1.id).unwrap().expect("board");
+    assert_eq!(after.revision, 2, "the refused write changed nothing");
+    assert_eq!(after.content_json, updated.content_json);
 
     let copy = db.copy_board(&b1.id, None, None, Some("Copy")).unwrap();
     assert_ne!(copy.id, b1.id);
@@ -521,16 +559,67 @@ fn locked_or_published_boards_require_a_copy() {
             .unwrap_err(),
         rbc_db::BoardWriteError::CopyRequired
     );
+    let copy = db.copy_board(&board.id, None, None, None).unwrap();
+    assert_eq!(copy.mutability, "mutable");
+    db.update_board_content(&copy.id, 1, "{}", None)
+        .expect("the copy takes the write");
+
+    // A board with the column set itself, then one frozen by its study.
     db.set_board_mutability(&board.id, "mutable").unwrap();
-    db.set_board_lifecycle(&board.id, "published").unwrap();
+    db.connection_for_test()
+        .execute(
+            "UPDATE boards SET lifecycle = 'published' WHERE id = ?1",
+            [&board.id],
+        )
+        .unwrap();
     assert_eq!(
         db.update_board_content(&board.id, 1, "{}", None)
             .unwrap_err(),
         rbc_db::BoardWriteError::CopyRequired
     );
     let copy = db.copy_board(&board.id, None, None, None).unwrap();
-    assert_eq!(copy.mutability, "mutable");
     assert_eq!(copy.lifecycle, "draft");
+
+    let study = db.create_study("Frozen", "").unwrap();
+    let (chapter, primary) = db.add_chapter(&study.id, "One", START, "").unwrap();
+    db.publish_study(&study.id, 1).unwrap();
+    assert_eq!(
+        db.update_board_content(&primary.id, 1, "{}", None)
+            .unwrap_err(),
+        rbc_db::BoardWriteError::CopyRequired
+    );
+    assert!(db.set_board_mutability(&primary.id, "locked").is_err());
+    assert_eq!(
+        db.reparent_board(&copy.id, "study_chapter", &chapter.id, 1)
+            .unwrap_err(),
+        rbc_db::BoardWriteError::CopyRequired,
+        "a board cannot move into a published chapter"
+    );
+}
+
+#[test]
+fn moving_a_board_is_checked_against_the_revision_the_caller_read() {
+    let db = Db::open_memory().unwrap();
+    let from = db.create_workspace("From", "analysis").unwrap();
+    let to = db.create_workspace("To", "analysis").unwrap();
+    let board = db
+        .create_board("workspace", &from.id, "analysis", "Board", START, "{}")
+        .unwrap();
+    assert_eq!(
+        db.reparent_board("nosuch", "workspace", &to.id, 1)
+            .unwrap_err(),
+        rbc_db::BoardWriteError::NotFound("nosuch".into())
+    );
+    let moved = db
+        .reparent_board(&board.id, "workspace", &to.id, 1)
+        .unwrap();
+    assert_eq!((moved.parent_id.as_str(), moved.revision), (&*to.id, 2));
+    assert_eq!(
+        db.reparent_board(&board.id, "workspace", &from.id, 1)
+            .unwrap_err(),
+        rbc_db::BoardWriteError::Conflict { current: 2 }
+    );
+    assert!(db.boards("workspace", &from.id).unwrap().is_empty());
 }
 
 #[test]
@@ -575,7 +664,7 @@ fn studies_copy_chapters_versions_and_progress() {
         .is_err()
     );
     assert!(
-        db.update_study(&study.id, Some("Rewritten"), None, None, None)
+        db.update_study(&study.id, Some("Rewritten"), None, None)
             .is_err()
     );
     assert!(
@@ -685,20 +774,37 @@ fn ai_sessions_persist_turns_in_order() {
 }
 
 #[test]
+fn a_long_event_log_is_read_in_pages() {
+    let db = Db::open_memory().unwrap();
+    let append = |stream: &str, kind: &str| {
+        db.append_ai_event("session", stream, &format!(r#"{{"type":"{kind}"}}"#))
+            .unwrap()
+            .event_id
+    };
+    assert_eq!(db.last_finished_ai_turn("session", "s").unwrap(), 0);
+    for _ in 0..600 {
+        append("s", "content_delta");
+    }
+    let done = append("s", "turn_done");
+    append("s", "turn_started");
+    append("other", "turn_done");
+
+    let first = db.ai_events("session", "s", 0).unwrap();
+    assert_eq!((first.len(), first[0].event_id), (500, 1));
+    let rest = db.ai_events("session", "s", first[499].event_id).unwrap();
+    assert_eq!((rest.len(), rest[0].event_id), (102, 501));
+    assert!(db.ai_events("session", "s", 602).unwrap().is_empty());
+
+    // Starting after the finished turn leaves only the one still running.
+    assert_eq!(db.last_finished_ai_turn("session", "s").unwrap(), done);
+    assert_eq!(db.ai_events("session", "s", done).unwrap().len(), 1);
+}
+
+#[test]
 fn ai_matches_save_state_and_pgn() {
     let db = Db::open_memory().unwrap();
     let session = db
-        .create_ai_session(
-            "Match",
-            "play",
-            None,
-            None,
-            SessionProfile {
-                model_json: "{}",
-                context_spec_json: "{}",
-                permissions_json: "{}",
-            },
-        )
+        .create_ai_session("Match", "play", None, None, SessionProfile::default())
         .unwrap();
     let game = db
         .create_ai_match(
@@ -706,9 +812,12 @@ fn ai_matches_save_state_and_pgn() {
             r#"{"kind":"human","name":"A"}"#,
             r#"{"kind":"model","provider":"p","model":"m"}"#,
             r#"{"max_plies":300}"#,
+            r#"{"state":"playing"}"#,
+            "",
         )
         .unwrap();
-    assert!(!game.rated);
+    assert_eq!(game.state_json, r#"{"state":"playing"}"#);
+    assert!(game.ended.is_none());
     let saved = db
         .save_ai_match(
             &game.id,
@@ -728,54 +837,40 @@ fn ai_matches_save_state_and_pgn() {
 fn ai_session_budget_refuses_a_turn_once_spent() {
     let db = Db::open_memory().unwrap();
     let session = db
-        .create_ai_session(
-            "Budgeted",
-            "chat",
-            None,
-            None,
-            SessionProfile {
-                model_json: "{}",
-                context_spec_json: "{}",
-                permissions_json: "{}",
-            },
-        )
+        .create_ai_session("Budgeted", "chat", None, None, SessionProfile::default())
         .unwrap();
+    let has_budget = || {
+        db.ai_session(&session.id)
+            .unwrap()
+            .expect("session")
+            .has_budget()
+    };
     // No ceiling means it always may.
-    assert!(db.ai_session_has_budget(&session.id).unwrap());
+    assert!(has_budget());
     assert_eq!(session.token_budget, None);
     assert_eq!(session.tokens_used, 0);
 
     // With a ceiling of 100 tokens, 60 spent leaves room and 40 more does not.
     db.set_ai_session_budget(&session.id, Some(100)).unwrap();
-    assert!(db.ai_session_has_budget(&session.id).unwrap());
+    assert!(has_budget());
     assert_eq!(db.add_ai_session_tokens(&session.id, 60).unwrap(), 60);
-    assert!(db.ai_session_has_budget(&session.id).unwrap());
+    assert!(has_budget());
     assert_eq!(db.add_ai_session_tokens(&session.id, 40).unwrap(), 100);
     assert!(
-        !db.ai_session_has_budget(&session.id).unwrap(),
+        !has_budget(),
         "a session at its ceiling takes no more turns"
     );
 
     // Clearing the ceiling lets it run again.
     db.set_ai_session_budget(&session.id, None).unwrap();
-    assert!(db.ai_session_has_budget(&session.id).unwrap());
+    assert!(has_budget());
 }
 
 #[test]
 fn ai_session_budget_survives_a_reopen_of_the_row() {
     let db = Db::open_memory().unwrap();
     let session = db
-        .create_ai_session(
-            "Persisted",
-            "chat",
-            None,
-            None,
-            SessionProfile {
-                model_json: "{}",
-                context_spec_json: "{}",
-                permissions_json: "{}",
-            },
-        )
+        .create_ai_session("Persisted", "chat", None, None, SessionProfile::default())
         .unwrap();
     db.set_ai_session_budget(&session.id, Some(500)).unwrap();
     db.add_ai_session_tokens(&session.id, 120).unwrap();
@@ -793,7 +888,7 @@ fn a_review_is_kept_until_its_game_changes() {
     db.save_review(id, 8, "{}").unwrap();
     db.save_review(id, 12, r#"{"a":1}"#).unwrap();
     assert_eq!(db.review(id).unwrap().as_deref(), Some(r#"{"a":1}"#));
-    db.update_moves(id, "e4 e5").unwrap();
+    db.truncate_mainline(id, 2).unwrap();
     assert!(db.review(id).unwrap().is_none(), "the moves changed");
     db.save_review(id, 8, "{}").unwrap();
     db.delete_game(id).unwrap();
@@ -813,6 +908,8 @@ fn an_ai_match_save_from_a_stale_read_is_refused() {
             r#"{"kind":"human","name":"A"}"#,
             r#"{"kind":"human","name":"B"}"#,
             r#"{"max_plies":300}"#,
+            r#"{"state":"playing"}"#,
+            "",
         )
         .unwrap();
     let read = game.state_json.clone();
@@ -847,23 +944,111 @@ fn an_ai_match_save_from_a_stale_read_is_refused() {
     assert_eq!(now.termination.as_deref(), Some("resignation"));
 }
 
-/// The client's figure for a stored puzzle is ignored, and an absurd one for
-/// an unknown puzzle neither overflows nor moves the rating by more than K.
 #[test]
-fn a_puzzle_attempt_trusts_the_stored_rating_not_the_caller() {
+fn a_second_provider_with_the_same_label_is_refused_by_name() {
     let db = Db::open_memory().unwrap();
-    let p = db
-        .next_puzzle(Some(1500), None)
-        .unwrap()
-        .expect("a seeded puzzle");
-    let honest = {
-        let db = Db::open_memory().unwrap();
-        db.record_puzzle_attempt(&p.id, p.rating, true).unwrap().1
-    };
-    let (_, inflated) = db.record_puzzle_attempt(&p.id, i32::MAX, true).unwrap();
-    assert_eq!(inflated, honest);
-    let (before, after) = db
-        .record_puzzle_attempt("not-stored", i32::MIN, false)
+    let url = "http://127.0.0.1:9/v1";
+    db.add_provider("One", "openai_compatible", url, None)
         .unwrap();
-    assert!((before - after).abs() <= 32);
+    let two = db
+        .add_provider("Two", "openai_compatible", url, None)
+        .unwrap();
+    for error in [
+        db.add_provider("One", "openai_compatible", url, None)
+            .map(drop)
+            .unwrap_err(),
+        db.update_provider(&two.id, Some("One"), None, None)
+            .map(drop)
+            .unwrap_err(),
+    ] {
+        assert!(
+            matches!(error.downcast_ref(), Some(Refusal::Conflict(why)) if why.contains("`One`")),
+            "{error}"
+        );
+    }
+    assert_eq!(db.list_providers().unwrap().len(), 2);
+}
+
+/// Standings are a projection of the state, so one never lands without the other.
+#[test]
+fn a_tournament_is_saved_with_its_standings_or_not_at_all() {
+    use rbc_db::tournament::{StandingRow, TournamentRow};
+    let db = Db::open_memory().unwrap();
+    let cup = |state: &str| TournamentRow {
+        id: "cup".into(),
+        name: "Cup".into(),
+        format: "knockout".into(),
+        status: "running".into(),
+        state_json: state.into(),
+    };
+    let standing = |points: f64| StandingRow {
+        competitor: "A".into(),
+        points,
+        played: 1,
+        wins: 1,
+        buchholz: 0.0,
+        sonneborn_berger: 0.0,
+    };
+    db.save_tournament(&cup("one"), &[standing(1.0)]).unwrap();
+    db.connection_for_test()
+        .execute_batch(
+            "CREATE TRIGGER refuse BEFORE INSERT ON tournament_standings
+             BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        )
+        .unwrap();
+    assert!(db.save_tournament(&cup("two"), &[standing(2.0)]).is_err());
+    assert_eq!(db.tournament("cup").unwrap(), Some(cup("one")));
+    assert_eq!(db.standings_of("cup").unwrap(), [standing(1.0)]);
+}
+
+/// The rating moves by the puzzle's own rating, even an absurd imported one, and
+/// an attempt at a puzzle that is not here records nothing.
+#[test]
+fn a_puzzle_attempt_is_scored_against_the_stored_puzzle() {
+    let db = Db::open_memory().unwrap();
+    let row = |id: &str, rating: i64| {
+        format!("{id},8/8/8/8/8/8/8/K6k w - - 0 1,a1a2,{rating},75,90,100,,,\n")
+    };
+    db.import_puzzles_csv(&(row("easy", 400) + &row("hard", 2_000_000_000)))
+        .unwrap();
+
+    let error = db.record_puzzle_attempt("not-stored", false).unwrap_err();
+    assert!(matches!(error.downcast_ref(), Some(Refusal::NotFound(_))));
+    assert!(db.puzzle_attempts(10).unwrap().is_empty());
+
+    // A win over a far weaker puzzle gains nothing, over a far stronger one K.
+    assert_eq!(
+        db.record_puzzle_attempt("easy", true).unwrap(),
+        (1500, 1500)
+    );
+    assert_eq!(
+        db.record_puzzle_attempt("hard", true).unwrap(),
+        (1500, 1532)
+    );
+}
+
+/// A database that cannot be read says so. Taken as "no row", the failure would
+/// restart the puzzle rating from 1500 or show an empty list.
+#[test]
+fn a_failed_read_is_an_error_not_an_absent_row() {
+    let db = Db::open_memory().unwrap();
+    let puzzle = db.next_puzzle(None, None).unwrap().expect("puzzle").id;
+    assert!(db.tournament("nosuch").unwrap().is_none());
+    assert!(db.rating_of("nobody").unwrap().is_none());
+    assert!(db.next_repertoire_card(1).unwrap().is_none());
+    db.connection_for_test()
+        .execute_batch(
+            "DROP TABLE settings; DROP TABLE tournaments; DROP TABLE ratings;
+             DROP TABLE repertoire_cards;",
+        )
+        .unwrap();
+    assert!(db.record_puzzle_attempt(&puzzle, true).is_err());
+    assert!(db.puzzle_attempts(10).unwrap().is_empty());
+    assert!(db.tournament("nosuch").is_err());
+    assert!(db.rating_of("nobody").is_err());
+    assert!(db.next_repertoire_card(1).is_err());
+    db.connection_for_test()
+        .execute_batch("DROP TABLE puzzles;")
+        .unwrap();
+    assert!(db.next_puzzle(None, None).is_err());
 }

@@ -10,10 +10,27 @@
 //! footnotes, no raw HTML, no nested lists. A writer who needs those needs a
 //! different tool, and this module should not pretend otherwise.
 
+/// The list being written, if any.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum List {
+    None,
+    Bulleted,
+    Numbered,
+}
+
+fn close_list(out: &mut String, list: &mut List) {
+    match *list {
+        List::None => {}
+        List::Bulleted => out.push_str("</ul>\n"),
+        List::Numbered => out.push_str("</ol>\n"),
+    }
+    *list = List::None;
+}
+
 /// Render note text as HTML.
 pub fn render(source: &str) -> String {
     let mut out = String::new();
-    let mut in_list = false;
+    let mut list = List::None;
     let mut in_code = false;
     let mut paragraph: Vec<String> = Vec::new();
 
@@ -37,6 +54,7 @@ pub fn render(source: &str) -> String {
             if in_code {
                 out.push_str("</code></pre>\n");
             } else {
+                close_list(&mut out, &mut list);
                 out.push_str("<pre><code>");
             }
             in_code = !in_code;
@@ -56,16 +74,19 @@ pub fn render(source: &str) -> String {
         // Headings.
         if let Some(rest) = trimmed.strip_prefix("### ") {
             flush_paragraph(&mut out, &mut paragraph);
+            close_list(&mut out, &mut list);
             out.push_str(&format!("<h3>{}</h3>\n", inline(rest)));
             continue;
         }
         if let Some(rest) = trimmed.strip_prefix("## ") {
             flush_paragraph(&mut out, &mut paragraph);
+            close_list(&mut out, &mut list);
             out.push_str(&format!("<h2>{}</h2>\n", inline(rest)));
             continue;
         }
         if let Some(rest) = trimmed.strip_prefix("# ") {
             flush_paragraph(&mut out, &mut paragraph);
+            close_list(&mut out, &mut list);
             out.push_str(&format!("<h1>{}</h1>\n", inline(rest)));
             continue;
         }
@@ -73,6 +94,7 @@ pub fn render(source: &str) -> String {
         // Quotes.
         if let Some(rest) = trimmed.strip_prefix("> ") {
             flush_paragraph(&mut out, &mut paragraph);
+            close_list(&mut out, &mut list);
             out.push_str(&format!("<blockquote>{}</blockquote>\n", inline(rest)));
             continue;
         }
@@ -83,34 +105,31 @@ pub fn render(source: &str) -> String {
             .or_else(|| trimmed.strip_prefix("* "))
         {
             flush_paragraph(&mut out, &mut paragraph);
-            if !in_list {
+            if list != List::Bulleted {
+                close_list(&mut out, &mut list);
                 out.push_str("<ul>\n");
-                in_list = true;
+                list = List::Bulleted;
             }
             out.push_str(&format!("<li>{}</li>\n", inline(rest)));
             continue;
         }
         if let Some((number, rest)) = ordered_item(trimmed) {
             flush_paragraph(&mut out, &mut paragraph);
-            if !in_list {
+            if list != List::Numbered {
+                close_list(&mut out, &mut list);
                 out.push_str(&format!("<ol start=\"{number}\">\n"));
-                in_list = true;
+                list = List::Numbered;
             }
             out.push_str(&format!("<li>{}</li>\n", inline(rest)));
             continue;
         }
 
-        if in_list {
-            out.push_str("</ul>\n");
-            in_list = false;
-        }
+        close_list(&mut out, &mut list);
         paragraph.push(trimmed.trim().to_string());
     }
 
     flush_paragraph(&mut out, &mut paragraph);
-    if in_list {
-        out.push_str("</ul>\n");
-    }
+    close_list(&mut out, &mut list);
     if in_code {
         out.push_str("</code></pre>\n");
     }
@@ -155,7 +174,7 @@ fn inline(text: &str) -> String {
         if let Some((before, after)) = rest.split_once('`')
             && let Some((code, tail)) = after.split_once('`')
         {
-            out.push_str(&emphasis(&before.replace("<b>", "")));
+            out.push_str(&emphasis(before));
             out.push_str("<code>");
             out.push_str(code);
             out.push_str("</code>");
@@ -236,6 +255,30 @@ mod tests {
         let html = render("3. three\n4. four");
         assert!(html.contains("<ol start=\"3\">"), "{html}");
         assert!(html.contains("<li>four</li>"), "{html}");
+    }
+
+    #[test]
+    fn a_list_is_closed_by_its_own_tag_before_anything_else_starts() {
+        assert_eq!(
+            render("1. a\n2. b\n\ntext"),
+            "<ol start=\"1\">\n<li>a</li>\n<li>b</li>\n</ol>\n<p>text</p>\n"
+        );
+        for (after, opens) in [
+            ("# T", "<h1>"),
+            ("> q", "<blockquote>"),
+            ("```\nx\n```", "<pre>"),
+            ("1. b", "<ol"),
+        ] {
+            let html = render(&format!("- a\n{after}"));
+            let closed = html.find("</ul>").expect("the list is closed");
+            assert!(closed < html.find(opens).expect(opens), "{html}");
+        }
+    }
+
+    #[test]
+    fn items_apart_by_a_blank_line_stay_one_list() {
+        assert_eq!(render("- a\n\n- b").matches("<ul>").count(), 1);
+        assert_eq!(render("1. a\n\n2. b").matches("<ol").count(), 1);
     }
 
     #[test]

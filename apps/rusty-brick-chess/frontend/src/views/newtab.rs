@@ -4,6 +4,7 @@
 use leptos::prelude::*;
 
 use crate::i18n;
+use crate::model::{Tab, WorkspaceKind};
 use crate::views::AppCtx;
 use crate::views::AppState;
 use crate::views::icons::icon;
@@ -15,22 +16,20 @@ pub fn new_tab(ctx: AppCtx) -> impl IntoView {
         ..
     } = ctx.state;
     let tr = move |key: &'static str| i18n::t(&language.get(), key);
-    let cards: [(&'static str, &'static str, &'static str, &'static str); 5] = [
+    let cards = [
         (
-            "analysis",
-            "analysis",
+            WorkspaceKind::Analysis,
             "newtab.analysis",
             "newtab.analysis_sub",
         ),
-        ("review", "review", "newtab.review", "newtab.review_sub"),
-        ("database", "database", "nav.library", "newtab.library_sub"),
+        (WorkspaceKind::Review, "newtab.review", "newtab.review_sub"),
+        (WorkspaceKind::Database, "nav.library", "newtab.library_sub"),
         (
-            "openings",
-            "openings",
+            WorkspaceKind::Openings,
             "nav.openings",
             "newtab.openings_sub",
         ),
-        ("puzzles", "puzzles", "nav.puzzles", "newtab.puzzles_sub"),
+        (WorkspaceKind::Puzzles, "nav.puzzles", "newtab.puzzles_sub"),
     ];
     view! {
         <section class="newtab" aria-labelledby="newtab-h">
@@ -39,22 +38,20 @@ pub fn new_tab(ctx: AppCtx) -> impl IntoView {
             <div class="newtab-cards">
                 {cards
                     .into_iter()
-                    .map(|(kind, ico, title, sub)| {
+                    .map(|(kind, title, sub)| {
                         view! {
                             <button
                                 class="newtab-card"
-                                data-newtab=kind
+                                data-newtab=kind.as_str()
                                 on:click=move |_| {
-                                    if kind == "analysis" {
-                                        ctx.new_workspace.run(());
-                                    } else if kind == "review" {
-                                        ctx.switch_tab.run(crate::model::Tab::Review);
-                                    } else {
-                                        ctx.open_page_tab.run(kind.to_string());
+                                    match kind {
+                                        WorkspaceKind::Analysis => ctx.new_workspace.run(()),
+                                        WorkspaceKind::Review => ctx.switch_tab.run(Tab::Review),
+                                        kind => ctx.open_page_tab.run(kind),
                                     }
                                 }
                             >
-                                {icon(ico)}
+                                {icon(kind.as_str())}
                                 <span class="newtab-title">{move || tr(title)}</span>
                                 <span class="newtab-sub">{move || tr(sub)}</span>
                             </button>

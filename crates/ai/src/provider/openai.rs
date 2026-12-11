@@ -22,7 +22,7 @@ use crate::protocol::{ErrorInfo, StopReason, ToolCall, TurnRole, Usage};
 use crate::provider::sse::{SseEvent, SseParser};
 use crate::provider::{
     Cancellation, ChatMessage, CompletionRequest, CompletionResponse, Provider, ProviderConfig,
-    ProviderEvent, error, error_code, error_for_status, retry_after_seconds,
+    ProviderEvent, error, error_code, error_for_status, retry_after_seconds, transport_error,
 };
 
 /// An OpenAI-compatible endpoint.
@@ -41,8 +41,7 @@ impl OpenAiProvider {
             // Statuses are mapped to [`ErrorInfo`] by hand below.
             .http_status_as_error(false)
             .timeout_global(Some(config.total_timeout))
-            .timeout_connect(Some(config.connect_timeout))
-            .timeout_recv_body(Some(config.idle_timeout));
+            .timeout_connect(Some(config.connect_timeout));
         Ok(Self {
             config,
             agent_config: builder.build(),
@@ -60,11 +59,6 @@ impl OpenAiProvider {
     pub fn with_thinking(mut self, max_tokens: u32) -> Self {
         self.thinking_budget = Some((true, max_tokens));
         self
-    }
-
-    /// The configuration this provider was built from.
-    pub fn config(&self) -> &ProviderConfig {
-        &self.config
     }
 
     fn request_body(&self, request: &CompletionRequest) -> Value {
@@ -129,7 +123,10 @@ impl OpenAiProvider {
         // cancelled connections out of a shared pool also isolates concurrent turns.
         let agent = ureq::Agent::with_parts(
             self.agent_config.clone(),
-            DefaultConnector::new().chain(super::cancel_transport::CancelConnector(cancel.clone())),
+            DefaultConnector::new().chain(super::cancel_transport::CancelConnector {
+                cancel: cancel.clone(),
+                idle: self.config.idle_timeout,
+            }),
             DefaultResolver::default(),
         );
         let mut builder = agent.post(&self.config.endpoint).header(
@@ -143,11 +140,8 @@ impl OpenAiProvider {
         if let Some(key) = &self.config.api_key {
             builder = builder.header("authorization", format!("Bearer {key}"));
         }
-        for (name, value) in &self.config.extra_headers {
-            builder = builder.header(name.as_str(), value.as_str());
-        }
 
-        let mut response = builder.send_json(body).map_err(map_transport_error)?;
+        let mut response = builder.send_json(body).map_err(transport_error)?;
         let status = response.status().as_u16();
         if status >= 400 {
             let retry_after = retry_after_seconds(
@@ -171,11 +165,12 @@ impl OpenAiProvider {
             .unwrap_or_default()
             .to_ascii_lowercase();
 
-        if request.stream && content_type.contains("text/event-stream") {
-            self.consume_stream(&mut response, cancel, on_event, started)
+        let response = if request.stream && content_type.contains("text/event-stream") {
+            self.consume_stream(&mut response, cancel, on_event, started)?
         } else {
-            self.consume_json(&mut response, on_event, started)
-        }
+            self.consume_json(&mut response, on_event, started)?
+        };
+        Ok(response)
     }
 
     fn consume_json(
@@ -183,26 +178,26 @@ impl OpenAiProvider {
         response: &mut ureq::http::Response<ureq::Body>,
         on_event: &mut dyn FnMut(ProviderEvent),
         started: Instant,
-    ) -> Result<CompletionResponse, AttemptError> {
-        let text = read_body_limited(response, self.config.max_response_bytes).map_err(|info| {
-            AttemptError {
-                info,
-                retry_after: None,
-            }
-        })?;
-        let wire: CompletionWire = serde_json::from_str(&text).map_err(|e| AttemptError {
-            info: error(
+    ) -> Result<CompletionResponse, ErrorInfo> {
+        let limit = self.config.max_response_bytes;
+        // One byte over tells a body that was cut short from one that just fits.
+        let text = read_body_limited(response, limit.saturating_add(1))?;
+        if text.len() > limit {
+            return Err(error(
+                error_code::TOO_LARGE,
+                format!("the model response exceeded {limit} bytes"),
+                false,
+            ));
+        }
+        let wire: CompletionWire = serde_json::from_str(&text).map_err(|e| {
+            error(
                 error_code::PROTOCOL,
                 format!("the model response was not JSON: {e}"),
                 false,
-            ),
-            retry_after: None,
+            )
         })?;
         if let Some(detail) = wire.error {
-            return Err(AttemptError {
-                info: wire_error(detail),
-                retry_after: None,
-            });
+            return Err(wire_error(detail));
         }
 
         let mut accumulator = Accumulator {
@@ -242,10 +237,7 @@ impl OpenAiProvider {
         if let Some(usage) = wire.usage {
             accumulator.apply(&ProviderEvent::Usage(usage.into_usage()), on_event);
         }
-        accumulator.finish(started).map_err(|info| AttemptError {
-            info,
-            retry_after: None,
-        })
+        accumulator.finish(started)
     }
 
     fn consume_stream(
@@ -254,18 +246,17 @@ impl OpenAiProvider {
         cancel: &Cancellation,
         on_event: &mut dyn FnMut(ProviderEvent),
         started: Instant,
-    ) -> Result<CompletionResponse, AttemptError> {
-        let mut reader = BufReader::new(response.body_mut().as_reader());
+    ) -> Result<CompletionResponse, ErrorInfo> {
+        // The cap sits under the line reader: a server that never sends a
+        // newline must not grow one line without bound.
+        let limit = self.config.max_response_bytes as u64;
+        let mut reader = BufReader::new(response.body_mut().with_config().limit(limit).reader());
         let mut parser = SseParser::new();
         let mut accumulator = Accumulator::default();
         let mut line = Vec::new();
-        let mut total = 0usize;
 
         loop {
-            cancel.check().map_err(|info| AttemptError {
-                info,
-                retry_after: None,
-            })?;
+            cancel.check()?;
             line.clear();
             let read = reader
                 .read_until(b'\n', &mut line)
@@ -273,26 +264,9 @@ impl OpenAiProvider {
             if read == 0 {
                 break;
             }
-            total += read;
-            if total > self.config.max_response_bytes {
-                return Err(AttemptError {
-                    info: error(
-                        error_code::TOO_LARGE,
-                        format!(
-                            "the model stream exceeded {} bytes",
-                            self.config.max_response_bytes
-                        ),
-                        false,
-                    ),
-                    retry_after: None,
-                });
-            }
             for event in parser.push(&line) {
                 if self.handle_event(event, &mut accumulator, on_event)? {
-                    return accumulator.finish(started).map_err(|info| AttemptError {
-                        info,
-                        retry_after: None,
-                    });
+                    return accumulator.finish(started);
                 }
             }
         }
@@ -302,10 +276,7 @@ impl OpenAiProvider {
         if let Some(event) = parser.finish() {
             self.handle_event(event, &mut accumulator, on_event)?;
         }
-        accumulator.finish(started).map_err(|info| AttemptError {
-            info,
-            retry_after: None,
-        })
+        accumulator.finish(started)
     }
 
     /// Apply one SSE event. Returns `true` when the stream is complete.
@@ -314,31 +285,22 @@ impl OpenAiProvider {
         event: SseEvent,
         accumulator: &mut Accumulator,
         on_event: &mut dyn FnMut(ProviderEvent),
-    ) -> Result<bool, AttemptError> {
+    ) -> Result<bool, ErrorInfo> {
         if !event.has_data() {
             return Ok(false);
         }
         if event.data.trim() == "[DONE]" {
             return Ok(true);
         }
-        let chunk: StreamChunk = match serde_json::from_str(&event.data) {
-            Ok(chunk) => chunk,
-            Err(e) => {
-                return Err(AttemptError {
-                    info: error(
-                        error_code::PROTOCOL,
-                        format!("the model stream sent a chunk that is not JSON: {e}"),
-                        false,
-                    ),
-                    retry_after: None,
-                });
-            }
-        };
+        let chunk: StreamChunk = serde_json::from_str(&event.data).map_err(|e| {
+            error(
+                error_code::PROTOCOL,
+                format!("the model stream sent a chunk that is not JSON: {e}"),
+                false,
+            )
+        })?;
         if let Some(detail) = chunk.error {
-            return Err(AttemptError {
-                info: wire_error(detail),
-                retry_after: None,
-            });
+            return Err(wire_error(detail));
         }
         if chunk.id.is_some() {
             accumulator.request_id = chunk.id.clone();
@@ -384,17 +346,12 @@ impl OpenAiProvider {
 }
 
 impl Provider for OpenAiProvider {
-    fn name(&self) -> &str {
-        self.config.kind.as_str()
-    }
-
     fn complete(
         &self,
         request: &CompletionRequest,
         cancel: &Cancellation,
         on_event: &mut dyn FnMut(ProviderEvent),
     ) -> Result<CompletionResponse, ErrorInfo> {
-        self.config.validate()?;
         let mut attempts = 0u32;
         loop {
             cancel.check()?;
@@ -441,6 +398,15 @@ impl Provider for OpenAiProvider {
 struct AttemptError {
     info: ErrorInfo,
     retry_after: Option<Duration>,
+}
+
+impl From<ErrorInfo> for AttemptError {
+    fn from(info: ErrorInfo) -> Self {
+        Self {
+            info,
+            retry_after: None,
+        }
+    }
 }
 
 /// Assembles deltas into a response.
@@ -501,9 +467,6 @@ impl Accumulator {
                 }
                 if usage.tokens_out > 0 {
                     self.usage.tokens_out = usage.tokens_out;
-                }
-                if usage.cost_estimate.is_some() {
-                    self.usage.cost_estimate = usage.cost_estimate;
                 }
             }
             ProviderEvent::Stopped(reason) => self.stop = Some(*reason),
@@ -643,60 +606,16 @@ fn wire_error(detail: WireError) -> ErrorInfo {
     info
 }
 
-fn map_transport_error(failure: ureq::Error) -> AttemptError {
-    let info = match &failure {
-        ureq::Error::Timeout(_) => error(
-            error_code::TIMEOUT,
-            "the model provider did not answer in time",
-            true,
-        ),
-        ureq::Error::Io(io) => error(
-            error_code::NETWORK,
-            format!("could not reach the model provider: {io}"),
-            true,
-        ),
-        ureq::Error::ConnectionFailed | ureq::Error::HostNotFound => error(
-            error_code::NETWORK,
-            "could not connect to the model provider",
-            true,
-        ),
-        ureq::Error::BadUri(reason) => error(
-            error_code::NOT_CONFIGURED,
-            format!("the model endpoint is not a usable URL: {reason}"),
-            false,
-        ),
-        ureq::Error::BodyExceedsLimit(limit) => error(
-            error_code::TOO_LARGE,
-            format!("the model response exceeded {limit} bytes"),
-            false,
-        ),
-        ureq::Error::Protocol(_) => error(
-            error_code::PROTOCOL,
-            "the model provider broke the HTTP protocol",
-            false,
-        ),
-        other => error(
-            error_code::NETWORK,
-            format!("the model request failed: {other}"),
-            false,
-        ),
-    };
-    AttemptError {
-        info,
-        retry_after: None,
-    }
-}
-
 /// A failure while reading the response body.
 ///
 /// The body reader reports `io::Error`, so a stalled stream and a truncated one
 /// are told apart here rather than inside the read loop.
-fn map_read_error(failure: std::io::Error) -> AttemptError {
+fn map_read_error(failure: std::io::Error) -> ErrorInfo {
     if failure
         .get_ref()
         .is_some_and(|inner| inner.is::<ureq::Error>())
     {
-        return map_transport_error(failure.into());
+        return transport_error(failure.into());
     }
     let (code, message, retryable) = match failure.kind() {
         std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => (
@@ -717,10 +636,7 @@ fn map_read_error(failure: std::io::Error) -> AttemptError {
             true,
         ),
     };
-    AttemptError {
-        info: error(code, message, retryable),
-        retry_after: None,
-    }
+    error(code, message, retryable)
 }
 
 fn read_body_limited(
@@ -879,7 +795,6 @@ impl WireUsage {
             tokens_in: self.prompt_tokens,
             tokens_out: self.completion_tokens,
             latency_ms: 0,
-            cost_estimate: None,
         }
     }
 }

@@ -2,6 +2,8 @@ use brick_chess::pieces::{PieceSet, piece_markup};
 use brick_chess::scene::{Color, Kind, index_to_name, name_to_index};
 use brick_chess::{Command, Orientation, Shape, Widget};
 
+use crate::focus::focus_soon;
+use crate::model::white_to_move;
 use crate::sound::{self, SoundEvent};
 use gloo_timers::callback::Timeout;
 use leptos::html::Div;
@@ -20,15 +22,23 @@ mod shapes;
 use ghost::*;
 pub use keybinds::*;
 use material::*;
-pub use play::piece_icon;
 use play::*;
+pub use play::{piece_icon, uci_squares};
 pub use shapes::*;
 
 // ---------------------------------------------------------------------------
 
-/// The board theme a board uses when its caller passes none (the Settings choice).
+/// The look chosen in Settings, which a board follows for every part of it the
+/// caller does not set.
 #[derive(Clone, Copy)]
-pub struct DefaultTheme(pub Signal<String>);
+pub struct BoardLook {
+    pub theme: Signal<String>,
+    pub pieces: Signal<String>,
+    pub light: Signal<String>,
+    pub dark: Signal<String>,
+    pub coords: Signal<bool>,
+    pub lang: Signal<String>,
+}
 
 #[component]
 pub fn Board(
@@ -40,11 +50,18 @@ pub fn Board(
     /// The line on the board (SAN) and its PGN, whenever the line changes.
     #[prop(optional)]
     on_moves: Option<Callback<(Vec<String>, String)>>,
-    #[prop(optional)] goto: Option<Signal<Option<(u32, usize)>>>,
-    #[prop(optional)] play: Option<Signal<Option<(u32, String)>>>,
-    #[prop(optional)] load_fen: Option<Signal<Option<(u32, String, String)>>>,
+    #[prop(optional)] goto: Option<Signal<Option<usize>>>,
+    #[prop(optional)] play: Option<Signal<Option<String>>>,
+    /// A position to show: its FEN and variant.
+    #[prop(optional)]
+    load_fen: Option<Signal<Option<(String, String)>>>,
     #[prop(optional)] on_move: Option<Callback<(String, String, String)>>,
     #[prop(optional)] on_play: Option<Callback<(String, String, String)>>,
+    /// A move from `play` ended the game: its result and the reason. The board
+    /// has the whole game, so it knows a fifth repetition and the 75-move rule,
+    /// which the position alone does not show.
+    #[prop(optional)]
+    on_game_over: Option<Callback<(String, String)>>,
     #[prop(optional)] animate_last: Option<Signal<bool>>,
     #[prop(optional)] animation_ms: Option<Signal<u32>>,
     #[prop(optional)] keybinds: Option<Signal<Keybinds>>,
@@ -82,7 +99,15 @@ pub fn Board(
     #[prop(optional)]
     resize_key: Option<&'static str>,
 ) -> impl IntoView {
+    let look = use_context::<BoardLook>();
+    let theme = theme.or_else(|| look.map(|l| l.theme));
+    let pieces = pieces.or_else(|| look.map(|l| l.pieces));
+    let light_color = light_color.or_else(|| look.map(|l| l.light));
+    let dark_color = dark_color.or_else(|| look.map(|l| l.dark));
+    let coords = coords.or_else(|| look.map(|l| l.coords));
+    let lang = lang.or_else(|| look.map(|l| l.lang));
     let widget = RwSignal::new(Widget::new());
+    let alive = crate::latest::alive();
     let lang = move || {
         lang.map(|signal| signal.get())
             .unwrap_or_else(|| "en".to_owned())
@@ -175,7 +200,7 @@ pub fn Board(
 
     if let Some(load_fen) = load_fen {
         Effect::new(move |_| {
-            if let Some((_, fen, variant)) = load_fen.get() {
+            if let Some((fen, variant)) = load_fen.get() {
                 widget.update(|w| {
                     w.apply(Command::SetVariant { variant });
                     w.apply(Command::LoadFen { fen });
@@ -184,9 +209,7 @@ pub fn Board(
         });
     }
 
-    // Saved appearance (Settings) and forced orientation (puzzles). A board given
-    // no theme follows the app's board-theme setting.
-    let theme = theme.or_else(|| use_context::<DefaultTheme>().map(|d| d.0));
+    // Saved appearance (Settings) and forced orientation (puzzles).
     if let Some(theme) = theme {
         Effect::new(move |_| {
             let value = theme.get();
@@ -262,28 +285,18 @@ pub fn Board(
     });
     let promotion_ref = NodeRef::<Div>::new();
     let focus_square = move |idx: usize| {
-        Timeout::new(0, move || {
-            if let Some(board) = board_ref.try_get_untracked().flatten()
-                && let Ok(Some(square)) =
-                    board.query_selector(&format!("[data-square='{}']", index_to_name(idx)))
-                && let Ok(square) = square.dyn_into::<web_sys::HtmlElement>()
-            {
-                let _ = square.focus();
-            }
-        })
-        .forget();
+        focus_soon(move || {
+            let board = board_ref.try_get_untracked().flatten()?;
+            let square = format!("[data-square='{}']", index_to_name(idx));
+            board.query_selector(&square).ok().flatten()
+        });
     };
     Effect::new(move |_| {
         if promo.get().is_some() {
-            Timeout::new(0, move || {
-                if let Some(dialog) = promotion_ref.try_get_untracked().flatten()
-                    && let Ok(Some(button)) = dialog.query_selector("button")
-                    && let Ok(button) = button.dyn_into::<web_sys::HtmlElement>()
-                {
-                    let _ = button.focus();
-                }
-            })
-            .forget();
+            focus_soon(move || {
+                let dialog = promotion_ref.try_get_untracked().flatten()?;
+                dialog.query_selector("button").ok().flatten()
+            });
         }
     });
 
@@ -315,6 +328,13 @@ pub fn Board(
         });
     };
 
+    // A move made on this board: played, sounded, described and reported.
+    let play_by_hand = move |uci: &str| {
+        let events = play_uci(widget, uci);
+        status.set(describe(&events));
+        report_moves(move_cb, &events);
+    };
+
     let attempt = move |from: usize, to: usize| {
         if input_disabled() {
             return;
@@ -340,23 +360,7 @@ pub fn Board(
             promo.set(Some((from, to)));
             return;
         }
-        let mv = cands
-            .iter()
-            .max_by_key(|m| if m.ends_with('q') { 1 } else { 0 })
-            .cloned()
-            .unwrap();
-        let events = apply_play(&widget, &mv);
-        if let Some(sound) = sound_for(&events) {
-            sound::play(sound);
-        }
-        status.set(describe(&events));
-        if let Some(cb) = move_cb {
-            for event in &events {
-                if let brick_chess::Event::Move { uci, san, fen, .. } = event {
-                    cb.run((uci.clone(), san.clone(), fen.clone()));
-                }
-            }
-        }
+        play_by_hand(&cands[0]);
     };
 
     let square_at = move |ev: &leptos::ev::PointerEvent| -> Option<usize> {
@@ -406,11 +410,10 @@ pub fn Board(
         }
         if let Some((x, y, size)) = square_center(from) {
             slide_ghost(&ghost_ref, size, x, y);
-            Timeout::new(120, move || {
+            later(120, alive, move || {
                 hide_ghost(&ghost_ref);
                 drag_from.set(None);
-            })
-            .forget();
+            });
         } else {
             hide_ghost(&ghost_ref);
             drag_from.set(None);
@@ -450,13 +453,12 @@ pub fn Board(
             show_ghost(&ghost_ref, &html, size, fx, fy);
             drag_from.set(Some(from));
             let ms = anim_ms();
-            Timeout::new(10, move || slide_ghost(&ghost_ref, size, tx, ty)).forget();
-            Timeout::new(ms + 15, move || {
+            later(10, alive, move || slide_ghost(&ghost_ref, size, tx, ty));
+            later(ms + 15, alive, move || {
                 attempt(from, to);
                 hide_ghost(&ghost_ref);
                 drag_from.set(None);
-            })
-            .forget();
+            });
         } else {
             attempt(from, to);
         }
@@ -594,19 +596,7 @@ pub fn Board(
             if let Some(to) = idx {
                 let empty = widget.with(|w| w.scene().board[to].is_none());
                 if empty {
-                    let uci = format!("{}@{}", role, index_to_name(to));
-                    let events = apply_play(&widget, &uci);
-                    if let Some(sound) = sound_for(&events) {
-                        sound::play(sound);
-                    }
-                    status.set(describe(&events));
-                    if let Some(cb) = move_cb {
-                        for event in &events {
-                            if let brick_chess::Event::Move { uci, san, fen, .. } = event {
-                                cb.run((uci.clone(), san.clone(), fen.clone()));
-                            }
-                        }
-                    }
+                    play_by_hand(&format!("{role}@{}", index_to_name(to)));
                 }
             }
             drop_role.set(None);
@@ -667,68 +657,56 @@ pub fn Board(
         drag_from.set(None);
     };
 
+    // Slide the piece of `uci` to its square. The time (ms) after which the
+    // move itself is due, or `None` when nothing slides.
+    let slide_move = move |uci: &str| -> Option<u32> {
+        let ms = anim_ms();
+        if ms == 0 {
+            return None;
+        }
+        let (from, to) = uci_squares(uci)?;
+        let (from, to) = (name_to_index(from)?, name_to_index(to)?);
+        let (fx, fy, size) = square_center(from)?;
+        let (tx, ty, _) = square_center(to)?;
+        let piece = widget.with_untracked(|w| w.scene().board[from])?;
+        show_ghost(
+            &ghost_ref,
+            &piece_html(piece.kind, piece.color),
+            size,
+            fx,
+            fy,
+        );
+        drag_from.set(Some(from));
+        later(10, alive, move || slide_ghost(&ghost_ref, size, tx, ty));
+        Some(ms + 15)
+    };
+    let end_slide = move || {
+        hide_ghost(&ghost_ref);
+        drag_from.set(None);
+    };
+
+    // Only `play` and `goto` are tracked: the speed, the piece set and the
+    // board element are read too, and a change in one of them must not play
+    // the last move again.
     if let Some(play) = play {
+        let play_now = move |uci: &str| {
+            let events = play_uci(widget, uci);
+            report_moves(on_play, &events);
+            if let (Some(cb), Some(over)) = (on_game_over, game_over(&events)) {
+                cb.run(over);
+            }
+        };
         Effect::new(move |_| {
-            let Some((_, uci)) = play.get() else {
+            let Some(uci) = play.get() else {
                 return;
             };
-            let squares = if uci.len() >= 4 && !uci.contains('@') {
-                name_to_index(&uci[0..2]).zip(name_to_index(&uci[2..4]))
-            } else {
-                None
-            };
-            if anim_ms() > 0
-                && let Some((from, to)) = squares
-                && let (Some((fx, fy, size)), Some((tx, ty, _)), Some(piece)) = (
-                    square_center(from),
-                    square_center(to),
-                    widget.with_untracked(|w| w.scene().board[from]),
-                )
-            {
-                let html = piece_html(piece.kind, piece.color);
-                show_ghost(&ghost_ref, &html, size, fx, fy);
-                drag_from.set(Some(from));
-                let ms = anim_ms();
-                Timeout::new(10, move || slide_ghost(&ghost_ref, size, tx, ty)).forget();
-                Timeout::new(ms + 15, move || {
-                    let mut next = widget.get_untracked();
-                    let events = next.apply(Command::Play {
-                        san: None,
-                        uci: Some(uci),
-                    });
-                    widget.set(next);
-                    if let Some(sound) = sound_for(&events) {
-                        sound::play(sound);
-                    }
-                    hide_ghost(&ghost_ref);
-                    drag_from.set(None);
-                    if let Some(cb) = on_play {
-                        for event in &events {
-                            if let brick_chess::Event::Move { uci, san, fen, .. } = event {
-                                cb.run((uci.clone(), san.clone(), fen.clone()));
-                            }
-                        }
-                    }
-                })
-                .forget();
-                return;
-            }
-            let mut next = widget.get_untracked();
-            let events = next.apply(Command::Play {
-                san: None,
-                uci: Some(uci),
+            untrack(move || match slide_move(&uci) {
+                Some(ms) => later(ms, alive, move || {
+                    end_slide();
+                    play_now(&uci);
+                }),
+                None => play_now(&uci),
             });
-            widget.set(next);
-            if let Some(sound) = sound_for(&events) {
-                sound::play(sound);
-            }
-            if let Some(cb) = on_play {
-                for event in &events {
-                    if let brick_chess::Event::Move { uci, san, fen, .. } = event {
-                        cb.run((uci.clone(), san.clone(), fen.clone()));
-                    }
-                }
-            }
         });
     }
 
@@ -851,41 +829,35 @@ pub fn Board(
     };
 
     if let Some(goto) = goto {
+        // A slide still under way must not put the board back on its ply
+        // after a newer `goto`.
+        let newest = crate::latest::Latest::new();
+        let go_to = move |index: usize| {
+            widget.update(|w| {
+                w.apply(Command::Goto { index });
+            });
+        };
         Effect::new(move |_| {
-            if let Some((_, index)) = goto.get() {
-                let current = widget.with_untracked(|w| w.history_index());
-                let ms = anim_ms();
-                if ms > 0
-                    && index == current + 1
-                    && let Some(uci) = widget.with_untracked(|w| w.move_uci_at(index))
-                    && uci.len() >= 4
-                    && !uci.contains('@')
-                    && let (Some(from), Some(to)) =
-                        (name_to_index(&uci[0..2]), name_to_index(&uci[2..4]))
-                    && let (Some((fx, fy, size)), Some((tx, ty, _)), Some(piece)) = (
-                        square_center(from),
-                        square_center(to),
-                        widget.with_untracked(|w| w.scene().board[from]),
-                    )
-                {
-                    let html = piece_html(piece.kind, piece.color);
-                    show_ghost(&ghost_ref, &html, size, fx, fy);
-                    drag_from.set(Some(from));
-                    Timeout::new(10, move || slide_ghost(&ghost_ref, size, tx, ty)).forget();
-                    Timeout::new(ms + 15, move || {
-                        widget.update(|w| {
-                            w.apply(Command::Goto { index });
-                        });
-                        hide_ghost(&ghost_ref);
-                        drag_from.set(None);
-                    })
-                    .forget();
-                    return;
+            let Some(index) = goto.get() else {
+                return;
+            };
+            untrack(move || {
+                let ticket = newest.ticket();
+                let (current, uci) =
+                    widget.with_untracked(|w| (w.history_index(), w.move_uci_at(index)));
+                let due = uci
+                    .filter(|_| index == current + 1)
+                    .and_then(|uci| slide_move(&uci));
+                match due {
+                    Some(ms) => later(ms, alive, move || {
+                        if ticket.current() {
+                            go_to(index);
+                        }
+                        end_slide();
+                    }),
+                    None => go_to(index),
                 }
-                widget.update(|w| {
-                    w.apply(Command::Goto { index });
-                });
-            }
+            });
         });
     }
 
@@ -1056,19 +1028,7 @@ pub fn Board(
                                             aria-label=piece_name(kind, color)
                                             inner_html=html
                                             on:click=move |_| {
-                                                let uci = format!("{from_name}{to_name}{letter}");
-                                                let events = apply_play(&widget, &uci);
-                                                if let Some(sound) = sound_for(&events) {
-                                                    sound::play(sound);
-                                                }
-                                                status.set(describe(&events));
-                                                if let Some(cb) = move_cb {
-                                                    for event in &events {
-                                                        if let brick_chess::Event::Move { uci, san, fen, .. } = event {
-                                                            cb.run((uci.clone(), san.clone(), fen.clone()));
-                                                        }
-                                                    }
-                                                }
+                                                play_by_hand(&format!("{from_name}{to_name}{letter}"));
                                                 promo.set(None);
                                                 focus_square(to);
                                             }
@@ -1128,40 +1088,41 @@ pub fn Board(
     };
 
     let move_rows = move || {
-        let sans = widget.with(|w| w.san_moves());
-        let current = widget.with(|w| w.history_index());
-        let mut rows = Vec::new();
-        let mut i = 0;
-        while i < sans.len() {
-            let n = i / 2 + 1;
-            let white = sans[i].clone();
-            let black = sans.get(i + 1).cloned();
-            let w_idx = i + 1;
-            let w_cls = if current == w_idx {
-                "move current"
-            } else {
-                "move"
-            };
-            let black_view = black.map(|b| {
-                let b_idx = i + 2;
-                let b_cls = if current == b_idx {
-                    "move current"
-                } else {
-                    "move"
-                };
+        let (sans, start, current) =
+            widget.with(|w| (w.san_moves(), w.initial_fen(), w.history_index()));
+        // A line Black starts leaves White's first cell empty.
+        let mut cells = vec![None; usize::from(!white_to_move(&start))];
+        cells.extend(sans.into_iter().enumerate().map(Some));
+        let rows = cells
+            .chunks(2)
+            .map(|pair| {
+                let first = pair.iter().flatten().next().map_or(0, |(ply, _)| *ply);
+                let moves = pair
+                    .iter()
+                    .map(|cell| match cell {
+                        None => view! { <span></span> }.into_any(),
+                        Some((ply, san)) => {
+                            let index = ply + 1;
+                            let class = if current == index {
+                                "move current"
+                            } else {
+                                "move"
+                            };
+                            view! {
+                                <button class=class on:click=move |_| go(index)>{san.clone()}</button>
+                            }
+                            .into_any()
+                        }
+                    })
+                    .collect_view();
                 view! {
-                    <button class=b_cls on:click=move |_| go(b_idx)>{b}</button>
+                    <div class="move-row">
+                        <span class="move-no">{crate::review::move_number(first, &start)}</span>
+                        {moves}
+                    </div>
                 }
-            });
-            rows.push(view! {
-                <div class="move-row">
-                    <span class="move-no">{format!("{n}.")}</span>
-                    <button class=w_cls on:click=move |_| go(w_idx)>{white}</button>
-                    {black_view}
-                </div>
-            });
-            i += 2;
-        }
+            })
+            .collect_view();
         view! { <div class="moves" node_ref=moves_ref>{rows}</div> }
     };
 
@@ -1524,6 +1485,18 @@ pub fn Board(
     }
 }
 
+/// Run `f` after `ms`, unless the board that asked is gone by then: a timer
+/// outlives its board (a tab switch, another Study chapter), and reading a gone
+/// board's signals panics the whole app.
+fn later(ms: u32, board: crate::latest::Ticket, f: impl FnOnce() + 'static) {
+    Timeout::new(ms, move || {
+        if board.current() {
+            f();
+        }
+    })
+    .forget();
+}
+
 thread_local! {
     static BOARD_IDS: Cell<u32> = const { Cell::new(0) };
 }
@@ -1537,25 +1510,16 @@ fn board_px_item(key: &str) -> String {
 
 /// The board width chosen with the grip for `key`, if any.
 fn read_board_px(key: &str) -> Option<f64> {
-    let storage = web_sys::window()?.local_storage().ok().flatten()?;
-    let value: f64 = storage
-        .get_item(&board_px_item(key))
-        .ok()
-        .flatten()?
-        .parse()
-        .ok()?;
+    let value: f64 = crate::store::get(&board_px_item(key))?.parse().ok()?;
     (value.is_finite() && value >= MIN_BOARD_PX).then_some(value.min(MAX_BOARD_PX))
 }
 
 fn write_board_px(key: &str, px: Option<f64>) {
-    let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
-        return;
-    };
     let item = board_px_item(key);
-    let _ = match px {
-        Some(px) => storage.set_item(&item, &format!("{px:.0}")),
-        None => storage.remove_item(&item),
-    };
+    match px {
+        Some(px) => crate::store::set(&item, &format!("{px:.0}")),
+        None => crate::store::remove(&item),
+    }
 }
 
 /// The colour a square highlight tints its square: the look's own last-move and

@@ -1,5 +1,6 @@
 //! Puzzle trainer.
 use super::*;
+use rusqlite::OptionalExtension;
 
 // ---------------------------------------------------------------------------
 // Puzzles (Lichess puzzle CSV, CC0)
@@ -108,22 +109,9 @@ impl Db {
             sql.push_str(" ORDER BY RANDOM() LIMIT 1");
         }
         let mut stmt = conn.prepare(&sql)?;
-        let row = stmt.query_row(params_from_iter(args), row_to_puzzle).ok();
-        Ok(row)
-    }
-
-    pub fn get_puzzle(&self, id: &str) -> Result<Option<Puzzle>> {
-        let conn = self.conn();
-        let row = conn
-            .query_row(
-                "SELECT id, fen, moves, rating, rating_deviation, popularity, nb_plays,
-                        themes, game_url, opening_tags
-                 FROM puzzles WHERE id = ?1",
-                params![id],
-                row_to_puzzle,
-            )
-            .ok();
-        Ok(row)
+        Ok(stmt
+            .query_row(params_from_iter(args), row_to_puzzle)
+            .optional()?)
     }
 
     /// Every theme in the puzzle set, most common first.
@@ -142,52 +130,33 @@ impl Db {
         Ok(out)
     }
 
-    /// The user's local puzzle rating (default 1500).
-    pub fn puzzle_rating(&self) -> Result<i32> {
-        let conn = self.conn();
-        let value: Option<String> = conn
-            .query_row(
-                "SELECT value FROM settings WHERE key = 'puzzle_rating'",
-                [],
-                |row| row.get(0),
-            )
-            .ok();
-        Ok(value.and_then(|v| v.parse().ok()).unwrap_or(1500))
-    }
-
     /// Record a puzzle result and update the local rating with a standard Elo
     /// step (K = 32, clamped to 400..3000). Returns (before, after).
     ///
-    /// A stored puzzle's own rating is used; the caller's figure counts only
-    /// for a puzzle this database does not hold, clamped to a sane range. The
-    /// read and the write happen under one lock, so two attempts at once
+    /// The read and the write happen under one lock, so two attempts at once
     /// cannot both start from the same rating.
-    pub fn record_puzzle_attempt(
-        &self,
-        puzzle_id: &str,
-        puzzle_rating: i32,
-        solved: bool,
-    ) -> Result<(i32, i32)> {
+    pub fn record_puzzle_attempt(&self, puzzle_id: &str, solved: bool) -> Result<(i32, i32)> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
+        let puzzle_rating: i32 = tx
+            .query_row(
+                "SELECT rating FROM puzzles WHERE id = ?1",
+                params![puzzle_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| Refusal::NotFound(format!("puzzle {puzzle_id} not found")))?;
         let before: i32 = tx
             .query_row(
                 "SELECT value FROM settings WHERE key = 'puzzle_rating'",
                 [],
                 |row| row.get::<_, String>(0),
             )
-            .ok()
+            .optional()?
             .and_then(|v| v.parse().ok())
             .unwrap_or(1500);
-        let stored: Option<i32> = tx
-            .query_row(
-                "SELECT rating FROM puzzles WHERE id = ?1",
-                params![puzzle_id],
-                |row| row.get(0),
-            )
-            .ok();
-        let opponent = stored.unwrap_or(puzzle_rating).clamp(100, 3500);
-        let after = elo_step(before, opponent, solved);
+        // An imported rating is whatever number the CSV held.
+        let after = elo_step(before, puzzle_rating.clamp(100, 3500), solved);
         tx.execute(
             "INSERT INTO puzzle_attempts (puzzle_id, solved, rating_before, rating_after)
              VALUES (?1, ?2, ?3, ?4)",

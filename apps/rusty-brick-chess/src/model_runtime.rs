@@ -8,7 +8,8 @@
 //!    installed. It also builds the venv: from the app's private Python (downloaded on demand,
 //!    pinned like everything else), or a suitable system Python; see [`crate::py_runtime`].
 //! 2. **start** runs `python -m model.serve.server` on a free loopback port, waits for
-//!    `/v1/models`, and registers (or updates) the `knightlm` provider row to that URL.
+//!    `/v1/models`, and registers (or updates) its own provider row, "KnightLM server", to
+//!    that URL.
 //! 3. **stop**, or the app exiting, ends the child. The child also watches its stdin, which
 //!    the app holds: if the app dies for any reason the pipe closes and the child exits, so
 //!    no server is left behind.
@@ -23,9 +24,10 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::panic::UnwindSafe;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -49,7 +51,9 @@ const PINNED_ADAPTER_PREFIX: &str =
 const PINNED_PYTHON_PREFIX: &str =
     "https://github.com/astral-sh/python-build-standalone/releases/download/20261123/";
 const MAX_ADAPTER_FILE: u64 = 64 * 1024 * 1024;
-const PROVIDER_LABEL: &str = "KnightLM server";
+/// How long a Python may take to import the serving packages; torch's first import is slow on
+/// some machines. One that runs out counts as not ready, and installing then rebuilds the venv.
+const IMPORT_LIMIT: Duration = Duration::from_secs(300);
 
 // --- the manifest ------------------------------------------------------------------------
 
@@ -240,14 +244,7 @@ fn fetch(url: &str, part: &Path, expected: u64, progress: &mut dyn FnMut(u64)) -
     }
     let have = std::fs::metadata(part).map(|m| m.len()).unwrap_or(0);
     let have = if have > expected { 0 } else { have };
-    let agent = ureq::Agent::new_with_config(
-        ureq::config::Config::builder()
-            .http_status_as_error(false)
-            .timeout_connect(Some(Duration::from_secs(20)))
-            .timeout_recv_response(Some(Duration::from_secs(60)))
-            .build(),
-    );
-    let mut request = agent.get(url);
+    let mut request = crate::net::resumable(crate::net::STALL).get(url);
     if have > 0 {
         request = request.header("Range", format!("bytes={have}-"));
     }
@@ -442,24 +439,54 @@ pub struct PythonInfo {
     pub cuda: bool,
 }
 
+/// What the runtime is doing. `Phase::Ready` and `Phase::NotInstalled` are never stored:
+/// `Idle` reads them off the disk.
+enum Activity {
+    Idle,
+    /// How far an install is (`Downloading`, `Verifying` or `SettingUp`).
+    Installing(Phase),
+    Starting,
+    Running(RunningChild),
+    Failed {
+        code: String,
+        message: String,
+    },
+}
+
 struct Inner {
-    phase: Phase,
-    child: Option<RunningChild>,
-    installing: bool,
+    activity: Activity,
+    /// How often the server was told to stop, so a start can tell that it was overtaken.
+    stops: u64,
     python: Option<(Instant, PythonInfo)>,
 }
 
 struct RunningChild {
     child: Child,
     /// Held open: dropping it closes the child's stdin, which makes the child exit.
-    _stdin: Option<std::process::ChildStdin>,
+    stdin: Option<std::process::ChildStdin>,
     url: String,
+}
+
+impl Drop for RunningChild {
+    fn drop(&mut self) {
+        drop(self.stdin.take());
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 pub struct Runtime {
     data_dir: PathBuf,
     config: Config,
     inner: Mutex<Inner>,
+    /// Held for the whole of a start, so a second one waits and then finds the server running.
+    starting: Mutex<()>,
+}
+
+/// Lock, taking the data back if an earlier holder panicked: it is replaced whole, never left
+/// half-changed.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 type Registry = Mutex<HashMap<PathBuf, Arc<Runtime>>>;
@@ -471,7 +498,7 @@ fn registry() -> &'static Registry {
 
 /// The runtime for an app data directory. Created from the environment on first use.
 pub fn runtime_for(data_dir: &Path) -> Result<Arc<Runtime>> {
-    let mut map = registry().lock().expect("runtime registry");
+    let mut map = lock(registry());
     if let Some(existing) = map.get(data_dir) {
         return Ok(existing.clone());
     }
@@ -484,30 +511,15 @@ pub fn runtime_for(data_dir: &Path) -> Result<Arc<Runtime>> {
 #[doc(hidden)]
 pub fn install_runtime(data_dir: &Path, config: Config) -> Arc<Runtime> {
     let runtime = Arc::new(Runtime::new(data_dir, config));
-    registry()
-        .lock()
-        .expect("runtime registry")
-        .insert(data_dir.to_path_buf(), runtime.clone());
+    lock(registry()).insert(data_dir.to_path_buf(), runtime.clone());
     runtime
 }
 
 /// Stop every managed server (the app is exiting).
 pub fn shutdown_all() {
-    let runtimes: Vec<_> = registry()
-        .lock()
-        .expect("runtime registry")
-        .values()
-        .cloned()
-        .collect();
+    let runtimes: Vec<_> = lock(registry()).values().cloned().collect();
     for runtime in runtimes {
         runtime.stop();
-    }
-}
-
-fn err(code: &str, message: impl Into<String>) -> Phase {
-    Phase::Error {
-        code: code.to_string(),
-        message: message.into(),
     }
 }
 
@@ -524,17 +536,47 @@ fn coded(code: &str, message: impl Into<String>) -> anyhow::Error {
     anyhow::Error::new(Coded(code.to_string(), message.into()))
 }
 
+fn stopped_while_starting() -> anyhow::Error {
+    coded(
+        "start_cancelled",
+        "The model was stopped while it was starting.",
+    )
+}
+
+/// What a failed step leaves behind for the next status: the error's own code, else `code`.
+fn failed(error: &anyhow::Error, code: &str) -> Activity {
+    match error.downcast_ref::<Coded>() {
+        Some(Coded(code, message)) => Activity::Failed {
+            code: code.clone(),
+            message: message.clone(),
+        },
+        None => Activity::Failed {
+            code: code.to_string(),
+            message: format!("{error:#}"),
+        },
+    }
+}
+
+/// The provider row the managed server owns. One a person added under another label is theirs:
+/// it is neither repointed nor reported.
+fn managed_row(rows: &[rbc_db::ProviderRow]) -> Option<&rbc_db::ProviderRow> {
+    rows.iter().find(|row| {
+        row.kind == crate::providers::KNIGHTLM_KIND
+            && row.label == crate::providers::KNIGHTLM_PRESET_LABEL
+    })
+}
+
 impl Runtime {
     fn new(data_dir: &Path, config: Config) -> Runtime {
         Runtime {
             data_dir: data_dir.to_path_buf(),
             config,
             inner: Mutex::new(Inner {
-                phase: Phase::NotInstalled,
-                child: None,
-                installing: false,
+                activity: Activity::Idle,
+                stops: 0,
                 python: None,
             }),
+            starting: Mutex::new(()),
         }
     }
 
@@ -575,49 +617,43 @@ impl Runtime {
             })
     }
 
-    fn child_alive(inner: &mut Inner) -> bool {
-        match inner.child.as_mut() {
-            Some(running) => match running.child.try_wait() {
-                Ok(None) => true,
-                _ => {
-                    inner.child = None;
-                    false
-                }
-            },
-            None => false,
+    /// The state, after noticing a server that has exited on its own.
+    fn inner(&self) -> MutexGuard<'_, Inner> {
+        let mut inner = lock(&self.inner);
+        if let Activity::Running(running) = &mut inner.activity
+            && !matches!(running.child.try_wait(), Ok(None))
+        {
+            inner.activity = Activity::Failed {
+                code: "server_exited".into(),
+                message: "The model server stopped unexpectedly. Press Play to start it again."
+                    .into(),
+            };
         }
+        inner
     }
 
     /// The state, derived from the live process and the disk when nothing is in flight.
     pub fn phase(&self) -> Phase {
-        let mut inner = self.inner.lock().expect("runtime lock");
-        let alive = Self::child_alive(&mut inner);
-        if !alive && matches!(inner.phase, Phase::Running { .. }) {
-            inner.phase = err(
-                "server_exited",
-                "The model server stopped unexpectedly. Press Play to start it again.",
-            );
-        }
-        if inner.installing || matches!(inner.phase, Phase::Starting | Phase::Error { .. }) {
-            return inner.phase.clone();
-        }
-        if alive {
-            let url = inner
-                .child
-                .as_ref()
-                .map(|c| c.url.clone())
-                .unwrap_or_default();
-            return Phase::Running { url };
-        }
-        if self.files_installed() {
-            Phase::Ready
-        } else {
-            Phase::NotInstalled
+        match &self.inner().activity {
+            Activity::Installing(progress) => progress.clone(),
+            Activity::Starting => Phase::Starting,
+            Activity::Running(running) => Phase::Running {
+                url: running.url.clone(),
+            },
+            Activity::Failed { code, message } => Phase::Error {
+                code: code.clone(),
+                message: message.clone(),
+            },
+            Activity::Idle if self.files_installed() => Phase::Ready,
+            Activity::Idle => Phase::NotInstalled,
         }
     }
 
+    /// Report how far the install is.
     fn set_phase(&self, phase: Phase) {
-        self.inner.lock().expect("runtime lock").phase = phase;
+        if let Activity::Installing(progress) = &mut self.inner().activity {
+            *progress = phase;
+        }
     }
 
     // --- python ---
@@ -676,7 +712,7 @@ impl Runtime {
     /// Probe the Python the runtime would use, cached for a short while.
     pub fn python_info(&self, fresh: bool) -> PythonInfo {
         if !fresh {
-            let inner = self.inner.lock().expect("runtime lock");
+            let inner = self.inner();
             if let Some((when, info)) = &inner.python
                 && when.elapsed() < Duration::from_secs(60)
             {
@@ -706,25 +742,16 @@ impl Runtime {
             if kind != Kind::Venv {
                 found.get_or_insert_with(|| candidate.clone());
             }
-            let ready = Command::new(&candidate)
-                .args(["-c", self.imports()])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success());
-            if ready {
+            let runs = |script: &str| {
+                py_runtime::output_within(
+                    Command::new(&candidate).args(["-c", script]),
+                    IMPORT_LIMIT,
+                )
+                .is_ok_and(|output| output.status.success())
+            };
+            if runs(self.imports()) {
                 let cuda = !self.config.fake
-                    && Command::new(&candidate)
-                        .args([
-                            "-c",
-                            "import sys, torch; sys.exit(0 if torch.cuda.is_available() else 1)",
-                        ])
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .status()
-                        .is_ok_and(|s| s.success());
+                    && runs("import sys, torch; sys.exit(0 if torch.cuda.is_available() else 1)");
                 info = PythonInfo {
                     found: true,
                     path: Some(candidate.display().to_string()),
@@ -740,7 +767,7 @@ impl Runtime {
             info.found = true;
             info.path = Some(path.display().to_string());
         }
-        self.inner.lock().expect("runtime lock").python = Some((Instant::now(), info.clone()));
+        self.inner().python = Some((Instant::now(), info.clone()));
         info
     }
 
@@ -1038,38 +1065,46 @@ impl Runtime {
     /// Start installing in the background. Returns at once; poll [`Runtime::phase`].
     pub fn install(self: &Arc<Self>) -> Result<()> {
         {
-            let mut inner = self.inner.lock().expect("runtime lock");
-            ensure!(!inner.installing, "the model is already being installed");
-            ensure!(
-                inner.child.is_none(),
-                "stop the model before reinstalling it"
-            );
-            inner.installing = true;
-            inner.phase = Phase::Downloading {
+            let mut inner = self.inner();
+            let busy = match &inner.activity {
+                Activity::Installing(_) => Some("the model is already being installed"),
+                Activity::Starting => {
+                    Some("wait for the model to finish starting before reinstalling it")
+                }
+                Activity::Running(_) => Some("stop the model before reinstalling it"),
+                Activity::Idle | Activity::Failed { .. } => None,
+            };
+            if let Some(reason) = busy {
+                return Err(coded("busy", reason));
+            }
+            inner.activity = Activity::Installing(Phase::Downloading {
                 bytes: 0,
                 total: self.config.manifest.total_bytes(),
                 file: String::new(),
-            };
+            });
         }
         let me = self.clone();
-        std::thread::spawn(move || {
-            let result = me.run_install();
-            let mut inner = me.inner.lock().expect("runtime lock");
-            inner.installing = false;
-            inner.phase = match result {
-                Ok(()) => Phase::Ready,
-                Err(error) => match error.downcast_ref::<Coded>() {
-                    Some(Coded(code, message)) => err(code, message.clone()),
-                    None => err("install_failed", format!("{error:#}")),
-                },
-            };
-            if matches!(inner.phase, Phase::Ready) {
-                // Derived from disk from now on.
-                inner.phase = Phase::NotInstalled;
+        std::thread::Builder::new()
+            .spawn(move || me.record_install(|| me.run_install()))
+            .inspect_err(|_| self.inner().activity = Activity::Idle)
+            .context("could not start installing the model")?;
+        Ok(())
+    }
+
+    /// Run the install and store how it ended. A panic is a failure like any other: left
+    /// unrecorded, it would read as "installing" until the app is restarted.
+    fn record_install(&self, install: impl FnOnce() -> Result<()> + UnwindSafe) {
+        let result = std::panic::catch_unwind(install).unwrap_or_else(|_| {
+            bail!("The install stopped unexpectedly. Press Get the model again.")
+        });
+        let mut inner = self.inner();
+        match result {
+            Ok(()) => {
+                inner.activity = Activity::Idle;
                 inner.python = None;
             }
-        });
-        Ok(())
+            Err(error) => inner.activity = failed(&error, "install_failed"),
+        }
     }
 
     /// Install and wait (tests, and the thread above).
@@ -1221,43 +1256,50 @@ impl Runtime {
 
     // --- start / stop ---
 
-    /// Start the server and register it as the `knightlm` provider. Returns its base URL.
+    /// Start the server and register it as a provider. Returns its base URL.
     pub fn start(&self, db: &rbc_db::Db) -> Result<String> {
+        let stops = self.inner().stops;
+        let _one_at_a_time = lock(&self.starting);
         {
-            let mut inner = self.inner.lock().expect("runtime lock");
-            if Self::child_alive(&mut inner)
-                && let Some(running) = inner.child.as_ref()
-            {
-                let url = running.url.clone();
-                drop(inner);
-                self.register(db, &url)?;
-                return Ok(url);
+            let mut inner = self.inner();
+            if inner.stops != stops {
+                return Err(stopped_while_starting());
             }
-            ensure!(!inner.installing, "the model is still being installed");
-            inner.phase = Phase::Starting;
-        }
-        let result = self.spawn_and_wait();
-        match result {
-            Ok((running, url)) => {
-                {
-                    let mut inner = self.inner.lock().expect("runtime lock");
-                    inner.child = Some(running);
-                    inner.phase = Phase::Running { url: url.clone() };
+            match &inner.activity {
+                Activity::Running(running) => {
+                    let url = running.url.clone();
+                    drop(inner);
+                    self.register(db, &url)?;
+                    return Ok(url);
                 }
+                Activity::Installing(_) => {
+                    return Err(coded("busy", "the model is still being installed"));
+                }
+                _ => inner.activity = Activity::Starting,
+            }
+        }
+        let started = self.spawn_and_wait(stops);
+        let mut inner = self.inner();
+        if inner.stops != stops {
+            return Err(stopped_while_starting());
+        }
+        match started {
+            Ok(running) => {
+                let url = running.url.clone();
+                inner.activity = Activity::Running(running);
+                drop(inner);
                 self.register(db, &url)?;
                 Ok(url)
             }
             Err(error) => {
-                self.set_phase(match error.downcast_ref::<Coded>() {
-                    Some(Coded(code, message)) => err(code, message.clone()),
-                    None => err("start_failed", format!("{error:#}")),
-                });
+                inner.activity = failed(&error, "start_failed");
                 Err(error)
             }
         }
     }
 
-    fn spawn_and_wait(&self) -> Result<(RunningChild, String)> {
+    /// Spawn the server and wait until it answers, giving up once a stop came after `stops`.
+    fn spawn_and_wait(&self, stops: u64) -> Result<RunningChild> {
         if !self.files_installed() {
             return Err(coded(
                 "not_installed",
@@ -1309,13 +1351,16 @@ runpy.run_module(m,run_name='__main__',alter_sys=True)\n";
         let stdin = child.stdin.take();
         let mut running = RunningChild {
             child,
-            _stdin: stdin,
+            stdin,
             url: format!("http://127.0.0.1:{port}/v1"),
         };
         let limit = if self.config.fake { 60 } else { 300 };
         let deadline = Instant::now() + Duration::from_secs(limit);
         let probe = format!("{}/models", running.url);
         loop {
+            if self.inner().stops != stops {
+                return Err(stopped_while_starting());
+            }
             if let Ok(Some(status)) = running.child.try_wait() {
                 return Err(coded(
                     "server_exited",
@@ -1325,12 +1370,9 @@ runpy.run_module(m,run_name='__main__',alter_sys=True)\n";
                 ));
             }
             if http_ok(&probe) {
-                let url = running.url.clone();
-                return Ok((running, url));
+                return Ok(running);
             }
             if Instant::now() > deadline {
-                let _ = running.child.kill();
-                let _ = running.child.wait();
                 return Err(coded(
                     "start_timeout",
                     "The model server did not become ready in time.",
@@ -1340,66 +1382,53 @@ runpy.run_module(m,run_name='__main__',alter_sys=True)\n";
         }
     }
 
-    /// Point the `knightlm` provider row at the running server, adding the row if absent.
+    /// Point the managed provider row at the running server, adding it if absent.
     fn register(&self, db: &rbc_db::Db, url: &str) -> Result<()> {
-        let rows = db.list_providers()?;
-        let row = rows
-            .iter()
-            .find(|row| row.kind == crate::providers::KNIGHTLM_KIND && row.label == PROVIDER_LABEL)
-            .or_else(|| {
-                rows.iter()
-                    .find(|row| row.kind == crate::providers::KNIGHTLM_KIND)
-            });
-        match row {
+        match managed_row(&db.list_providers()?) {
             Some(row) if row.base_url == url => {}
             Some(row) => {
                 db.update_provider(&row.id, None, Some(url), None)?;
             }
             None => {
-                db.add_provider(PROVIDER_LABEL, crate::providers::KNIGHTLM_KIND, url, None)?;
+                db.add_provider(
+                    crate::providers::KNIGHTLM_PRESET_LABEL,
+                    crate::providers::KNIGHTLM_KIND,
+                    url,
+                    None,
+                )?;
             }
         }
         Ok(())
     }
 
-    /// The id of the registered `knightlm` provider row, if any.
+    /// The id of the managed provider row, if it is registered.
     pub fn provider_id(&self, db: &rbc_db::Db) -> Option<String> {
-        db.list_providers()
-            .ok()?
-            .into_iter()
-            .find(|row| row.kind == crate::providers::KNIGHTLM_KIND)
-            .map(|row| row.id)
+        managed_row(&db.list_providers().ok()?).map(|row| row.id.clone())
     }
 
+    /// End the server, or the start in flight.
     pub fn stop(&self) {
-        let mut inner = self.inner.lock().expect("runtime lock");
-        if let Some(mut running) = inner.child.take() {
-            drop(running._stdin.take());
-            let _ = running.child.kill();
-            let _ = running.child.wait();
-        }
-        if matches!(inner.phase, Phase::Running { .. } | Phase::Starting) {
-            inner.phase = Phase::NotInstalled;
+        let mut inner = self.inner();
+        inner.stops += 1;
+        if matches!(inner.activity, Activity::Running(_) | Activity::Starting) {
+            inner.activity = Activity::Idle;
         }
     }
 
     /// The process id of the running server (tests).
     #[doc(hidden)]
     pub fn child_pid(&self) -> Option<u32> {
-        self.inner
-            .lock()
-            .expect("runtime lock")
-            .child
-            .as_ref()
-            .map(|c| c.child.id())
+        match &self.inner().activity {
+            Activity::Running(running) => Some(running.child.id()),
+            _ => None,
+        }
     }
 
     /// Let go of the server the way a dying app would: close its stdin and do nothing else (tests).
     #[doc(hidden)]
     pub fn abandon(&self) {
-        let mut inner = self.inner.lock().expect("runtime lock");
-        if let Some(running) = inner.child.as_mut() {
-            drop(running._stdin.take());
+        if let Activity::Running(running) = &mut self.inner().activity {
+            drop(running.stdin.take());
         }
     }
 
@@ -1431,17 +1460,6 @@ runpy.run_module(m,run_name='__main__',alter_sys=True)\n";
     }
 }
 
-impl Drop for Runtime {
-    fn drop(&mut self) {
-        if let Ok(mut inner) = self.inner.lock()
-            && let Some(mut running) = inner.child.take()
-        {
-            let _ = running.child.kill();
-            let _ = running.child.wait();
-        }
-    }
-}
-
 /// The last `lines` non-empty lines of some output, for an error a person can read.
 fn tail_text(bytes: &[u8], lines: usize) -> String {
     let text = String::from_utf8_lossy(bytes);
@@ -1453,69 +1471,103 @@ fn tail_text(bytes: &[u8], lines: usize) -> String {
 }
 
 fn http_ok(url: &str) -> bool {
-    ureq::Agent::new_with_config(
-        ureq::config::Config::builder()
-            .timeout_global(Some(Duration::from_secs(2)))
-            .build(),
-    )
-    .get(url)
-    .call()
-    .is_ok()
+    crate::net::agent(Duration::from_secs(2))
+        .get(url)
+        .call()
+        .is_ok()
 }
 
 // --- HTTP ---------------------------------------------------------------------------------------
 
 fn runtime(state: &AppState) -> Result<Arc<Runtime>, ApiError> {
-    runtime_for(&state.data_dir).map_err(|e| ApiError::BadRequest(format!("{e:#}")))
+    Ok(runtime_for(&state.data_dir)?)
+}
+
+/// Run work off the async workers: it probes Python, waits on processes and reads the database.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| ApiError::Internal(anyhow!(e)))
+}
+
+/// A failed start or install as the client sees it. What the runtime's state does not allow is a
+/// conflict; a server that could not be brought up is a failure upstream.
+fn refusal(error: anyhow::Error) -> ApiError {
+    match error.downcast_ref::<Coded>() {
+        Some(Coded(code, message)) => match code.as_str() {
+            "busy" | "not_installed" | "start_cancelled" => ApiError::Conflict(message.clone()),
+            _ => ApiError::Upstream(message.clone()),
+        },
+        None => ApiError::Internal(error),
+    }
 }
 
 /// `GET /api/knightlm/runtime`
 pub async fn get_status(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let runtime = runtime(&state)?;
-    let db = state.db.clone();
-    let status = tokio::task::spawn_blocking(move || runtime.status_json(&db))
-        .await
-        .map_err(|e| ApiError::Internal(anyhow!(e)))?;
-    Ok(Json(status))
+    Ok(Json(
+        blocking(move || runtime.status_json(&state.db)).await?,
+    ))
 }
 
 /// `POST /api/knightlm/runtime/install` (returns at once; poll the status)
 pub async fn post_install(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let runtime = runtime(&state)?;
-    let started = runtime.clone();
-    tokio::task::spawn_blocking(move || started.install())
-        .await
-        .map_err(|e| ApiError::Internal(anyhow!(e)))?
-        .map_err(|e| ApiError::BadRequest(format!("{e:#}")))?;
-    let db = state.db.clone();
-    Ok(Json(runtime.status_json(&db)))
+    blocking(move || {
+        runtime.install()?;
+        Ok(Json(runtime.status_json(&state.db)))
+    })
+    .await?
+    .map_err(refusal)
 }
 
 /// `POST /api/knightlm/runtime/start` (waits until the server answers, then registers it)
 pub async fn post_start(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let runtime = runtime(&state)?;
-    let db = state.db.clone();
-    let started = runtime.clone();
-    let db2 = db.clone();
-    tokio::task::spawn_blocking(move || started.start(&db2))
-        .await
-        .map_err(|e| ApiError::Internal(anyhow!(e)))?
-        .map_err(|e| {
-            ApiError::BadRequest(match e.downcast_ref::<Coded>() {
-                Some(coded) => coded.1.clone(),
-                None => format!("{e:#}"),
-            })
-        })?;
-    Ok(Json(runtime.status_json(&db)))
+    blocking(move || {
+        runtime.start(&state.db)?;
+        Ok(Json(runtime.status_json(&state.db)))
+    })
+    .await?
+    .map_err(refusal)
 }
 
 /// `POST /api/knightlm/runtime/stop`
 pub async fn post_stop(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let runtime = runtime(&state)?;
-    let db = state.db.clone();
-    let stopper = runtime.clone();
-    tokio::task::spawn_blocking(move || stopper.stop())
-        .await
-        .map_err(|e| ApiError::Internal(anyhow!(e)))?;
-    Ok(Json(runtime.status_json(&db)))
+    Ok(Json(
+        blocking(move || {
+            runtime.stop();
+            runtime.status_json(&state.db)
+        })
+        .await?,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_install_that_panics_is_a_failure_not_an_endless_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            manifest: Manifest::pinned(),
+            unpinned: false,
+            fake: true,
+            dev_base_dir: None,
+            python: None,
+            code_dir: None,
+        };
+        let runtime = Runtime::new(dir.path(), config);
+        runtime.inner().activity = Activity::Installing(Phase::Verifying);
+        runtime.record_install(|| panic!("no thread to read pip's output"));
+        let phase = runtime.phase();
+        assert!(
+            matches!(&phase, Phase::Error { code, .. } if code == "install_failed"),
+            "{phase:?}"
+        );
+    }
 }

@@ -27,7 +27,6 @@ use axum::{
     routing::{get, post},
 };
 use tower_http::services::{ServeDir, ServeFile};
-use tower_http::trace::TraceLayer;
 
 /// Assets as built in the source tree (fallback for `cargo run`).
 pub const COMPILE_STATIC_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/frontend/public");
@@ -103,12 +102,7 @@ pub fn router(state: api::AppState) -> Router {
             "/api/workspaces",
             get(domain_api::list_workspaces).post(domain_api::create_workspace),
         )
-        .route(
-            "/api/workspaces/{id}",
-            get(domain_api::get_workspace)
-                .patch(domain_api::update_workspace)
-                .delete(domain_api::delete_workspace),
-        )
+        .route("/api/workspaces/{id}", get(domain_api::get_workspace))
         .route("/api/workspaces/{id}/boards", get(domain_api::list_boards))
         .route("/api/boards", post(domain_api::create_board))
         .route(
@@ -371,10 +365,6 @@ pub fn router(state: api::AppState) -> Router {
                 .patch(api::update_game)
                 .delete(api::delete_game),
         )
-        .route(
-            "/api/games/{id}/moves",
-            axum::routing::post(api::update_moves),
-        )
         .route("/api/games/{id}/moves/truncate", post(api::truncate_moves))
         .route("/api/games/{id}/tree", axum::routing::put(api::update_tree))
         .route("/api/games/{id}/tree/delete", post(api::delete_tree_node))
@@ -405,7 +395,6 @@ pub fn router(state: api::AppState) -> Router {
         .route("/api/tablebase", get(api::tablebase))
         .route("/api/puzzles/next", get(api::next_puzzle))
         .route("/api/puzzles/themes", get(api::puzzle_themes))
-        .route("/api/puzzles/{id}", get(api::get_puzzle))
         .route("/api/puzzles/attempts", get(api::puzzle_attempts))
         .route("/api/puzzles/attempt", post(api::puzzle_attempt))
         .route("/api/puzzles/import", post(api::import_puzzles))
@@ -415,7 +404,6 @@ pub fn router(state: api::AppState) -> Router {
         .route("/api/report", post(api::report))
         .route("/api/chat", post(api::chat))
         .fallback_service(ServeDir::new(static_dir).fallback(ServeFile::new(index)))
-        .layer(TraceLayer::new_for_http())
         .with_state(state)
 }
 

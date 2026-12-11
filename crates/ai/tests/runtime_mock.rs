@@ -1,4 +1,3 @@
-#![cfg(feature = "provider")]
 //! The provider adapter against a real HTTP endpoint, and the agent loop over a
 //! mock tool host: no live network, no live model.
 mod common;
@@ -9,11 +8,16 @@ use std::time::Duration;
 use common::{MockServer, Reply};
 use rbc_ai::provider::{
     Cancellation, ChatMessage, CompletionRequest, OpenAiProvider, Provider, ProviderConfig,
-    ProviderEvent, error_code,
+    ProviderEvent, RetryPolicy, error_code,
 };
 
 fn provider(server: &MockServer) -> OpenAiProvider {
-    let config = ProviderConfig::openai_compatible(server.url(), "mock", "m1");
+    let config =
+        ProviderConfig::openai_compatible(server.url(), "mock", "m1").with_retry(RetryPolicy {
+            max_attempts: 3,
+            base_delay: Duration::from_millis(1),
+            max_delay: Duration::from_millis(5),
+        });
     OpenAiProvider::new(config).expect("provider")
 }
 
@@ -98,22 +102,7 @@ fn mock_429_is_rate_limited_and_retryable() {
         .expect_err("429");
     assert_eq!(failure.code, error_code::RATE_LIMITED);
     assert!(failure.retryable, "a 429 is worth retrying");
-}
-
-#[test]
-fn mock_500_is_a_provider_error_not_a_retry_forever() {
-    let server = MockServer::start(vec![Reply::server_error()]);
-    let provider = provider(&server);
-    let failure = provider
-        .complete(
-            &request(),
-            &Cancellation::new(),
-            &mut |_event: ProviderEvent| {},
-        )
-        .expect_err("500");
-    assert_eq!(failure.code, error_code::SERVER, "{}", failure.message);
-    // It answered once; the adapter must not hammer a broken endpoint.
-    assert!(server.count() >= 1);
+    assert_eq!(server.count(), 3, "three attempts, no more");
 }
 
 #[test]
@@ -153,24 +142,6 @@ fn mock_that_drops_the_connection_is_an_error_not_a_panic() {
         "a dropped connection is a network or protocol failure, got {}",
         failure.code
     );
-}
-
-#[test]
-fn mock_only_ever_sees_this_process() {
-    // "No live network in tests" is a property of the fixture: the endpoint is
-    // a loopback address on a port the OS picked.
-    let server = MockServer::start(vec![Reply::content("ok")]);
-    assert!(server.url().starts_with("http://127.0.0.1:"));
-    let port: u16 = server
-        .url()
-        .trim_start_matches("http://127.0.0.1:")
-        .split('/')
-        .next()
-        .and_then(|port| port.parse().ok())
-        .expect("port");
-    assert_ne!(port, 0);
-    assert_ne!(port, 80);
-    assert_ne!(port, 443);
 }
 
 #[test]

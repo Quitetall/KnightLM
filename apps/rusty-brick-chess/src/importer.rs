@@ -8,8 +8,14 @@
 use anyhow::{Context, Result, bail};
 use rbc_db::Db;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
+
+/// The blank line before the next game's first tag.
+const GAME_SEPARATOR: &[u8] = b"\n\n[Event ";
+/// Far above any real game. A longer one is skipped, so input without
+/// separators cannot fill memory.
+const MAX_GAME_BYTES: usize = 4 << 20;
 
 #[derive(Debug, Default, Clone)]
 pub struct DumpFilters {
@@ -74,6 +80,7 @@ pub fn import_dump(options: &DumpOptions, filters: &DumpFilters) -> Result<()> {
     let mut skipped: u64 = 0;
     let mut pending = 0usize;
     let mut done = false;
+    let mut oversized = false;
 
     db.begin_bulk()?;
     while !done {
@@ -81,25 +88,37 @@ pub fn import_dump(options: &DumpOptions, filters: &DumpFilters) -> Result<()> {
         if read == 0 {
             done = true;
         } else {
-            buffer.extend_from_slice(&chunk[..read]);
+            // Without '\r', a CRLF dump splits on the same separator.
+            buffer.extend(chunk[..read].iter().copied().filter(|&byte| byte != b'\r'));
         }
 
-        // Games are separated by a blank line before the next `[Event `.
-        while let Some(index) = find(&buffer, b"\n\n[Event ") {
-            let game = String::from_utf8_lossy(&buffer[..index]).into_owned();
-            buffer.drain(..index + 2);
+        loop {
+            let end = match find(&buffer, GAME_SEPARATOR) {
+                Some(index) => index,
+                None if done && !buffer.is_empty() => buffer.len(),
+                None => break,
+            };
+            let game = String::from_utf8_lossy(&buffer[..end]).into_owned();
+            buffer.drain(..(end + 2).min(buffer.len()));
             seen += 1;
+            if std::mem::take(&mut oversized) {
+                skipped += 1;
+                continue;
+            }
             if !matches(&game, filters) {
                 continue;
             }
             matched += 1;
             match db.import_pgn_lenient_opts(&game, None, options.index_positions) {
-                Ok((_ids, misses)) => {
-                    imported += 1;
+                Ok((ids, misses)) => {
+                    imported += ids.len() as u64;
                     skipped += misses as u64;
-                    pending += 1;
+                    pending += ids.len();
                 }
-                Err(_) => skipped += 1,
+                // Only an unreadable game may be skipped. After a failed write the
+                // rest would fail too, and the run would still report success.
+                Err(error) if error.is::<rbc_db::Refusal>() => skipped += 1,
+                Err(error) => return Err(error.context("store a game")),
             }
             if options.max_games > 0 && imported as usize >= options.max_games {
                 done = true;
@@ -111,22 +130,10 @@ pub fn import_dump(options: &DumpOptions, filters: &DumpFilters) -> Result<()> {
                 pending = 0;
             }
         }
-        if done && !buffer.is_empty() {
-            let game = String::from_utf8_lossy(&buffer).into_owned();
-            buffer.clear();
-            seen += 1;
-            let under_cap = options.max_games == 0 || (imported as usize) < options.max_games;
-            if under_cap && matches(&game, filters) {
-                matched += 1;
-                if let Ok((_ids, misses)) =
-                    db.import_pgn_lenient_opts(&game, None, options.index_positions)
-                {
-                    imported += 1;
-                    skipped += misses as u64;
-                } else {
-                    skipped += 1;
-                }
-            }
+        if buffer.len() > MAX_GAME_BYTES {
+            // Drop what there is of it, but not a separator that was cut in half.
+            buffer.drain(..buffer.len() - (GAME_SEPARATOR.len() - 1));
+            oversized = true;
         }
         if last_report.elapsed() >= Duration::from_secs(5) {
             let elapsed = started.elapsed().as_secs_f64().max(0.001);
@@ -139,11 +146,11 @@ pub fn import_dump(options: &DumpOptions, filters: &DumpFilters) -> Result<()> {
         }
     }
     db.commit_bulk()?;
-    eprintln!("  building indexes…");
-    db.ensure_indexes()?;
+    eprintln!("  updating the player and event lists…");
+    db.finish_bulk()?;
     if options.index_positions {
         eprintln!("  building opening index…");
-        let rows = db.build_opening_index(12)?;
+        let rows = db.build_opening_index()?;
         eprintln!("  opening index: {rows} continuations");
     }
 
@@ -171,10 +178,7 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 fn matches(game: &str, filters: &DumpFilters) -> bool {
-    let header_end = game
-        .find("\n\n1.")
-        .or_else(|| game.find("\n\n1..."))
-        .unwrap_or(game.len());
+    let header_end = game.find("\n\n1.").unwrap_or(game.len());
     let header = &game[..header_end];
     let tag = |name: &str| -> Option<&str> {
         let needle = format!("[{name} \"");
@@ -236,11 +240,6 @@ fn matches(game: &str, filters: &DumpFilters) -> bool {
     true
 }
 
-/// Path of the example slice created from the bundled dump location.
-pub fn default_slice_path(data_dir: &Path) -> PathBuf {
-    data_dir.join("september-2026-slice.db")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -272,41 +271,45 @@ mod tests {
         )
     }
 
-    fn write_dump(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("rbc-import-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let dump = dir.join("slice.pgn.zst");
-        let compressed = zstd::stream::encode_all(sample_pgn().as_bytes(), 3).unwrap();
-        std::fs::write(&dump, compressed).unwrap();
-        let db = dir.join("out.db");
-        (dump, db)
+    /// Compress `pgn` as a dump and import it into a new database.
+    fn import(
+        pgn: &str,
+        configure: impl FnOnce(&mut DumpOptions),
+        filters: &DumpFilters,
+    ) -> (tempfile::TempDir, Db) {
+        let dir = tempfile::tempdir().unwrap();
+        let dump = dir.path().join("slice.pgn.zst");
+        std::fs::write(&dump, zstd::stream::encode_all(pgn.as_bytes(), 3).unwrap()).unwrap();
+        let db_path = dir.path().join("out.db");
+        let mut options = DumpOptions::new(&dump, &db_path);
+        configure(&mut options);
+        import_dump(&options, filters).unwrap();
+        let db = Db::open(&db_path.display().to_string()).unwrap();
+        (dir, db)
+    }
+
+    fn total(db: &Db) -> i64 {
+        db.query(&GameQuery::default()).unwrap().total
     }
 
     #[test]
     fn imports_a_capped_slice() {
-        let (dump, db_path) = write_dump("cap");
-        let mut options = DumpOptions::new(&dump, &db_path);
-        options.max_games = 2;
-        import_dump(&options, &DumpFilters::default()).unwrap();
-
-        let db = Db::open(&db_path.display().to_string()).unwrap();
-        let all = db.query(&GameQuery::default()).unwrap();
-        assert_eq!(all.total, 2);
+        let (_dir, db) = import(
+            &sample_pgn(),
+            |options| options.max_games = 2,
+            &DumpFilters::default(),
+        );
+        assert_eq!(total(&db), 2);
     }
 
     #[test]
     fn filters_by_player_and_date() {
-        let (dump, db_path) = write_dump("player");
-        let mut options = DumpOptions::new(&dump, &db_path);
-        options.max_games = 0;
         let filters = DumpFilters {
             player: Some("alpha".into()),
             date_from: Some("2026-09-01".into()),
             ..DumpFilters::default()
         };
-        import_dump(&options, &filters).unwrap();
-
-        let db = Db::open(&db_path.display().to_string()).unwrap();
+        let (_dir, db) = import(&sample_pgn(), |_| {}, &filters);
         let all = db.query(&GameQuery::default()).unwrap();
         assert_eq!(all.total, 2);
         assert!(
@@ -317,14 +320,34 @@ mod tests {
     }
 
     #[test]
-    fn indexing_makes_positions_searchable() {
-        let (dump, db_path) = write_dump("index");
-        let mut options = DumpOptions::new(&dump, &db_path);
-        options.max_games = 0;
-        options.index_positions = true;
-        import_dump(&options, &DumpFilters::default()).unwrap();
+    fn a_crlf_dump_is_split_and_filtered_game_by_game() {
+        let filters = DumpFilters {
+            player: Some("alpha".into()),
+            ..DumpFilters::default()
+        };
+        let crlf = sample_pgn().replace('\n', "\r\n");
+        let (_dir, db) = import(&crlf, |_| {}, &filters);
+        assert_eq!(total(&db), 2);
+    }
 
-        let db = Db::open(&db_path.display().to_string()).unwrap();
+    #[test]
+    fn a_game_too_long_to_be_real_is_skipped_and_the_rest_still_import() {
+        let long = format!(
+            "[Event \"Long\"]\n[White \"L\"]\n[Black \"M\"]\n[Result \"1-0\"]\n\n1. e4 {{{}}} e5 1-0\n\n",
+            "word ".repeat(MAX_GAME_BYTES / 4)
+        );
+        let dump = format!("{}{long}{}", sample_pgn(), sample_pgn());
+        let (_dir, db) = import(&dump, |_| {}, &DumpFilters::default());
+        assert_eq!(total(&db), 6);
+    }
+
+    #[test]
+    fn indexing_makes_positions_searchable() {
+        let (_dir, db) = import(
+            &sample_pgn(),
+            |options| options.index_positions = true,
+            &DumpFilters::default(),
+        );
         let fen = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2";
         let hits = db.search_position_variant(fen, "standard").unwrap();
         assert!(

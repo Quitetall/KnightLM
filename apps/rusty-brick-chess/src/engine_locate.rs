@@ -116,13 +116,6 @@ pub const NO_ENGINE: &str = "No chess engine found. The installer ships Stockfis
 mod tests {
     use super::*;
 
-    fn tree(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rbc-engine-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     fn touch(path: &Path) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, b"x").unwrap();
@@ -130,51 +123,52 @@ mod tests {
 
     #[test]
     fn the_environment_wins_even_over_a_bundled_binary() {
-        let root = tree("env");
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
         touch(&root.join("engine/stockfish"));
         let found = resolve(Some("/opt/mine/sf"), &[root.join("engine")], false).unwrap();
         assert_eq!(found.source, Source::Env);
         assert_eq!(found.path, Path::new("/opt/mine/sf"));
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn an_empty_variable_counts_as_unset() {
-        let root = tree("empty");
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
         touch(&root.join("engine/stockfish"));
         for blank in [Some(""), Some("   "), None] {
             let found = resolve(blank, &[root.join("engine")], false).unwrap();
             assert_eq!(found.source, Source::Bundled, "{blank:?}");
         }
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn no_variable_and_no_bundle_is_none_not_an_error() {
-        let root = tree("none");
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
         assert_eq!(
-            resolve(None, &bundled_dirs(Some(&root), Some(&root)), false),
+            resolve(None, &bundled_dirs(Some(root), Some(root)), false),
             None
         );
         assert_eq!(resolve(None, &[], true), None);
         // A directory with the right name is not a binary.
         std::fs::create_dir_all(root.join("engine/stockfish")).unwrap();
         assert_eq!(resolve(None, &[root.join("engine")], false), None);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn windows_looks_for_the_exe() {
-        let root = tree("win");
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
         touch(&root.join("engine/stockfish.exe"));
         assert!(resolve(None, &[root.join("engine")], true).is_some());
         assert!(resolve(None, &[root.join("engine")], false).is_none());
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn the_deb_and_rpm_layout_is_found_from_the_executable() {
-        let root = tree("deb");
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
         touch(&root.join("usr/lib/RustyBrickChess/engine/stockfish"));
         std::fs::create_dir_all(root.join("usr/bin")).unwrap();
         let dirs = bundled_dirs(Some(&root.join("usr/bin")), None);
@@ -187,25 +181,25 @@ mod tests {
             "{:?}",
             found.path
         );
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn the_appimage_layout_is_found_from_the_executable_inside_the_mount() {
         // $APPDIR/usr/bin/<bin>, resources in $APPDIR/usr/lib/<product>/ (the mount path is
         // arbitrary and read-only; nothing is written).
-        let root = tree("appimage");
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
         let appdir = root.join("tmp/.mount_RustyBabc123");
         touch(&appdir.join("usr/lib/RustyBrickChess/engine/stockfish"));
         std::fs::create_dir_all(appdir.join("usr/bin")).unwrap();
         let dirs = bundled_dirs(Some(&appdir.join("usr/bin")), None);
         assert!(resolve(None, &dirs, false).is_some());
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn the_shells_resource_dir_is_tried_first_and_the_macos_and_install_layouts_work() {
-        let root = tree("order");
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
         touch(&root.join("res/engine/stockfish"));
         touch(&root.join("app/Contents/Resources/engine/stockfish"));
         std::fs::create_dir_all(root.join("app/Contents/MacOS")).unwrap();
@@ -231,6 +225,5 @@ mod tests {
         std::fs::create_dir_all(root.join("prefix/bin")).unwrap();
         let installed = bundled_dirs(Some(&root.join("prefix/bin")), None);
         assert!(resolve(None, &installed, false).is_some());
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

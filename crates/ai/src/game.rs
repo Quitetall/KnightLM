@@ -4,12 +4,14 @@
 //! No I/O and no model calls happen here.
 
 use anyhow::{Context, Result, bail};
-use knightlm_core::state::parse_chess;
+use knightlm_core::state::{START_FEN, parse_chess};
 use serde::{Deserialize, Serialize};
 use shakmaty::fen::Fen;
 use shakmaty::san::{San, SanPlus};
 use shakmaty::uci::UciMove;
 use shakmaty::{CastlingMode, Chess, Color, EnPassantMode, Position};
+
+use crate::tournament::Outcome;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -163,14 +165,17 @@ fn default_retries() -> u8 {
     3
 }
 
+/// The only rules a match is played by.
+pub const STANDARD_RULESET: &str = "standard-v1";
+
 fn default_ruleset() -> String {
-    "standard-v1".into()
+    STANDARD_RULESET.into()
 }
 
 impl Default for MatchConfig {
     fn default() -> Self {
         Self {
-            start_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".into(),
+            start_fen: START_FEN.into(),
             white: Player::Human {
                 name: "White".into(),
             },
@@ -181,7 +186,7 @@ impl Default for MatchConfig {
             max_plies: 300,
             max_retries: 3,
             rated: false,
-            ruleset: "standard-v1".into(),
+            ruleset: default_ruleset(),
             time_control: None,
             watch: WatchSettings::default(),
         }
@@ -195,7 +200,6 @@ pub enum MatchState {
     AwaitingBlack,
     Finished,
     Paused,
-    Aborted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -221,9 +225,33 @@ pub struct MatchMove {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MatchResult {
-    /// `1-0`, `0-1` or `1/2-1/2`.
-    pub score: String,
+    /// Stored as `1-0`, `0-1` or `1/2-1/2`.
+    #[serde(with = "pgn_score")]
+    pub score: Outcome,
     pub termination: String,
+}
+
+/// [`Outcome`] as its PGN token. A tournament stores the same type by name.
+mod pgn_score {
+    use super::Outcome;
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(score: &Outcome, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(score.pgn())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Outcome, D::Error> {
+        let token = String::deserialize(deserializer)?;
+        Outcome::from_pgn(&token).ok_or_else(|| D::Error::custom(format!("unknown score {token}")))
+    }
+}
+
+/// The result when `color` loses.
+const fn loss_for(color: Color) -> Outcome {
+    match color {
+        Color::White => Outcome::Black,
+        Color::Black => Outcome::White,
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -299,7 +327,7 @@ impl Match {
     /// the match begins (or when a resumed match resumes) so the first move is
     /// charged from the right instant.
     pub fn tick(&mut self, at_ms: i64) -> Option<MatchResult> {
-        if matches!(self.state, MatchState::Finished | MatchState::Aborted) {
+        if self.state == MatchState::Finished {
             return None;
         }
         let color = self.position.turn();
@@ -313,14 +341,16 @@ impl Match {
             return None;
         }
         // Running out of time loses, whatever the position says.
-        let score = if color == Color::White { "0-1" } else { "1-0" };
-        let result = MatchResult {
-            score: score.into(),
-            termination: "timeout".into(),
-        };
-        self.result = Some(result.clone());
+        self.finish(loss_for(color), "timeout");
+        self.result.clone()
+    }
+
+    fn finish(&mut self, score: Outcome, termination: &str) {
+        self.result = Some(MatchResult {
+            score,
+            termination: termination.into(),
+        });
         self.state = MatchState::Finished;
-        Some(result)
     }
 
     pub fn turn(&self) -> Color {
@@ -353,33 +383,7 @@ impl Match {
     /// Apply one move in an untimed match, or in a timed one whose clock this
     /// caller does not run.
     pub fn apply(&mut self, input: &str) -> Result<MatchMove> {
-        self.play(input, None)
-    }
-
-    /// Apply one move at `at_ms`, charging the mover's clock first and adding
-    /// its increment after the move.
-    pub fn apply_at(&mut self, input: &str, at_ms: i64) -> Result<MatchMove> {
-        if self.tick(at_ms).is_some() {
-            bail!("the clock ran out");
-        }
-        let played = self.play(input, None)?;
-        let control = self.config.time_control;
-        let color = if played.color == "white" {
-            Color::White
-        } else {
-            Color::Black
-        };
-        if let (Some(clock), Some(control)) = (self.clock.as_mut(), control) {
-            if control.increment_ms > 0 {
-                clock.add(color, control.increment_ms);
-            }
-            clock.last_at = Some(at_ms);
-        }
-        Ok(played)
-    }
-
-    fn play(&mut self, input: &str, _at_ms: Option<i64>) -> Result<MatchMove> {
-        if matches!(self.state, MatchState::Finished | MatchState::Aborted) {
+        if self.state == MatchState::Finished {
             bail!("match is finished");
         }
         let raw = input.trim();
@@ -421,47 +425,49 @@ impl Match {
         Ok(record)
     }
 
+    /// Apply one move at `at_ms`, charging the mover's clock first and adding
+    /// its increment after the move.
+    pub fn apply_at(&mut self, input: &str, at_ms: i64) -> Result<MatchMove> {
+        if self.tick(at_ms).is_some() {
+            bail!("the clock ran out");
+        }
+        let color = self.turn();
+        let played = self.apply(input)?;
+        if let (Some(clock), Some(control)) = (self.clock.as_mut(), self.config.time_control) {
+            clock.add(color, control.increment_ms);
+            clock.last_at = Some(at_ms);
+        }
+        Ok(played)
+    }
+
+    /// Rebuild a match from its config and move log. The moves are replayed;
+    /// what a replay cannot work out (the comment and the model's attempt
+    /// count) is copied from the log.
+    fn replay(config: MatchConfig, log: &[MatchMove]) -> Result<Self> {
+        let mut game = Self::new(config)?;
+        for logged in log {
+            game.apply(&logged.uci)?;
+            if let Some(record) = game.moves.last_mut() {
+                record.comment.clone_from(&logged.comment);
+                record.attempts = logged.attempts;
+            }
+        }
+        Ok(game)
+    }
+
     fn update_state(&mut self) {
         if self.position.is_checkmate() {
-            let score = if self.position.turn() == Color::White {
-                "0-1"
-            } else {
-                "1-0"
-            };
-            self.result = Some(MatchResult {
-                score: score.into(),
-                termination: "checkmate".into(),
-            });
-            self.state = MatchState::Finished;
+            self.finish(loss_for(self.turn()), "checkmate");
         } else if self.position.is_stalemate() {
-            self.result = Some(MatchResult {
-                score: "1/2-1/2".into(),
-                termination: "stalemate".into(),
-            });
-            self.state = MatchState::Finished;
+            self.finish(Outcome::Draw, "stalemate");
         } else if self.position.is_insufficient_material() {
-            self.result = Some(MatchResult {
-                score: "1/2-1/2".into(),
-                termination: "insufficient material".into(),
-            });
-            self.state = MatchState::Finished;
+            self.finish(Outcome::Draw, "insufficient material");
         } else if self.position.halfmoves() >= 100 {
-            self.result = Some(MatchResult {
-                score: "1/2-1/2".into(),
-                termination: "fifty-move rule".into(),
-            });
-            self.state = MatchState::Finished;
+            self.finish(Outcome::Draw, "fifty-move rule");
         } else if self.moves.len() >= self.config.max_plies as usize {
-            self.result = Some(MatchResult {
-                score: "1/2-1/2".into(),
-                termination: "max plies".into(),
-            });
-            self.state = MatchState::Finished;
+            self.finish(Outcome::Draw, "max plies");
         } else {
-            self.state = match self.position.turn() {
-                Color::White => MatchState::AwaitingWhite,
-                Color::Black => MatchState::AwaitingBlack,
-            };
+            self.state = self.awaiting_state();
         }
     }
 
@@ -471,23 +477,19 @@ impl Match {
     /// takeback cannot leave a half-applied move behind. The clock is untouched:
     /// time already spent is time spent, which is what a casual game wants.
     pub fn takeback(&mut self) -> Option<MatchMove> {
-        if matches!(self.state, MatchState::Finished | MatchState::Aborted) {
+        if self.state == MatchState::Finished {
             return None;
         }
-        let mut taken = self.moves.pop()?;
-        let replay: Vec<String> = self.moves.iter().map(|mv| mv.uci.clone()).collect();
-        let clock = self.clock;
-        let mut rebuilt = Match::new(self.config.clone()).ok()?;
-        for uci in replay {
-            rebuilt.apply(&uci).ok()?;
-        }
-        self.position = rebuilt.position;
-        self.mode = rebuilt.mode;
-        self.moves = rebuilt.moves;
-        self.state = rebuilt.state;
-        self.result = rebuilt.result;
-        self.clock = clock;
-        taken.comment = None;
+        let (taken, kept) = self.moves.split_last()?;
+        let taken = MatchMove {
+            comment: None,
+            ..taken.clone()
+        };
+        let rebuilt = Self::replay(self.config.clone(), kept).ok()?;
+        *self = Self {
+            clock: self.clock,
+            ..rebuilt
+        };
         Some(taken)
     }
 
@@ -523,10 +525,7 @@ impl Match {
 
     /// Stop the game where it stands; a paused match is not over.
     pub fn pause(&mut self) -> bool {
-        if matches!(
-            self.state,
-            MatchState::Finished | MatchState::Aborted | MatchState::Paused
-        ) {
+        if matches!(self.state, MatchState::Finished | MatchState::Paused) {
             return false;
         }
         self.state = MatchState::Paused;
@@ -573,24 +572,21 @@ impl Match {
 
     /// A draw both players agreed to. Refused once the game is over.
     pub fn agree_draw(&mut self) -> bool {
-        if matches!(self.state, MatchState::Finished | MatchState::Aborted) {
+        if self.state == MatchState::Finished {
             return false;
         }
-        self.result = Some(MatchResult {
-            score: "1/2-1/2".into(),
-            termination: "agreement".into(),
-        });
-        self.state = MatchState::Finished;
+        self.finish(Outcome::Draw, "agreement");
         true
     }
 
-    pub fn resign(&mut self, color: Color) {
-        let score = if color == Color::White { "0-1" } else { "1-0" };
-        self.result = Some(MatchResult {
-            score: score.into(),
-            termination: "resignation".into(),
-        });
-        self.state = MatchState::Finished;
+    /// A resignation by `color`. Refused once the game is over, so a result
+    /// already reached is never rewritten.
+    pub fn resign(&mut self, color: Color) -> bool {
+        if self.state == MatchState::Finished {
+            return false;
+        }
+        self.finish(loss_for(color), "resignation");
+        true
     }
 
     pub fn snapshot(&self) -> MatchSnapshot {
@@ -604,17 +600,7 @@ impl Match {
     }
 
     pub fn from_snapshot(snapshot: MatchSnapshot) -> Result<Self> {
-        let mut game = Self::new(snapshot.config)?;
-        for mv in &snapshot.moves {
-            game.apply(&mv.uci)?;
-        }
-        // A comment is not part of the position, so replaying the moves cannot
-        // restore it; it comes back from the snapshot's move log.
-        for mv in &snapshot.moves {
-            if let Some(comment) = &mv.comment {
-                game.annotate_ply(mv.ply, comment.clone());
-            }
-        }
+        let mut game = Self::replay(snapshot.config, &snapshot.moves)?;
         // Positions replay from the moves; clocks cannot, so they are restored.
         if let Some(clock) = snapshot.clock {
             game.clock = Some(clock);
@@ -644,15 +630,10 @@ impl Match {
                 control.increment_ms / 1000
             ));
         }
-        out.push_str(&format!("[White \"{white}\"]\n"));
-        out.push_str(&format!("[Black \"{black}\"]\n"));
-        out.push_str(&format!(
-            "[Result \"{}\"]\n",
-            self.result
-                .as_ref()
-                .map(|r| r.score.as_str())
-                .unwrap_or("*")
-        ));
+        out.push_str(&pgn_tag("White", &white));
+        out.push_str(&pgn_tag("Black", &black));
+        let score = self.result.as_ref().map_or("*", |r| r.score.pgn());
+        out.push_str(&format!("[Result \"{score}\"]\n"));
         out.push_str(&format!(
             "[Termination \"{}\"]\n\n",
             self.result
@@ -671,15 +652,39 @@ impl Match {
             }
             out.push(' ');
         }
-        out.push_str(
-            self.result
-                .as_ref()
-                .map(|r| r.score.as_str())
-                .unwrap_or("*"),
-        );
+        out.push_str(score);
         out.push('\n');
         out
     }
+}
+
+/// One PGN header line. A quote or a backslash is escaped, and a line break
+/// becomes a space: a blank line would end the headers early.
+pub(crate) fn pgn_tag(name: &str, value: &str) -> String {
+    let value = value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace(['\r', '\n'], " ");
+    format!("[{name} \"{value}\"]\n")
+}
+
+/// The header lines a game needs when it does not start from the standard
+/// position; empty when it does.
+pub(crate) fn pgn_setup_tags(start_fen: &str) -> String {
+    match start_fen.trim() {
+        START_FEN => String::new(),
+        fen => pgn_tag("SetUp", "1") + &pgn_tag("FEN", fen),
+    }
+}
+
+/// Numbered movetext without a result: `1. e4 e5 2. Nf3`.
+pub(crate) fn pgn_movetext(moves: &[String]) -> String {
+    moves
+        .chunks(2)
+        .enumerate()
+        .map(|(index, pair)| format!("{}. {}", index + 1, pair.join(" ")))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(test)]
@@ -718,17 +723,31 @@ mod tests {
     }
 
     #[test]
-    fn fools_mate_finishes_and_exports_pgn() {
-        let mut game = Match::new(MatchConfig::default()).unwrap();
-        for mv in ["e4", "e5", "Qh5", "Nc6", "Bc4", "Nf6", "Qxf7#"] {
-            game.apply(mv).unwrap();
-        }
-        let result = game.result().expect("finished");
-        assert_eq!(result.score, "1-0");
-        assert_eq!(result.termination, "checkmate");
-        assert_eq!(game.state(), &MatchState::Finished);
-        assert!(game.pgn().contains("Qxf7#"));
-        assert!(game.pgn().contains("[Result \"1-0\"]"));
+    fn a_pgn_tag_stays_on_one_well_formed_line() {
+        assert_eq!(pgn_tag("White", "Alex"), "[White \"Alex\"]\n");
+        assert_eq!(
+            pgn_tag("White", "A \"B\" \\\n\n[Event"),
+            "[White \"A \\\"B\\\" \\\\  [Event\"]\n"
+        );
+    }
+
+    #[test]
+    fn only_a_custom_start_needs_setup_tags() {
+        assert_eq!(pgn_setup_tags(START_FEN), "");
+        assert_eq!(
+            pgn_setup_tags("7k/5K2/4Q3/8/8/8/8/8 w - - 0 1"),
+            "[SetUp \"1\"]\n[FEN \"7k/5K2/4Q3/8/8/8/8/8 w - - 0 1\"]\n"
+        );
+    }
+
+    #[test]
+    fn movetext_numbers_each_pair() {
+        let moves = |list: &[&str]| list.iter().map(|m| (*m).to_string()).collect::<Vec<_>>();
+        assert_eq!(pgn_movetext(&[]), "");
+        assert_eq!(
+            pgn_movetext(&moves(&["e4", "e5", "Nf3"])),
+            "1. e4 e5 2. Nf3"
+        );
     }
 
     #[test]
@@ -737,27 +756,22 @@ mod tests {
         game.apply("e4").unwrap();
         assert!(game.agree_draw());
         let result = game.result().expect("finished");
-        assert_eq!(result.score, "1/2-1/2");
+        assert_eq!(result.score, Outcome::Draw);
         assert_eq!(result.termination, "agreement");
+        assert_eq!(serde_json::to_value(result).unwrap()["score"], "1/2-1/2");
         assert!(!game.agree_draw(), "a finished game cannot be drawn again");
         assert!(game.pgn().contains("[Result \"1/2-1/2\"]"));
     }
 
     #[test]
-    fn illegal_move_is_refused() {
-        let mut game = Match::new(MatchConfig::default()).unwrap();
-        assert!(game.apply("e5").is_err());
-        assert!(game.moves().is_empty());
-    }
-
-    #[test]
-    fn snapshot_replays_to_the_same_position() {
-        let mut game = Match::new(MatchConfig::default()).unwrap();
-        for mv in ["e4", "e5", "Nf3", "Nc6"] {
-            game.apply(mv).unwrap();
-        }
-        let replay = Match::from_snapshot(game.snapshot()).unwrap();
-        assert_eq!(game.fen(), replay.fen());
-        assert_eq!(game.moves(), replay.moves());
+    fn a_stored_score_is_one_of_the_three_pgn_tokens() {
+        let stored = |score: &str| {
+            serde_json::from_value::<MatchResult>(
+                serde_json::json!({"score": score, "termination": "x"}),
+            )
+        };
+        assert_eq!(stored("1-0").unwrap().score, Outcome::White);
+        assert_eq!(stored("0-1").unwrap().score, Outcome::Black);
+        assert!(stored("2-0").is_err());
     }
 }

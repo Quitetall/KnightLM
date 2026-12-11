@@ -2,12 +2,13 @@
 //!
 //! A scripted provider stands in for the model and a recording host stands in
 //! for the board repository, so each behaviour the loop promises — context
-//! hash, tool rounds, retries, refusal, approval, cancellation, usage and error
-//! persistence — is checked on its own.
-#![cfg(all(feature = "provider", feature = "host"))]
+//! hash, tool rounds, retries, refusal, approval, cancellation, usage and
+//! errors — is checked on its own.
+
+#[path = "common/scripted.rs"]
+mod scripted;
 
 use std::collections::VecDeque;
-use std::sync::Mutex;
 
 use rbc_ai::agent::{AgentLoop, ToolHost, TurnContext, TurnLimits, TurnPlan, loop_code};
 use rbc_ai::policy::{PermissionProfile, PermissionScope};
@@ -15,104 +16,29 @@ use rbc_ai::protocol::{
     AiEventPayload, ErrorInfo, ModelRef, SessionMode, StopReason, ToolCall, ToolResult, TurnRole,
     Usage, result_code,
 };
-use rbc_ai::provider::{
-    Cancellation, ChatMessage, CompletionRequest, CompletionResponse, Provider, ProviderEvent,
-};
+use rbc_ai::provider::{Cancellation, ChatMessage, CompletionResponse};
 use rbc_ai::tools::ToolRegistry;
+use scripted::{Scripted, Step, reply, tool_reply};
 
-// --- a scripted model ------------------------------------------------------
-
-/// A provider that answers from a list and records what it was asked.
-struct ScriptedProvider {
-    responses: Mutex<VecDeque<Result<CompletionResponse, ErrorInfo>>>,
-    requests: Mutex<Vec<CompletionRequest>>,
-}
-
-impl ScriptedProvider {
-    fn new(responses: Vec<Result<CompletionResponse, ErrorInfo>>) -> Self {
-        Self {
-            responses: Mutex::new(responses.into()),
-            requests: Mutex::new(Vec::new()),
-        }
-    }
-
-    fn requests(&self) -> Vec<CompletionRequest> {
-        self.requests.lock().expect("requests lock").clone()
+fn usage(tokens_in: u32, tokens_out: u32) -> Usage {
+    Usage {
+        tokens_in,
+        tokens_out,
+        latency_ms: 1,
     }
 }
 
-impl Provider for ScriptedProvider {
-    fn name(&self) -> &str {
-        "scripted"
-    }
-
-    fn complete(
-        &self,
-        request: &CompletionRequest,
-        _cancel: &Cancellation,
-        on_event: &mut dyn FnMut(ProviderEvent),
-    ) -> Result<CompletionResponse, ErrorInfo> {
-        self.requests
-            .lock()
-            .expect("requests lock")
-            .push(request.clone());
-        let next = self.responses.lock().expect("responses lock").pop_front();
-        match next {
-            Some(Ok(response)) => {
-                if !response.content.is_empty() {
-                    on_event(ProviderEvent::ContentDelta(response.content.clone()));
-                }
-                if let Some(reasoning) = &response.reasoning {
-                    on_event(ProviderEvent::ReasoningDelta(reasoning.clone()));
-                }
-                Ok(response)
-            }
-            Some(Err(error)) => Err(error),
-            None => Err(ErrorInfo {
-                code: "scripted_exhausted".into(),
-                message: "the script ran out of responses".into(),
-                retryable: false,
-                provider_code: None,
-            }),
-        }
-    }
-}
-
-fn text(tokens_in: u32, tokens_out: u32, content: &str) -> Result<CompletionResponse, ErrorInfo> {
-    Ok(CompletionResponse {
-        content: content.to_string(),
-        reasoning: None,
-        tool_calls: Vec::new(),
-        usage: Usage {
-            tokens_in,
-            tokens_out,
-            latency_ms: 1,
-            cost_estimate: None,
-        },
-        stop_reason: StopReason::EndTurn,
-        provider_request_id: None,
-        knightlm: None,
+fn text(tokens_in: u32, tokens_out: u32, content: &str) -> Step {
+    Step::Reply(CompletionResponse {
+        usage: usage(tokens_in, tokens_out),
+        ..reply(content)
     })
 }
 
-fn calls(
-    tokens_in: u32,
-    tokens_out: u32,
-    tool_calls: Vec<ToolCall>,
-) -> Result<CompletionResponse, ErrorInfo> {
-    Ok(CompletionResponse {
-        content: String::new(),
-        reasoning: None,
-        tool_calls,
-        usage: Usage {
-            tokens_in,
-            tokens_out,
-            latency_ms: 1,
-            cost_estimate: None,
-        },
-        stop_reason: StopReason::ToolCalls,
-        provider_request_id: None,
-        knightlm: None,
+fn calls(tokens_in: u32, tokens_out: u32, tool_calls: Vec<ToolCall>) -> Step {
+    Step::Reply(CompletionResponse {
+        usage: usage(tokens_in, tokens_out),
+        ..tool_reply(tool_calls)
     })
 }
 
@@ -122,6 +48,10 @@ fn calls(
 struct FakeHost {
     calls: Vec<ToolCall>,
     queued: VecDeque<ToolResult>,
+    /// Makes every approval request fail to be recorded.
+    broken_queue: bool,
+    /// A tool this host has no service for.
+    unserved: Option<&'static str>,
     /// Runs before a call is answered, so a test can cancel mid-turn.
     before_call: BeforeCall,
 }
@@ -134,6 +64,8 @@ impl FakeHost {
         Self {
             calls: Vec::new(),
             queued: VecDeque::new(),
+            broken_queue: false,
+            unserved: None,
             before_call: None,
         }
     }
@@ -159,6 +91,19 @@ impl ToolHost for FakeHost {
             before(call);
         }
         self.queued.pop_front().unwrap_or_else(|| applied(call, 1))
+    }
+
+    fn serves(&self, tool: &str) -> bool {
+        self.unserved != Some(tool)
+    }
+
+    fn request_approval(
+        &mut self,
+        call: &ToolCall,
+        _summary: String,
+    ) -> anyhow::Result<Option<String>> {
+        anyhow::ensure!(!self.broken_queue, "disk full");
+        Ok(Some(format!("approval-{}", call.id)))
     }
 }
 
@@ -197,12 +142,8 @@ const CONTEXT_SHA: &str = "sha256:context-under-test";
 fn context() -> TurnContext {
     TurnContext {
         system: "You are the KnightLM chess assistant.".into(),
-        context_json: "{\"section\":\"position\"}".into(),
         context_sha256: CONTEXT_SHA.into(),
         spec_version: "chat-v1".into(),
-        template_version: "1".into(),
-        tool_schema_version: "1".into(),
-        engine_fingerprint: None,
         tokens_estimate: 42,
     }
 }
@@ -230,7 +171,7 @@ fn read_call(id: &str) -> ToolCall {
 }
 
 fn run(
-    provider: &ScriptedProvider,
+    provider: &Scripted,
     host: &mut FakeHost,
     plan: &TurnPlan,
     cancel: &Cancellation,
@@ -253,7 +194,7 @@ where
 
 #[test]
 fn agent_loop_announces_context_hash_and_finishes_cleanly() {
-    let provider = ScriptedProvider::new(vec![text(20, 8, "Play e4.")]);
+    let provider = Scripted::new(vec![text(20, 8, "Play e4.")]);
     let mut host = FakeHost::new();
     let plan = plan();
     let (outcome, events) = run(&provider, &mut host, &plan, &Cancellation::new());
@@ -281,17 +222,11 @@ fn agent_loop_announces_context_hash_and_finishes_cleanly() {
         events.last(),
         Some(AiEventPayload::TurnDone { turn_id, stop_reason: StopReason::EndTurn }) if turn_id == "turn-1"
     ));
-
-    // The stored turn carries the context hash that was announced.
-    let stored = outcome.drafts[0].to_turn(&plan);
-    assert_eq!(stored.context_sha256, CONTEXT_SHA);
-    assert_eq!(stored.spec_version, "chat-v1");
-    assert_eq!(stored.role, TurnRole::Assistant);
 }
 
 #[test]
 fn agent_loop_uses_the_compiled_context_as_the_only_system_message() {
-    let provider = ScriptedProvider::new(vec![text(1, 1, "ok")]);
+    let provider = Scripted::new(vec![text(1, 1, "ok")]);
     let mut host = FakeHost::new();
     let mut plan = plan();
     plan.history = vec![
@@ -341,7 +276,7 @@ fn agent_loop_uses_the_compiled_context_as_the_only_system_message() {
 
 #[test]
 fn agent_loop_runs_a_tool_and_feeds_its_result_back() {
-    let provider = ScriptedProvider::new(vec![
+    let provider = Scripted::new(vec![
         calls(10, 2, vec![read_call("call_1")]),
         text(12, 6, "The board is at move 12."),
     ]);
@@ -397,7 +332,7 @@ fn agent_loop_runs_a_tool_and_feeds_its_result_back() {
 
 #[test]
 fn agent_loop_stops_after_the_last_allowed_round() {
-    let provider = ScriptedProvider::new(vec![
+    let provider = Scripted::new(vec![
         calls(1, 1, vec![read_call("call_1")]),
         calls(1, 1, vec![read_call("call_2")]),
         calls(1, 1, vec![read_call("call_3")]),
@@ -407,6 +342,7 @@ fn agent_loop_stops_after_the_last_allowed_round() {
     plan.limits = TurnLimits {
         max_rounds: 2,
         max_tool_retries: 1,
+        ..TurnLimits::default()
     };
     let (outcome, events) = run(&provider, &mut host, &plan, &Cancellation::new());
 
@@ -423,9 +359,47 @@ fn agent_loop_stops_after_the_last_allowed_round() {
 }
 
 #[test]
-fn agent_loop_does_not_offer_tools_the_mode_denies() {
-    let provider = ScriptedProvider::new(vec![text(1, 1, "ok")]);
+fn agent_loop_caps_the_tool_calls_of_one_turn() {
+    let four = vec![
+        read_call("call_1"),
+        read_call("call_2"),
+        read_call("call_3"),
+        read_call("call_4"),
+    ];
+    let mut plan = plan();
+    plan.limits.max_tool_calls = 3;
+
+    let provider = Scripted::new(vec![calls(1, 1, four.clone())]);
     let mut host = FakeHost::new();
+    let (outcome, events) = run(&provider, &mut host, &plan, &Cancellation::new());
+    assert_eq!(host.calls.len(), 3, "the fourth call is never made");
+    assert_eq!(outcome.stop_reason, StopReason::Error);
+    assert_eq!(
+        outcome.error.as_ref().expect("error").code,
+        loop_code::TOOL_CALLS_EXHAUSTED
+    );
+    assert!(has(&events, |event| matches!(
+        event,
+        AiEventPayload::Error { error } if error.code == loop_code::TOOL_CALLS_EXHAUSTED
+    )));
+
+    // Exactly the allowance is fine, across rounds.
+    let provider = Scripted::new(vec![
+        calls(1, 1, four[..2].to_vec()),
+        calls(1, 1, four[2..3].to_vec()),
+        text(1, 1, "done"),
+    ]);
+    let mut host = FakeHost::new();
+    let (outcome, _events) = run(&provider, &mut host, &plan, &Cancellation::new());
+    assert_eq!(host.calls.len(), 3);
+    assert!(outcome.error.is_none(), "{:?}", outcome.error);
+}
+
+#[test]
+fn agent_loop_offers_neither_what_the_mode_denies_nor_what_the_host_lacks() {
+    let provider = Scripted::new(vec![text(1, 1, "ok")]);
+    let mut host = FakeHost::new();
+    host.unserved = Some("tablebase");
     let mut plan = plan();
     plan.mode = SessionMode::Play;
     let registry = ToolRegistry::builtin();
@@ -440,12 +414,13 @@ fn agent_loop_does_not_offer_tools_the_mode_denies() {
         !offered.contains(&"create_study".to_string()),
         "a study write is not offered in a play session"
     );
+    assert!(!offered.contains(&"tablebase".to_string()));
 }
 
 #[test]
 fn agent_loop_refuses_a_denied_tool_without_calling_the_host() {
     // Play mode denies session writes; a model may still ask for one.
-    let provider = ScriptedProvider::new(vec![
+    let provider = Scripted::new(vec![
         calls(
             1,
             1,
@@ -473,7 +448,7 @@ fn agent_loop_refuses_a_denied_tool_without_calling_the_host() {
 #[test]
 fn agent_loop_asks_for_approval_instead_of_writing() {
     // Chat mode with no grants: a board write needs a person.
-    let provider = ScriptedProvider::new(vec![
+    let provider = Scripted::new(vec![
         calls(1, 1, vec![move_call("call_1")]),
         text(1, 1, "Waiting for your approval."),
     ]);
@@ -485,14 +460,34 @@ fn agent_loop_asks_for_approval_instead_of_writing() {
     assert_eq!(outcome.tool_results[0].code, result_code::APPROVAL_REQUIRED);
     assert!(has(&events, |event| matches!(
         event,
-        AiEventPayload::ApprovalRequired { approval_id, .. } if approval_id == "call_1"
+        AiEventPayload::ApprovalRequired { approval_id, .. } if approval_id == "approval-call_1"
     )));
     assert_eq!(outcome.stop_reason, StopReason::EndTurn);
 }
 
 #[test]
+fn agent_loop_does_not_ask_anyone_to_wait_for_a_request_that_was_not_recorded() {
+    let provider = Scripted::new(vec![
+        calls(1, 1, vec![move_call("call_1")]),
+        text(1, 1, "That did not work."),
+    ]);
+    let mut host = FakeHost::new();
+    host.broken_queue = true;
+    let (outcome, events) = run(&provider, &mut host, &plan(), &Cancellation::new());
+
+    assert!(host.calls.is_empty(), "an unapproved write never runs");
+    let result = &outcome.tool_results[0];
+    assert_eq!(result.code, result_code::INTERNAL);
+    assert!(!result.summary.contains("disk full"), "{}", result.summary);
+    assert!(!has(&events, |event| matches!(
+        event,
+        AiEventPayload::ApprovalRequired { .. }
+    )));
+}
+
+#[test]
 fn agent_loop_runs_a_board_write_when_the_scope_is_granted() {
-    let provider = ScriptedProvider::new(vec![
+    let provider = Scripted::new(vec![
         calls(1, 1, vec![move_call("call_1")]),
         text(1, 1, "Played e4."),
     ]);
@@ -513,7 +508,7 @@ fn agent_loop_runs_a_board_write_when_the_scope_is_granted() {
 
 #[test]
 fn agent_loop_retries_an_illegal_move_then_succeeds() {
-    let provider = ScriptedProvider::new(vec![
+    let provider = Scripted::new(vec![
         calls(1, 1, vec![move_call("call_1")]),
         calls(1, 1, vec![move_call("call_2")]),
         text(1, 1, "Played e4."),
@@ -546,7 +541,7 @@ fn agent_loop_retries_an_illegal_move_then_succeeds() {
 
 #[test]
 fn agent_loop_stops_when_a_tool_keeps_failing() {
-    let provider = ScriptedProvider::new(vec![
+    let provider = Scripted::new(vec![
         calls(1, 1, vec![move_call("call_1")]),
         calls(1, 1, vec![move_call("call_2")]),
         calls(1, 1, vec![move_call("call_3")]),
@@ -565,6 +560,7 @@ fn agent_loop_stops_when_a_tool_keeps_failing() {
     plan.limits = TurnLimits {
         max_rounds: 5,
         max_tool_retries: 1,
+        ..TurnLimits::default()
     };
 
     let (outcome, _events) = run(&provider, &mut host, &plan, &Cancellation::new());
@@ -579,7 +575,7 @@ fn agent_loop_stops_when_a_tool_keeps_failing() {
 
 #[test]
 fn agent_loop_answers_when_the_model_asks_for_a_tool_that_does_not_exist() {
-    let provider = ScriptedProvider::new(vec![
+    let provider = Scripted::new(vec![
         calls(
             1,
             1,
@@ -604,7 +600,7 @@ fn agent_loop_answers_when_the_model_asks_for_a_tool_that_does_not_exist() {
 #[test]
 fn agent_loop_stops_further_tool_writes_when_cancelled() {
     let cancel = Cancellation::new();
-    let provider = ScriptedProvider::new(vec![calls(
+    let provider = Scripted::new(vec![calls(
         1,
         1,
         vec![move_call("call_1"), read_call("call_2")],
@@ -627,7 +623,7 @@ fn agent_loop_stops_further_tool_writes_when_cancelled() {
 fn agent_loop_makes_no_request_when_cancelled_before_it_starts() {
     let cancel = Cancellation::new();
     cancel.cancel();
-    let provider = ScriptedProvider::new(vec![text(1, 1, "never sent")]);
+    let provider = Scripted::new(vec![text(1, 1, "never sent")]);
     let mut host = FakeHost::new();
     let (outcome, _events) = run(&provider, &mut host, &plan(), &cancel);
 
@@ -638,7 +634,7 @@ fn agent_loop_makes_no_request_when_cancelled_before_it_starts() {
 
 #[test]
 fn agent_loop_ends_the_turn_when_the_provider_fails() {
-    let provider = ScriptedProvider::new(vec![Err(ErrorInfo {
+    let provider = Scripted::new(vec![Step::Fail(ErrorInfo {
         code: rbc_ai::provider::error_code::SERVER.into(),
         message: "the model provider reported a server error".into(),
         retryable: true,
@@ -659,114 +655,4 @@ fn agent_loop_ends_the_turn_when_the_provider_fails() {
     let draft = outcome.drafts.last().expect("a draft for the failure");
     assert_eq!(draft.error.as_ref().expect("draft error").code, error.code);
     assert!(draft.content.is_empty());
-}
-
-// --- persistence -----------------------------------------------------------
-
-#[test]
-fn agent_loop_persists_usage_context_and_errors() {
-    let store = rbc_ai::store::Store::in_memory().expect("in-memory store");
-    let session = store
-        .create_session(
-            "Turn loop",
-            SessionMode::Chat,
-            None,
-            None,
-            rbc_ai::store::SessionTalk {
-                model: &ModelRef::new("scripted", "model"),
-                context_spec: &rbc_ai::protocol::ContextSpecRef::new("chat-v1", "1"),
-                permissions: &PermissionProfile::default(),
-            },
-        )
-        .expect("session");
-
-    // A good turn.
-    let provider = ScriptedProvider::new(vec![text(20, 8, "Play e4.")]);
-    let mut host = FakeHost::new();
-    let plan = TurnPlan::chat(
-        session.id.clone(),
-        "turn-1",
-        ModelRef::new("scripted", "model"),
-        context(),
-        "what is the best move?",
-    );
-    let (outcome, _events) = run(&provider, &mut host, &plan, &Cancellation::new());
-
-    let user = store
-        .append_turn(
-            &session.id,
-            &rbc_ai::protocol::AiTurn {
-                role: TurnRole::User,
-                content: plan.user_message.clone(),
-                context_sha256: CONTEXT_SHA.into(),
-                model: plan.model.clone(),
-                ..empty_turn(&session.id)
-            },
-        )
-        .expect("user turn");
-    assert_eq!(user.seq, 1);
-
-    let assistant = store
-        .append_turn(&session.id, &outcome.drafts[0].to_turn(&plan))
-        .expect("assistant turn");
-    assert_eq!(assistant.seq, 2);
-    assert_eq!(assistant.usage.tokens_in, 20);
-    assert_eq!(assistant.usage.tokens_out, 8);
-    assert_eq!(assistant.context_sha256, CONTEXT_SHA);
-    assert!(assistant.tool_calls.is_empty());
-
-    // A failing turn against the same session.
-    let failing = ScriptedProvider::new(vec![Err(ErrorInfo {
-        code: rbc_ai::provider::error_code::AUTH.into(),
-        message: "the model provider rejected the credentials".into(),
-        retryable: false,
-        provider_code: None,
-    })]);
-    let mut host = FakeHost::new();
-    let failed_plan = TurnPlan::chat(
-        session.id.clone(),
-        "turn-2",
-        ModelRef::new("scripted", "model"),
-        context(),
-        "try again",
-    );
-    let (failed, _events) = run(&failing, &mut host, &failed_plan, &Cancellation::new());
-    let stored = store
-        .append_turn(&session.id, &failed.drafts[0].to_turn(&failed_plan))
-        .expect("failed turn");
-    assert_eq!(
-        stored.error.as_ref().expect("error row").code,
-        rbc_ai::provider::error_code::AUTH
-    );
-
-    // Everything reads back from disk in order.
-    let turns = store.turns(&session.id).expect("turns");
-    assert_eq!(turns.len(), 3);
-    assert_eq!(turns[1].content, "Play e4.");
-    assert_eq!(turns[1].context_sha256, CONTEXT_SHA);
-    assert!(turns[2].error.is_some());
-}
-
-/// A turn row with every field defaulted, for building test rows.
-fn empty_turn(session: &str) -> rbc_ai::protocol::AiTurn {
-    rbc_ai::protocol::AiTurn {
-        id: String::new(),
-        session_id: session.to_string(),
-        seq: 0,
-        role: TurnRole::User,
-        content: String::new(),
-        reasoning: None,
-        tool_calls: Vec::new(),
-        tool_results: Vec::new(),
-        context_json: String::new(),
-        context_sha256: String::new(),
-        spec_version: String::new(),
-        template_version: String::new(),
-        tool_schema_version: String::new(),
-        engine_fingerprint: None,
-        model: ModelRef::new("test", "test"),
-        usage: Usage::default(),
-        error: None,
-        created_at: 0,
-    }
 }

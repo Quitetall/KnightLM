@@ -10,17 +10,23 @@
 //! carried through untouched, so a newer client's data never disappears
 //! because an older tool rewrote the object.
 
+// A refusal is a whole `ToolResult`, handed back as the answer; boxing it would
+// move an allocation without making anything smaller.
+#![allow(clippy::result_large_err)]
+
 use std::collections::BTreeMap;
 
+use knightlm_core::state::START_FEN;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use shakmaty::{
     CastlingMode, Chess, EnPassantMode, Move, Position, fen::Fen, san::SanPlus, uci::UciMove,
 };
 
 use crate::agent::ToolHost;
 use crate::protocol::{ErrorInfo, ToolCall, ToolResult, result_code};
-use crate::result::{applied, internal, ok, refused, refused_with};
+use crate::result::{applied, failed, internal, ok, refused, refused_with};
 use rbc_db::{Board, BoardWriteError, Db};
 
 /// One arrow drawn on the board.
@@ -40,7 +46,8 @@ pub struct Circle {
     pub color: String,
 }
 
-/// One annotation attached to a ply.
+/// One annotation on a move. `ply` is the move's index in
+/// [`BoardContent::moves`]: 0 is the first move.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlyAnnotation {
     pub ply: u32,
@@ -82,11 +89,12 @@ impl BoardContent {
         if json.trim().is_empty() {
             return Ok(Self::default());
         }
-        serde_json::from_str(json).map_err(|error| ErrorInfo {
-            code: result_code::INTERNAL.to_string(),
-            message: format!("the board's stored content could not be read: {error}"),
-            retryable: false,
-            provider_code: None,
+        serde_json::from_str(json).map_err(|error| {
+            crate::provider::error(
+                result_code::INTERNAL,
+                format!("the board's stored content could not be read: {error}"),
+                false,
+            )
         })
     }
 
@@ -95,16 +103,30 @@ impl BoardContent {
         serde_json::to_string(self).unwrap_or_else(|_| "{}".to_string())
     }
 
-    /// The position after this content's moves.
-    pub fn position(&self, start_fen: &str) -> Result<Chess, String> {
+    /// Play this content's moves from `start_fen`, showing `each` every ply as
+    /// the position before it, the move and the position after it.
+    pub(crate) fn replay(
+        &self,
+        start_fen: &str,
+        mut each: impl FnMut(&Chess, Move, &Chess),
+    ) -> Result<(Chess, CastlingMode), String> {
         let (mut position, mode) = parse_position(start_fen)?;
         for (index, text) in self.moves.iter().enumerate() {
             let mv = resolve_move(&position, mode, text)
                 .ok_or_else(|| format!("move {} ({text}) is not legal on this board", index + 1))?;
-            position = position
+            let after = position
+                .clone()
                 .play(mv)
                 .map_err(|error| format!("move {} ({text}): {error}", index + 1))?;
+            each(&position, mv, &after);
+            position = after;
         }
+        Ok((position, mode))
+    }
+
+    /// The position after this content's moves.
+    pub fn position(&self, start_fen: &str) -> Result<Chess, String> {
+        let (position, _) = self.replay(start_fen, |_, _, _| {})?;
         Ok(position)
     }
 
@@ -114,11 +136,8 @@ impl BoardContent {
     /// the move exactly as the real write does, so a preview cannot promise
     /// something `play_move` would refuse.
     pub fn with_move(&self, start_fen: &str, text: &str) -> Result<Self, String> {
-        let position = self.position(start_fen)?;
-        let mode = parse_position(start_fen)?.1;
-        let mv = resolve_move(&position, mode, text)
-            .ok_or_else(|| format!("{text} is not a legal move in this position"))?;
-        let san = SanPlus::from_move(position, mv).to_string();
+        let (position, mode) = self.replay(start_fen, |_, _, _| {})?;
+        let (san, _) = play_text(&position, mode, text)?;
         let mut next = self.clone();
         next.moves.push(san);
         Ok(next)
@@ -129,6 +148,168 @@ impl BoardContent {
         Ok(fen_of(&self.position(start_fen)?))
     }
 }
+
+// --- arguments ---------------------------------------------------------------
+//
+// One struct for each shape of arguments the tools take, with exactly the keys
+// `tools.rs` declares for them.
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlayMove {
+    board_id: String,
+    #[serde(rename = "move")]
+    text: String,
+    expected_revision: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DrawArrow {
+    board_id: String,
+    from: String,
+    to: String,
+    color: Option<String>,
+    expected_revision: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DrawCircle {
+    board_id: String,
+    square: String,
+    color: Option<String>,
+    expected_revision: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClearShapes {
+    board_id: String,
+    expected_revision: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Annotate {
+    board_id: String,
+    ply: u32,
+    nag: Option<String>,
+    comment: Option<String>,
+    expected_revision: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WriteNote {
+    board_id: String,
+    markdown: String,
+    expected_revision: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateBoard {
+    workspace_id: String,
+    fen: Option<String>,
+    title: Option<String>,
+    kind: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CopyBoard {
+    board_id: String,
+    workspace_id: Option<String>,
+    title: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OneBoard {
+    board_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListBoards {
+    workspace_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OneStudy {
+    study_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OneChapter {
+    study_id: String,
+    chapter_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateStudy {
+    title: String,
+    description: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AddChapter {
+    study_id: String,
+    title: String,
+    fen: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AddBoardToChapter {
+    study_id: String,
+    chapter_id: String,
+    fen: Option<String>,
+    title: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReorderChapters {
+    study_id: String,
+    chapter_ids: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WriteStudyText {
+    study_id: String,
+    chapter_id: Option<String>,
+    markdown: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PublishStudy {
+    study_id: String,
+    expected_version: i64,
+}
+
+fn args<T: DeserializeOwned>(call: &ToolCall) -> Result<T, ToolResult> {
+    T::deserialize(&call.arguments).map_err(|error| {
+        refused(
+            call,
+            result_code::INVALID_ARGUMENTS,
+            format!("invalid arguments: {error}"),
+        )
+    })
+}
+
+// --- the host ------------------------------------------------------------------
+
+/// A tool's answer. The `Err` is a refusal that ended the call early; the caller
+/// of the tool sees both halves the same way.
+type Answer = Result<ToolResult, ToolResult>;
 
 /// The board tools, over one database.
 pub struct BoardWriteHost<'a> {
@@ -142,136 +323,124 @@ impl<'a> BoardWriteHost<'a> {
     pub fn new(db: &'a Db, actor: &'a str) -> Self {
         Self { db, actor }
     }
+
+    /// The method behind a tool, when this host has one.
+    fn handler(tool: &str) -> Option<fn(&Self, &ToolCall) -> Answer> {
+        Some(match tool {
+            "play_move" => Self::play_move,
+            "draw_arrow" => Self::draw_arrow,
+            "draw_circle" => Self::draw_circle,
+            "clear_shapes" => Self::clear_shapes,
+            "annotate" => Self::annotate,
+            "write_note" => Self::write_note,
+            "create_board" => Self::create_board,
+            "copy_board" => Self::copy_board,
+            "lock_board" => |host, call| host.set_mutability(call, "locked"),
+            "unlock_board" => |host, call| host.set_mutability(call, "mutable"),
+            "get_board" => Self::get_board,
+            "list_boards" => Self::list_boards,
+            "list_studies" => Self::list_studies,
+            "get_study" => Self::get_study,
+            "create_study" => Self::create_study,
+            "add_chapter" => Self::add_chapter,
+            "add_board_to_chapter" => Self::add_board_to_chapter,
+            "reorder_chapters" => Self::reorder_chapters,
+            "write_study_text" => Self::write_study_text,
+            "publish_study" => Self::publish_study,
+            "get_chapter" => Self::get_chapter,
+            _ => return None,
+        })
+    }
 }
 
 impl ToolHost for BoardWriteHost<'_> {
     fn call(&mut self, call: &ToolCall) -> ToolResult {
-        match call.name.as_str() {
-            "play_move" => self.play_move(call),
-            "draw_arrow" => self.draw_arrow(call),
-            "draw_circle" => self.draw_circle(call),
-            "clear_shapes" => self.clear_shapes(call),
-            "annotate" => self.annotate(call),
-            "write_note" => self.write_note(call),
-            "create_board" => self.create_board(call),
-            "copy_board" => self.copy_board(call),
-            "lock_board" => self.set_mutability(call, "locked"),
-            "unlock_board" => self.set_mutability(call, "mutable"),
-            "get_board" => self.get_board(call),
-            "list_boards" => self.list_boards(call),
-            "list_studies" => self.list_studies(call),
-            "get_study" => self.get_study(call),
-            "create_study" => self.create_study(call),
-            "add_chapter" => self.add_chapter(call),
-            "add_board_to_chapter" => self.add_board_to_chapter(call),
-            "reorder_chapters" => self.reorder_chapters(call),
-            "write_study_text" => self.write_study_text(call),
-            "publish_study" => self.publish_study(call),
-            "get_chapter" => self.get_chapter(call),
-            other => refused(
+        match Self::handler(&call.name) {
+            Some(handler) => handler(self, call).unwrap_or_else(|refusal| refusal),
+            None => refused(
                 call,
                 result_code::NOT_FOUND,
-                format!("no tool called {other}"),
+                format!("no tool called {}", call.name),
             ),
         }
+    }
+
+    fn serves(&self, tool: &str) -> bool {
+        Self::handler(tool).is_some()
     }
 }
 
 impl BoardWriteHost<'_> {
-    fn play_move(&mut self, call: &ToolCall) -> ToolResult {
-        let board = match self.load(call) {
-            Ok(board) => board,
-            Err(result) => return result,
-        };
-        let text = string_arg(call, "move").unwrap_or_default();
-        let mut content = match BoardContent::parse(&board.content_json) {
-            Ok(content) => content,
-            Err(error) => return internal(call, error),
-        };
-
+    fn play_move(&self, call: &ToolCall) -> Answer {
+        let a: PlayMove = args(call)?;
         // Validate against the move list, not the model's belief.
-        let position = match content.position(&board.start_fen) {
-            Ok(position) => position,
-            Err(message) => return refused(call, result_code::ILLEGAL, message),
-        };
-        let mode = match parse_position(&board.start_fen) {
-            Ok((_, mode)) => mode,
-            Err(message) => return refused(call, result_code::INTERNAL, message),
-        };
-        let Some(mv) = resolve_move(&position, mode, &text) else {
-            return refused(
-                call,
-                result_code::ILLEGAL,
-                format!("{text} is not a legal move in this position"),
-            );
-        };
-        let san = SanPlus::from_move(position.clone(), mv).to_string();
-        let played = match position.play(mv) {
-            Ok(played) => played,
-            Err(error) => {
-                return refused(call, result_code::ILLEGAL, format!("{text}: {error}"));
-            }
-        };
+        let Replayed {
+            board,
+            mut content,
+            position,
+            mode,
+        } = Replayed::load(self.db, call, &a.board_id, |_, _, _| {})?;
+        let (san, played) = play_text(&position, mode, &a.text)
+            .map_err(|message| refused(call, result_code::ILLEGAL, message))?;
 
         content.moves.push(san.clone());
-        let fen = fen_of(&played);
-        let mut result = self.commit(call, &board, &content, format!("played {san}"));
-        if result.ok
-            && let Some(data) = result.data.as_mut().and_then(Value::as_object_mut)
-        {
-            data.insert("san".into(), Value::String(san));
-            data.insert("fen".into(), Value::String(fen));
-            data.insert("plies".into(), Value::from(content.moves.len()));
-        }
-        result
+        let summary = format!("played {san}");
+        let mut result = self.commit(call, &board, a.expected_revision, &content, summary)?;
+        let played = json!({
+            "san": san,
+            "fen": fen_of(&played),
+            "plies": content.moves.len(),
+        });
+        result.data = result.data.map(|data| with(data, played));
+        Ok(result)
     }
 
-    fn draw_arrow(&mut self, call: &ToolCall) -> ToolResult {
-        let from = string_arg(call, "from").unwrap_or_default();
-        let to = string_arg(call, "to").unwrap_or_default();
-        if !square_ok(&from) || !square_ok(&to) {
-            return refused(
+    fn draw_arrow(&self, call: &ToolCall) -> Answer {
+        let a: DrawArrow = args(call)?;
+        if !square_ok(&a.from) || !square_ok(&a.to) {
+            return Err(refused(
                 call,
                 result_code::INVALID_ARGUMENTS,
-                "from and to must be squares like e2 and e4".to_string(),
-            );
+                "from and to must be squares like e2 and e4",
+            ));
         }
-        let color = string_arg(call, "color").unwrap_or_else(|| "green".to_string());
-        self.edit(call, |content| {
+        self.edit(call, &a.board_id, a.expected_revision, |content| {
             content
                 .arrows
-                .retain(|arrow| arrow.from != from || arrow.to != to);
+                .retain(|arrow| arrow.from != a.from || arrow.to != a.to);
+            let summary = format!("drew {}-{}", a.from, a.to);
             content.arrows.push(Arrow {
-                from: from.clone(),
-                to: to.clone(),
-                color: color.clone(),
+                from: a.from,
+                to: a.to,
+                color: a.color.unwrap_or_else(default_color),
             });
-            format!("drew {from}-{to}")
+            summary
         })
     }
 
-    fn draw_circle(&mut self, call: &ToolCall) -> ToolResult {
-        let square = string_arg(call, "square").unwrap_or_default();
-        if !square_ok(&square) {
-            return refused(
+    fn draw_circle(&self, call: &ToolCall) -> Answer {
+        let a: DrawCircle = args(call)?;
+        if !square_ok(&a.square) {
+            return Err(refused(
                 call,
                 result_code::INVALID_ARGUMENTS,
-                "square must be a square like e4".to_string(),
-            );
+                "square must be a square like e4",
+            ));
         }
-        let color = string_arg(call, "color").unwrap_or_else(|| "green".to_string());
-        self.edit(call, |content| {
-            content.circles.retain(|circle| circle.square != square);
+        self.edit(call, &a.board_id, a.expected_revision, |content| {
+            content.circles.retain(|circle| circle.square != a.square);
+            let summary = format!("circled {}", a.square);
             content.circles.push(Circle {
-                square: square.clone(),
-                color: color.clone(),
+                square: a.square,
+                color: a.color.unwrap_or_else(default_color),
             });
-            format!("circled {square}")
+            summary
         })
     }
 
-    fn clear_shapes(&mut self, call: &ToolCall) -> ToolResult {
-        self.edit(call, |content| {
+    fn clear_shapes(&self, call: &ToolCall) -> Answer {
+        let a: ClearShapes = args(call)?;
+        self.edit(call, &a.board_id, a.expected_revision, |content| {
             let cleared = content.arrows.len() + content.circles.len();
             content.arrows.clear();
             content.circles.clear();
@@ -279,653 +448,480 @@ impl BoardWriteHost<'_> {
         })
     }
 
-    fn annotate(&mut self, call: &ToolCall) -> ToolResult {
-        let Some(ply) = call.arguments.get("ply").and_then(Value::as_u64) else {
-            return refused(
+    fn annotate(&self, call: &ToolCall) -> Answer {
+        let a: Annotate = args(call)?;
+        if a.nag.is_none() && a.comment.is_none() {
+            return Err(refused(
                 call,
                 result_code::INVALID_ARGUMENTS,
-                "ply must be a non-negative integer".to_string(),
-            );
-        };
-        let nag = string_arg(call, "nag");
-        let comment = string_arg(call, "comment");
-        if nag.is_none() && comment.is_none() {
-            return refused(
-                call,
-                result_code::INVALID_ARGUMENTS,
-                "give a nag or a comment".to_string(),
-            );
+                "give a nag or a comment",
+            ));
         }
-        self.edit(call, |content| {
-            let ply = ply as u32;
+        self.edit(call, &a.board_id, a.expected_revision, |content| {
             content
                 .annotations
-                .retain(|annotation| annotation.ply != ply);
+                .retain(|annotation| annotation.ply != a.ply);
             content.annotations.push(PlyAnnotation {
-                ply,
-                nag: nag.clone(),
-                comment: comment.clone(),
+                ply: a.ply,
+                nag: a.nag,
+                comment: a.comment,
             });
             content.annotations.sort_by_key(|annotation| annotation.ply);
-            format!("annotated ply {ply}")
+            format!("annotated ply {}", a.ply)
         })
     }
 
-    fn write_note(&mut self, call: &ToolCall) -> ToolResult {
-        let markdown = string_arg(call, "markdown").unwrap_or_default();
-        self.edit(call, |content| {
-            content.notes_md = markdown.clone();
+    fn write_note(&self, call: &ToolCall) -> Answer {
+        let a: WriteNote = args(call)?;
+        self.edit(call, &a.board_id, a.expected_revision, |content| {
+            content.notes_md = a.markdown;
             "updated the notes".to_string()
         })
     }
 
-    fn create_board(&mut self, call: &ToolCall) -> ToolResult {
-        let Some(workspace_id) = string_arg(call, "workspace_id") else {
-            return refused(
-                call,
-                result_code::INVALID_ARGUMENTS,
-                "workspace_id is required".to_string(),
-            );
-        };
-        let fen = string_arg(call, "fen").unwrap_or_else(default_fen);
-        if let Err(message) = parse_position(&fen) {
-            return refused(call, result_code::INVALID_ARGUMENTS, message);
-        }
-        let title = string_arg(call, "title").unwrap_or_else(|| "Board".to_string());
-        let kind = string_arg(call, "kind").unwrap_or_else(|| "analysis".to_string());
-        match self
+    fn create_board(&self, call: &ToolCall) -> Answer {
+        let a: CreateBoard = args(call)?;
+        let fen = start_fen(call, a.fen)?;
+        let title = a.title.as_deref().unwrap_or("Board");
+        let kind = a.kind.as_deref().unwrap_or("analysis");
+        let board = self
             .db
-            .create_board("workspace", &workspace_id, &kind, &title, &fen, "")
-        {
-            Ok(board) => created(call, &board),
-            Err(error) => refused(
-                call,
-                result_code::INTERNAL,
-                format!("could not create the board: {error}"),
-            ),
-        }
+            .create_board("workspace", &a.workspace_id, kind, title, &fen, "")
+            .map_err(|error| failed(call, "create the board", error))?;
+        Ok(created(call, &board, json!({})))
     }
 
-    fn copy_board(&mut self, call: &ToolCall) -> ToolResult {
-        let Some(board_id) = string_arg(call, "board_id") else {
-            return refused(
-                call,
-                result_code::INVALID_ARGUMENTS,
-                "board_id is required".to_string(),
-            );
-        };
-        let workspace_id = string_arg(call, "workspace_id");
-        let title = string_arg(call, "title");
-        let parent = workspace_id.as_deref().map(|id| ("workspace", id));
-        let copied = self.db.copy_board(
-            &board_id,
-            parent.map(|(kind, _)| kind),
-            parent.map(|(_, id)| id),
-            title.as_deref(),
+    fn copy_board(&self, call: &ToolCall) -> Answer {
+        let a: CopyBoard = args(call)?;
+        let source = load_board(self.db, call, &a.board_id)?;
+        let board = self
+            .db
+            .copy_board(
+                &source.id,
+                a.workspace_id.as_ref().map(|_| "workspace"),
+                a.workspace_id.as_deref(),
+                a.title.as_deref(),
+            )
+            // The board is there, so what is left is a copy into a published study.
+            .map_err(|error| {
+                refused(
+                    call,
+                    result_code::CONFLICT,
+                    format!("could not copy the board: {error}"),
+                )
+            })?;
+        Ok(created(call, &board, json!({"copied_from": source.id})))
+    }
+
+    fn set_mutability(&self, call: &ToolCall, mutability: &str) -> Answer {
+        let a: OneBoard = args(call)?;
+        let board = load_board(self.db, call, &a.board_id)?;
+        let board = self
+            .db
+            .set_board_mutability(&board.id, mutability)
+            .map_err(|error| {
+                refused(
+                    call,
+                    result_code::COPY_REQUIRED,
+                    format!("could not change mutability: {error}"),
+                )
+            })?;
+        Ok(applied(
+            call,
+            board.revision as u64,
+            format!("board is now {mutability}"),
+            board_data(&board),
+        ))
+    }
+
+    fn get_board(&self, call: &ToolCall) -> Answer {
+        let a: OneBoard = args(call)?;
+        let Replayed {
+            board,
+            content,
+            position,
+            ..
+        } = Replayed::load(self.db, call, &a.board_id, |_, _, _| {})?;
+        let data = with(
+            board_data(&board),
+            json!({
+                "fen": fen_of(&position),
+                "turn": if position.turn().is_white() { "white" } else { "black" },
+                "moves": content.moves,
+                "annotations": content.annotations,
+                "arrows": content.arrows,
+                "circles": content.circles,
+                "notes_md": content.notes_md,
+            }),
         );
-        match copied {
-            Ok(board) => {
-                let mut result = created(call, &board);
-                if let Some(data) = result.data.as_mut().and_then(Value::as_object_mut) {
-                    data.insert("copied_from".into(), Value::String(board_id));
-                }
-                result
-            }
-            Err(error) => refused(
-                call,
-                result_code::NOT_FOUND,
-                format!("could not copy the board: {error}"),
-            ),
-        }
+        Ok(applied(
+            call,
+            board.revision as u64,
+            format!("read {}", board.title),
+            data,
+        ))
     }
 
-    fn set_mutability(&mut self, call: &ToolCall, mutability: &str) -> ToolResult {
-        let Some(board_id) = string_arg(call, "board_id") else {
-            return refused(
-                call,
-                result_code::INVALID_ARGUMENTS,
-                "board_id is required".to_string(),
-            );
-        };
-        match self.db.set_board_mutability(&board_id, mutability) {
-            Ok(board) => {
-                let mut result = ok(
-                    call,
-                    format!("board is now {mutability}"),
-                    board_data(&board),
-                );
-                result.revision = Some(board.revision as u64);
-                result
-            }
-            Err(error) => refused(
-                call,
-                result_code::NOT_FOUND,
-                format!("could not change mutability: {error}"),
-            ),
-        }
-    }
-
-    fn get_board(&mut self, call: &ToolCall) -> ToolResult {
-        match self.load(call) {
-            Ok(board) => {
-                let mut result = ok(call, format!("read {}", board.title), board_data(&board));
-                result.revision = Some(board.revision as u64);
-                result
-            }
-            Err(result) => result,
-        }
-    }
-
-    fn list_boards(&mut self, call: &ToolCall) -> ToolResult {
-        let boards = match string_arg(call, "workspace_id") {
-            Some(workspace_id) => self.db.boards("workspace", &workspace_id),
+    fn list_boards(&self, call: &ToolCall) -> Answer {
+        let a: ListBoards = args(call)?;
+        let workspaces = match a.workspace_id {
+            Some(id) => vec![id],
             None => {
-                let mut all = Vec::new();
-                let Ok(workspaces) = self.db.workspaces(false) else {
-                    return refused(
-                        call,
-                        result_code::INTERNAL,
-                        "could not list workspaces".to_string(),
-                    );
-                };
-                for workspace in workspaces {
-                    match self.db.boards("workspace", &workspace.id) {
-                        Ok(mut boards) => all.append(&mut boards),
-                        Err(error) => {
-                            return refused(
-                                call,
-                                result_code::INTERNAL,
-                                format!("could not list boards: {error}"),
-                            );
-                        }
-                    }
-                }
-                Ok(all)
-            }
-        };
-        match boards {
-            Ok(boards) => {
-                let rows: Vec<Value> = boards.iter().map(board_data).collect();
-                ok(call, format!("{} board(s)", rows.len()), Value::Array(rows))
-            }
-            Err(error) => refused(
-                call,
-                result_code::INTERNAL,
-                format!("could not list boards: {error}"),
-            ),
-        }
-    }
-
-    fn list_studies(&mut self, call: &ToolCall) -> ToolResult {
-        match self.db.studies() {
-            Ok(studies) => {
-                let rows: Vec<Value> = studies
-                    .iter()
-                    .map(|study| {
-                        serde_json::json!({
-                            "id": study.id,
-                            "title": study.title,
-                            "lifecycle": study.lifecycle,
-                        })
-                    })
-                    .collect();
-                ok(
-                    call,
-                    format!("{} study/studies", rows.len()),
-                    Value::Array(rows),
-                )
-            }
-            Err(error) => refused(
-                call,
-                result_code::INTERNAL,
-                format!("could not list studies: {error}"),
-            ),
-        }
-    }
-
-    fn get_study(&mut self, call: &ToolCall) -> ToolResult {
-        let Some(study_id) = string_arg(call, "study_id") else {
-            return refused(
-                call,
-                result_code::INVALID_ARGUMENTS,
-                "study_id is required".to_string(),
-            );
-        };
-        match self.db.study(&study_id) {
-            Ok(Some(study)) => {
-                let chapters = self
+                let all = self
                     .db
-                    .chapters(&study.id)
-                    .map(|chapters| {
-                        chapters
-                            .into_iter()
-                            .map(|chapter| {
-                                serde_json::json!({
-                                    "id": chapter.id,
-                                    "title": chapter.title,
-                                    "ordinal": chapter.ordinal,
-                                    "primary_board_id": chapter.primary_board_id,
-                                })
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
-                ok(
-                    call,
-                    format!("read study {}", study.title),
-                    serde_json::json!({
-                        "id": study.id,
-                        "title": study.title,
-                        "description_md": study.description_md,
-                        "lifecycle": study.lifecycle,
-                        "chapters": chapters,
-                    }),
-                )
+                    .workspaces(false)
+                    .map_err(|error| failed(call, "list workspaces", error))?;
+                all.into_iter().map(|workspace| workspace.id).collect()
             }
-            Ok(None) => refused(
-                call,
-                result_code::NOT_FOUND,
-                format!("no study with id {study_id}"),
-            ),
-            Err(error) => refused(
-                call,
-                result_code::INTERNAL,
-                format!("could not read the study: {error}"),
-            ),
+        };
+        let mut rows = Vec::new();
+        for id in &workspaces {
+            let boards = self
+                .db
+                .boards("workspace", id)
+                .map_err(|error| failed(call, "list boards", error))?;
+            rows.extend(boards.iter().map(board_data));
         }
+        Ok(ok(
+            call,
+            format!("{} board(s)", rows.len()),
+            Value::Array(rows),
+        ))
     }
 
-    /// Refuse a write to a study that has been published.
+    fn list_studies(&self, call: &ToolCall) -> Answer {
+        let studies = self
+            .db
+            .studies()
+            .map_err(|error| failed(call, "list studies", error))?;
+        let rows: Vec<Value> = studies
+            .iter()
+            .map(|study| {
+                json!({
+                    "id": study.id,
+                    "title": study.title,
+                    "lifecycle": study.lifecycle,
+                    "current_version": study.current_version,
+                })
+            })
+            .collect();
+        Ok(ok(
+            call,
+            format!("{} study/studies", rows.len()),
+            Value::Array(rows),
+        ))
+    }
+
+    fn get_study(&self, call: &ToolCall) -> Answer {
+        let a: OneStudy = args(call)?;
+        let study = self.study(call, &a.study_id)?;
+        let chapters: Vec<Value> = self
+            .db
+            .chapters(&study.id)
+            .map_err(|error| failed(call, "read the chapters", error))?
+            .into_iter()
+            .map(|chapter| {
+                json!({
+                    "id": chapter.id,
+                    "title": chapter.title,
+                    "ordinal": chapter.ordinal,
+                    "primary_board_id": chapter.primary_board_id,
+                })
+            })
+            .collect();
+        Ok(ok(
+            call,
+            format!("read study {}", study.title),
+            json!({
+                "id": study.id,
+                "title": study.title,
+                "description_md": study.description_md,
+                "lifecycle": study.lifecycle,
+                "current_version": study.current_version,
+                "chapters": chapters,
+            }),
+        ))
+    }
+
+    fn study(&self, call: &ToolCall, study_id: &str) -> Result<rbc_db::Study, ToolResult> {
+        self.db
+            .study(study_id)
+            .map_err(|error| failed(call, "read the study", error))?
+            .ok_or_else(|| {
+                refused(
+                    call,
+                    result_code::NOT_FOUND,
+                    format!("no study with id {study_id}"),
+                )
+            })
+    }
+
+    /// Refuse a write to a study that has been published or locked.
     ///
     /// A published study is a snapshot people cite; changing it underneath them
     /// is the same mistake as editing a locked board. The way forward is a copy,
     /// which `create_study` plus `add_chapter` can build, so the refusal says so.
-    // The Err half is a full ToolResult, which is what a refusal is here; boxing
-    // it would only move the cost into every call site.
-    #[allow(clippy::result_large_err)]
     fn study_is_writable(&self, call: &ToolCall, study_id: &str) -> Result<(), ToolResult> {
-        match self.db.study(study_id) {
-            // Two different decisions refuse a write: a manual lock ("do not
-            // change this") and publishing ("this is a snapshot people cite").
-            // Neither is the version counter, which moves on every chapter.
-            Ok(Some(study)) if study.locked => Err(refused(
-                call,
-                result_code::CONFLICT,
-                format!("study {study_id} is locked; unlock it to change it"),
-            )),
-            Ok(Some(study)) if study.lifecycle == "published" => Err(refused(
-                call,
-                result_code::CONFLICT,
-                format!(
-                    "study {study_id} is published at version {}; make a copy to change it",
-                    study.current_version
-                ),
-            )),
-            Ok(Some(_)) => Ok(()),
-            Ok(None) => Err(refused(
-                call,
-                result_code::NOT_FOUND,
-                format!("no study {study_id}"),
-            )),
-            Err(error) => Err(refused(
-                call,
-                result_code::INTERNAL,
-                format!("could not read the study: {error}"),
-            )),
-        }
+        let study = self.study(call, study_id)?;
+        // Two different decisions refuse a write: a manual lock ("do not change
+        // this") and publishing ("this is a snapshot people cite"). Neither is
+        // the version counter.
+        let why = if study.locked {
+            format!("study {study_id} is locked; unlock it to change it")
+        } else if study.lifecycle == "published" {
+            format!(
+                "study {study_id} is published at version {}; make a copy to change it",
+                study.current_version
+            )
+        } else {
+            return Ok(());
+        };
+        Err(refused(call, result_code::CONFLICT, why))
     }
 
-    fn add_chapter(&mut self, call: &ToolCall) -> ToolResult {
-        let Some(study_id) = string_arg(call, "study_id") else {
-            return refused(
-                call,
-                result_code::INVALID_ARGUMENTS,
-                "study_id is required".to_string(),
-            );
-        };
-        if let Err(refusal) = self.study_is_writable(call, &study_id) {
-            return refusal;
-        }
-        let Some(title) = string_arg(call, "title") else {
-            return refused(
-                call,
-                result_code::INVALID_ARGUMENTS,
-                "title is required for a chapter".to_string(),
-            );
-        };
-        let start_fen = string_arg(call, "start_fen")
-            .unwrap_or_else(|| knightlm_core::state::START_FEN.to_string());
-        let notes = string_arg(call, "notes").unwrap_or_default();
-        match self.db.add_chapter(&study_id, &title, &start_fen, &notes) {
-            Ok((chapter, board)) => ok(
-                call,
-                format!("added chapter {title}"),
-                serde_json::json!({
-                    "study_id": study_id,
-                    "chapter_id": chapter.id,
-                    "board_id": board.id,
-                    "revision": board.revision,
-                }),
-            ),
-            Err(error) => refused(
-                call,
-                result_code::INTERNAL,
-                format!("could not add the chapter: {error}"),
-            ),
-        }
-    }
-
-    fn add_board_to_chapter(&mut self, call: &ToolCall) -> ToolResult {
-        let Some(chapter_id) = string_arg(call, "chapter_id") else {
-            return refused(
-                call,
-                result_code::INVALID_ARGUMENTS,
-                "chapter_id is required".to_string(),
-            );
-        };
-        let Some(study_id) = string_arg(call, "study_id") else {
-            return refused(
-                call,
-                result_code::INVALID_ARGUMENTS,
-                "study_id is required".to_string(),
-            );
-        };
-        if let Err(refusal) = self.study_is_writable(call, &study_id) {
-            return refusal;
-        }
-        let title = string_arg(call, "title").unwrap_or_else(|| "Board".to_string());
-        let fen =
-            string_arg(call, "fen").unwrap_or_else(|| knightlm_core::state::START_FEN.to_string());
-        match self
+    fn add_chapter(&self, call: &ToolCall) -> Answer {
+        let a: AddChapter = args(call)?;
+        let fen = start_fen(call, a.fen)?;
+        self.study_is_writable(call, &a.study_id)?;
+        let (chapter, board) = self
             .db
-            .add_board_to_chapter(&study_id, &chapter_id, &title, &fen, "{}")
-        {
-            Ok(board) => ok(
-                call,
-                format!("added board {title} to the chapter"),
-                serde_json::json!({
-                    "study_id": study_id,
-                    "chapter_id": chapter_id,
-                    "board_id": board.id,
-                    "revision": board.revision,
-                }),
-            ),
-            Err(error) => refused(
-                call,
-                result_code::INTERNAL,
-                format!("could not add the board: {error}"),
-            ),
-        }
+            .add_chapter(&a.study_id, &a.title, &fen, "")
+            .map_err(|error| failed(call, "add the chapter", error))?;
+        Ok(ok(
+            call,
+            format!("added chapter {}", a.title),
+            json!({
+                "study_id": a.study_id,
+                "chapter_id": chapter.id,
+                "board_id": board.id,
+                "revision": board.revision,
+            }),
+        ))
     }
 
-    fn reorder_chapters(&mut self, call: &ToolCall) -> ToolResult {
-        let Some(study_id) = string_arg(call, "study_id") else {
-            return refused(
-                call,
-                result_code::INVALID_ARGUMENTS,
-                "study_id is required".to_string(),
-            );
-        };
-        if let Err(refusal) = self.study_is_writable(call, &study_id) {
-            return refusal;
-        }
-        let Some(order) = call.arguments.get("chapter_ids").and_then(|v| v.as_array()) else {
-            return refused(
-                call,
-                result_code::INVALID_ARGUMENTS,
-                "chapter_ids is required".to_string(),
-            );
-        };
-        let ids: Vec<String> = order
-            .iter()
-            .filter_map(|value| value.as_str().map(str::to_string))
-            .collect();
-        match self.db.reorder_chapters(&study_id, &ids) {
-            Ok(()) => ok(
-                call,
-                format!("reordered {} chapters", ids.len()),
-                serde_json::json!({"study_id": study_id, "chapter_ids": ids}),
-            ),
-            Err(error) => refused(
-                call,
-                result_code::INTERNAL,
-                format!("could not reorder the chapters: {error}"),
-            ),
-        }
-    }
-
-    fn write_study_text(&mut self, call: &ToolCall) -> ToolResult {
-        let Some(study_id) = string_arg(call, "study_id") else {
-            return refused(
-                call,
-                result_code::INVALID_ARGUMENTS,
-                "study_id is required".to_string(),
-            );
-        };
-        if let Err(refusal) = self.study_is_writable(call, &study_id) {
-            return refusal;
-        }
-        let Some(text) = string_arg(call, "markdown") else {
-            return refused(
-                call,
-                result_code::INVALID_ARGUMENTS,
-                "markdown is required".to_string(),
-            );
-        };
-        let chapter_id = string_arg(call, "chapter_id");
-        match self
+    fn add_board_to_chapter(&self, call: &ToolCall) -> Answer {
+        let a: AddBoardToChapter = args(call)?;
+        let fen = start_fen(call, a.fen)?;
+        self.study_is_writable(call, &a.study_id)?;
+        let title = a.title.as_deref().unwrap_or("Board");
+        let board = self
             .db
-            .write_study_text(&study_id, chapter_id.as_deref(), &text)
-        {
-            Ok(()) => ok(
-                call,
-                "wrote the study text",
-                serde_json::json!({"study_id": study_id, "chapter_id": chapter_id}),
-            ),
-            Err(error) => refused(
-                call,
-                result_code::INTERNAL,
-                format!("could not write the text: {error}"),
-            ),
-        }
+            .add_board_to_chapter(&a.study_id, &a.chapter_id, title, &fen, "{}")
+            .map_err(|error| failed(call, "add the board", error))?;
+        Ok(ok(
+            call,
+            format!("added board {title} to the chapter"),
+            json!({
+                "study_id": a.study_id,
+                "chapter_id": a.chapter_id,
+                "board_id": board.id,
+                "revision": board.revision,
+            }),
+        ))
     }
 
-    fn publish_study(&mut self, call: &ToolCall) -> ToolResult {
-        let Some(study_id) = string_arg(call, "study_id") else {
-            return refused(
-                call,
-                result_code::INVALID_ARGUMENTS,
-                "study_id is required".to_string(),
-            );
-        };
-        if let Err(refusal) = self.study_is_writable(call, &study_id) {
-            return refusal;
-        }
-        // Publishing twice without a new version is a conflict, which the
-        // repository reports; asking for the current version makes that explicit.
-        let expected = match self
+    fn reorder_chapters(&self, call: &ToolCall) -> Answer {
+        let a: ReorderChapters = args(call)?;
+        self.study_is_writable(call, &a.study_id)?;
+        self.db
+            .reorder_chapters(&a.study_id, &a.chapter_ids)
+            .map_err(|error| failed(call, "reorder the chapters", error))?;
+        Ok(ok(
+            call,
+            format!("reordered {} chapters", a.chapter_ids.len()),
+            json!({"study_id": a.study_id, "chapter_ids": a.chapter_ids}),
+        ))
+    }
+
+    fn write_study_text(&self, call: &ToolCall) -> Answer {
+        let a: WriteStudyText = args(call)?;
+        self.study_is_writable(call, &a.study_id)?;
+        self.db
+            .write_study_text(&a.study_id, a.chapter_id.as_deref(), &a.markdown)
+            .map_err(|error| failed(call, "write the text", error))?;
+        Ok(ok(
+            call,
+            "wrote the study text",
+            json!({"study_id": a.study_id, "chapter_id": a.chapter_id}),
+        ))
+    }
+
+    fn publish_study(&self, call: &ToolCall) -> Answer {
+        let a: PublishStudy = args(call)?;
+        self.study_is_writable(call, &a.study_id)?;
+        let version = self
             .db
-            .study(&study_id)
-            .ok()
-            .flatten()
-            .map(|study| study.current_version)
-        {
-            Some(current) => current,
-            None => {
-                return refused(call, result_code::NOT_FOUND, format!("no study {study_id}"));
-            }
-        };
-        match self.db.publish_study(&study_id, expected) {
-            Ok(version) => ok(
-                call,
-                format!("published version {}", version.version),
-                serde_json::json!({
-                    "study_id": study_id,
-                    "version": version.version,
-                    "version_id": version.id,
-                }),
-            ),
-            Err(error) => refused(
-                call,
-                result_code::CONFLICT,
-                format!("could not publish: {error}"),
-            ),
-        }
-    }
-
-    fn get_chapter(&mut self, call: &ToolCall) -> ToolResult {
-        let Some(study_id) = string_arg(call, "study_id") else {
-            return refused(
-                call,
-                result_code::INVALID_ARGUMENTS,
-                "study_id is required".to_string(),
-            );
-        };
-        let chapter_id = string_arg(call, "chapter_id").unwrap_or_default();
-        match self.db.chapters(&study_id) {
-            Ok(chapters) => match chapters.into_iter().find(|c| c.id == chapter_id) {
-                Some(chapter) => ok(
+            .publish_study(&a.study_id, a.expected_version)
+            .map_err(|error| {
+                refused(
                     call,
-                    format!("chapter {}", chapter.title),
-                    serde_json::to_value(&chapter).unwrap_or(serde_json::Value::Null),
-                ),
-                None => refused(
+                    result_code::CONFLICT,
+                    format!("could not publish: {error}"),
+                )
+            })?;
+        Ok(ok(
+            call,
+            format!("published version {}", version.version),
+            json!({
+                "study_id": a.study_id,
+                "version": version.version,
+                "version_id": version.id,
+            }),
+        ))
+    }
+
+    fn get_chapter(&self, call: &ToolCall) -> Answer {
+        let a: OneChapter = args(call)?;
+        let chapter = self
+            .db
+            .chapters(&a.study_id)
+            .map_err(|error| failed(call, "read the study", error))?
+            .into_iter()
+            .find(|chapter| chapter.id == a.chapter_id)
+            .ok_or_else(|| {
+                refused(
                     call,
                     result_code::NOT_FOUND,
-                    format!("no chapter {chapter_id} in study {study_id}"),
-                ),
-            },
-            Err(error) => refused(
-                call,
-                result_code::INTERNAL,
-                format!("could not read the study: {error}"),
-            ),
-        }
+                    format!("no chapter {} in study {}", a.chapter_id, a.study_id),
+                )
+            })?;
+        Ok(ok(
+            call,
+            format!("chapter {}", chapter.title),
+            json!(chapter),
+        ))
     }
 
-    fn create_study(&mut self, call: &ToolCall) -> ToolResult {
-        let Some(title) = string_arg(call, "title") else {
-            return refused(
-                call,
-                result_code::INVALID_ARGUMENTS,
-                "title is required".to_string(),
-            );
-        };
-        let description = string_arg(call, "description").unwrap_or_default();
-        match self.db.create_study(&title, &description) {
-            Ok(study) => ok(
-                call,
-                format!("created study {title}"),
-                serde_json::json!({"study_id": study.id, "title": study.title}),
-            ),
-            Err(error) => refused(
-                call,
-                result_code::INTERNAL,
-                format!("could not create the study: {error}"),
-            ),
-        }
-    }
-
-    /// Load the board a call targets.
-    ///
-    /// The error is the tool result itself — it is handed back to the caller as
-    /// the whole answer, so boxing it would move an allocation without making
-    /// anything smaller.
-    #[allow(clippy::result_large_err)]
-    fn load(&self, call: &ToolCall) -> Result<Board, ToolResult> {
-        let Some(board_id) = string_arg(call, "board_id") else {
-            return Err(refused(
-                call,
-                result_code::INVALID_ARGUMENTS,
-                "board_id is required".to_string(),
-            ));
-        };
-        match self.db.board(&board_id) {
-            Ok(Some(board)) => Ok(board),
-            Ok(None) => Err(refused(
-                call,
-                result_code::NOT_FOUND,
-                format!("no board with id {board_id}"),
-            )),
-            Err(error) => Err(refused(
-                call,
-                result_code::INTERNAL,
-                format!("could not read the board: {error}"),
-            )),
-        }
+    fn create_study(&self, call: &ToolCall) -> Answer {
+        let a: CreateStudy = args(call)?;
+        let study = self
+            .db
+            .create_study(&a.title, a.description.as_deref().unwrap_or_default())
+            .map_err(|error| failed(call, "create the study", error))?;
+        Ok(ok(
+            call,
+            format!("created study {}", a.title),
+            json!({"study_id": study.id, "title": study.title}),
+        ))
     }
 
     /// Read, modify and store a board's content in one step.
-    fn edit<F>(&mut self, call: &ToolCall, edit: F) -> ToolResult
-    where
-        F: FnOnce(&mut BoardContent) -> String,
-    {
-        let board = match self.load(call) {
-            Ok(board) => board,
-            Err(result) => return result,
-        };
-        let mut content = match BoardContent::parse(&board.content_json) {
-            Ok(content) => content,
-            Err(error) => return internal(call, error),
-        };
+    fn edit(
+        &self,
+        call: &ToolCall,
+        board_id: &str,
+        expected_revision: i64,
+        edit: impl FnOnce(&mut BoardContent) -> String,
+    ) -> Answer {
+        let board = load_board(self.db, call, board_id)?;
+        let mut content =
+            BoardContent::parse(&board.content_json).map_err(|error| internal(call, error))?;
         let summary = edit(&mut content);
-        self.commit(call, &board, &content, summary)
+        self.commit(call, &board, expected_revision, &content, summary)
     }
 
     /// Store new content, reporting a conflict instead of overwriting.
     fn commit(
-        &mut self,
+        &self,
         call: &ToolCall,
         board: &Board,
+        expected_revision: i64,
         content: &BoardContent,
         summary: String,
-    ) -> ToolResult {
-        let expected = call
-            .arguments
-            .get("expected_revision")
-            .and_then(Value::as_i64)
-            .unwrap_or(board.revision);
-        match self.db.update_board_content(
+    ) -> Answer {
+        let written = self.db.update_board_content(
             &board.id,
-            expected,
+            expected_revision,
             &content.to_json(),
             Some(self.actor),
-        ) {
+        );
+        match written {
             Ok(updated) => {
                 let mut data = board_data(&updated);
-                if let Ok(fen) = content.fen(&updated.start_fen)
-                    && let Some(object) = data.as_object_mut()
-                {
-                    object.insert("fen".into(), Value::String(fen));
+                if let Ok(fen) = content.fen(&updated.start_fen) {
+                    data = with(data, json!({"fen": fen}));
                 }
-                let mut result = ok(call, summary, data);
-                result.revision = Some(updated.revision as u64);
-                result
+                Ok(applied(call, updated.revision as u64, summary, data))
             }
-            Err(BoardWriteError::Conflict { current }) => refused_with(
+            Err(BoardWriteError::Conflict { current }) => Err(refused_with(
                 call,
                 result_code::CONFLICT,
                 format!("the board moved to revision {current}; re-read it and retry"),
-                serde_json::json!({"current_revision": current}),
-            ),
-            Err(BoardWriteError::CopyRequired) => refused(
+                json!({"current_revision": current}),
+            )),
+            Err(BoardWriteError::CopyRequired) => Err(refused(
                 call,
                 result_code::COPY_REQUIRED,
-                "the board is locked or published; copy it and edit the copy".to_string(),
-            ),
-            Err(BoardWriteError::NotFound(id)) => refused(
+                "the board is locked or published; copy it and edit the copy",
+            )),
+            Err(BoardWriteError::NotFound(id)) => Err(refused(
                 call,
                 result_code::NOT_FOUND,
                 format!("no board with id {id}"),
-            ),
-            Err(BoardWriteError::Invalid(message) | BoardWriteError::Db(message)) => {
-                refused(call, result_code::INTERNAL, message)
-            }
+            )),
+            Err(error) => Err(refused(call, result_code::INTERNAL, error.to_string())),
         }
     }
 }
 
 // --- helpers ---------------------------------------------------------------
+
+/// Load the board a call targets.
+fn load_board(db: &Db, call: &ToolCall, board_id: &str) -> Result<Board, ToolResult> {
+    db.board(board_id)
+        .map_err(|error| failed(call, "read the board", error))?
+        .ok_or_else(|| {
+            refused(
+                call,
+                result_code::NOT_FOUND,
+                format!("no board with id {board_id}"),
+            )
+        })
+}
+
+/// A stored board with its moves played.
+pub(crate) struct Replayed {
+    pub board: Board,
+    pub content: BoardContent,
+    pub position: Chess,
+    /// The castling mode of the board's start position.
+    pub mode: CastlingMode,
+}
+
+impl Replayed {
+    /// Load `board_id` and play its moves, showing each ply to `each` as
+    /// [`BoardContent::replay`] does.
+    pub fn load(
+        db: &Db,
+        call: &ToolCall,
+        board_id: &str,
+        each: impl FnMut(&Chess, Move, &Chess),
+    ) -> Result<Self, ToolResult> {
+        let board = load_board(db, call, board_id)?;
+        let content =
+            BoardContent::parse(&board.content_json).map_err(|error| internal(call, error))?;
+        let (position, mode) = content
+            .replay(&board.start_fen, each)
+            .map_err(|message| refused(call, result_code::INTERNAL, message))?;
+        Ok(Self {
+            board,
+            content,
+            position,
+            mode,
+        })
+    }
+}
+
+/// The start position a new board gets: the standard one unless a legal one was
+/// given. Models often send an empty text for an option they leave out.
+fn start_fen(call: &ToolCall, fen: Option<String>) -> Result<String, ToolResult> {
+    let Some(fen) = fen.filter(|fen| !fen.trim().is_empty()) else {
+        return Ok(START_FEN.to_string());
+    };
+    parse_position(&fen)
+        .map_err(|message| refused(call, result_code::INVALID_ARGUMENTS, message))?;
+    Ok(fen)
+}
 
 fn parse_position(fen: &str) -> Result<(Chess, CastlingMode), String> {
     knightlm_core::state::parse_chess(fen).map_err(|error| format!("invalid FEN: {error}"))
@@ -946,12 +942,20 @@ fn resolve_move(position: &Chess, mode: CastlingMode, text: &str) -> Option<Move
     None
 }
 
-fn fen_of(position: &Chess) -> String {
-    Fen::from_position(position, EnPassantMode::Legal).to_string()
+/// Play one move given as SAN or UCI: its SAN, and the position after it.
+fn play_text(position: &Chess, mode: CastlingMode, text: &str) -> Result<(String, Chess), String> {
+    let mv = resolve_move(position, mode, text)
+        .ok_or_else(|| format!("{text} is not a legal move in this position"))?;
+    let san = SanPlus::from_move(position.clone(), mv).to_string();
+    let played = position
+        .clone()
+        .play(mv)
+        .map_err(|error| format!("{text}: {error}"))?;
+    Ok((san, played))
 }
 
-fn default_fen() -> String {
-    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string()
+pub(crate) fn fen_of(position: &Chess) -> String {
+    Fen::from_position(position, EnPassantMode::Legal).to_string()
 }
 
 fn square_ok(name: &str) -> bool {
@@ -959,15 +963,8 @@ fn square_ok(name: &str) -> bool {
     bytes.len() == 2 && (b'a'..=b'h').contains(&bytes[0]) && (b'1'..=b'8').contains(&bytes[1])
 }
 
-fn string_arg(call: &ToolCall, name: &str) -> Option<String> {
-    call.arguments
-        .get(name)
-        .and_then(Value::as_str)
-        .map(|value| value.to_string())
-}
-
 fn board_data(board: &Board) -> Value {
-    serde_json::json!({
+    json!({
         "board_id": board.id,
         "title": board.title,
         "parent_kind": board.parent_kind,
@@ -980,12 +977,20 @@ fn board_data(board: &Board) -> Value {
     })
 }
 
+/// A JSON object with the keys of another added.
+fn with(mut object: Value, more: Value) -> Value {
+    if let (Value::Object(object), Value::Object(more)) = (&mut object, more) {
+        object.extend(more);
+    }
+    object
+}
+
 /// A newly created or copied board, reported as an applied write.
-fn created(call: &ToolCall, board: &Board) -> ToolResult {
+fn created(call: &ToolCall, board: &Board, more: Value) -> ToolResult {
     applied(
         call,
         board.revision as u64,
         format!("created board {}", board.title),
-        board_data(board),
+        with(board_data(board), more),
     )
 }

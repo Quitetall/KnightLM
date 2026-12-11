@@ -6,17 +6,19 @@
 //! explorer, the game database, Syzygy — sits behind a small trait with no
 //! transport of its own: the server passes its adapters in, and a test passes a
 //! fake. A service that was not configured answers [`result_code::UNAVAILABLE`]
-//! rather than pretending to have found nothing.
+//! rather than pretending to have found nothing, and one nobody can configure
+//! here is not offered at all.
+
+// See `board.rs`: a refusal is the tool's whole answer.
+#![allow(clippy::result_large_err)]
 
 use serde_json::Value;
-use shakmaty::{
-    CastlingMode, Chess, Color, EnPassantMode, Position, fen::Fen, san::SanPlus, uci::UciMove,
-};
+use shakmaty::{Chess, Color, Move, Position, san::SanPlus, uci::UciMove};
 
 use crate::agent::ToolHost;
-use crate::board::BoardContent;
+use crate::board::{Replayed, fen_of};
 use crate::protocol::{ToolCall, ToolResult, result_code};
-use crate::result::{internal, ok, refused, unavailable};
+use crate::result::{failed, ok, refused, unavailable};
 use rbc_db::Db;
 
 /// One line from an engine.
@@ -161,12 +163,28 @@ impl ToolHost for ReadHost<'_> {
             ),
         }
     }
+
+    fn serves(&self, tool: &str) -> bool {
+        match tool {
+            "opening_explorer" => self.openings.is_some(),
+            "search_database" => self.games.is_some(),
+            "tablebase" => self.tablebase.is_some(),
+            // The engine stays offered: it is a setting a person can fix, and
+            // the answer without one says so.
+            _ => true,
+        }
+    }
 }
 
 impl ReadHost<'_> {
     fn get_position(&mut self, call: &ToolCall) -> ToolResult {
-        let (board, position) = match self.position(call) {
-            Ok(pair) => pair,
+        let Replayed {
+            board,
+            content,
+            position,
+            ..
+        } = match self.replay(call, |_, _, _| {}) {
+            Ok(replayed) => replayed,
             Err(result) => return result,
         };
         let fen = fen_of(&position);
@@ -191,7 +209,7 @@ impl ReadHost<'_> {
                 "move_number": fields.get(5).and_then(|n| n.parse::<u32>().ok()).unwrap_or(1),
                 "halfmove_clock": fields.get(4).and_then(|n| n.parse::<u32>().ok()).unwrap_or(0),
                 "piece_count": position.board().occupied().count(),
-                "plies": self.moves(call).unwrap_or_default().len(),
+                "plies": content.moves.len(),
                 "revision": board.revision,
                 "mutability": board.mutability,
             }),
@@ -199,42 +217,20 @@ impl ReadHost<'_> {
     }
 
     fn get_history(&mut self, call: &ToolCall) -> ToolResult {
-        let board = match self.board(call) {
-            Ok(board) => board,
-            Err(result) => return result,
-        };
-        let content = match BoardContent::parse(&board.content_json) {
-            Ok(content) => content,
-            Err(error) => return internal(call, error),
-        };
-        let (mut position, mode) = match parse_position(&board.start_fen) {
-            Ok(pair) => pair,
-            Err(message) => return refused(call, result_code::INTERNAL, message),
-        };
-        let mut plies = Vec::with_capacity(content.moves.len());
-        for text in &content.moves {
-            let Some(mv) = resolve_move(&position, mode, text) else {
-                return refused(
-                    call,
-                    result_code::INTERNAL,
-                    format!("stored move {text} is not legal on this board"),
-                );
-            };
-            let san = SanPlus::from_move(position.clone(), mv).to_string();
-            let Ok(played) = position.play(mv) else {
-                return refused(
-                    call,
-                    result_code::INTERNAL,
-                    format!("stored move {text} could not be played"),
-                );
-            };
-            position = played;
+        let mut plies = Vec::new();
+        let replayed = self.replay(call, |before, mv, after| {
             plies.push(serde_json::json!({
                 "ply": plies.len() + 1,
-                "san": san,
-                "fen": fen_of(&position),
+                "san": SanPlus::from_move(before.clone(), mv).to_string(),
+                "fen": fen_of(after),
             }));
-        }
+        });
+        let Replayed {
+            board, position, ..
+        } = match replayed {
+            Ok(replayed) => replayed,
+            Err(result) => return result,
+        };
         ok(
             call,
             format!("{} ply/plies", plies.len()),
@@ -249,13 +245,9 @@ impl ReadHost<'_> {
     }
 
     fn legal_moves(&mut self, call: &ToolCall) -> ToolResult {
-        let (_board, position) = match self.position(call) {
-            Ok(pair) => pair,
+        let Replayed { position, mode, .. } = match self.replay(call, |_, _, _| {}) {
+            Ok(replayed) => replayed,
             Err(result) => return result,
-        };
-        let mode = match parse_position(&fen_of(&position)) {
-            Ok((_, mode)) => mode,
-            Err(message) => return refused(call, result_code::INTERNAL, message),
         };
         let mut moves: Vec<(String, String)> = position
             .legal_moves()
@@ -440,11 +432,10 @@ impl ReadHost<'_> {
             Ok(workspaces) => {
                 let mut rows = Vec::with_capacity(workspaces.len());
                 for workspace in workspaces {
-                    let boards = self
-                        .db
-                        .boards("workspace", &workspace.id)
-                        .map(|boards| boards.len())
-                        .unwrap_or(0);
+                    let boards = match self.db.boards("workspace", &workspace.id) {
+                        Ok(boards) => boards.len(),
+                        Err(error) => return failed(call, "count the boards", error),
+                    };
                     rows.push(serde_json::json!({
                         "workspace_id": workspace.id,
                         "title": workspace.title,
@@ -458,19 +449,17 @@ impl ReadHost<'_> {
                     Value::Array(rows),
                 )
             }
-            Err(error) => refused(
-                call,
-                result_code::INTERNAL,
-                format!("could not list workspaces: {error}"),
-            ),
+            Err(error) => failed(call, "list workspaces", error),
         }
     }
 
     // --- helpers -----------------------------------------------------------
 
-    /// The error is the tool result itself; see `BoardWriteHost::load`.
-    #[allow(clippy::result_large_err)]
-    fn board(&self, call: &ToolCall) -> Result<rbc_db::Board, ToolResult> {
+    fn replay(
+        &self,
+        call: &ToolCall,
+        each: impl FnMut(&Chess, Move, &Chess),
+    ) -> Result<Replayed, ToolResult> {
         let Some(board_id) = call.arguments.get("board_id").and_then(Value::as_str) else {
             return Err(refused(
                 call,
@@ -478,38 +467,12 @@ impl ReadHost<'_> {
                 "board_id is required",
             ));
         };
-        match self.db.board(board_id) {
-            Ok(Some(board)) => Ok(board),
-            Ok(None) => Err(refused(
-                call,
-                result_code::NOT_FOUND,
-                format!("no board with id {board_id}"),
-            )),
-            Err(error) => Err(refused(
-                call,
-                result_code::INTERNAL,
-                format!("could not read the board: {error}"),
-            )),
-        }
+        Replayed::load(self.db, call, board_id, each)
     }
 
-    fn moves(&self, call: &ToolCall) -> Option<Vec<String>> {
-        let board = self.board(call).ok()?;
-        BoardContent::parse(&board.content_json)
-            .ok()
-            .map(|content| content.moves)
-    }
-
-    /// The error is the tool result itself; see `BoardWriteHost::load`.
-    #[allow(clippy::result_large_err)]
     fn position(&self, call: &ToolCall) -> Result<(rbc_db::Board, Chess), ToolResult> {
-        let board = self.board(call)?;
-        let content =
-            BoardContent::parse(&board.content_json).map_err(|error| internal(call, error))?;
-        let position = content
-            .position(&board.start_fen)
-            .map_err(|message| refused(call, result_code::INTERNAL, message))?;
-        Ok((board, position))
+        self.replay(call, |_, _, _| {})
+            .map(|replayed| (replayed.board, replayed.position))
     }
 }
 
@@ -535,26 +498,4 @@ fn engine_data(fen: &str, line: &EngineLine, engine: &dyn Engine) -> Value {
         "depth": line.depth,
         "engine": engine.fingerprint(),
     })
-}
-
-fn parse_position(fen: &str) -> Result<(Chess, CastlingMode), String> {
-    knightlm_core::state::parse_chess(fen).map_err(|error| format!("invalid FEN: {error}"))
-}
-
-fn resolve_move(position: &Chess, mode: CastlingMode, text: &str) -> Option<shakmaty::Move> {
-    let wanted = text.trim().trim_end_matches(['!', '?', '+', '#']);
-    for mv in position.legal_moves() {
-        if UciMove::from_move(mv, mode).to_string() == wanted {
-            return Some(mv);
-        }
-        let san = SanPlus::from_move(position.clone(), mv).to_string();
-        if san == wanted || san.trim_end_matches(['!', '?', '+', '#']) == wanted {
-            return Some(mv);
-        }
-    }
-    None
-}
-
-fn fen_of(position: &Chess) -> String {
-    Fen::from_position(position, EnPassantMode::Legal).to_string()
 }

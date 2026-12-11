@@ -4,9 +4,9 @@
 //! properties checked here are the ones that decide a result: every termination
 //! reason, the clock, resignation, and the fact that a stored match reloads into
 //! exactly the position and result it had.
-#![cfg(feature = "host")]
 
 use rbc_ai::game::{Match, MatchConfig, MatchState, Player, TimeControl};
+use rbc_ai::tournament::Outcome;
 use rbc_db::Db;
 use shakmaty::Color;
 
@@ -109,7 +109,7 @@ fn match_ends_on_checkmate() {
     let game = play(&["e4", "e5", "Qh5", "Nc6", "Bc4", "Nf6", "Qxf7#"]);
     assert_eq!(game.state(), &MatchState::Finished);
     let result = game.result().expect("result");
-    assert_eq!(result.score, "1-0");
+    assert_eq!(result.score, Outcome::White);
     assert_eq!(result.termination, "checkmate");
     // A finished match takes no more moves.
     let mut game = game;
@@ -126,7 +126,7 @@ fn match_ends_on_stalemate() {
 
     assert_eq!(game.state(), &MatchState::Finished);
     let result = game.result().expect("result");
-    assert_eq!(result.score, "1/2-1/2");
+    assert_eq!(result.score, Outcome::Draw);
     assert_eq!(result.termination, "stalemate");
 }
 
@@ -141,7 +141,7 @@ fn match_ends_on_insufficient_material() {
     assert_eq!(game.state(), &MatchState::Finished);
     let result = game.result().expect("result");
     assert_eq!(result.termination, "insufficient material");
-    assert_eq!(result.score, "1/2-1/2");
+    assert_eq!(result.score, Outcome::Draw);
 }
 
 #[test]
@@ -154,17 +154,26 @@ fn match_ends_at_the_ply_limit() {
     assert_eq!(game.state(), &MatchState::Finished);
     let result = game.result().expect("result");
     assert_eq!(result.termination, "max plies");
-    assert_eq!(result.score, "1/2-1/2");
+    assert_eq!(result.score, Outcome::Draw);
 }
 
 #[test]
 fn match_resignation_gives_the_win_to_the_other_side() {
     let mut game = play(&["e4", "e5"]);
-    game.resign(Color::White);
+    assert!(game.resign(Color::White));
     assert_eq!(game.state(), &MatchState::Finished);
     let result = game.result().expect("result");
-    assert_eq!(result.score, "0-1");
+    assert_eq!(result.score, Outcome::Black);
     assert_eq!(result.termination, "resignation");
+}
+
+#[test]
+fn match_refuses_a_resignation_once_it_is_over() {
+    let mut game = play(&["e4", "e5", "Qh5", "Nc6", "Bc4", "Nf6", "Qxf7#"]);
+    assert!(!game.resign(Color::White));
+    let result = game.result().expect("result");
+    assert_eq!(result.score, Outcome::White, "the mate stands");
+    assert_eq!(result.termination, "checkmate");
 }
 
 // --- clocks ----------------------------------------------------------------
@@ -201,7 +210,7 @@ fn match_clock_flags_a_side_that_runs_out_of_time() {
     // Black never moves; a tick past the remaining time ends it.
     let result = game.tick(10_000).expect("flagged");
     assert_eq!(result.termination, "timeout");
-    assert_eq!(result.score, "1-0", "black ran out, so white wins");
+    assert_eq!(result.score, Outcome::White, "black ran out, so white wins");
     assert_eq!(game.state(), &MatchState::Finished);
     assert_eq!(game.clock().expect("clock").black_ms, 0);
     assert_eq!(game.moves().len(), 1, "a flag records no move");
@@ -270,6 +279,23 @@ fn match_pgn_names_both_players_and_the_result() {
 }
 
 #[test]
+fn match_pgn_keeps_its_movetext_apart_from_any_player_name() {
+    let mut config = untimed();
+    config.white = Player::Human {
+        name: "Alex \"the rook\"\n\n1. h4".into(),
+    };
+    let mut game = Match::new(config).unwrap();
+    game.apply("e4").unwrap();
+    let pgn = game.pgn();
+    assert!(
+        pgn.contains("[White \"Alex \\\"the rook\\\"  1. h4\"]\n"),
+        "{pgn}"
+    );
+    // A tournament's PGN takes the moves from after the first blank line.
+    assert_eq!(pgn.split_once("\n\n").expect("movetext").1, "1. e4 *\n");
+}
+
+#[test]
 fn match_pgn_records_an_unfinished_match_as_open() {
     let game = play(&["e4", "e5"]);
     let pgn = game.pgn();
@@ -310,7 +336,7 @@ fn match_snapshot_of_a_finished_match_keeps_its_result() {
     assert_eq!(replay.state(), &MatchState::Finished);
     let result = replay.result().expect("result");
     assert_eq!(result.termination, "checkmate");
-    assert_eq!(result.score, "1-0");
+    assert_eq!(result.score, Outcome::White);
 }
 
 // --- persistence -----------------------------------------------------------
@@ -325,6 +351,8 @@ fn match_survives_the_repository_and_resumes() {
             &serde_json::to_string(&config.white).unwrap(),
             &serde_json::to_string(&config.black).unwrap(),
             &serde_json::to_string(&config).unwrap(),
+            "{}",
+            "",
         )
         .expect("stored match");
 
@@ -365,6 +393,8 @@ fn a_stored_match_keeps_its_termination() {
             &serde_json::to_string(&config.white).unwrap(),
             &serde_json::to_string(&config.black).unwrap(),
             &serde_json::to_string(&config).unwrap(),
+            "{}",
+            "",
         )
         .expect("stored match");
 
@@ -388,7 +418,7 @@ fn a_stored_match_keeps_its_termination() {
     assert_eq!(stored.termination.as_deref(), Some("checkmate"));
     let snapshot: rbc_ai::game::MatchSnapshot = serde_json::from_str(&stored.state_json).unwrap();
     let resumed = Match::from_snapshot(snapshot).expect("resume");
-    assert_eq!(resumed.result().expect("result").score, "1-0");
+    assert_eq!(resumed.result().expect("result").score, Outcome::White);
 }
 
 // --- PGN comments ----------------------------------------------------------
@@ -428,4 +458,23 @@ fn match_comments_survive_a_snapshot() {
     let replay = Match::from_snapshot(game.snapshot()).expect("replay");
     assert_eq!(replay.moves()[0].comment.as_deref(), Some("kept"));
     assert!(replay.pgn().contains("{kept}"));
+}
+
+#[test]
+fn match_attempts_and_comments_survive_a_snapshot_and_a_takeback() {
+    let mut game = play(&["e4", "e5", "Nf3"]);
+    game.note_attempts(2, 3);
+    game.annotate_ply(2, "why");
+    game.annotate_ply(3, "taken back");
+
+    let mut replay = Match::from_snapshot(game.snapshot()).expect("replay");
+    assert_eq!(replay.moves(), game.moves());
+
+    let taken = replay.takeback().expect("taken back");
+    assert_eq!((taken.san.as_str(), taken.comment), ("Nf3", None));
+    assert_eq!(replay.moves(), &game.moves()[..2]);
+
+    // A move played after the replay is a new one: no model asked for it yet.
+    let next = replay.apply("Nc3").expect("legal");
+    assert_eq!((next.attempts, next.comment), (0, None));
 }

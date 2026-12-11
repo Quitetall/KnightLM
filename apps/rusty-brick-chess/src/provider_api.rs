@@ -206,7 +206,6 @@ pub async fn refresh_models(
         .set_provider_models(
             &id,
             &serde_json::to_string(&caps).unwrap_or_else(|_| "[]".into()),
-            &serde_json::to_string(&json!({ "count": caps.len() })).unwrap_or_else(|_| "{}".into()),
         )
         .map_err(ApiError::from)?;
     Ok(Json(json!({
@@ -323,14 +322,10 @@ pub async fn scan_local(_state: State<AppState>) -> Json<Value> {
     let serve_url = crate::providers::knightlm_serve_url();
     let health = serve_url.replace("/v1/move", "/v1/health");
     let responding = tokio::task::spawn_blocking(move || {
-        ureq::Agent::new_with_config(
-            ureq::config::Config::builder()
-                .timeout_global(Some(std::time::Duration::from_secs(2)))
-                .build(),
-        )
-        .get(&health)
-        .call()
-        .is_ok()
+        crate::net::agent(std::time::Duration::from_secs(2))
+            .get(&health)
+            .call()
+            .is_ok()
     })
     .await
     .unwrap_or(false);

@@ -1,4 +1,4 @@
-//! The replayable event log behind a session or match stream.
+//! The replayable event log behind an assistant session's stream.
 //!
 //! A turn emits normalized events as it runs ([`AiEventPayload`]). Persisting
 //! them gives the client two things it cannot get from the transcript alone:
@@ -13,48 +13,16 @@ use anyhow::{Context as _, Result};
 use crate::protocol::{AiEvent, AiEventPayload};
 use rbc_db::Db;
 
-/// What a stream belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StreamKind {
-    /// An assistant session.
-    Session,
-    /// A match.
-    Match,
-}
+/// How `ai_events.stream_kind` spells a session's stream. Stored rows use it.
+const SESSION: &str = "session";
 
-impl StreamKind {
-    /// The stable spelling stored in the database.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Session => "session",
-            Self::Match => "match",
-        }
-    }
-}
-
-/// One stream: a kind and an id.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StreamKey {
-    pub kind: StreamKind,
-    pub id: String,
-}
-
-impl StreamKey {
-    /// The stream of an assistant session.
-    pub fn session(id: impl Into<String>) -> Self {
-        Self {
-            kind: StreamKind::Session,
-            id: id.into(),
-        }
-    }
-
-    /// The stream of a match.
-    pub fn game(id: impl Into<String>) -> Self {
-        Self {
-            kind: StreamKind::Match,
-            id: id.into(),
-        }
-    }
+/// Events read back from a stream.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Replay {
+    pub events: Vec<AiEvent>,
+    /// Where to read on from: the last row read, even one that was skipped, or
+    /// the cursor asked for when there was nothing after it.
+    pub cursor: u64,
 }
 
 /// The event log of one database.
@@ -68,57 +36,27 @@ impl<'a> EventLog<'a> {
         Self { db }
     }
 
-    /// Append one event and return it with the id it was given.
-    pub fn append(&self, stream: &StreamKey, payload: &AiEventPayload) -> Result<AiEvent> {
+    /// Append one event to a session's stream and return it with its id.
+    pub fn append(&self, session_id: &str, payload: &AiEventPayload) -> Result<AiEvent> {
         let json = serde_json::to_string(payload).context("serializing an event payload")?;
-        let row = self
-            .db
-            .append_ai_event(stream.kind.as_str(), &stream.id, &json)?;
+        let row = self.db.append_ai_event(SESSION, session_id, &json)?;
         Ok(AiEvent::new(row.event_id as u64, payload.clone()))
     }
 
-    /// Append a whole turn's events, in order.
+    /// What a session's stream holds after `after`, in order.
     ///
-    /// This is what a finished turn does: the client is watching live, so a
-    /// failure to record one event must not abort the turn, and the caller
-    /// gets back what was actually written.
-    pub fn append_all(&self, stream: &StreamKey, payloads: &[AiEventPayload]) -> Vec<AiEvent> {
-        let mut written = Vec::with_capacity(payloads.len());
-        for payload in payloads {
-            match self.append(stream, payload) {
-                Ok(event) => written.push(event),
-                Err(_) => break,
-            }
-        }
-        written
-    }
-
-    /// Every event after `after`, in order.
-    pub fn replay(&self, stream: &StreamKey, after: u64) -> Result<Vec<AiEvent>> {
-        let rows = self
-            .db
-            .ai_events(stream.kind.as_str(), &stream.id, after as i64)?;
-        rows.into_iter()
-            .map(|row| {
-                let payload: AiEventPayload = serde_json::from_str(&row.payload_json)
-                    .with_context(|| format!("event {} is not a known payload", row.event_id))?;
-                Ok(AiEvent::new(row.event_id as u64, payload))
+    /// An event another build wrote in a shape this one cannot read is skipped:
+    /// failing on it would end the stream at the same row on every reconnect.
+    pub fn replay(&self, session_id: &str, after: u64) -> Result<Replay> {
+        let rows = self.db.ai_events(SESSION, session_id, after as i64)?;
+        let cursor = rows.last().map_or(after, |row| row.event_id as u64);
+        let events = rows
+            .into_iter()
+            .filter_map(|row| {
+                let payload = serde_json::from_str(&row.payload_json).ok()?;
+                Some(AiEvent::new(row.event_id as u64, payload))
             })
-            .collect()
-    }
-
-    /// The last id written on the stream, or 0 when it is empty.
-    ///
-    /// A client that has been away asks for this and then reconnects at it, so
-    /// it neither misses events nor replays ones it has already seen.
-    pub fn latest(&self, stream: &StreamKey) -> Result<u64> {
-        Ok(self
-            .db
-            .latest_ai_event_id(stream.kind.as_str(), &stream.id)? as u64)
-    }
-
-    /// Whether the stream has anything after `after`.
-    pub fn has_more(&self, stream: &StreamKey, after: u64) -> Result<bool> {
-        Ok(self.latest(stream)? > after)
+            .collect();
+        Ok(Replay { events, cursor })
     }
 }

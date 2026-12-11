@@ -5,9 +5,8 @@
 //! chat endpoint actually uses:
 //!
 //! - `data` (multi-line values are joined with `\n`),
-//! - `event` and `id`,
 //! - comment lines (`: keep-alive`) are ignored,
-//! - unknown fields are ignored,
+//! - every other field (`event`, `id`, `retry`, a vendor's own) is ignored,
 //! - a final event is dispatched at end of stream even without a blank line,
 //!   because some servers close the socket instead of writing the separator.
 //!
@@ -18,10 +17,6 @@
 /// One dispatched event.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SseEvent {
-    /// The `event:` field, when the server sent one.
-    pub event: Option<String>,
-    /// The `id:` field, when the server sent one.
-    pub id: Option<String>,
     /// The joined `data:` value. Empty for a bare keep-alive.
     pub data: String,
 }
@@ -38,22 +33,13 @@ impl SseEvent {
 pub struct SseParser {
     /// Bytes of the current, incomplete line.
     pending: Vec<u8>,
-    event: Option<String>,
-    id: Option<String>,
     data: Option<String>,
-    /// Counts dispatched events, used as a cheap sanity bound by callers.
-    dispatched: u64,
 }
 
 impl SseParser {
     /// A parser with no buffered input.
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// How many events have been dispatched so far.
-    pub fn dispatched(&self) -> u64 {
-        self.dispatched
     }
 
     /// Feed a chunk of bytes and return every event it completed.
@@ -72,11 +58,6 @@ impl SseParser {
         // Keep the unterminated tail for the next chunk.
         self.pending = line;
         events
-    }
-
-    /// Feed a UTF-8 chunk.
-    pub fn push_str(&mut self, chunk: &str) -> Vec<SseEvent> {
-        self.push(chunk.as_bytes())
     }
 
     /// Dispatch any event still buffered when the stream ends.
@@ -118,32 +99,19 @@ impl SseParser {
             }
             None => (text.as_ref(), ""),
         };
-        match field {
-            "data" => match &mut self.data {
+        if field == "data" {
+            match &mut self.data {
                 Some(existing) => {
                     existing.push('\n');
                     existing.push_str(value);
                 }
                 None => self.data = Some(value.to_string()),
-            },
-            "event" => self.event = Some(value.to_string()),
-            "id" => self.id = Some(value.to_string()),
-            // `retry` and any vendor field are not used by chat streams.
-            _ => {}
+            }
         }
     }
 
     fn dispatch(&mut self) -> Option<SseEvent> {
-        if self.data.is_none() && self.event.is_none() && self.id.is_none() {
-            return None;
-        }
-        let event = SseEvent {
-            event: self.event.take(),
-            id: self.id.take(),
-            data: self.data.take().unwrap_or_default(),
-        };
-        self.dispatched += 1;
-        Some(event)
+        self.data.take().map(|data| SseEvent { data })
     }
 }
 
@@ -155,7 +123,7 @@ mod tests {
         let mut parser = SseParser::new();
         let mut out = Vec::new();
         for chunk in chunks {
-            out.extend(parser.push_str(chunk));
+            out.extend(parser.push(chunk.as_bytes()));
         }
         out.extend(parser.finish());
         out
@@ -167,15 +135,12 @@ mod tests {
         assert_eq!(events.len(), 2);
         assert_eq!(events[0].data, "{\"a\":1}");
         assert_eq!(events[1].data, "{\"b\":2}");
-        assert_eq!(events[0].event, None);
     }
 
     #[test]
-    fn sse_joins_multiline_data_and_keeps_event_and_id() {
+    fn sse_joins_multiline_data_and_ignores_event_and_id() {
         let events = parse_all(&["event: message\nid: 7\ndata: line one\ndata: line two\n\n"]);
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].event.as_deref(), Some("message"));
-        assert_eq!(events[0].id.as_deref(), Some("7"));
         assert_eq!(events[0].data, "line one\nline two");
     }
 

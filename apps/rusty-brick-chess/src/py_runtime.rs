@@ -17,7 +17,7 @@
 //! probes (including a Store stub) and fixture archives, without a network.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -85,31 +85,48 @@ pub fn select(
 /// seconds. The Windows Store stub fails all three ways: it prints a hint and exits 9009 (or
 /// opens the Store), so it can never be selected.
 pub fn probe_version(path: &Path) -> Option<Version> {
-    let mut child = Command::new(path)
-        .args(["-c", "import sys; print('%d.%d.%d' % sys.version_info[:3])"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    };
-    if !status.success() {
+    let output = output_within(
+        Command::new(path).args(["-c", "import sys; print('%d.%d.%d' % sys.version_info[:3])"]),
+        Duration::from_secs(10),
+    )
+    .ok()?;
+    if !output.status.success() {
         return None;
     }
-    let mut out = String::new();
-    std::io::Read::read_to_string(child.stdout.as_mut()?, &mut out).ok()?;
-    parse_version(&out)
+    parse_version(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// Run a short command with stdin closed and stderr discarded, and return what it printed. It
+/// is killed, and the error is `TimedOut`, when it has not exited within `limit`.
+pub(crate) fn output_within(command: &mut Command, limit: Duration) -> std::io::Result<Output> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let deadline = Instant::now() + limit;
+    // A program written a moment ago can still be open for writing in a process this app
+    // started meanwhile (an engine, say), until that one has loaded. Linux refuses to run it
+    // for that long.
+    let mut child = loop {
+        match command.spawn() {
+            Err(error)
+                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            started => break started?,
+        }
+    };
+    while child.try_wait()?.is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    child.wait_with_output()
 }
 
 /// The names to try on `PATH`. On Windows `py -3.x` resolves to a real path first (see
@@ -137,13 +154,13 @@ pub fn windows_launcher_paths() -> Vec<PathBuf> {
     ["3.13", "3.12", "3.11", "3.10"]
         .into_iter()
         .filter_map(|minor| {
-            let out = Command::new("py")
-                .arg(format!("-{minor}"))
-                .args(["-c", "import sys; print(sys.executable)"])
-                .stdin(Stdio::null())
-                .stderr(Stdio::null())
-                .output()
-                .ok()?;
+            let out = output_within(
+                Command::new("py")
+                    .arg(format!("-{minor}"))
+                    .args(["-c", "import sys; print(sys.executable)"]),
+                Duration::from_secs(10),
+            )
+            .ok()?;
             out.status
                 .success()
                 .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
@@ -318,13 +335,34 @@ mod tests {
         assert!(select(&list[..1], &probe).is_none());
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_python_still_open_for_writing_is_waited_for() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("python");
+        std::fs::write(&path, "#!/bin/sh\necho 3.12.2\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let writer = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        let busy = Command::new(&path).spawn().unwrap_err();
+        assert_eq!(busy.kind(), std::io::ErrorKind::ExecutableFileBusy);
+        let closing = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(writer);
+        });
+        assert_eq!(probe_version(&path), Some((3, 12, 2)));
+        closing.join().unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn probing_a_real_store_stub_script_finds_no_version() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("rbc-pystub-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
         let write = |name: &str, body: &str| {
             let path = dir.join(name);
             std::fs::write(&path, body).unwrap();
@@ -354,7 +392,6 @@ mod tests {
             },
         ];
         assert_eq!(select(&list, &probe_version).unwrap().0.path, good);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -403,9 +440,8 @@ mod tests {
 
     #[test]
     fn the_python_archive_unpacks_under_python_and_refuses_strays() {
-        let dir = std::env::temp_dir().join(format!("rbc-pyextract-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
 
         let good = dir.join("good.tgz");
         std::fs::write(
@@ -443,6 +479,5 @@ mod tests {
         let empty = dir.join("empty.tgz");
         std::fs::write(&empty, tgz_of(&[])).unwrap();
         assert!(extract_python(&empty, &dir.join("out3")).is_err());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

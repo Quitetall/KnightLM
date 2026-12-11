@@ -89,35 +89,26 @@ fn resolve_approval(
     id: &str,
     approve: bool,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    use rbc_ai::approval::{ApprovalError, ApprovalStore};
-    let store = ApprovalStore::new(&state.db);
+    let store = rbc_ai::approval::ApprovalStore::new(&state.db);
     let now = crate::ai_host::now_ms();
-    let resolved = if approve {
-        store.approve(id, now)
+    let request = if approve {
+        store.approve(id, now)?
     } else {
-        store.deny(id, now)
+        store.deny(id, now)?
     };
-    match resolved {
-        Ok(request) => {
-            // Approving means "do it": the reviewed call is replayed here, with
-            // the arguments the person saw. A refused write leaves the approval
-            // approved (the decision stands) and reports why nothing was
-            // written, so the answer is never a silent no-op.
-            let result = if approve {
-                execute_approved(&state.db, &request)
-            } else {
-                None
-            };
-            Ok(Json(serde_json::json!({
-                "approval": request,
-                "result": result,
-            })))
-        }
-        Err(ApprovalError::NotFound(_)) => Err(ApiError::NotFound),
-        Err(error @ ApprovalError::AlreadyResolved(_)) | Err(error @ ApprovalError::Expired) => {
-            Err(ApiError::BadRequest(error.to_string()))
-        }
-    }
+    // Approving means "do it": the reviewed call is replayed here, with the
+    // arguments the person saw. A refused write leaves the approval approved
+    // (the decision stands) and reports why nothing was written, so the answer
+    // is never a silent no-op.
+    let result = if approve {
+        execute_approved(&state.db, &request)
+    } else {
+        None
+    };
+    Ok(Json(serde_json::json!({
+        "approval": request,
+        "result": result,
+    })))
 }
 
 /// Replay the call an approval was granted for.

@@ -23,7 +23,7 @@ missing hash, an unapproved write, or a dropped required section. The package te
 ### OBL-001: comparing two studies never mutates either
 
 - **scope:** the diff engine over the repository.
-- **evidence:** `comparing_writes_nothing` in `crates/ai/tests/diff.rs` asserts neither updated stamp nor version moved.
+- **evidence:** `comparing_touches_no_table_it_does_not_read` in `crates/ai/tests/diff_fixtures.rs` asserts that no updated stamp, version or board revision moved and that no version or audit row was written.
 - **gate:** gate://software.repo.war-check@1.0.0
 
 ### OBL-002: alignment follows id, then ordinal, then title, and a FEN matches without its counters

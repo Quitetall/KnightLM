@@ -48,12 +48,16 @@ pub fn set_note(content: &mut Value, index: usize, comment: &str, nag: &str) {
     if !content.is_object() {
         *content = json!({});
     }
-    let obj = content.as_object_mut().expect("an object");
+    let Some(obj) = content.as_object_mut() else {
+        return;
+    };
     let items = obj.entry("annotations").or_insert_with(|| json!([]));
     if !items.is_array() {
         *items = json!([]);
     }
-    let items = items.as_array_mut().expect("an array");
+    let Some(items) = items.as_array_mut() else {
+        return;
+    };
     items.retain(|item| item.get("ply").and_then(Value::as_u64) != Some(index as u64));
     let comment = comment.trim();
     if !comment.is_empty() || !nag.is_empty() {
@@ -90,12 +94,16 @@ pub fn toggle_shape(content: &mut Value, pos: usize, shape: Shape) {
     if !content.is_object() {
         *content = json!({});
     }
-    let obj = content.as_object_mut().expect("an object");
+    let Some(obj) = content.as_object_mut() else {
+        return;
+    };
     let map = obj.entry("ply_shapes").or_insert_with(|| json!({}));
     if !map.is_object() {
         *map = json!({});
     }
-    let map = map.as_object_mut().expect("an object");
+    let Some(map) = map.as_object_mut() else {
+        return;
+    };
     if shapes.is_empty() {
         map.remove(&pos.to_string());
     } else {
@@ -306,13 +314,13 @@ pub fn practice(
     // The move you last found and the study's comment on it, kept in view
     // until your next move.
     let found = RwSignal::new(None::<(String, String)>);
-    let load = RwSignal::new((0u32, String::new()));
+    let load = RwSignal::new(String::new());
     let total = move || steps.with(Vec::len).saturating_sub(1);
     let yours =
         move |pos: usize| pos.is_multiple_of(2) == (as_white.get_untracked() == first_white());
     let show = move |pos: usize| {
         let fen = steps.with_untracked(|s| s.get(pos).map(|s| s.fen.clone()).unwrap_or_default());
-        load.update(|l| *l = (l.0 + 1, fen));
+        load.set(fen);
     };
     // Moves on to your next turn, playing the other side's move first.
     let start = move || {
@@ -424,8 +432,8 @@ pub fn practice(
                 board_only=true
                 resize_key="study-practice"
                 load_fen=Signal::derive(move || {
-                    let (n, fen) = load.get();
-                    (!fen.is_empty()).then(|| (n, fen, variant.get()))
+                    let fen = load.get();
+                    (!fen.is_empty()).then(|| (fen, variant.get()))
                 })
                 orientation=Signal::derive(move || if as_white.get() { "white".to_owned() } else { "black".to_owned() })
                 interaction_disabled=Signal::derive(move || matches!(state.get(), Guess::Done | Guess::Right))

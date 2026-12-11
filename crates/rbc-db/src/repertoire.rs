@@ -1,5 +1,13 @@
 //! Repertoire cards and spaced-repetition review.
 use super::*;
+use rusqlite::OptionalExtension;
+
+/// The longest SM-2 interval (100 years). Without a limit the interval triples
+/// per correct answer until SQLite cannot represent the due date.
+const MAX_INTERVAL_DAYS: f64 = 36_500.0;
+
+const CARD_COLUMNS: &str =
+    "id, repertoire_id, fen, uci, san, due_at, interval_days, ease, reviews, lapses";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Repertoire {
@@ -90,21 +98,24 @@ impl Db {
                 "SELECT color FROM repertoires WHERE id = ?1",
                 params![id],
                 |row| row.get::<_, String>(0),
-            )?
+            )
+            .optional()?
+            .ok_or_else(|| Refusal::NotFound(format!("repertoire {id} not found")))?
         };
         let want = if color == "black" {
             shakmaty::Color::Black
         } else {
             shakmaty::Color::White
         };
-        let games = knightlm_notation::pgn::parse_all(pgn.as_bytes())?;
+        let games = knightlm_notation::pgn::parse_all(pgn.as_bytes())
+            .map_err(|e| Refusal::Invalid(e.to_string()))?;
         let mut cards: Vec<(String, String, String)> = Vec::new();
         for game in games {
             let variant_name = normalize_variant(game.tags.get("Variant").map(String::as_str));
-            let (start, mode) = match game.tags.get("FEN") {
-                Some(fen) => variant_start(fen, Some(&variant_name))?,
-                None => variant_start(START_FEN, Some(&variant_name))?,
-            };
+            let fen = game.tags.get("FEN").map_or(START_FEN, String::as_str);
+            let (start, mode) = variant_start(fen, Some(&variant_name))
+                .map_err(|e| Refusal::Invalid(e.to_string()))?;
+            check_variation_depth(&game.movetext)?;
             collect_repertoire_cards(&game.movetext, &start, mode, want, &mut cards)?;
         }
         let mut conn = self.conn();
@@ -125,48 +136,36 @@ impl Db {
 
     pub fn next_repertoire_card(&self, id: i64) -> Result<Option<RepertoireCard>> {
         let conn = self.conn();
-        let card = conn
+        Ok(conn
             .query_row(
-                "SELECT id, repertoire_id, fen, uci, san, due_at, interval_days, ease, reviews, lapses
-                 FROM repertoire_cards
-                 WHERE repertoire_id = ?1 AND due_at <= datetime('now')
-                 ORDER BY due_at, id LIMIT 1",
+                &format!(
+                    "SELECT {CARD_COLUMNS} FROM repertoire_cards
+                     WHERE repertoire_id = ?1 AND due_at <= datetime('now')
+                     ORDER BY due_at, id LIMIT 1"
+                ),
                 params![id],
-                row_to_repertoire_card,
+                card_row,
             )
-            .ok();
-        Ok(card)
+            .optional()?)
     }
 
     /// SM-2 style scheduling. A correct answer grows the interval, a wrong one
     /// resets it and slightly lowers the ease factor.
     pub fn review_repertoire_card(&self, card_id: i64, correct: bool) -> Result<RepertoireCard> {
         let conn = self.conn();
-        let (interval, ease, reviews, lapses) = conn.query_row(
-            "SELECT interval_days, ease, reviews, lapses FROM repertoire_cards WHERE id = ?1",
-            params![card_id],
-            |row| {
-                Ok((
-                    row.get::<_, f64>(0)?,
-                    row.get::<_, f64>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, i64>(3)?,
-                ))
-            },
-        )?;
+        let card = read_card(&conn, card_id)?;
         let (interval, ease, lapses) = if correct {
-            let ease = (ease + 0.1).min(3.0);
-            let interval = match reviews {
+            let ease = (card.ease + 0.1).min(3.0);
+            let interval = match card.reviews {
                 0 => 1.0,
                 1 => 3.0,
-                _ => (interval * ease).max(1.0),
+                _ => (card.interval_days * ease).clamp(1.0, MAX_INTERVAL_DAYS),
             };
-            (interval, ease, lapses)
+            (interval, ease, card.lapses)
         } else {
-            let ease = (ease - 0.2).max(1.3);
-            (1.0, ease, lapses + 1)
+            let ease = (card.ease - 0.2).max(1.3);
+            (1.0, ease, card.lapses + 1)
         };
-        let reviews = reviews + 1;
         conn.execute(
             "UPDATE repertoire_cards
              SET interval_days = ?2, ease = ?3, reviews = ?4, lapses = ?5,
@@ -176,21 +175,26 @@ impl Db {
                 card_id,
                 interval,
                 ease,
-                reviews,
+                card.reviews + 1,
                 lapses,
                 format!("+{} hours", (interval * 24.0).round() as i64)
             ],
         )?;
-        Ok(conn.query_row(
-            "SELECT id, repertoire_id, fen, uci, san, due_at, interval_days, ease, reviews, lapses
-             FROM repertoire_cards WHERE id = ?1",
-            params![card_id],
-            row_to_repertoire_card,
-        )?)
+        read_card(&conn, card_id)
     }
 }
 
-pub(crate) fn row_to_repertoire_card(row: &rusqlite::Row<'_>) -> rusqlite::Result<RepertoireCard> {
+fn read_card(conn: &Connection, id: i64) -> Result<RepertoireCard> {
+    conn.query_row(
+        &format!("SELECT {CARD_COLUMNS} FROM repertoire_cards WHERE id = ?1"),
+        params![id],
+        card_row,
+    )
+    .optional()?
+    .ok_or_else(|| Refusal::NotFound(format!("repertoire card {id} not found")).into())
+}
+
+fn card_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RepertoireCard> {
     Ok(RepertoireCard {
         id: row.get(0)?,
         repertoire_id: row.get(1)?,
@@ -205,7 +209,7 @@ pub(crate) fn row_to_repertoire_card(row: &rusqlite::Row<'_>) -> rusqlite::Resul
     })
 }
 
-pub(crate) fn collect_repertoire_cards(
+fn collect_repertoire_cards(
     nodes: &[knightlm_notation::pgn::PgnNode],
     start: &shakmaty::variant::VariantPosition,
     mode: CastlingMode,
@@ -221,18 +225,13 @@ pub(crate) fn collect_repertoire_cards(
     ) -> Result<()> {
         let mut current = pos.clone();
         for node in nodes {
-            let mv = SanPlus::from_ascii(node.san.as_bytes())?
-                .san
-                .to_move(&current)?;
+            let mv = SanPlus::from_ascii(node.san.as_bytes())
+                .ok()
+                .and_then(|san| san.san.to_move(&current).ok())
+                .ok_or_else(|| Refusal::Invalid(format!("illegal move: {}", node.san)))?;
             if current.turn() == want {
-                let fen_key = Fen::from_position(&current, EnPassantMode::Legal)
-                    .to_string()
-                    .split_whitespace()
-                    .take(4)
-                    .collect::<Vec<_>>()
-                    .join(" ");
                 out.push((
-                    fen_key,
+                    position_key(&current),
                     UciMove::from_move(mv, mode).to_string(),
                     SanPlus::from_move(current.clone(), mv).to_string(),
                 ));

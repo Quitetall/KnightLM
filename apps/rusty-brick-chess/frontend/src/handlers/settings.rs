@@ -30,7 +30,6 @@ pub(crate) fn persist_settings(s: AppState) -> impl Fn() + Copy + 'static {
         settings_hash,
         settings_light,
         settings_model,
-        settings_online,
         settings_pieces,
         settings_status,
         settings_syzygy,
@@ -76,7 +75,6 @@ pub(crate) fn persist_settings(s: AppState) -> impl Fn() + Copy + 'static {
                 let v = settings_variant_engine.get_untracked();
                 if v.trim().is_empty() { None } else { Some(v) }
             },
-            online_explorer: settings_online.get_untracked(),
             animate_last_move: animate_last_move.get_untracked(),
             sound_enabled: sound_enabled.get_untracked(),
             sound_theme: sound_theme.get_untracked(),
@@ -339,28 +337,14 @@ pub(crate) fn upload_piece_set(s: AppState) -> impl Fn(leptos::ev::Event) + Copy
                 other => other,
             }
             .to_owned();
-            let Ok(reader) = web_sys::FileReader::new() else {
-                finish();
-                continue;
-            };
-            let reader_for_load = reader.clone();
             let collected = collected.clone();
             let finish_here = finish.clone();
-            // loadend fires after a read succeeds and after it fails.
-            let onloadend = Closure::<dyn FnMut()>::new(move || {
-                if let Ok(result) = reader_for_load.result()
-                    && let Some(text) = result.as_string()
-                {
-                    collected.borrow_mut().insert(code.clone(), text);
+            read_file_as(&file, ReadAs::Text, move |text| {
+                if let Some(text) = text {
+                    collected.borrow_mut().insert(code, text);
                 }
                 finish_here();
             });
-            reader.set_onloadend(Some(onloadend.as_ref().unchecked_ref()));
-            if reader.read_as_text(&file).is_err() {
-                reader.set_onloadend(None);
-                finish();
-            }
-            onloadend.forget();
         }
         input.set_value("");
     }
@@ -555,18 +539,10 @@ pub(crate) fn upload_sound(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + '
         };
         let name = file.name();
         let stem = name.split('.').next().unwrap_or("unknown").to_owned();
-        let Ok(reader) = web_sys::FileReader::new() else {
-            return;
-        };
-        let reader_for_load = reader.clone();
-        let onload = Closure::<dyn FnMut()>::new(move || {
-            let Ok(result) = reader_for_load.result() else {
+        read_file_as(&file, ReadAs::DataUrl, move |url| {
+            let Some(url) = url else {
                 return;
             };
-            let Some(url) = result.as_string() else {
-                return;
-            };
-            let stem = stem.clone();
             spawn_local(async move {
                 match api::upload_sound(&stem, &url).await {
                     Ok(()) => {
@@ -575,14 +551,12 @@ pub(crate) fn upload_sound(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + '
                             "status.d31",
                             &[("name", stem.clone())],
                         ));
+                        crate::sound::forget("custom");
                         sound_theme.set("custom".into());
                     }
                     Err(e) => sound_msg.set(e),
                 }
             });
         });
-        reader.set_onload(Some(onload.as_ref().unchecked_ref()));
-        let _ = reader.read_as_data_url(&file);
-        onload.forget();
     }
 }

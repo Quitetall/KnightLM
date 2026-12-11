@@ -462,7 +462,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
         error.set(String::new());
         // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
-            match ai_api::create_ai_session(&title, "chat", None, None).await {
+            match ai_api::create_ai_session(&title, "chat").await {
                 Ok(session) => {
                     let id = session.id.clone();
                     sessions.update(|list| list.insert(0, session));
@@ -611,17 +611,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                     }
                     if let Some(context) = response.context {
                         last_ctx.set(Some((context.sha256.clone(), context.tokens)));
-                        inspector.set(Some(ai_api::AiCompiledContext {
-                            schema: String::new(),
-                            spec_id: context.spec_id,
-                            spec_version: context.spec_version,
-                            tokenizer: String::new(),
-                            sections: context.sections,
-                            prompt: String::new(),
-                            data: serde_json::Value::Null,
-                            tokens: context.tokens,
-                            sha256: context.sha256,
-                        }));
+                        inspector.set(Some(context));
                         replay.set(None);
                     }
                     if let Some(message) = response.error {
@@ -1257,7 +1247,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                                     let msg = approvals_msg;
                                                     // Outlives the view: a write is finished even if the view closes.
                                                     spawn_local(async move {
-                                                        if let Err(error) = ai_api::set_ai_permissions(&id, &scopes, &[]).await {
+                                                        if let Err(error) = ai_api::set_ai_permissions(&id, &scopes).await {
                                                             msg.set(error);
                                                         }
                                                     });

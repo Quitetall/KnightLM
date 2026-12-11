@@ -2,20 +2,16 @@
 
 use super::*;
 
-// --- providers ---------------------------------------------------------------
-
-#[derive(Debug, Clone, serde::Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct ProviderModel {
     pub id: String,
     #[serde(default)]
     pub context: Option<u32>,
     #[serde(default)]
     pub vision: bool,
-    #[serde(default)]
-    pub reasoning: bool,
 }
 
-#[derive(Debug, Clone, serde::Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct ProviderInfo {
     pub id: String,
     pub label: String,
@@ -30,24 +26,13 @@ pub struct ProviderInfo {
     pub models: Vec<ProviderModel>,
 }
 
-#[derive(Debug, Clone, serde::Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct ProviderList {
     pub providers: Vec<ProviderInfo>,
 }
 
-async fn provider_decode<T: for<'de> serde::Deserialize<'de>>(
-    resp: gloo_net::http::Response,
-) -> Result<T, String> {
-    let resp = checked(resp).await?;
-    resp.json::<T>().await.map_err(|e| e.to_string())
-}
-
 pub async fn list_providers() -> Result<Vec<ProviderInfo>, String> {
-    let resp = Request::get("/api/providers")
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let list: ProviderList = provider_decode(resp).await?;
+    let list: ProviderList = get("/api/providers").json().await?;
     Ok(list.providers)
 }
 
@@ -56,59 +41,41 @@ pub async fn add_provider(
     base_url: &str,
     key_ref: Option<&str>,
 ) -> Result<ProviderInfo, String> {
-    let resp = Request::post("/api/providers")
-        .json(&serde_json::json!({ "label": label, "base_url": base_url, "key_ref": key_ref }))
-        .map_err(|e| e.to_string())?
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    provider_decode(resp).await
+    post(
+        "/api/providers",
+        &json!({ "label": label, "base_url": base_url, "key_ref": key_ref }),
+    )
+    .json()
+    .await
 }
 
 /// Add the "KnightLM server" preset: a provider row for the local
 /// OpenAI-compatible chat endpoint, then ask it for its model list.
 pub async fn add_provider_preset(preset: &str) -> Result<ProviderInfo, String> {
-    let resp = Request::post("/api/providers")
-        .json(&serde_json::json!({ "preset": preset }))
-        .map_err(|e| e.to_string())?
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let row: ProviderInfo = provider_decode(resp).await?;
+    let row: ProviderInfo = post("/api/providers", &json!({ "preset": preset }))
+        .json()
+        .await?;
     let _ = refresh_provider_models(&row.id).await;
     Ok(row)
+}
+
+async fn model_seats() -> Result<serde_json::Map<String, Value>, String> {
+    get("/api/model-seats").json().await
 }
 
 /// Remember the chat toggle and the coach seat (`provider`, `model`) so the next
 /// session starts where this one stopped. The other seats are left as they are.
 pub async fn save_chat_seats(chat: bool, coach: Option<(String, String)>) -> Result<(), String> {
-    let resp = Request::get("/api/model-seats")
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let mut seats: serde_json::Value = provider_decode(resp).await?;
-    seats["chat"] = serde_json::json!(chat);
-    seats["coach"] = match coach {
-        Some((provider, model)) => serde_json::json!({ "provider": provider, "model": model }),
-        None => serde_json::Value::Null,
-    };
-    let resp = Request::put("/api/model-seats")
-        .json(&seats)
-        .map_err(|e| e.to_string())?
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let _: serde_json::Value = provider_decode(resp).await?;
-    Ok(())
+    let mut seats = model_seats().await?;
+    let coach = coach.map(|(provider, model)| json!({ "provider": provider, "model": model }));
+    seats.insert("chat".into(), json!(chat));
+    seats.insert("coach".into(), json!(coach));
+    put("/api/model-seats", &seats).done().await
 }
 
 /// The stored chat toggle and coach seat, for a view that starts up.
 pub async fn load_chat_seats() -> Result<(Option<bool>, Option<(String, String)>), String> {
-    let resp = Request::get("/api/model-seats")
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let seats: serde_json::Value = provider_decode(resp).await?;
+    let seats = model_seats().await?;
     let coach = seats.get("coach").and_then(|coach| {
         Some((
             coach.get("provider")?.as_str()?.to_string(),
@@ -119,31 +86,37 @@ pub async fn load_chat_seats() -> Result<(Option<bool>, Option<(String, String)>
 }
 
 pub async fn delete_provider(id: &str) -> Result<(), String> {
-    let resp = Request::delete(&format!("/api/providers/{id}"))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    checked(resp).await.map(|_| ())
+    delete(&format!("/api/providers/{id}")).done().await
+}
+
+/// What a provider answered when it was tried.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ProviderTest {
+    pub models: usize,
+    pub latency_ms: u64,
+    pub error: Option<ProviderFailure>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ProviderFailure {
+    pub code: String,
+    pub message: String,
 }
 
 /// Test and refresh in one call: what the settings page's Test button wants.
-pub async fn test_provider(id: &str) -> Result<serde_json::Value, String> {
-    let resp = Request::post(&format!("/api/providers/{id}/test"))
-        .send()
+pub async fn test_provider(id: &str) -> Result<ProviderTest, String> {
+    post_empty(&format!("/api/providers/{id}/test"))
+        .json()
         .await
-        .map_err(|e| e.to_string())?;
-    provider_decode(resp).await
 }
 
-pub async fn refresh_provider_models(id: &str) -> Result<serde_json::Value, String> {
-    let resp = Request::post(&format!("/api/providers/{id}/models"))
-        .send()
+pub async fn refresh_provider_models(id: &str) -> Result<Value, String> {
+    post_empty(&format!("/api/providers/{id}/models"))
+        .json()
         .await
-        .map_err(|e| e.to_string())?;
-    provider_decode(resp).await
 }
 
-#[derive(Debug, Clone, serde::Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct LocalEndpoint {
     pub label: String,
     pub base_url: String,
@@ -152,16 +125,12 @@ pub struct LocalEndpoint {
     pub models: Vec<String>,
 }
 
-#[derive(Debug, Clone, serde::Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct LocalScan {
     pub endpoints: Vec<LocalEndpoint>,
 }
 
 pub async fn scan_local_providers() -> Result<Vec<LocalEndpoint>, String> {
-    let resp = Request::get("/api/providers/scan")
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let scan: LocalScan = provider_decode(resp).await?;
+    let scan: LocalScan = get("/api/providers/scan").json().await?;
     Ok(scan.endpoints)
 }

@@ -2,6 +2,23 @@
 
 use rbc_db::Db;
 
+/// A directory of this test's own, removed when the test ends however it ends.
+struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("rbc-db-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[test]
 fn a_strict_import_with_one_illegal_game_stores_nothing() {
     let db = Db::open_memory().expect("db");
@@ -30,12 +47,8 @@ fn a_lenient_import_keeps_the_legal_games() {
 
 #[test]
 fn migrations_reach_the_current_version_and_reopening_runs_none_again() {
-    let dir = std::path::PathBuf::from(format!(
-        "/tmp/knightlm-rbcdb-test/migrate-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("m.db");
+    let scratch = Scratch::new("migrate");
+    let path = scratch.0.join("m.db");
     let path = path.to_str().unwrap();
     {
         let db = Db::open(path).expect("first open");
@@ -53,8 +66,6 @@ fn migrations_reach_the_current_version_and_reopening_runs_none_again() {
         )
         .unwrap();
     assert_eq!(version, rbc_db::SCHEMA_VERSION.to_string());
-    drop(db);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -74,7 +85,7 @@ fn a_players_record_counts_every_game_not_one_page() {
         ));
     }
     db.import_pgn(&pgn, None).unwrap();
-    let r = db.player_record("Me").unwrap();
+    let r = db.player_record(&["Me".to_owned()]).unwrap();
     assert_eq!((r.games, r.as_white, r.as_black), (600, 400, 200));
     assert_eq!(
         (r.wins, r.draws, r.losses, r.unfinished),
@@ -123,12 +134,152 @@ fn a_failed_annotation_replace_keeps_the_old_annotation() {
     assert_eq!(kept[0].comment.as_deref(), Some("first"));
 }
 
+/// A setting is refused part-way through the list: the ones before it must not
+/// be saved without it.
+#[test]
+fn several_settings_are_saved_together_or_not_at_all() {
+    let db = Db::open_memory().unwrap();
+    db.set_settings(&[("kept", Some("old")), ("gone", Some("x"))])
+        .unwrap();
+    db.set_settings(&[("gone", None)]).unwrap();
+    assert_eq!(db.setting("gone").unwrap(), None);
+    db.connection_for_test()
+        .execute_batch(
+            "CREATE TRIGGER refuse BEFORE INSERT ON settings WHEN NEW.key = 'bad'
+             BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        )
+        .unwrap();
+    let changes = [
+        ("kept", Some("new")),
+        ("added", Some("y")),
+        ("bad", Some("z")),
+    ];
+    assert!(db.set_settings(&changes).is_err());
+    assert_eq!(db.setting("kept").unwrap().as_deref(), Some("old"));
+    assert_eq!(db.setting("added").unwrap(), None);
+}
+
+/// A full disk is not an unsupported game: the import stops, says so, and leaves
+/// nothing behind that a retry would store twice.
+#[test]
+fn a_lenient_import_reports_a_failed_write_and_stores_nothing() {
+    let db = Db::open_memory().unwrap();
+    db.connection_for_test()
+        .execute_batch(
+            "CREATE TRIGGER full BEFORE INSERT ON games WHEN NEW.white = 'C'
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        )
+        .unwrap();
+    let game = |white: &str| format!("[White \"{white}\"]\n[Result \"*\"]\n\n1. e4 *\n\n");
+    let two = game("A") + &game("C");
+    assert!(db.import_pgn_lenient(&two, None).is_err());
+    assert!(db.import_pgn(&two, None).is_err());
+    assert_eq!(db.count().unwrap(), 0);
+    assert!(db.players().unwrap().is_empty());
+}
+
+/// The desktop app and a command line tool may open the same new file at once:
+/// each must find it ready, whichever of them runs the migrations.
+#[test]
+fn opening_one_new_file_from_several_places_at_once_works() {
+    let scratch = Scratch::new("race");
+    for round in 0..20 {
+        let path = scratch.0.join(format!("{round}.db"));
+        let path = path.to_str().unwrap();
+        std::thread::scope(|scope| {
+            let openers: Vec<_> = (0..4).map(|_| scope.spawn(|| Db::open(path))).collect();
+            for opener in openers {
+                let db = opener.join().unwrap().expect("open");
+                assert_eq!(db.schema_version().unwrap(), rbc_db::SCHEMA_VERSION);
+            }
+        });
+    }
+}
+
+/// A command line import or an MCP server may be writing the same file. A write
+/// that first reads what it changes waits for it, like any other write.
+#[test]
+fn a_write_waits_for_another_process_to_finish_its_own() {
+    let scratch = Scratch::new("busy");
+    let path = scratch.0.join("shared.db");
+    let path = path.to_str().unwrap();
+    let app = Db::open(path).unwrap();
+    let id = app
+        .import_pgn("[Result \"*\"]\n\n1. e4 e5 *\n", None)
+        .unwrap()[0];
+    let other = Db::open(path).unwrap();
+    let while_the_other_writes = |write: &dyn Fn()| {
+        let (begun, ready) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let conn = other.connection_for_test();
+                conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+                begun.send(()).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                conn.execute_batch("COMMIT").unwrap();
+            });
+            ready.recv().unwrap();
+            write();
+        });
+    };
+    while_the_other_writes(&|| {
+        app.add_tree_move(id, "1", "Nf3", None).unwrap();
+    });
+    while_the_other_writes(&|| {
+        let tags = rbc_db::GameTags {
+            white: Some("Ann".into()),
+            ..Default::default()
+        };
+        assert!(app.update_tags(id, &tags).unwrap());
+    });
+    while_the_other_writes(&|| {
+        let read = app.get(id).unwrap().unwrap();
+        assert!(app.save_report_if(&read, 1, &[], "{}").unwrap());
+    });
+    while_the_other_writes(&|| assert!(app.delete_game(id).unwrap()));
+}
+
+/// A file that cannot be made ready must not become the open database.
+#[test]
+fn a_failed_switch_keeps_the_open_database() {
+    let scratch = Scratch::new("switch");
+    let path = scratch.0.join("other.db");
+    {
+        let other = Db::open(path.to_str().unwrap()).unwrap();
+        other
+            .connection_for_test()
+            .execute_batch(
+                "DELETE FROM puzzles;
+                 CREATE TRIGGER refuse BEFORE INSERT ON puzzles
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+            )
+            .unwrap();
+    }
+    let db = Db::open_memory().unwrap();
+    db.set_setting("here", "yes").unwrap();
+    assert!(db.switch_to(&path).is_err());
+    assert_eq!(db.setting("here").unwrap().as_deref(), Some("yes"));
+    assert_eq!(db.path(), "");
+
+    let good = scratch.0.join("good.db");
+    let clone = db.clone();
+    db.switch_to(&good).unwrap();
+    assert_eq!(clone.setting("here").unwrap(), None);
+    assert_eq!(
+        std::fs::canonicalize(clone.path()).unwrap(),
+        std::fs::canonicalize(&good).unwrap()
+    );
+    assert!(clone.next_puzzle(None, None).unwrap().is_some());
+}
+
 /// A function in this crate that writes more than once does it in one
 /// transaction (or savepoint), so a failure part-way leaves nothing behind.
+/// Calling another method that writes counts too: each of those commits alone.
 #[test]
 fn every_multi_write_function_uses_a_transaction() {
+    const WRITES: [&str; 2] = [".execute(", ".execute_batch("];
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut offenders = Vec::new();
+    let mut functions = Vec::new();
     for entry in std::fs::read_dir(&src).unwrap().flatten() {
         let path = entry.path();
         if path.extension().is_none_or(|e| e != "rs") {
@@ -138,29 +289,54 @@ fn every_multi_write_function_uses_a_transaction() {
         // Unit tests at the end of a file are not the crate's writes.
         let text = text.split("#[cfg(test)]").next().unwrap_or_default();
         let lines: Vec<&str> = text.lines().collect();
-        let starts: Vec<usize> = lines
+        let name = |line: &str| {
+            let line = line.trim_start();
+            let rest = line
+                .strip_prefix("pub(crate) ")
+                .or_else(|| line.strip_prefix("pub "))
+                .unwrap_or(line)
+                .strip_prefix("fn ")?;
+            rest.split(['(', '<']).next().map(str::to_owned)
+        };
+        let starts: Vec<(usize, String)> = lines
             .iter()
             .enumerate()
-            .filter(|(_, l)| {
-                let t = l.trim_start();
-                t.starts_with("fn ") || t.starts_with("pub fn ") || t.starts_with("pub(crate) fn ")
-            })
-            .map(|(i, _)| i)
+            .filter_map(|(i, line)| Some((i, name(line)?)))
             .collect();
-        for (k, &start) in starts.iter().enumerate() {
-            let end = starts.get(k + 1).copied().unwrap_or(lines.len());
-            let body = lines[start..end].join("\n");
-            // Schema steps run inside migrate()'s per-step transaction.
-            if lines[start].contains("fn migrate_v") || body.contains("#[test]") {
-                continue;
-            }
-            let writes = body.matches(".execute(").count();
-            let atomic = ["transaction", "savepoint", "conn: &Connection", "tx: &"]
+        for (k, (start, name)) in starts.iter().enumerate() {
+            let end = starts.get(k + 1).map_or(lines.len(), |(next, _)| *next);
+            let body: Vec<&str> = lines[*start..end]
                 .iter()
-                .any(|m| body.contains(m));
-            if writes >= 2 && !atomic {
-                offenders.push(format!("{}:{}", path.display(), start + 1));
-            }
+                .copied()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect();
+            let place = format!("{}:{}", path.display(), start + 1);
+            functions.push((name.clone(), place, body.join("\n")));
+        }
+    }
+    let direct = |body: &str| -> usize { WRITES.iter().map(|w| body.matches(w).count()).sum() };
+    let writers: Vec<String> = functions
+        .iter()
+        // conn() writes only to roll back what a panic left open.
+        .filter(|(name, _, body)| name != "conn" && direct(body) > 0)
+        .map(|(name, _, _)| format!("self.{name}("))
+        .collect();
+    let mut offenders = Vec::new();
+    for (name, place, body) in &functions {
+        // Schema steps run inside migrate()'s per-step transaction.
+        if name.starts_with("migrate_v") {
+            continue;
+        }
+        let packed: String = body.split_whitespace().collect();
+        let called: usize = writers
+            .iter()
+            .map(|w| packed.matches(w.as_str()).count())
+            .sum();
+        let atomic = ["transaction", "savepoint", "conn: &Connection", "tx: &"]
+            .iter()
+            .any(|m| body.contains(m));
+        if direct(body) + called >= 2 && !atomic {
+            offenders.push(format!("{place} {name}"));
         }
     }
     assert!(

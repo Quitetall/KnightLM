@@ -8,7 +8,7 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use crate::i18n;
-use crate::model::Workspace;
+use crate::model::{Workspace, WorkspaceKind};
 use crate::views::AppCtx;
 use crate::views::AppState;
 use crate::views::icons::icon;
@@ -24,19 +24,6 @@ fn focus_tab(key: u32) {
         }
     })
     .forget();
-}
-
-fn kind_icon(kind: &str) -> &'static str {
-    match kind {
-        "database" => "database",
-        "openings" => "openings",
-        "puzzles" => "puzzles",
-        "review" => "review",
-        "assistant" => "assistant",
-        "play" => "play-tab",
-        "new" => "new",
-        _ => "analysis",
-    }
 }
 
 /// The tab strip above the page.
@@ -77,7 +64,7 @@ pub fn workspaces_bar(ctx: AppCtx) -> impl IntoView {
         <div class="workspaces" role="tablist" aria-label=move || tr("ws.label")>
             <For
                 each=move || workspaces.get()
-                key=|ws| (ws.key, ws.title.clone(), ws.kind.clone())
+                key=|ws| (ws.key, ws.title.clone(), ws.kind)
                 children=move |ws: Workspace| {
                     let key = ws.key;
                     let rename_ref = NodeRef::<leptos::html::Input>::new();
@@ -90,7 +77,7 @@ pub fn workspaces_bar(ctx: AppCtx) -> impl IntoView {
                             }).forget();
                         }
                     });
-                    let kind = ws.kind.clone();
+                    let kind = ws.kind.as_str();
                     let title = StoredValue::new(ws.title.clone());
                     view! {
                         <div
@@ -138,7 +125,7 @@ pub fn workspaces_bar(ctx: AppCtx) -> impl IntoView {
                                 tab_menu.set(Some((key, ev.client_x(), ev.client_y())));
                             }
                         >
-                            <span class=format!("ws-kind kind-{kind}")>{icon(kind_icon(&kind))}</span>
+                            <span class=format!("ws-kind kind-{kind}")>{icon(kind)}</span>
                             {move || {
                                 if renaming_ws.get() == Some(key) {
                                     view! {
@@ -238,12 +225,12 @@ pub fn workspaces_bar(ctx: AppCtx) -> impl IntoView {
                 aria-label=move || tr("ws.open_as")
                 prop:value=move || new_tab_kind.get()
                 on:change=move |ev| {
-                    let kind = event_target_value(&ev);
+                    let kind = WorkspaceKind::parse(&event_target_value(&ev));
                     new_tab_kind.set(String::new());
-                    match kind.as_str() {
-                        "analysis" => new_workspace(),
-                        "database" | "openings" | "puzzles" => open_page_tab(kind.clone()),
-                        _ => {}
+                    match kind {
+                        Some(WorkspaceKind::Analysis) => new_workspace(),
+                        Some(kind) => open_page_tab(kind),
+                        None => {}
                     }
                 }
             >
@@ -277,7 +264,7 @@ fn tab_menu_view(ctx: AppCtx) -> impl IntoView {
     move || {
         let (key, x, y) = tab_menu.get()?;
         let ws = workspaces.with(|list| list.iter().find(|w| w.key == key).cloned())?;
-        let can_duplicate = ws.kind == "analysis";
+        let can_duplicate = ws.kind == WorkspaceKind::Analysis;
         let title = StoredValue::new(ws.title.clone());
         let done = move || tab_menu.set(None);
         Some(view! {

@@ -12,13 +12,10 @@ pub enum SoundEvent {
     Capture,
     Check,
     Checkmate,
-    LowTime,
     Error,
     Victory,
-    Defeat,
     Draw,
     Select,
-    Confirmation,
 }
 
 impl SoundEvent {
@@ -28,13 +25,10 @@ impl SoundEvent {
             SoundEvent::Capture => "Capture",
             SoundEvent::Check => "Check",
             SoundEvent::Checkmate => "Checkmate",
-            SoundEvent::LowTime => "LowTime",
             SoundEvent::Error => "Error",
             SoundEvent::Victory => "Victory",
-            SoundEvent::Defeat => "Defeat",
             SoundEvent::Draw => "Draw",
             SoundEvent::Select => "Select",
-            SoundEvent::Confirmation => "Confirmation",
         }
     }
 }
@@ -65,6 +59,17 @@ pub fn configure(enabled: bool, theme: &str, volume_percent: u32) {
     });
 }
 
+/// Drops a theme's loaded sounds, so the next one is fetched again: an audio
+/// element never reloads its file, not even after it was missing.
+pub fn forget(theme: &str) {
+    let prefix = format!("{theme}/");
+    CACHE.with(|cache| {
+        cache
+            .borrow_mut()
+            .retain(|key, _| !key.starts_with(&prefix))
+    });
+}
+
 pub fn play(event: SoundEvent) {
     let (enabled, theme, volume) = CONFIG.with(|c| {
         let c = c.borrow();
@@ -76,6 +81,8 @@ pub fn play(event: SoundEvent) {
     let key = format!("{theme}/{}", event.file());
     if let Some(audio) = CACHE.with(|cache| cache.borrow().get(&key).cloned()) {
         audio.set_volume(volume);
+        // `play` does nothing to a sound that is still playing.
+        audio.set_current_time(0.0);
         let _ = audio.play();
         return;
     }

@@ -34,9 +34,11 @@ missing hash, an unapproved write, or a dropped required section. The package te
 ### OBL-002: every tool the registry advertises is implemented
 
 - **scope:** tools with the `SessionWrite` effect in the built-in registry.
-- **evidence:** `every_study_tool_the_registry_advertises_is_implemented`
+- **evidence:** `every_advertised_tool_is_answered`
   (`crates/ai/tests/study_tools.rs`) calls each one and fails if the host answers
-  `not_found` — a tool a client can see and cannot call is worse than an absent one.
+  "no tool called" — a tool a client can see and cannot call is worse than an absent
+  one. `every_registered_tool_is_answered_and_one_without_a_source_is_not_offered`
+  (`apps/rusty-brick-chess/src/ai_host.rs`) does the same on the host the app runs.
 - **gate:** gate://software.repo.war-check@1.0.0
 
 ### OBL-003: a published version is frozen, and a branch records its lineage

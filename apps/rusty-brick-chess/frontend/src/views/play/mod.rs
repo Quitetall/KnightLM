@@ -539,8 +539,13 @@ impl Play {
                 let default_model = self.ctx.state.settings_model.get_untracked();
                 self.busy.set(true);
                 self.message.set(String::new());
-                spawn_in_view(async move {
+                // Outlives the view: "Use the test bot" starts a game and is removed by its own
+                // click, which would cancel the start and leave Play busy for good.
+                spawn_local(async move {
                     let seat = self.models.seat_for(&key, &default_model).await;
+                    if !self.alive.current() {
+                        return;
+                    }
                     self.busy.set(false);
                     match seat {
                         Ok(seat) => self.create(match_config(opponent, seat, you, time)),
@@ -1321,7 +1326,7 @@ fn board(play: Play) -> impl IntoView {
             <div class="play-board">
                 <Board
                     pgn=Signal::derive(String::new)
-                    load_fen=Signal::derive(move || Some((0, START_FEN.to_string(), "standard".into())))
+                    load_fen=Signal::derive(move || Some((START_FEN.to_string(), "standard".into())))
                     orientation=Signal::derive(move || facing.to_string())
                     board_only=true
                     resize_key="play"
@@ -1355,7 +1360,7 @@ fn board(play: Play) -> impl IntoView {
             })}
             <Board
                 pgn=Signal::derive(String::new)
-                load_fen=Signal::derive(move || fen.get().map(|fen| (0, fen, "standard".into())))
+                load_fen=Signal::derive(move || fen.get().map(|fen| (fen, "standard".into())))
                 orientation=Signal::derive(move || {
                     state.with(|s| s.as_ref().map_or("white", |s| s.facing)).to_string()
                 })
@@ -1872,7 +1877,7 @@ fn chat_box(play: Play) -> impl IntoView {
                             <span>{i18n::tf(&language.get(), "play.coach_pointing", &[("ply", ply.to_string())])}</span>
                             <Board
                                 pgn=Signal::derive(String::new)
-                                load_fen=Signal::derive(move || Some((0, fen.clone(), "standard".into())))
+                                load_fen=Signal::derive(move || Some((fen.clone(), "standard".into())))
                                 board_only=true
                                 read_only=true
                                 lang=language.into()
@@ -1931,7 +1936,7 @@ fn result_panel(play: Play, payload: Value) -> impl IntoView {
                     {move || i18n::t(&language.get(), if play.saved.get() { "play.saved" } else { "play.save" })}
                 </button>
                 <button type="button" class="btn match-export"
-                    on:click=move |_| crate::model::download_pgn("game.pgn", &pgn)>{t("play.export")}</button>
+                    on:click=move |_| crate::model::download("game.pgn", &pgn)>{t("play.export")}</button>
                 <button type="button" class="btn quiet match-new" on:click=move |_| play.new_game()>{t("play.new_game")}</button>
             </div>
             <p class="match-error" role="alert">{move || play.message.get()}</p>

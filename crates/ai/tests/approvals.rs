@@ -3,49 +3,51 @@
 //!
 //! The bypass tests at the end drive the real agent loop: a write the policy
 //! does not auto-approve must become a request and must never reach the board.
-#![cfg(all(feature = "host", feature = "provider"))]
+
+#[path = "common/board.rs"]
+mod fixture;
+#[path = "common/scripted.rs"]
+mod scripted;
 
 use std::cell::RefCell;
-use std::sync::Mutex;
 
+use fixture::{call, move_call, setup};
 use rbc_ai::agent::{AgentLoop, ToolHost, TurnContext, TurnLimits, TurnPlan};
-use rbc_ai::approval::{ApprovalError, ApprovalStore, Changeset};
+use rbc_ai::approval::{ApprovalStore, Changeset};
 use rbc_ai::board::{BoardContent, BoardWriteHost};
 use rbc_ai::policy::{Origin, PermissionProfile, PermissionScope};
 use rbc_ai::protocol::{
-    AiEventPayload, ApprovalStatus, ErrorInfo, ModelRef, SessionMode, StopReason, ToolCall,
-    ToolResult, Usage, result_code,
+    AiEventPayload, ApprovalRequest, ApprovalStatus, ModelRef, SessionMode, ToolCall, ToolResult,
+    result_code,
 };
-use rbc_ai::provider::{
-    Cancellation, CompletionRequest, CompletionResponse, Provider, ProviderEvent,
-};
+use rbc_ai::provider::Cancellation;
 use rbc_ai::tools::ToolRegistry;
-use rbc_db::{Board, Db};
+use rbc_db::{Board, Db, Refusal};
+use scripted::{Scripted, Step, reply, tool_reply};
 
-const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-
-fn setup() -> (Db, Board) {
-    let db = Db::open_memory().expect("database");
-    let workspace = db.create_workspace("W", "analysis").expect("workspace");
-    let board = db
-        .create_board("workspace", &workspace.id, "analysis", "Board 1", START, "")
-        .expect("board");
-    (db, board)
-}
-
-fn call(name: &str, arguments: serde_json::Value) -> ToolCall {
-    ToolCall::new("call_1", name, arguments)
-}
-
-fn move_call(board: &Board, text: &str) -> ToolCall {
-    call(
+/// Queue "play e4" on `board` at `now`.
+fn queue(store: &ApprovalStore<'_>, board: &Board, now: i64) -> ApprovalRequest {
+    let changeset = Changeset::for_board(
+        board.id.clone(),
+        board.title.clone(),
+        board.revision,
         "play_move",
-        serde_json::json!({
-            "board_id": board.id,
-            "move": text,
-            "expected_revision": board.revision,
-        }),
-    )
+        content(&[]),
+        content(&["e4"]),
+    );
+    store
+        .request(
+            Origin::InApp,
+            None,
+            &move_call(board, "e4"),
+            &changeset,
+            now,
+        )
+        .expect("queued")
+}
+
+fn status(store: &ApprovalStore<'_>, id: &str) -> ApprovalStatus {
+    store.get(id).expect("get").expect("row").status
 }
 
 fn content(moves: &[&str]) -> BoardContent {
@@ -79,7 +81,7 @@ fn approvals_changeset_shows_the_before_and_after_board() {
 
 #[test]
 fn approvals_request_starts_pending_and_is_pollable() {
-    let (db, board) = setup();
+    let (db, board) = setup("");
     let store = ApprovalStore::new(&db);
     let changeset = Changeset::for_board(
         board.id.clone(),
@@ -110,10 +112,7 @@ fn approvals_request_starts_pending_and_is_pollable() {
         Some(1_000 + rbc_ai::approval::DEFAULT_TTL_MS)
     );
     // An MCP client polls by id.
-    assert_eq!(
-        store.status(&request.id).expect("status"),
-        Some(ApprovalStatus::Pending)
-    );
+    assert_eq!(status(&store, &request.id), ApprovalStatus::Pending);
     assert_eq!(
         store.get(&request.id).expect("get").expect("row").id,
         request.id
@@ -122,65 +121,25 @@ fn approvals_request_starts_pending_and_is_pollable() {
 
 #[test]
 fn approvals_approve_and_deny_move_only_a_pending_request() {
-    let (db, board) = setup();
+    let (db, board) = setup("");
     let store = ApprovalStore::new(&db);
-    let changeset = Changeset::for_board(
-        board.id.clone(),
-        board.title.clone(),
-        1,
-        "play_move",
-        content(&[]),
-        content(&["e4"]),
-    );
 
-    let approved = store
-        .request(
-            Origin::InApp,
-            None,
-            &move_call(&board, "e4"),
-            &changeset,
-            1_000,
-        )
-        .expect("queued");
+    let approved = queue(&store, &board, 1_000);
     let resolved = store.approve(&approved.id, 2_000).expect("approved");
     assert_eq!(resolved.status, ApprovalStatus::Approved);
     assert_eq!(resolved.resolved_at, Some(2_000));
     assert!(store.pending(2_000).expect("pending").is_empty());
 
-    let denied = store
-        .request(
-            Origin::InApp,
-            None,
-            &move_call(&board, "e4"),
-            &changeset,
-            3_000,
-        )
-        .expect("queued");
+    let denied = queue(&store, &board, 3_000);
     let resolved = store.deny(&denied.id, 4_000).expect("denied");
     assert_eq!(resolved.status, ApprovalStatus::Denied);
 }
 
 #[test]
 fn approvals_cannot_be_answered_twice() {
-    let (db, board) = setup();
+    let (db, board) = setup("");
     let store = ApprovalStore::new(&db);
-    let changeset = Changeset::for_board(
-        board.id.clone(),
-        board.title.clone(),
-        1,
-        "play_move",
-        content(&[]),
-        content(&["e4"]),
-    );
-    let request = store
-        .request(
-            Origin::InApp,
-            None,
-            &move_call(&board, "e4"),
-            &changeset,
-            1_000,
-        )
-        .expect("queued");
+    let request = queue(&store, &board, 1_000);
 
     store
         .approve(&request.id, 2_000)
@@ -189,118 +148,55 @@ fn approvals_cannot_be_answered_twice() {
         .deny(&request.id, 3_000)
         .expect_err("second answer refused");
     assert_eq!(
-        error,
-        ApprovalError::AlreadyResolved(ApprovalStatus::Approved)
+        error.downcast_ref(),
+        Some(&Refusal::Conflict(
+            "the approval was already resolved as approved".into()
+        ))
     );
     assert_eq!(
-        store.status(&request.id).expect("status"),
-        Some(ApprovalStatus::Approved),
+        status(&store, &request.id),
+        ApprovalStatus::Approved,
         "the first answer stands"
     );
 }
 
 #[test]
 fn approvals_expire_at_their_deadline() {
-    let (db, board) = setup();
+    let (db, board) = setup("");
     let store = ApprovalStore::with_ttl(&db, 1_000);
-    let changeset = Changeset::for_board(
-        board.id.clone(),
-        board.title.clone(),
-        1,
-        "play_move",
-        content(&[]),
-        content(&["e4"]),
-    );
-    let request = store
-        .request(
-            Origin::InApp,
-            None,
-            &move_call(&board, "e4"),
-            &changeset,
-            10_000,
-        )
-        .expect("queued");
+    let request = queue(&store, &board, 10_000);
 
     // A second after the deadline, approving is refused and the row is expired.
     let error = store.approve(&request.id, 11_000).expect_err("too late");
-    assert_eq!(error, ApprovalError::Expired);
     assert_eq!(
-        store.status(&request.id).expect("status"),
-        Some(ApprovalStatus::Expired)
+        error.downcast_ref(),
+        Some(&Refusal::Conflict(
+            "the approval expired before it was answered".into()
+        ))
     );
+    assert_eq!(status(&store, &request.id), ApprovalStatus::Expired);
 }
 
 #[test]
 fn approvals_sweep_expires_what_nobody_answered() {
-    let (db, board) = setup();
+    let (db, board) = setup("");
     let store = ApprovalStore::with_ttl(&db, 1_000);
-    let changeset = Changeset::for_board(
-        board.id.clone(),
-        board.title.clone(),
-        1,
-        "play_move",
-        content(&[]),
-        content(&["e4"]),
-    );
-    let stale = store
-        .request(
-            Origin::InApp,
-            None,
-            &move_call(&board, "e4"),
-            &changeset,
-            1_000,
-        )
-        .expect("queued");
-    let fresh = store
-        .request(
-            Origin::InApp,
-            None,
-            &move_call(&board, "e4"),
-            &changeset,
-            1_500,
-        )
-        .expect("queued");
+    let stale = queue(&store, &board, 1_000);
+    let fresh = queue(&store, &board, 1_500);
 
     // The stale request's deadline is 2_000, the fresh one's is 2_500.
     let pending = store.pending(2_100).expect("pending");
     assert_eq!(pending.len(), 1, "only the fresh one is still actionable");
     assert_eq!(pending[0].id, fresh.id);
-    assert_eq!(
-        store.status(&stale.id).expect("status"),
-        Some(ApprovalStatus::Expired)
-    );
+    assert_eq!(status(&store, &stale.id), ApprovalStatus::Expired);
 }
 
 #[test]
 fn approvals_pending_is_oldest_first_and_ignores_answered_requests() {
-    let (db, board) = setup();
+    let (db, board) = setup("");
     let store = ApprovalStore::new(&db);
-    let changeset = Changeset::for_board(
-        board.id.clone(),
-        board.title.clone(),
-        1,
-        "play_move",
-        content(&[]),
-        content(&["e4"]),
-    );
-    let first = store
-        .request(
-            Origin::InApp,
-            None,
-            &move_call(&board, "e4"),
-            &changeset,
-            1_000,
-        )
-        .expect("queued");
-    let second = store
-        .request(
-            Origin::InApp,
-            None,
-            &move_call(&board, "d4"),
-            &changeset,
-            2_000,
-        )
-        .expect("queued");
+    let first = queue(&store, &board, 1_000);
+    let second = queue(&store, &board, 2_000);
     store.approve(&second.id, 3_000).expect("approved");
 
     let pending = store.pending(4_000).expect("pending");
@@ -310,19 +206,19 @@ fn approvals_pending_is_oldest_first_and_ignores_answered_requests() {
 
 #[test]
 fn approvals_unknown_id_is_reported_by_name() {
-    let (db, _board) = setup();
+    let (db, _board) = setup("");
     let store = ApprovalStore::new(&db);
     assert!(store.get("nope").expect("get").is_none());
-    assert!(store.status("nope").expect("status").is_none());
+    let error = store.approve("nope", 1).expect_err("missing");
     assert_eq!(
-        store.approve("nope", 1).expect_err("missing"),
-        ApprovalError::NotFound("nope".to_string())
+        error.downcast_ref(),
+        Some(&Refusal::NotFound("no approval nope".into()))
     );
 }
 
 #[test]
 fn approvals_changeset_survives_storage_unchanged() {
-    let (db, board) = setup();
+    let (db, board) = setup("");
     let store = ApprovalStore::new(&db);
     let mut after = content(&["e4"]);
     after.notes_md = "plan".into();
@@ -382,10 +278,14 @@ impl ToolHost for QueueHost<'_> {
         self.boards.call(call)
     }
 
-    fn request_approval(&mut self, call: &ToolCall, summary: String) -> Option<String> {
-        let board_id = call.arguments.get("board_id")?.as_str()?.to_string();
+    fn request_approval(
+        &mut self,
+        call: &ToolCall,
+        summary: String,
+    ) -> anyhow::Result<Option<String>> {
+        let board_id = call.arguments["board_id"].as_str().expect("a board write");
         let mut changeset = Changeset::for_board(
-            board_id.clone(),
+            board_id,
             "Board 1",
             1,
             call.name.clone(),
@@ -396,72 +296,11 @@ impl ToolHost for QueueHost<'_> {
         // placeholder "no visible change".
         changeset.summary = summary.clone();
         changeset.notes = vec![format!("requested: {} {}", call.name, call.arguments)];
-        self.approvals
-            .request(self.origin, Some(&self.session), call, &changeset, 1_000)
-            .ok()
-            .map(|request| request.id)
+        let request =
+            self.approvals
+                .request(self.origin, Some(&self.session), call, &changeset, 1_000)?;
+        Ok(Some(request.id))
     }
-}
-
-/// A provider that asks for one tool call and then answers.
-struct ScriptedProvider {
-    responses: Mutex<Vec<Result<CompletionResponse, ErrorInfo>>>,
-}
-
-impl ScriptedProvider {
-    fn new(responses: Vec<Result<CompletionResponse, ErrorInfo>>) -> Self {
-        Self {
-            responses: Mutex::new(responses),
-        }
-    }
-}
-
-impl Provider for ScriptedProvider {
-    fn name(&self) -> &str {
-        "scripted"
-    }
-
-    fn complete(
-        &self,
-        _request: &CompletionRequest,
-        _cancel: &Cancellation,
-        on_event: &mut dyn FnMut(ProviderEvent),
-    ) -> Result<CompletionResponse, ErrorInfo> {
-        let next = self.responses.lock().expect("responses lock").remove(0);
-        match next {
-            Ok(response) => {
-                if !response.content.is_empty() {
-                    on_event(ProviderEvent::ContentDelta(response.content.clone()));
-                }
-                Ok(response)
-            }
-            Err(error) => Err(error),
-        }
-    }
-}
-
-fn tool_response(calls: Vec<ToolCall>) -> Result<CompletionResponse, ErrorInfo> {
-    Ok(CompletionResponse {
-        content: String::new(),
-        reasoning: None,
-        tool_calls: calls,
-        usage: Usage::default(),
-        stop_reason: StopReason::ToolCalls,
-        provider_request_id: None,
-        knightlm: None,
-    })
-}
-
-fn text_response(text: &str) -> Result<CompletionResponse, ErrorInfo> {
-    Ok(CompletionResponse {
-        content: text.to_string(),
-        reasoning: None,
-        tool_calls: Vec::new(),
-        usage: Usage::default(),
-        stop_reason: StopReason::EndTurn,
-        provider_request_id: None,
-        knightlm: None,
-    })
 }
 
 fn plan(mode: SessionMode, permissions: PermissionProfile) -> TurnPlan {
@@ -471,12 +310,8 @@ fn plan(mode: SessionMode, permissions: PermissionProfile) -> TurnPlan {
         ModelRef::new("scripted", "m"),
         TurnContext {
             system: "ask before writing".into(),
-            context_json: "{}".into(),
             context_sha256: "sha256:test".into(),
             spec_version: "chat-v1@1".into(),
-            template_version: "1".into(),
-            tool_schema_version: "1".into(),
-            engine_fingerprint: None,
             tokens_estimate: 1,
         },
         "play e4",
@@ -486,16 +321,17 @@ fn plan(mode: SessionMode, permissions: PermissionProfile) -> TurnPlan {
     plan.limits = TurnLimits {
         max_rounds: 3,
         max_tool_retries: 1,
+        ..TurnLimits::default()
     };
     plan
 }
 
 #[test]
 fn approvals_ungranted_write_becomes_a_request_and_never_runs() {
-    let (db, board) = setup();
-    let provider = ScriptedProvider::new(vec![
-        tool_response(vec![move_call(&board, "e4")]),
-        text_response("waiting for your approval"),
+    let (db, board) = setup("");
+    let provider = Scripted::new(vec![
+        Step::Reply(tool_reply(vec![move_call(&board, "e4")])),
+        Step::Reply(reply("waiting for your approval")),
     ]);
     let mut host = QueueHost::new(&db, Origin::InApp);
     let registry = ToolRegistry::builtin();
@@ -538,10 +374,10 @@ fn approvals_ungranted_write_becomes_a_request_and_never_runs() {
 
 #[test]
 fn approvals_granted_scope_writes_without_asking() {
-    let (db, board) = setup();
-    let provider = ScriptedProvider::new(vec![
-        tool_response(vec![move_call(&board, "e4")]),
-        text_response("played e4"),
+    let (db, board) = setup("");
+    let provider = Scripted::new(vec![
+        Step::Reply(tool_reply(vec![move_call(&board, "e4")])),
+        Step::Reply(reply("played e4")),
     ]);
     let mut host = QueueHost::new(&db, Origin::InApp);
     let registry = ToolRegistry::builtin();
@@ -572,10 +408,10 @@ fn approvals_granted_scope_writes_without_asking() {
 
 #[test]
 fn approvals_an_mcp_call_cannot_borrow_the_in_app_grant() {
-    let (db, board) = setup();
-    let provider = ScriptedProvider::new(vec![
-        tool_response(vec![move_call(&board, "e4")]),
-        text_response("waiting for approval"),
+    let (db, board) = setup("");
+    let provider = Scripted::new(vec![
+        Step::Reply(tool_reply(vec![move_call(&board, "e4")])),
+        Step::Reply(reply("waiting for approval")),
     ]);
     let mut host = QueueHost::new(&db, Origin::Mcp);
     let registry = ToolRegistry::builtin();
