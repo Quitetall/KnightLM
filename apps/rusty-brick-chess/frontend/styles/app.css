@@ -407,7 +407,6 @@ html, body { height: 100%; }
 .recorded-board[hidden] { display: none; }
 .preview-engine-line { min-width: 0; text-align: left; }
 .preview-engine-line .pv { overflow-wrap: anywhere; }
-.preview-engine-line[aria-pressed="true"] { background: var(--act); }
 .engine-line-preview { margin-bottom: .65rem; }
 .detailed-analysis:not([hidden]), .simple-analysis:not([hidden]) {
   display: flex; flex-direction: column; align-items: stretch; gap: .7rem;

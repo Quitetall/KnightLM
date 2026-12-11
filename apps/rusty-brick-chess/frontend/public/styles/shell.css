@@ -400,6 +400,9 @@ kbd {
 .analysis .line .preview-engine-line { background: transparent; border-color: transparent; padding: .3rem .45rem; }
 .analysis .line .preview-engine-line:hover,
 .analysis .line .preview-engine-line:focus-visible { background: var(--raised); border-color: var(--line-strong); }
+.preview-engine-line[aria-pressed="true"],
+.analysis .line .preview-engine-line[aria-pressed="true"] { background: var(--act); border-color: var(--act-hi); }
+.preview-engine-line[aria-pressed="true"] .pv { color: var(--act-ink); }
 .analysis .line-score { font-weight: 600; }
 .analysis .eval-svg { background: var(--eval-b); height: 96px; }
 .analysis .eval-svg .eval-cursor { stroke: var(--live); stroke-width: 1.5; }
