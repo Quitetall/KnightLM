@@ -5,11 +5,10 @@
 //! only: no Lua execution, no app lifecycle/settings, and no AI chat-session
 //! tools. Those boundaries are part of the MCP security model.
 //!
-//! Validation here is intentionally small and dependency-free: it checks that
-//! arguments are an object, that every key is known, that required keys are
-//! present, and that primitive types/enums match. It is not a general JSON
-//! Schema implementation; the host adapters still enforce domain rules such as
-//! revision conflicts.
+//! Validation here is intentionally small and dependency-free: it enforces
+//! exactly the JSON Schema keywords the registry lets a schema use, so nothing a
+//! schema promises goes unchecked. The host adapters still enforce domain rules
+//! such as revision conflicts.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -23,8 +22,7 @@ use crate::protocol::SessionMode;
 pub const TOOL_SCHEMA_VERSION: &str = "1.0.0";
 
 /// What a tool can do, used by the permission policy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ToolEffect {
     /// Reads state and never mutates it.
     Read,
@@ -38,35 +36,8 @@ pub enum ToolEffect {
     External,
 }
 
-impl ToolEffect {
-    /// Stable wire/database spelling.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Read => "read",
-            Self::BoardWrite => "board-write",
-            Self::SessionWrite => "session-write",
-            Self::Destructive => "destructive",
-            Self::External => "external",
-        }
-    }
-
-    /// Whether the effect can change persisted state.
-    pub const fn is_write(self) -> bool {
-        matches!(
-            self,
-            Self::BoardWrite | Self::SessionWrite | Self::Destructive
-        )
-    }
-}
-
-impl fmt::Display for ToolEffect {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
 /// One versioned tool contract.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ToolSpec {
     /// Stable snake_case name, for example `play_move`.
     pub name: String,
@@ -83,16 +54,11 @@ pub struct ToolSpec {
 }
 
 impl ToolSpec {
-    /// Check the spec's internal consistency.
-    ///
-    /// This is used when the registry is built and when a spec arrives from a
-    /// plugin or test; it does not validate a call's arguments.
-    pub fn validate(&self) -> Result<(), RegistryError> {
+    /// Check the spec's internal consistency. This does not validate a call's
+    /// arguments.
+    fn validate(&self) -> Result<(), RegistryError> {
         if !valid_tool_name(&self.name) {
             return Err(self.invalid("name must be lowercase snake_case"));
-        }
-        if !valid_version(&self.version) {
-            return Err(self.invalid("version must be a dotted numeric version"));
         }
         if self.description.trim().is_empty() {
             return Err(self.invalid("description must not be empty"));
@@ -137,15 +103,7 @@ impl ToolSpec {
         }
 
         for (name, property) in properties {
-            let property = property
-                .as_object()
-                .ok_or_else(|| self.invalid("each property must be an object schema"))?;
-            let Some(kind) = property.get("type") else {
-                return Err(self.invalid("each property must declare a type"));
-            };
-            if !valid_schema_type(kind) {
-                return Err(self.invalid("property type must be a JSON type or type array"));
-            }
+            self.validate_property(property)?;
             if name == "expected_revision"
                 && property.get("type").and_then(Value::as_str) != Some("integer")
             {
@@ -166,6 +124,25 @@ impl ToolSpec {
         Ok(())
     }
 
+    fn validate_property(&self, schema: &Value) -> Result<(), RegistryError> {
+        let keywords = schema
+            .as_object()
+            .ok_or_else(|| self.invalid("each property must be an object schema"))?;
+        if !keywords.get("type").is_some_and(valid_schema_type) {
+            return Err(self.invalid("each property must declare a JSON type or type array"));
+        }
+        if !keywords
+            .keys()
+            .all(|keyword| ENFORCED_KEYWORDS.contains(&keyword.as_str()))
+        {
+            return Err(self.invalid("a property uses a schema keyword that is not enforced"));
+        }
+        match keywords.get("items") {
+            Some(items) => self.validate_property(items),
+            None => Ok(()),
+        }
+    }
+
     /// Whether an argument is required by the schema.
     pub fn requires_argument(&self, argument: &str) -> bool {
         self.parameters
@@ -176,16 +153,6 @@ impl ToolSpec {
                     .iter()
                     .any(|value| value.as_str() == Some(argument))
             })
-    }
-
-    /// Whether this tool requires `expected_revision`.
-    pub fn requires_expected_revision(&self) -> bool {
-        self.requires_argument("expected_revision")
-    }
-
-    /// Whether the tool mutates persisted state.
-    pub const fn is_write(&self) -> bool {
-        self.effects.is_write()
     }
 
     fn invalid(&self, reason: &str) -> RegistryError {
@@ -243,6 +210,8 @@ pub enum ArgumentError {
     MissingRequired(String),
     /// A value does not match its declared primitive type.
     WrongType { argument: String, expected: String },
+    /// A text, number or list is outside the schema's bounds.
+    OutOfBounds { argument: String, bound: String },
     /// A value is not one of the schema's allowed enum values.
     InvalidEnum {
         argument: String,
@@ -260,6 +229,9 @@ impl fmt::Display for ArgumentError {
             Self::MissingRequired(name) => write!(f, "missing required argument {name:?}"),
             Self::WrongType { argument, expected } => {
                 write!(f, "argument {argument:?} must be of type {expected}")
+            }
+            Self::OutOfBounds { argument, bound } => {
+                write!(f, "argument {argument:?} must be {bound}")
             }
             Self::InvalidEnum { argument, allowed } => write!(
                 f,
@@ -300,7 +272,7 @@ impl From<ArgumentError> for CallError {
 }
 
 /// An ordered catalog of tool specs.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ToolRegistry {
     tools: Vec<ToolSpec>,
 }
@@ -349,11 +321,6 @@ impl ToolRegistry {
         self.tools.iter().find(|spec| spec.name == name)
     }
 
-    /// Look up a tool only if it matches a specific schema version.
-    pub fn get_version(&self, name: &str, version: &str) -> Option<&ToolSpec> {
-        self.get(name).filter(|spec| spec.version == version)
-    }
-
     /// All tool names in registration order.
     pub fn names(&self) -> Vec<&str> {
         self.tools.iter().map(|spec| spec.name.as_str()).collect()
@@ -384,10 +351,10 @@ impl ToolRegistry {
 
 /// Validate arguments against the small, supported subset of JSON Schema.
 ///
-/// Refuses: non-object arguments, unknown keys, missing/null required keys,
-/// primitive type mismatches, and enum violations. Nested object properties are
-/// type-checked as objects but not descended into, because the built-in schemas
-/// are flat.
+/// Refuses: non-object arguments, unknown keys, missing/null required keys, and
+/// any value that breaks a keyword its schema uses. Nested object
+/// properties are type-checked as objects but not descended into, because the
+/// built-in schemas are flat.
 pub fn validate_arguments(spec: &ToolSpec, arguments: &Value) -> Result<(), ArgumentError> {
     let object = arguments.as_object().ok_or(ArgumentError::NotObject)?;
     let schema = spec
@@ -418,22 +385,30 @@ pub fn validate_arguments(spec: &ToolSpec, arguments: &Value) -> Result<(), Argu
         }
     }
 
-    for (key, value) in object {
-        let property = properties
-            .get(key)
-            .expect("unknown keys were refused above");
-        validate_value(key, value, property)?;
+    for (key, property) in properties {
+        // An optional null is treated as absent.
+        if let Some(value) = object.get(key).filter(|value| !value.is_null()) {
+            validate_value(key, value, property)?;
+        }
     }
 
     Ok(())
 }
 
-fn validate_value(name: &str, value: &Value, schema: &Value) -> Result<(), ArgumentError> {
-    // Optional nulls are treated as absent.
-    if value.is_null() {
-        return Ok(());
-    }
+/// The schema keywords [`validate_value`] enforces. A spec may use no other.
+const ENFORCED_KEYWORDS: [&str; 9] = [
+    "type",
+    "enum",
+    "minLength",
+    "maxLength",
+    "minimum",
+    "maximum",
+    "minItems",
+    "maxItems",
+    "items",
+];
 
+fn validate_value(name: &str, value: &Value, schema: &Value) -> Result<(), ArgumentError> {
     if let Some(kind) = schema.get("type")
         && !matches_schema_type(kind, value)
     {
@@ -458,6 +433,41 @@ fn validate_value(name: &str, value: &Value, schema: &Value) -> Result<(), Argum
         });
     }
 
+    // What the bounds measure: characters, the number itself, or items.
+    let (size, least, most, unit) = match value {
+        Value::String(text) => (
+            text.chars().count() as f64,
+            "minLength",
+            "maxLength",
+            " character(s)",
+        ),
+        Value::Number(number) => (
+            number.as_f64().unwrap_or(f64::NAN),
+            "minimum",
+            "maximum",
+            "",
+        ),
+        Value::Array(items) => (items.len() as f64, "minItems", "maxItems", " item(s)"),
+        _ => return Ok(()),
+    };
+    let bound = |keyword: &str| schema.get(keyword).and_then(Value::as_f64);
+    let broken = match (bound(least), bound(most)) {
+        (Some(least), _) if size < least => Some(format!("at least {least}{unit}")),
+        (_, Some(most)) if size > most => Some(format!("at most {most}{unit}")),
+        _ => None,
+    };
+    if let Some(bound) = broken {
+        return Err(ArgumentError::OutOfBounds {
+            argument: name.to_string(),
+            bound,
+        });
+    }
+
+    if let (Value::Array(items), Some(schema)) = (value, schema.get("items")) {
+        for (index, item) in items.iter().enumerate() {
+            validate_value(&format!("{name}[{index}]"), item, schema)?;
+        }
+    }
     Ok(())
 }
 
@@ -518,14 +528,6 @@ fn valid_tool_name(name: &str) -> bool {
     let mut chars = name.chars();
     matches!(chars.next(), Some(first) if first.is_ascii_lowercase())
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-}
-
-fn valid_version(version: &str) -> bool {
-    !version.is_empty()
-        && version.split('.').count() <= 3
-        && version
-            .split('.')
-            .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
 }
 
 // --- Built-in specs -------------------------------------------------------
@@ -723,16 +725,6 @@ fn builtin_specs() -> Vec<ToolSpec> {
             ),
         ),
         read(
-            "get_game",
-            "Read a stored game's tags, PGN and moves.",
-            object(
-                json!({
-                    "game_id": id_prop()
-                }),
-                &["game_id"],
-            ),
-        ),
-        read(
             "list_workspaces",
             "List workspaces with ids, kinds and board counts.",
             object(json!({}), &[]),
@@ -749,7 +741,7 @@ fn builtin_specs() -> Vec<ToolSpec> {
         ),
         read(
             "get_board",
-            "Read a board's FEN, turn, history, annotations, shapes and notes.",
+            "Read a board's FEN, turn, moves, annotations, arrows, circles and notes.",
             object(
                 json!({
                     "board_id": id_prop()
@@ -781,16 +773,6 @@ fn builtin_specs() -> Vec<ToolSpec> {
                     "chapter_id": id_prop()
                 }),
                 &["study_id", "chapter_id"],
-            ),
-        ),
-        read(
-            "export_pgn",
-            "Export a board as PGN.",
-            object(
-                json!({
-                    "board_id": id_prop()
-                }),
-                &["board_id"],
             ),
         ),
         // --- Board writes -------------------------------------------------
@@ -850,7 +832,7 @@ fn builtin_specs() -> Vec<ToolSpec> {
         ),
         board_write(
             "annotate",
-            "Add or replace an annotation at a ply.",
+            "Add or replace the annotation on a move. ply is the move's 0-based index: 0 is the first move.",
             object(
                 json!({
                     "board_id": id_prop(),
@@ -973,10 +955,9 @@ fn builtin_specs() -> Vec<ToolSpec> {
                 json!({
                     "study_id": id_prop(),
                     "chapter_id": optional_id_prop(),
-                    "markdown": {"type": "string"},
-                    "expected_revision": revision_prop()
+                    "markdown": {"type": "string"}
                 }),
-                &["study_id", "markdown", "expected_revision"],
+                &["study_id", "markdown"],
             ),
         ),
         session_write(
@@ -1233,18 +1214,21 @@ impl fmt::Display for ModelCallError {
 
 impl std::error::Error for ModelCallError {}
 
+/// The byte offsets of the opening and the closing marker, when `text` holds
+/// exactly one of each in that order. `model/prompt.py` counts them the same way.
+pub(crate) fn single_tool_call_span(text: &str) -> Option<(usize, usize)> {
+    if text.matches(TOOL_CALL_OPEN).count() != 1 || text.matches(TOOL_CALL_CLOSE).count() != 1 {
+        return None;
+    }
+    let (start, end) = (text.find(TOOL_CALL_OPEN)?, text.find(TOOL_CALL_CLOSE)?);
+    (start < end).then_some((start, end))
+}
+
 /// Parse exactly one `<tool_call>{"name":..,"arguments":{..}}</tool_call>` block.
 /// Text outside the block is ignored; the harness shows none of it.
 pub fn parse_model_call(text: &str) -> Result<ModelCall, ModelCallError> {
-    if text.matches(TOOL_CALL_OPEN).count() != 1 || text.matches(TOOL_CALL_CLOSE).count() != 1 {
-        return Err(ModelCallError::NotOneCall);
-    }
-    let start = text.find(TOOL_CALL_OPEN).expect("counted above") + TOOL_CALL_OPEN.len();
-    let end = text.find(TOOL_CALL_CLOSE).expect("counted above");
-    if end < start {
-        return Err(ModelCallError::NotOneCall);
-    }
-    let value: Value = serde_json::from_str(text[start..end].trim())
+    let (start, end) = single_tool_call_span(text).ok_or(ModelCallError::NotOneCall)?;
+    let value: Value = serde_json::from_str(text[start + TOOL_CALL_OPEN.len()..end].trim())
         .map_err(|err| ModelCallError::Malformed(err.to_string()))?;
     let object = value
         .as_object()
@@ -1276,14 +1260,6 @@ impl ModelToolbox {
         let registry =
             ToolRegistry::new(model_tool_specs(mode)).expect("model tool registry must be valid");
         Self { mode, registry }
-    }
-
-    pub fn mode(&self) -> ModelMode {
-        self.mode
-    }
-
-    pub fn registry(&self) -> &ToolRegistry {
-        &self.registry
     }
 
     /// Accept a call only if the tool is in this mode's schema and the arguments
@@ -1385,14 +1361,12 @@ mod tests {
         "opening_explorer",
         "search_database",
         "tablebase",
-        "get_game",
         "list_workspaces",
         "list_boards",
         "get_board",
         "list_studies",
         "get_study",
         "get_chapter",
-        "export_pgn",
         "play_move",
         "draw_arrow",
         "draw_circle",
@@ -1416,7 +1390,6 @@ mod tests {
         "clear_shapes",
         "annotate",
         "write_note",
-        "write_study_text",
     ];
 
     fn builtin() -> ToolRegistry {
@@ -1579,6 +1552,56 @@ mod tests {
     }
 
     #[test]
+    fn schema_bounds_are_enforced() {
+        let registry = builtin();
+        let check = |tool: &str, arguments: Value| registry.validate_call(tool, &arguments).err();
+        let out_of_bounds = |argument: &str, bound: &str| {
+            Some(CallError::InvalidArguments(ArgumentError::OutOfBounds {
+                argument: argument.into(),
+                bound: bound.into(),
+            }))
+        };
+
+        assert_eq!(check("create_study", json!({"title": "x"})), None);
+        assert_eq!(
+            check("create_study", json!({"title": ""})),
+            out_of_bounds("title", "at least 1 character(s)")
+        );
+        let clear = |revision: i64| json!({"board_id": "b", "expected_revision": revision});
+        assert_eq!(check("clear_shapes", clear(0)), None);
+        assert_eq!(
+            check("clear_shapes", clear(-1)),
+            out_of_bounds("expected_revision", "at least 0")
+        );
+        let reorder = |ids: Value| json!({"study_id": "s", "chapter_ids": ids});
+        assert_eq!(check("reorder_chapters", reorder(json!(["c"]))), None);
+        assert_eq!(
+            check("reorder_chapters", reorder(json!([]))),
+            out_of_bounds("chapter_ids", "at least 1 item(s)")
+        );
+        assert_eq!(
+            check("reorder_chapters", reorder(json!(["c", null]))),
+            Some(CallError::InvalidArguments(ArgumentError::WrongType {
+                argument: "chapter_ids[1]".into(),
+                expected: "string".into(),
+            }))
+        );
+
+        let play = ModelToolbox::new(ModelMode::Play);
+        let submit = |length: usize| {
+            play.check_call(&call(
+                "submit_move",
+                json!({"move": "e2e4", "reasoning": "é".repeat(length)}),
+            ))
+        };
+        assert!(submit(400).is_ok(), "characters are counted, not bytes");
+        assert!(matches!(
+            submit(401),
+            Err(ModelCallError::Arguments(ArgumentError::OutOfBounds { .. }))
+        ));
+    }
+
+    #[test]
     fn non_object_arguments_are_refused() {
         let registry = builtin();
         let error = registry
@@ -1605,7 +1628,7 @@ mod tests {
         for name in REVISIONED_WRITES {
             let spec = registry.get(name).unwrap_or_else(|| panic!("{name}"));
             assert!(
-                spec.requires_expected_revision(),
+                spec.requires_argument("expected_revision"),
                 "{name} must require expected_revision"
             );
             let mut arguments = sample_arguments(spec)
@@ -1622,7 +1645,7 @@ mod tests {
         // Publishing is versioned rather than revisioned.
         let publish = registry.get("publish_study").unwrap();
         assert!(publish.requires_argument("expected_version"));
-        assert!(!publish.requires_expected_revision());
+        assert!(!publish.requires_argument("expected_revision"));
     }
 
     #[test]
@@ -1632,17 +1655,6 @@ mod tests {
             let arguments = sample_arguments(spec);
             validate_arguments(spec, &arguments)
                 .unwrap_or_else(|error| panic!("{} sample rejected: {error}", spec.name));
-        }
-    }
-
-    #[test]
-    fn every_write_is_approval_relevant() {
-        let registry = builtin();
-        for spec in registry.iter() {
-            if !spec.is_write() {
-                continue;
-            }
-            assert!(!spec.modes.is_empty(), "{} has no modes", spec.name);
         }
     }
 
@@ -1689,35 +1701,19 @@ mod tests {
             Err(RegistryError::InvalidTool { .. })
         ));
 
+        let mut unenforced = registry.get("get_board").unwrap().clone();
+        unenforced.parameters["properties"]["board_id"]["pattern"] = json!("x");
+        assert!(matches!(
+            ToolRegistry::new(vec![unenforced]),
+            Err(RegistryError::InvalidTool { .. })
+        ));
+
         let mut bad_name = registry.get("get_board").unwrap().clone();
         bad_name.name = "GetBoard".into();
         assert!(matches!(
             ToolRegistry::new(vec![bad_name]),
             Err(RegistryError::InvalidTool { .. })
         ));
-    }
-
-    #[test]
-    fn specs_round_trip_through_serde() {
-        let registry = builtin();
-        let encoded = serde_json::to_string(&registry).unwrap();
-        let decoded: ToolRegistry = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(decoded, registry);
-        assert_eq!(
-            decoded.get("play_move").unwrap().effects,
-            ToolEffect::BoardWrite
-        );
-    }
-
-    #[test]
-    fn versioned_lookup_checks_the_version() {
-        let registry = builtin();
-        assert!(
-            registry
-                .get_version("get_board", TOOL_SCHEMA_VERSION)
-                .is_some()
-        );
-        assert!(registry.get_version("get_board", "0.9.0").is_none());
     }
 
     // --- model mode tools ---------------------------------------------------
