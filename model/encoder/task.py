@@ -31,7 +31,6 @@ Exit status: 0 plan ready (or run succeeded), 2 refused, 3 run failed.
 
 import argparse
 import json
-import math
 import shutil
 import sys
 import tempfile
@@ -39,6 +38,7 @@ import time
 from pathlib import Path
 
 from model import prompt as prompt_module
+from model.blut_train import common
 from model.corpus.pipeline import sha256_file
 from model.encoder import manifest as manifest_module
 from model.encoder import rows as rows_module
@@ -148,11 +148,11 @@ def train_loop(model, encoder, projector, processor, data, shards, cfg, emit, de
 
     cfg keys: mode, epochs, batch_size, grad_accum, seq_len, lr, projector_lr_mult, warmup_ratio, lr_scheduler,
     max_grad_norm, seed, shuffle_buffer, max_steps, save_steps, logging_steps, snapshot (callable(step) or None),
-    checkpoint_dir, resume. Returns a summary dict. The caller saves the final adapter and projector."""
+    checkpoint_dir, resume. Returns a summary dict. The caller saves the final adapter and projector. The loop body
+    (parameter groups, scheduler, windows, the step) is model/blut_train/."""
     import torch
-    from transformers import get_scheduler
 
-    from model.encoder.inject import host_forward
+    from model.blut_train import task as task_steps
 
     mode = cfg["mode"]
     if mode not in MODES:
@@ -162,35 +162,27 @@ def train_loop(model, encoder, projector, processor, data, shards, cfg, emit, de
     pad_id = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else tokenizer.eos_token_id
     image_id = model.config.image_token_id
     text_only = encoder is None
-    groups = []
     if not text_only:
         encoder.to(device).eval()
         for p in encoder.parameters():
             p.requires_grad_(False)
         projector.to(device).train()
-        groups.append({"params": list(projector.parameters()), "lr": cfg["lr"] * cfg["projector_lr_mult"]})
-    adapter = [p for p in model.parameters() if p.requires_grad] if train_adapter else []
+    parts, adapter = task_steps.param_parts(model, None if text_only else projector, cfg)
     if train_adapter:
         if not adapter:
             raise Refused("no trainable adapter parameters: joint mode needs a peft-wrapped host")
-        groups.append({"params": adapter, "lr": cfg["lr"]})
         model.train()
     else:
         model.eval()
         for p in model.parameters():
             p.requires_grad_(False)
-    optimizer = torch.optim.AdamW(groups)
+    optimizer = torch.optim.AdamW(common.build_param_groups(cfg["lr"], parts))
     n_rows = data.count_rows(shards)
     per_step = cfg["batch_size"] * cfg["grad_accum"]
-    total = joint.plan_steps(n_rows, cfg["epochs"], cfg["batch_size"], cfg["grad_accum"], cfg.get("max_steps"))
+    total = common.plan_steps(n_rows, cfg["epochs"], cfg["batch_size"], cfg["grad_accum"], cfg.get("max_steps"))
     if total < 1:
         raise Refused(f"{n_rows} rows x {cfg['epochs']} epochs is less than one step of {per_step} rows")
-    scheduler = get_scheduler(
-        cfg["lr_scheduler"],
-        optimizer,
-        num_warmup_steps=math.ceil(cfg["warmup_ratio"] * total),
-        num_training_steps=total,
-    )
+    scheduler = common.make_scheduler(optimizer, cfg["lr_scheduler"], cfg["warmup_ratio"], total)
     stream = data.RowStream(shards, cfg["seed"], cfg["shuffle_buffer"], cfg["epochs"])
     params = (list(projector.parameters()) if not text_only else []) + adapter
     n_tokens = 0 if text_only else encoder.cfg.n_tokens
@@ -220,65 +212,17 @@ def train_loop(model, encoder, projector, processor, data, shards, cfg, emit, de
         emit({"kind": "resumed", "step": step, "rows_consumed": stream.consumed})
     first = [p.detach().cpu().clone() for p in params]
 
-    def next_micro():
-        nonlocal dropped
-        while True:
-            rows = []
-            while len(rows) < cfg["batch_size"]:
-                line = stream.next_line()
-                if line is None:
-                    return None
-                rows.append(json.loads(line))
-            micro = make_batch(rows, processor, data, image_id, n_tokens, cfg["seq_len"], device, pad_id)
-            if micro["fits"]:
-                return micro
-            dropped += len(rows)
+    def build(rows):
+        return make_batch(rows, processor, data, image_id, n_tokens, cfg["seq_len"], device, pad_id)
 
     while step < total:
-        window = []
-        for _ in range(cfg["grad_accum"]):
-            micro = next_micro()
-            if micro is None:
-                break
-            window.append(micro)
+        window, skipped = common.next_window(stream, cfg["batch_size"], cfg["grad_accum"], build)
+        dropped += skipped
         if len(window) < cfg["grad_accum"]:
             break
-        n_tok = sum(m["lm_tokens"] for m in window)
-        n_row = sum(m["rows"] for m in window)
-        optimizer.zero_grad(set_to_none=True)
-        lm_sum = 0.0
-        for m in window:
-            if text_only:
-                lm_loss = model(**m["lm"], use_cache=False).loss
-            else:
-                with torch.no_grad():
-                    tokens = encoder(m["planes"])
-                lm_loss = host_forward(
-                    model,
-                    m["lm"]["input_ids"],
-                    projector(tokens),
-                    attention_mask=m["lm"]["attention_mask"],
-                    labels=m["lm"]["labels"],
-                    use_cache=False,
-                ).loss
-            loss = lm_loss * (m["lm_tokens"] / n_tok)
-            if not torch.isfinite(loss):
-                raise RuntimeError(f"non-finite loss at step {step + 1}")
-            loss.backward()
-            lm_sum += float(lm_loss.detach()) * m["lm_tokens"]
-        norm = float(torch.nn.utils.clip_grad_norm_(params, cfg["max_grad_norm"], error_if_nonfinite=True))
-        optimizer.step()
-        scheduler.step()
+        metrics = task_steps.window_step(model, encoder, projector, window, cfg, optimizer, scheduler, params, step)
         step += 1
-        last = {
-            "step": step,
-            "total": total,
-            "lm_loss": lm_sum / n_tok,
-            "grad_norm": norm,
-            "lr": scheduler.get_last_lr()[0],
-            "rows": n_row,
-            "seconds": round(time.monotonic() - start, 1),
-        }
+        last = {"step": step, "total": total, **metrics, "seconds": round(time.monotonic() - start, 1)}
         history.append(last)
         first_record = first_record or last
         if step == 1 or step % cfg.get("logging_steps", 10) == 0 or step == total:
