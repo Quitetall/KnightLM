@@ -34,7 +34,10 @@ withBrowser(async ({ command, on, evaluate, view }) => {
   await reload();
   await restored(titles, "a reload did not restore the same tabs");
 
-  // Clearing localStorage must not lose it: the cookie carries the id.
+  // Clearing localStorage must not lose it: the cookie carries the id. The server
+  // copy is written a moment after the last change, so wait until it holds the tabs.
+  await waitFor(() => evaluate(`fetch("/api/session?client=" + encodeURIComponent(localStorage.getItem("rbc.client")))
+    .then(r => r.json()).then(s => (JSON.parse(s.payload || "{}").workspaces || []).length === ${titles.length})`), "the server never held the session");
   await evaluate("localStorage.clear()");
   await reload();
   await restored(titles, "after clearing localStorage the tabs did not come back");
