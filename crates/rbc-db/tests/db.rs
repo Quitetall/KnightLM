@@ -349,6 +349,40 @@ fn repertoire_import_and_spaced_repetition() {
     assert!(db.repertoire(black.id).unwrap().is_none());
 }
 
+/// The interval triples per correct answer. Uncapped, the fifteenth pushed the
+/// due date past what SQLite can store, and the card could never be reviewed again.
+#[test]
+fn a_card_answered_correctly_forever_stays_reviewable() {
+    let db = Db::open_memory().unwrap();
+    let rep = db.create_repertoire("White e4", "white").unwrap();
+    db.import_repertoire_pgn(rep.id, "1. e4 *").unwrap();
+    let card = db.next_repertoire_card(rep.id).unwrap().expect("card").id;
+    for _ in 0..20 {
+        db.review_repertoire_card(card, true).unwrap();
+    }
+    let reviewed = db.review_repertoire_card(card, true).unwrap();
+    assert_eq!(reviewed.reviews, 21);
+    assert_eq!(reviewed.interval_days, 36_500.0);
+    assert_eq!(reviewed.due_at.len(), "2126-01-01 00:00:00".len());
+}
+
+#[test]
+fn a_repertoire_request_that_names_nothing_is_refused() {
+    let db = Db::open_memory().unwrap();
+    for error in [
+        db.import_repertoire_pgn(7, "1. e4 *").unwrap_err(),
+        db.review_repertoire_card(7, true).map(drop).unwrap_err(),
+    ] {
+        assert!(matches!(error.downcast_ref(), Some(Refusal::NotFound(_))));
+    }
+    let rep = db.create_repertoire("White e4", "white").unwrap();
+    let error = db
+        .import_repertoire_pgn(rep.id, "1. e4 Ke7 2. Qxh7 *")
+        .unwrap_err();
+    assert!(matches!(error.downcast_ref(), Some(Refusal::Invalid(_))));
+    assert_eq!(db.repertoire(rep.id).unwrap().expect("kept").cards, 0);
+}
+
 #[test]
 fn imports_and_indexes_chess960() {
     let db = Db::open_memory().unwrap();
