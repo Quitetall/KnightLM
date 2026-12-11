@@ -1,7 +1,11 @@
 # Board encoder (arms T4 and T5)
 
-Status: specification and CPU-tested reference code (`model/encoder/`). Pretraining and
-projector alignment are **prepared, not run**; nothing here has trained on a GPU.
+Status: **dropped on 2026-12-10.** KnightLM is [one plain language model](one-model.md), with no second network. The
+encoder trained once (`encoder-p0-a`) and failed its gate: it got the whole set of legal moves right on 42% of
+positions, against a proposed 99%. It did almost as badly on its training positions (43.5%), so it underfits, and worse
+away from ply 24, the only point of the game it was tested on (25% after 1 to 40 random moves). The error analysis is in
+`keep/encoder-p0-a-error-analysis-2026-12-10`. T4 and T5 never trained. The rest of this page is the original
+specification.
 
 ## Why
 

@@ -62,6 +62,11 @@ pub struct MoveScore {
     pub best_cp: Option<i32>,
     pub played_cp: Option<i32>,
     pub cpl: Option<i32>,
+    /// The engine's line from the position, best move first.
+    pub best_line: Vec<String>,
+    /// The engine's line after the played move, the opponent's reply first. Empty when the game is over
+    /// or the played move is the best one (then it is the rest of `best_line`).
+    pub reply_line: Vec<String>,
     pub depth: u32,
     pub engine: String,
 }
@@ -73,6 +78,8 @@ pub struct LineScore {
     pub cp: Option<i32>,
     pub mate: Option<i32>,
     pub clipped_cp: i32,
+    /// The engine's line, starting with `move`.
+    pub line: Vec<String>,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -123,6 +130,8 @@ pub fn score_move(an: &mut dyn Analyser, row: &MoveRow, depth: u32) -> Result<Mo
         best_cp: None,
         played_cp: None,
         cpl: None,
+        best_line: vec![],
+        reply_line: vec![],
         depth,
         engine,
     };
@@ -137,6 +146,7 @@ pub fn score_move(an: &mut dyn Analyser, row: &MoveRow, depth: u32) -> Result<Mo
     let best_cp = clipped(best.score_cp, best.mate);
     out.best_move = Some(best.best_move.clone());
     out.best_cp = Some(best_cp);
+    out.best_line = best.pv;
     out.status = "scored";
     let played_cp = if best.best_move == row.mv {
         best_cp
@@ -151,6 +161,7 @@ pub fn score_move(an: &mut dyn Analyser, row: &MoveRow, depth: u32) -> Result<Mo
             let after = an
                 .analyse(&state.fen(), depth)
                 .context("analyse position after move")?;
+            out.reply_line = after.pv;
             -clipped(after.score_cp, after.mate)
         }
     };
@@ -196,6 +207,7 @@ pub fn rank_position(
             cp: a.score_cp,
             mate: a.mate,
             clipped_cp: clipped(a.score_cp, a.mate),
+            line: a.pv.clone(),
         })
         .collect();
     out.best_move = out.lines.first().map(|l| l.mv.clone());

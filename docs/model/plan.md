@@ -1,5 +1,8 @@
 # KnightLM implementation contract
 
+The model this contract leads to is described in [one model](one-model.md) (2026-12-10), which replaces the eight
+initial arms below. The state, history and scoring rules here still hold.
+
 KnightLM tests whether fresh complete state packets improve chess reasoning,
 play and context cost. Rust/Burn is canonical. Python and Mojo start as protocol
 parity slices. No arm is presumed to win.
