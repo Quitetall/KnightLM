@@ -592,6 +592,7 @@ pub fn App() -> impl IntoView {
     Effect::new(move |_| {
         let detail = game_detail.get();
         if let Some(d) = detail {
+            selected_title.set(d.title());
             tag_event.set(d.event.unwrap_or_default());
             tag_site.set(d.site.unwrap_or_default());
             tag_date.set(d.date.unwrap_or_default());
@@ -618,7 +619,6 @@ pub fn App() -> impl IntoView {
                     record_moves.set(false);
                 }
             }
-            selected_title.set(format!("{} vs {} · {}", d.white, d.black, d.result));
         }
     });
 

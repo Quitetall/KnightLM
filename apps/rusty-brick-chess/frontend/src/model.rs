@@ -612,6 +612,40 @@ pub fn line_pgn(fen: &str, sans: &[String], variant: &str) -> String {
     out
 }
 
+/// "White vs Black · 1-0", and the variant when it is not standard chess.
+pub fn game_title(white: &str, black: &str, result: &str, variant: Option<&str>) -> String {
+    let title = format!("{white} vs {black} · {result}");
+    match variant.filter(|variant| *variant != "standard") {
+        Some(variant) => format!("{title} · {variant}"),
+        None => title,
+    }
+}
+
+impl api::GameDetail {
+    /// The main line.
+    pub fn sans(&self) -> Vec<String> {
+        self.moves.split_whitespace().map(str::to_owned).collect()
+    }
+
+    pub fn variant_name(&self) -> &str {
+        self.variant.as_deref().unwrap_or("standard")
+    }
+
+    /// The main line as a PGN for a board.
+    pub fn pgn(&self) -> String {
+        line_pgn(&self.fen, &self.sans(), self.variant_name())
+    }
+
+    pub fn title(&self) -> String {
+        game_title(
+            &self.white,
+            &self.black,
+            &self.result,
+            self.variant.as_deref(),
+        )
+    }
+}
+
 pub fn find_annotation<'a>(
     anns: &'a [api::Annotation],
     path: &str,
@@ -852,6 +886,14 @@ mod tests {
         let pgn = line_pgn(black, &sans(&["e5", "Nf3", "Nc6"]), "standard");
         assert!(pgn.starts_with("[SetUp \"1\"]\n[FEN \""), "{pgn}");
         assert!(pgn.ends_with("\n23... e5 24. Nf3 Nc6 *"), "{pgn}");
+    }
+
+    #[test]
+    fn a_game_is_titled_with_its_variant_unless_it_is_standard() {
+        let title = |variant| game_title("A", "B", "1-0", variant);
+        assert_eq!(title(None), "A vs B · 1-0");
+        assert_eq!(title(Some("standard")), "A vs B · 1-0");
+        assert_eq!(title(Some("atomic")), "A vs B · 1-0 · atomic");
     }
 
     #[test]

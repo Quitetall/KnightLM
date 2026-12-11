@@ -140,13 +140,8 @@ pub(crate) fn adopt_detail(s: AppState) -> impl Fn(api::GameDetail) + Copy + 'st
         if selected_game_id.get_untracked() != Some(d.id) {
             return;
         }
-        let sans: Vec<String> = d.moves.split_whitespace().map(str::to_owned).collect();
-        selected_pgn.set(line_pgn(
-            &d.fen,
-            &sans,
-            d.variant.as_deref().unwrap_or("standard"),
-        ));
-        selected_moves.set(sans);
+        selected_pgn.set(d.pgn());
+        selected_moves.set(d.sans());
         selected_title.set(format!("{} vs {} · {}", d.white, d.black, d.result));
         game_detail.set(Some(d));
         evals.set(Vec::new());
