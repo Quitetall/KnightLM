@@ -70,7 +70,7 @@ async fn main() -> anyhow::Result<()> {
         }
     }
 
-    let addr = std::env::var("RBC_ADDR").unwrap_or_else(|_| "127.0.0.1:8090".into());
+    let addr = rusty_brick_chess::addr_from_env();
 
     if open {
         if tokio::net::TcpStream::connect(&addr).await.is_ok() {
@@ -96,8 +96,7 @@ async fn main() -> anyhow::Result<()> {
 
 /// The database the server would open.
 fn db_path() -> String {
-    std::env::var("RBC_DB")
-        .unwrap_or_else(|_| rusty_brick_chess::default_db_path().display().to_string())
+    rusty_brick_chess::db_path_from_env().display().to_string()
 }
 
 fn open_browser(addr: &str) {

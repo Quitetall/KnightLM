@@ -192,10 +192,7 @@ pub async fn mcp_config(
         .get(HOST)
         .and_then(|host| host.to_str().ok())
         .filter(|host| !host.is_empty())
-        .map_or_else(
-            || std::env::var("RBC_ADDR").unwrap_or_else(|_| "127.0.0.1:8090".into()),
-            str::to_owned,
-        );
+        .map_or_else(crate::addr_from_env, str::to_owned);
     Ok(Json(json!({
         "http": format!("http://{addr}/mcp"),
         "stdio": "rusty-brick-chess mcp",
