@@ -1,76 +1,26 @@
-//! Assistant API client: sessions, turns, sends and context compilation.
-//!
-//! Sessions, turns, approvals and matches are rbc-wire's types; the others
-//! carry the fields the screens read from the routes in
-//! `apps/rusty-brick-chess/src/domain_api/`.
+//! Assistant API client: sessions, turns, sends, context compilation,
+//! approvals, matches and tournaments, all in rbc-wire's types.
 
 use crate::api::{delete, encode, get, post, post_empty, put};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 pub use rbc_wire::{
-    AiMatch, AiSession as AiSessionInfo, AiTurn as AiTurnInfo, ApprovalRequest as ApprovalInfo,
-    LeaderboardRow, MatchView, ModelMetrics, Outcome as TournamentOutcome, TournamentDetail,
-    TournamentRow, TournamentStep,
+    AiMatch, LeaderboardRow, MatchView, ModelMetrics, Outcome as TournamentOutcome,
+    TournamentDetail, TournamentRow, TournamentStep,
 };
 use rbc_wire::{
-    ApprovalQueue, Cancelled, CompileContext, CreateAiSession, CreateMatch, CreateTournament,
-    MatchChat, MatchChatReply, MatchConfig, ModelMoveOptions, ModelMoveReply, PermissionScope,
-    PlayMove, RenameAiSession, Resign, SendAiTurn, SessionMode, SetAiTarget, SetPermissions, Side,
-    TakenBack, WatchPaused, WatchReset, WatchRun, WatchStepped,
+    AiSession, AiTurn, AiTurnReplayed, AiTurnSent, ApprovalQueue, ApprovalRequest,
+    ApprovalResolved, Cancelled, CompileContext, ContextSummary, CreateAiSession, CreateMatch,
+    CreateTournament, MatchChat, MatchChatReply, MatchConfig, ModelMoveOptions, ModelMoveReply,
+    PermissionScope, PlayMove, RenameAiSession, Resign, SendAiTurn, SessionMode, SetAiTarget,
+    SetPermissions, Side, TakenBack, WatchPaused, WatchReset, WatchRun, WatchStepped,
 };
 
-/// A section of the compiled context (`rbc_context::Section`).
-#[derive(Debug, Clone, Deserialize)]
-pub struct AiContextSection {
-    #[serde(default)]
-    pub id: String,
-    #[serde(default)]
-    pub required: bool,
-    #[serde(default)]
-    pub content: String,
-    #[serde(default)]
-    pub included: bool,
-    #[serde(default)]
-    pub truncated: bool,
-}
-
-/// `POST /api/ai/sessions/{id}/send`.
-///
-/// The route answers with `{reply, actions, tools, user_turn,
-/// assistant_turn, context}` on success and `{user_turn, assistant_turn,
-/// error}` when the provider fails, so both halves are optional here.
-#[derive(Debug, Clone, Deserialize)]
-pub struct AiSendResponse {
-    #[serde(default)]
-    pub reply: Option<String>,
-    #[serde(default)]
-    pub user_turn: Option<AiTurnInfo>,
-    #[serde(default)]
-    pub assistant_turn: Option<AiTurnInfo>,
-    #[serde(default)]
-    pub context: Option<AiCompiledContext>,
-    #[serde(default)]
-    pub error: Option<String>,
-}
-
-/// The context a message is sent with: `send` answers with it, and
-/// `POST /api/ai/context/compile` previews it.
-#[derive(Debug, Clone, Deserialize)]
-pub struct AiCompiledContext {
-    #[serde(default)]
-    pub sections: Vec<AiContextSection>,
-    #[serde(default)]
-    pub tokens: u32,
-    #[serde(default)]
-    pub sha256: String,
-}
-
-pub async fn list_ai_sessions() -> Result<Vec<AiSessionInfo>, String> {
+pub async fn list_ai_sessions() -> Result<Vec<AiSession>, String> {
     get("/api/ai/sessions").json().await
 }
 
-pub async fn create_ai_session(title: &str, mode: SessionMode) -> Result<AiSessionInfo, String> {
+pub async fn create_ai_session(title: &str, mode: SessionMode) -> Result<AiSession, String> {
     let body = CreateAiSession {
         title: title.into(),
         mode,
@@ -78,11 +28,11 @@ pub async fn create_ai_session(title: &str, mode: SessionMode) -> Result<AiSessi
     post("/api/ai/sessions", &body).json().await
 }
 
-pub async fn get_ai_session(id: &str) -> Result<AiSessionInfo, String> {
+pub async fn get_ai_session(id: &str) -> Result<AiSession, String> {
     get(&format!("/api/ai/sessions/{id}")).json().await
 }
 
-pub async fn rename_ai_session(id: &str, title: &str) -> Result<AiSessionInfo, String> {
+pub async fn rename_ai_session(id: &str, title: &str) -> Result<AiSession, String> {
     let body = RenameAiSession {
         title: title.into(),
     };
@@ -95,7 +45,7 @@ pub async fn archive_ai_session(id: &str) -> Result<(), String> {
     delete(&format!("/api/ai/sessions/{id}")).done().await
 }
 
-pub async fn set_ai_target(id: &str, board_id: Option<&str>) -> Result<AiSessionInfo, String> {
+pub async fn set_ai_target(id: &str, board_id: Option<&str>) -> Result<AiSession, String> {
     let body = SetAiTarget {
         board_id: board_id.map(str::to_owned),
     };
@@ -104,7 +54,7 @@ pub async fn set_ai_target(id: &str, board_id: Option<&str>) -> Result<AiSession
         .await
 }
 
-pub async fn list_ai_turns(id: &str) -> Result<Vec<AiTurnInfo>, String> {
+pub async fn list_ai_turns(id: &str) -> Result<Vec<AiTurn>, String> {
     get(&format!("/api/ai/sessions/{id}/turns")).json().await
 }
 
@@ -114,7 +64,7 @@ pub async fn send_ai_message(
     fen: Option<&str>,
     temperature: Option<f32>,
     model: Option<&str>,
-) -> Result<AiSendResponse, String> {
+) -> Result<AiTurnSent, String> {
     // To hundredths: a person who set 0.9 should see 0.9 in the transcript of
     // the call, not what a slider's arithmetic left in the last bits.
     let body = SendAiTurn {
@@ -134,7 +84,7 @@ pub async fn compile_context(
     mode: SessionMode,
     side: Option<Side>,
     preset: &str,
-) -> Result<AiCompiledContext, String> {
+) -> Result<ContextSummary, String> {
     let body = CompileContext {
         fen: fen.map(str::to_owned),
         history: Vec::new(),
@@ -162,7 +112,7 @@ pub fn stream_url(id: &str) -> String {
 }
 
 /// Rebuild a stored turn's context and compare it with what was sent.
-pub async fn replay_ai_turn(id: &str, seq: i64, fen: &str) -> Result<Value, String> {
+pub async fn replay_ai_turn(id: &str, seq: i64, fen: &str) -> Result<AiTurnReplayed, String> {
     get(&format!(
         "/api/ai/sessions/{id}/replay/{seq}?fen={}",
         encode(fen)
@@ -172,13 +122,13 @@ pub async fn replay_ai_turn(id: &str, seq: i64, fen: &str) -> Result<Value, Stri
 }
 
 /// Everything waiting for a person, oldest first.
-pub async fn list_approvals() -> Result<Vec<ApprovalInfo>, String> {
+pub async fn list_approvals() -> Result<Vec<ApprovalRequest>, String> {
     let queue: ApprovalQueue = get("/api/ai/approvals").json().await?;
     Ok(queue.pending)
 }
 
 /// Answer a pending approval. The answer carries what the approved write did.
-pub async fn resolve_approval(id: &str, approve: bool) -> Result<Value, String> {
+pub async fn resolve_approval(id: &str, approve: bool) -> Result<ApprovalResolved, String> {
     let path = if approve { "approve" } else { "deny" };
     post_empty(&format!("/api/ai/approvals/{id}/{path}"))
         .json()

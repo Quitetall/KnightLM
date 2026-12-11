@@ -53,7 +53,7 @@ pub async fn get_approval(
 pub async fn approve_approval(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<rbc_wire::ApprovalResolved>, ApiError> {
     resolve_approval(&state, id, true).await
 }
 
@@ -61,7 +61,7 @@ pub async fn approve_approval(
 pub async fn deny_approval(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<rbc_wire::ApprovalResolved>, ApiError> {
     resolve_approval(&state, id, false).await
 }
 
@@ -70,7 +70,7 @@ async fn resolve_approval(
     state: &AppState,
     id: String,
     approve: bool,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<rbc_wire::ApprovalResolved>, ApiError> {
     state
         .with_db(move |db| {
             let store = rbc_ai::approval::ApprovalStore::new(db);
@@ -89,10 +89,10 @@ async fn resolve_approval(
             } else {
                 None
             };
-            Ok(Json(serde_json::json!({
-                "approval": request,
-                "result": result,
-            })))
+            Ok(Json(rbc_wire::ApprovalResolved {
+                approval: request,
+                result,
+            }))
         })
         .await
 }

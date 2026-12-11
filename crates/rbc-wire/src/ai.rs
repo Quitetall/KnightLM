@@ -4,6 +4,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::{ContextDiff, ContextSection, ContextSummary};
+
 /// The interaction mode of an assistant session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -247,6 +249,15 @@ pub struct ApprovalQueue {
     pub pending: Vec<ApprovalRequest>,
 }
 
+/// `POST /api/ai/approvals/{id}/approve` and `/deny`: the request as resolved
+/// and, when it was approved, what the write it allowed did.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ApprovalResolved {
+    pub approval: ApprovalRequest,
+    /// Null for a denial, or for a request with no call to replay.
+    pub result: Option<ToolResult>,
+}
+
 /// The canonical outcome of a tool invocation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ToolResult {
@@ -320,6 +331,44 @@ pub struct SendAiTurn {
     pub temperature: Option<f32>,
     /// Model id for this turn. Absent means the session's configured model.
     pub model: Option<String>,
+}
+
+/// The answer to a [`SendAiTurn`]: the question and the answer as stored, and
+/// either the reply with the context it was sent with or why there is none.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiTurnSent {
+    pub user_turn: AiTurn,
+    /// When the model failed, this turn carries the error.
+    pub assistant_turn: AiTurn,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<String>,
+    /// The tools the turn ran, by name.
+    #[serde(default)]
+    pub tools: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<ContextSummary>,
+    /// Why there is no reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// `GET /api/ai/sessions/{id}/replay/{seq}`: a stored turn's context rebuilt
+/// for a position, and how it differs from the one the turn was sent with.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AiTurnReplayed {
+    pub seq: i64,
+    pub stored_sha256: String,
+    /// `spec_id@spec_version` of the stored context.
+    pub stored_spec: String,
+    pub diff: ContextDiff,
+    pub rebuilt_sha256: String,
+    pub rebuilt_spec: String,
+    /// Whether the rebuilt context hashes the same as the stored one.
+    #[serde(rename = "match")]
+    pub matches: bool,
+    /// The rebuilt context's size and sections.
+    pub tokens: u32,
+    pub sections: Vec<ContextSection>,
 }
 
 /// `POST /api/ai/context/compile`: the context a message would be sent with.

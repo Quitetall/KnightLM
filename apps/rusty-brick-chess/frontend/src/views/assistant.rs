@@ -125,11 +125,23 @@ fn sha8(sha: &str) -> String {
 
 /// The newest answer with a stored context: the one the inspector shows and
 /// Replay re-runs.
-fn newest_with_context(turns: &[ai_api::AiTurnInfo]) -> Option<&ai_api::AiTurnInfo> {
+fn newest_with_context(turns: &[rbc_wire::AiTurn]) -> Option<&rbc_wire::AiTurn> {
     turns
         .iter()
         .rev()
         .find(|turn| turn.role == "assistant" && !turn.context_sha256.is_empty())
+}
+
+/// The scopes a session's stored permissions grant calls from the app. A scope
+/// this build does not know is left out.
+fn granted(permissions_json: &str) -> Vec<rbc_wire::PermissionScope> {
+    let profile: serde_json::Value = serde_json::from_str(permissions_json).unwrap_or_default();
+    profile["in_app"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|scope| scope.as_str().and_then(rbc_wire::PermissionScope::parse))
+        .collect()
 }
 
 pub fn assistant(ctx: AppState) -> impl IntoView {
@@ -164,9 +176,9 @@ pub fn assistant(ctx: AppState) -> impl IntoView {
     });
 
     // Sessions and the selected conversation.
-    let sessions = RwSignal::new(Vec::<ai_api::AiSessionInfo>::new());
+    let sessions = RwSignal::new(Vec::<rbc_wire::AiSession>::new());
     let selected = RwSignal::new(None::<String>);
-    let turns = RwSignal::new(Vec::<ai_api::AiTurnInfo>::new());
+    let turns = RwSignal::new(Vec::<rbc_wire::AiTurn>::new());
     // The session whose turn is running in this view, if any: one turn at a time.
     let in_flight = RwSignal::new(None::<String>);
     // Whether the conversation on screen is the one whose turn is running.
@@ -335,22 +347,22 @@ pub fn assistant(ctx: AppState) -> impl IntoView {
     // The context inspector: the request that was compiled, and the result of
     // rebuilding it against today's position.
     let inspector_open = RwSignal::new(false);
-    let inspector = RwSignal::new(None::<ai_api::AiCompiledContext>);
+    let inspector = RwSignal::new(None::<rbc_wire::ContextSummary>);
     let legacy_context = RwSignal::new(None::<String>);
-    let replay = RwSignal::new(None::<Result<serde_json::Value, String>>);
+    let replay = RwSignal::new(None::<Result<rbc_wire::AiTurnReplayed, String>>);
     // Pinned shows the exact context that was sent; live rebuilds it for the
     // position on the board right now, which is how drift becomes visible.
     let context_live = RwSignal::new(false);
-    let live_context = RwSignal::new(None::<ai_api::AiCompiledContext>);
+    let live_context = RwSignal::new(None::<rbc_wire::ContextSummary>);
     // The approval queue: writes waiting for a person.
     let approvals_open = RwSignal::new(false);
-    let approvals = RwSignal::new(Vec::<ai_api::ApprovalInfo>::new());
+    let approvals = RwSignal::new(Vec::<rbc_wire::ApprovalRequest>::new());
     let approvals_msg = RwSignal::new(String::new());
     let approvals_load_error = RwSignal::new(None::<String>);
     let refresh_approvals = RwSignal::new(0u64);
     // Scopes this session may take without asking, with the session they were
     // read for; None until read.
-    let in_app_grants = RwSignal::new(None::<(String, Vec<String>)>);
+    let in_app_grants = RwSignal::new(None::<(String, Vec<rbc_wire::PermissionScope>)>);
     let source = StoredValue::new(None::<web_sys::EventSource>);
     // Current while this panel exists: a reply that arrives after you left
     // is stored by the server and shown next time, not applied to a gone view.
@@ -433,7 +445,7 @@ pub fn assistant(ctx: AppState) -> impl IntoView {
                         && let Ok(data) =
                             serde_json::from_str::<serde_json::Value>(&turn.context_json)
                     {
-                        if let Ok(packet) = serde_json::from_value::<ai_api::AiCompiledContext>(
+                        if let Ok(packet) = serde_json::from_value::<rbc_wire::ContextSummary>(
                             data["_rbc_packet"].clone(),
                         ) {
                             last_ctx.set(Some((packet.sha256.clone(), packet.tokens)));
@@ -617,12 +629,9 @@ pub fn assistant(ctx: AppState) -> impl IntoView {
             }
             match result {
                 Ok(response) => {
-                    if let Some(turn) = response.user_turn {
-                        turns.update(|list| list.push(turn));
-                    }
-                    if let Some(turn) = response.assistant_turn {
-                        turns.update(|list| list.push(turn));
-                    }
+                    turns.update(|list| {
+                        list.extend([response.user_turn, response.assistant_turn]);
+                    });
                     if let Some(context) = response.context {
                         last_ctx.set(Some((context.sha256.clone(), context.tokens)));
                         inspector.set(Some(context));
@@ -657,18 +666,7 @@ pub fn assistant(ctx: AppState) -> impl IntoView {
                 && ticket.current()
             {
                 ai_target_board.set(session.target_board_id);
-                let profile: serde_json::Value =
-                    serde_json::from_str(&session.permissions_json).unwrap_or_default();
-                let scopes = profile
-                    .get("in_app")
-                    .and_then(|list| list.as_array())
-                    .map(|list| {
-                        list.iter()
-                            .filter_map(|scope| scope.as_str().map(str::to_string))
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
-                in_app_grants.set(Some((id, scopes)));
+                in_app_grants.set(Some((id, granted(&session.permissions_json))));
             }
         });
     });
@@ -1186,16 +1184,14 @@ pub fn assistant(ctx: AppState) -> impl IntoView {
                                                 // Outlives the view: a write is finished even if the view closes.
                                                 spawn_detached(async move {
                                                     match ai_api::resolve_approval(&id, true).await {
-                                                        Ok(report) => {
+                                                        Ok(resolved) => {
                                                             approve.update(|list| list.retain(|a| a.id != id));
                                                             refresh_approvals.update(|revision| *revision += 1);
-                                                            let applied = report
-                                                                .get("result")
-                                                                .filter(|result| !result.is_null())
+                                                            let applied = resolved
+                                                                .result
                                                                 .map(|result| {
-                                                                    let ok = result.get("ok").and_then(|ok| ok.as_bool()).unwrap_or(false);
-                                                                    let summary = result.get("summary").and_then(|s| s.as_str()).unwrap_or("");
-                                                                    if ok { format!("applied · {summary}") } else { format!("refused · {summary}") }
+                                                                    let summary = result.summary;
+                                                                    if result.ok { format!("applied · {summary}") } else { format!("refused · {summary}") }
                                                                 })
                                                                 .unwrap_or_else(|| "approved".to_string());
                                                             msg.set(applied);
@@ -1254,44 +1250,43 @@ pub fn assistant(ctx: AppState) -> impl IntoView {
                             <span class="muted">
                                 {move || i18n::t(&language.get(), "approvals.auto")}
                             </span>
-                            {["board-write", "study-content", "destructive"]
+                            {[
+                                rbc_wire::PermissionScope::BoardWrite,
+                                rbc_wire::PermissionScope::StudyContent,
+                                rbc_wire::PermissionScope::Destructive,
+                            ]
                                 .into_iter()
                                 .map(|scope| {
-                                    let name = scope.to_string();
-                                    let name_for_check = name.clone();
-                                    let name_for_change = name.clone();
                                     view! {
                                         <label class="muted" style="display:flex;gap:.25rem;align-items:center;">
                                             <input
                                                 type="checkbox"
                                                 prop:checked=move || in_app_grants.with(|grants| {
-                                                    grants.as_ref().is_some_and(|(_, scopes)| scopes.iter().any(|s| s == &name_for_check))
+                                                    grants.as_ref().is_some_and(|(_, scopes)| scopes.contains(&scope))
                                                 })
                                                 prop:disabled=move || in_app_grants.with(Option::is_none)
                                                 on:change=move |event| {
                                                     let granted = event_target_checked(&event);
-                                                    let name = name_for_change.clone();
                                                     // The grants of the session on screen, or none to write.
                                                     let Some((id, mut scopes)) = in_app_grants.get_untracked() else { return };
                                                     if selected.get_untracked().as_deref() != Some(id.as_str()) {
                                                         return;
                                                     }
-                                                    scopes.retain(|scope| scope != &name);
+                                                    scopes.retain(|held| *held != scope);
                                                     if granted {
-                                                        scopes.push(name.clone());
+                                                        scopes.push(scope);
                                                     }
                                                     in_app_grants.set(Some((id.clone(), scopes.clone())));
                                                     let msg = approvals_msg;
                                                     // Outlives the view: a write is finished even if the view closes.
                                                     spawn_detached(async move {
-                                                        let in_app: Vec<_> = scopes.iter().filter_map(|scope| rbc_wire::PermissionScope::parse(scope)).collect();
-                                                        if let Err(error) = ai_api::set_ai_permissions(&id, &in_app).await {
+                                                        if let Err(error) = ai_api::set_ai_permissions(&id, &scopes).await {
                                                             msg.set(error);
                                                         }
                                                     });
                                                 }
                                             />
-                                            {name}
+                                            {scope.as_str()}
                                         </label>
                                     }
                                 })
@@ -1406,15 +1401,12 @@ pub fn assistant(ctx: AppState) -> impl IntoView {
                                         {move || i18n::t(&language.get(), "assistant.replay_failed")}": "{failure}
                                     </div>
                                 }.into_any(),
-                                Ok(value) => {
-                                    let identical = value.get("diff")
-                                        .and_then(|diff| diff.get("identical"))
-                                        .and_then(|flag| flag.as_bool())
-                                        .unwrap_or(false);
-                                    if identical {
+                                Ok(replayed) => {
+                                    if replayed.diff.identical {
                                         view! { <div class="muted">{move || i18n::t(&language.get(), "assistant.replay_identical")}</div> }.into_any()
                                     } else {
-                                        let changed = value.get("diff").cloned().unwrap_or(serde_json::Value::Null);
+                                        // As a Value, whose keys print sorted.
+                                        let changed = serde_json::to_value(&replayed.diff).unwrap_or_default();
                                         view! {
                                             <div class="muted">{move || i18n::t(&language.get(), "assistant.replay_differs")}</div>
                                             <pre style="white-space:pre-wrap;">{changed.to_string()}</pre>
@@ -1715,8 +1707,8 @@ pub fn assistant(ctx: AppState) -> impl IntoView {
 mod tests {
     use super::*;
 
-    fn turn(seq: i64, role: &str, context_sha256: &str) -> ai_api::AiTurnInfo {
-        ai_api::AiTurnInfo {
+    fn turn(seq: i64, role: &str, context_sha256: &str) -> rbc_wire::AiTurn {
+        rbc_wire::AiTurn {
             seq,
             role: role.to_owned(),
             context_sha256: context_sha256.to_owned(),
@@ -1729,7 +1721,7 @@ mod tests {
     /// takes the inspector, and the late answer must not land under it.
     #[test]
     fn a_replay_belongs_to_the_newest_answer_with_a_context() {
-        let seq = |turns: &[ai_api::AiTurnInfo]| newest_with_context(turns).map(|turn| turn.seq);
+        let seq = |turns: &[rbc_wire::AiTurn]| newest_with_context(turns).map(|turn| turn.seq);
         let mut turns = vec![turn(4, "user", ""), turn(5, "assistant", "aa")];
         assert_eq!(seq(&turns), Some(5));
         turns.push(turn(6, "user", ""));
@@ -1743,5 +1735,15 @@ mod tests {
             "an answer without a context is not replayed"
         );
         assert_eq!(seq(&[]), None, "nothing while the transcript reloads");
+    }
+
+    #[test]
+    fn grants_are_read_from_the_in_app_list_and_unknown_scopes_are_left_out() {
+        use rbc_wire::PermissionScope::{BoardWrite, Destructive};
+        let stored =
+            r#"{"in_app":["destructive","everything","board-write"],"mcp":["study-content"]}"#;
+        assert_eq!(granted(stored), [Destructive, BoardWrite]);
+        assert!(granted("{}").is_empty());
+        assert!(granted("not json").is_empty());
     }
 }
