@@ -21,9 +21,7 @@ fn write_error(error: BoardWriteError) -> ApiError {
         BoardWriteError::CopyRequired => {
             ApiError::BadRequest("board is locked or published; copy it to edit".into())
         }
-        BoardWriteError::Invalid(message) | BoardWriteError::Db(message) => {
-            ApiError::Internal(anyhow::anyhow!(message))
-        }
+        BoardWriteError::Db(message) => ApiError::Internal(anyhow::anyhow!(message)),
     }
 }
 

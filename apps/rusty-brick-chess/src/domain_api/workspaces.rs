@@ -11,12 +11,6 @@ fn default_workspace_kind() -> String {
     "analysis".into()
 }
 
-#[derive(Deserialize)]
-pub struct UpdateWorkspace {
-    pub title: Option<String>,
-    pub active_board_id: Option<String>,
-}
-
 pub async fn list_workspaces(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<Workspace>>, ApiError> {
@@ -35,30 +29,6 @@ pub async fn get_workspace(
     Path(id): Path<String>,
 ) -> Result<Json<Workspace>, ApiError> {
     state.db.workspace(&id)?.map(Json).ok_or(ApiError::NotFound)
-}
-
-pub async fn update_workspace(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(body): Json<UpdateWorkspace>,
-) -> Result<Json<Workspace>, ApiError> {
-    let active = body
-        .active_board_id
-        .as_deref()
-        .map(|value| if value.is_empty() { None } else { Some(value) });
-    Ok(Json(state.db.update_workspace(
-        &id,
-        body.title.as_deref(),
-        active,
-    )?))
-}
-
-pub async fn delete_workspace(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    state.db.archive_workspace(&id)?;
-    Ok(Json(serde_json::json!({ "archived": true })))
 }
 
 #[derive(Deserialize)]

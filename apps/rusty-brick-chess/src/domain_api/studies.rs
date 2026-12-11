@@ -147,7 +147,6 @@ pub async fn update_study(
 ) -> Result<Json<rbc_db::Study>, ApiError> {
     let title = body.get("title").and_then(|v| v.as_str());
     let description = body.get("description_md").and_then(|v| v.as_str());
-    let lifecycle = body.get("lifecycle").and_then(|v| v.as_str());
     let tags: Option<Vec<String>> = body.get("tags").and_then(|v| v.as_array()).map(|values| {
         values
             .iter()
@@ -156,7 +155,7 @@ pub async fn update_study(
     });
     state
         .db
-        .update_study(&id, title, description, tags.as_deref(), lifecycle)
+        .update_study(&id, title, description, tags.as_deref())
         .map(Json)
         .map_err(ApiError::Internal)
 }

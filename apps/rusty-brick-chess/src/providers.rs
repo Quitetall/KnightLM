@@ -424,7 +424,6 @@ mod tests {
             base_url: "http://127.0.0.1:11434/v1".into(),
             key_ref: Some("RBC_TEST_KEY_NAME".into()),
             models_json: "[]".into(),
-            caps_json: "{}".into(),
             created: 0,
             updated: 0,
         };

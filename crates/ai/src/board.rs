@@ -918,9 +918,7 @@ impl BoardWriteHost<'_> {
                 result_code::NOT_FOUND,
                 format!("no board with id {id}"),
             ),
-            Err(BoardWriteError::Invalid(message) | BoardWriteError::Db(message)) => {
-                refused(call, result_code::INTERNAL, message)
-            }
+            Err(BoardWriteError::Db(message)) => refused(call, result_code::INTERNAL, message),
         }
     }
 }

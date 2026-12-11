@@ -41,15 +41,8 @@ pub async fn create_match(
         &white_json,
         &black_json,
         &config_json,
-    )?;
-    let snapshot = game.snapshot();
-    state.db.save_ai_match(
-        &row.id,
-        &serde_json::to_string(&snapshot)?,
+        &serde_json::to_string(&game.snapshot())?,
         &game.pgn(),
-        None,
-        None,
-        false,
     )?;
     Ok(Json(match_payload(&row.id, &game)))
 }

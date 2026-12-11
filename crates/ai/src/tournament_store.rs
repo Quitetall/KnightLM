@@ -19,16 +19,14 @@ fn format_name(running: &Running) -> &'static str {
 }
 
 /// Persist a tournament: its state, its status and its projected standings.
-pub fn save(db: &rbc_db::Db, running: &Running, pgn: &str) -> Result<()> {
-    let state_json = serde_json::to_string(running)?;
-    db.save_tournament(&TournamentRow {
+pub fn save(db: &rbc_db::Db, running: &Running) -> Result<()> {
+    let row = TournamentRow {
         id: running.id.clone(),
         name: running.name.clone(),
         format: format_name(running).to_string(),
         status: running.status.as_str().to_string(),
-        state_json,
-        pgn: pgn.to_string(),
-    })?;
+        state_json: serde_json::to_string(running)?,
+    };
     let rows: Vec<StandingRow> = running
         .standings()
         .into_iter()
@@ -41,8 +39,7 @@ pub fn save(db: &rbc_db::Db, running: &Running, pgn: &str) -> Result<()> {
             sonneborn_berger: standing.sonneborn_berger,
         })
         .collect();
-    db.save_standings(&running.id, &rows)?;
-    Ok(())
+    db.save_tournament(&row, &rows)
 }
 
 /// Load a tournament back, exactly as it was left.

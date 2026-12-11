@@ -103,12 +103,7 @@ pub fn router(state: api::AppState) -> Router {
             "/api/workspaces",
             get(domain_api::list_workspaces).post(domain_api::create_workspace),
         )
-        .route(
-            "/api/workspaces/{id}",
-            get(domain_api::get_workspace)
-                .patch(domain_api::update_workspace)
-                .delete(domain_api::delete_workspace),
-        )
+        .route("/api/workspaces/{id}", get(domain_api::get_workspace))
         .route("/api/workspaces/{id}/boards", get(domain_api::list_boards))
         .route("/api/boards", post(domain_api::create_board))
         .route(
@@ -405,7 +400,6 @@ pub fn router(state: api::AppState) -> Router {
         .route("/api/tablebase", get(api::tablebase))
         .route("/api/puzzles/next", get(api::next_puzzle))
         .route("/api/puzzles/themes", get(api::puzzle_themes))
-        .route("/api/puzzles/{id}", get(api::get_puzzle))
         .route("/api/puzzles/attempts", get(api::puzzle_attempts))
         .route("/api/puzzles/attempt", post(api::puzzle_attempt))
         .route("/api/puzzles/import", post(api::import_puzzles))

@@ -65,6 +65,7 @@ pub async fn stream_ai_session(
                             return; // the client went away
                         }
                     }
+                    continue; // the log is read in pages; there may be more
                 }
                 Ok(_) => {
                     quiet_polls += 1;

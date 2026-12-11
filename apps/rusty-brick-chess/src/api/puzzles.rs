@@ -35,17 +35,6 @@ pub async fn next_puzzle(
     Ok(Json(state.db.next_puzzle(rating, q.theme.as_deref())?))
 }
 
-pub async fn get_puzzle(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Result<Json<rbc_db::Puzzle>, ApiError> {
-    state
-        .db
-        .get_puzzle(&id)?
-        .map(Json)
-        .ok_or(ApiError::NotFound)
-}
-
 #[derive(Serialize)]
 pub struct ThemeCount {
     pub theme: String,
@@ -67,7 +56,6 @@ pub async fn puzzle_themes(
 #[derive(Deserialize)]
 pub struct PuzzleAttemptBody {
     pub puzzle_id: String,
-    pub puzzle_rating: i32,
     pub solved: bool,
 }
 
@@ -75,10 +63,9 @@ pub async fn puzzle_attempt(
     State(state): State<AppState>,
     Json(body): Json<PuzzleAttemptBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let (before, after) =
-        state
-            .db
-            .record_puzzle_attempt(&body.puzzle_id, body.puzzle_rating, body.solved)?;
+    let (before, after) = state
+        .db
+        .record_puzzle_attempt(&body.puzzle_id, body.solved)?;
     Ok(Json(serde_json::json!({
         "rating_before": before,
         "rating_after": after,
