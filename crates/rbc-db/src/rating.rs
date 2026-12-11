@@ -48,7 +48,7 @@ pub type RatingTriple = (f64, f64, f64);
 
 impl Db {
     pub fn stage_rated_game(&self, game: &RatedGame) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         conn.execute(
             "INSERT INTO rating_games (period, competitor, opponent, score, ruleset, created)
              VALUES (?1, ?2, ?3, ?4, ?5, unixepoch())",
@@ -65,7 +65,7 @@ impl Db {
 
     /// The staged games for one period, in insertion order.
     pub fn rated_games(&self, period: i64) -> Result<Vec<RatedGame>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut statement = conn.prepare(
             "SELECT period, competitor, opponent, score, ruleset
              FROM rating_games WHERE period = ?1 ORDER BY id",
@@ -86,7 +86,7 @@ impl Db {
 
     /// Every period that has staged games, oldest first.
     pub fn rating_periods(&self) -> Result<Vec<i64>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut statement =
             conn.prepare("SELECT DISTINCT period FROM rating_games ORDER BY period")?;
         let rows = statement
@@ -96,7 +96,7 @@ impl Db {
     }
 
     pub fn set_rating_anchor(&self, competitor: &str, rating: (f64, f64, f64)) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         conn.execute(
             "INSERT OR REPLACE INTO rating_anchors (competitor, rating, deviation, volatility)
              VALUES (?1, ?2, ?3, ?4)",
@@ -106,7 +106,7 @@ impl Db {
     }
 
     pub fn rating_anchors(&self) -> Result<Vec<(String, RatingTriple)>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut statement =
             conn.prepare("SELECT competitor, rating, deviation, volatility FROM rating_anchors")?;
         let rows = statement
@@ -125,7 +125,7 @@ impl Db {
         games: i64,
         period: i64,
     ) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         conn.execute(
             "INSERT INTO ratings (competitor, rating, deviation, volatility, games, period, updated)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, unixepoch())
@@ -143,7 +143,7 @@ impl Db {
 
     /// A competitor's stored rating, if it has played.
     pub fn rating_of(&self, competitor: &str) -> Result<Option<RatingTriple>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         Ok(conn
             .query_row(
                 "SELECT rating, deviation, volatility FROM ratings WHERE competitor = ?1",
@@ -154,7 +154,7 @@ impl Db {
     }
 
     pub fn append_rating_ledger(&self, row: &LedgerRow) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         conn.execute(
             "INSERT INTO rating_ledger
              (period, competitor, opponent, score,
@@ -178,7 +178,7 @@ impl Db {
     }
 
     pub fn rating_ledger(&self) -> Result<Vec<LedgerRow>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut statement = conn.prepare(
             "SELECT period, competitor, opponent, score,
                     before_rating, before_deviation, before_volatility,
@@ -201,7 +201,7 @@ impl Db {
     }
 
     pub fn current_ratings(&self) -> Result<Vec<CurrentRating>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut statement = conn.prepare(
             "SELECT competitor, rating, deviation, volatility, games, period FROM ratings",
         )?;
@@ -228,7 +228,7 @@ impl Db {
 
     /// Drop the cache and the ledger; the staging table is the history.
     pub fn clear_ratings(&self) -> Result<()> {
-        let guard = self.conn.lock().expect("db lock");
+        let guard = self.conn();
         // One transaction: these writes land together or not at all.
         let conn = guard.unchecked_transaction()?;
         conn.execute("DELETE FROM ratings", [])?;

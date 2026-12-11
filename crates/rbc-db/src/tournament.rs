@@ -34,7 +34,7 @@ pub struct StandingRow {
 impl Db {
     /// Create or replace a tournament's stored state.
     pub fn save_tournament(&self, row: &TournamentRow) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         conn.execute(
             "INSERT INTO tournaments (id, name, format, status, state_json, pgn, created, updated)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, unixepoch(), unixepoch())
@@ -59,7 +59,7 @@ impl Db {
 
     /// Load one tournament, or `None` if it is not there.
     pub fn tournament(&self, id: &str) -> Result<Option<TournamentRow>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         Ok(conn
             .query_row(
                 "SELECT id, name, format, status, state_json, pgn FROM tournaments WHERE id = ?1",
@@ -80,7 +80,7 @@ impl Db {
 
     /// Every tournament, newest first.
     pub fn tournaments(&self) -> Result<Vec<TournamentRow>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut statement = conn.prepare(
             "SELECT id, name, format, status, state_json, pgn FROM tournaments ORDER BY created DESC",
         )?;
@@ -101,7 +101,7 @@ impl Db {
 
     /// Replace a tournament's projected standings.
     pub fn save_standings(&self, tournament_id: &str, rows: &[StandingRow]) -> Result<()> {
-        let guard = self.conn.lock().expect("db lock");
+        let guard = self.conn();
         // One transaction: these writes land together or not at all.
         let conn = guard.unchecked_transaction()?;
         conn.execute(
@@ -130,7 +130,7 @@ impl Db {
 
     /// The standings as last projected, best first.
     pub fn standings_of(&self, tournament_id: &str) -> Result<Vec<StandingRow>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut statement = conn.prepare(
             "SELECT competitor, points, played, wins, buchholz, sonneborn_berger
              FROM tournament_standings WHERE tournament_id = ?1
@@ -175,7 +175,7 @@ pub struct AttemptsRow {
 impl Db {
     /// Usage per model, from the turns the session log already holds.
     pub fn ai_usage_by_model(&self) -> Result<Vec<UsageRow>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut statement = conn.prepare(
             "SELECT
                  COALESCE(json_extract(model_json, '$.model'), '') AS model,
@@ -211,7 +211,7 @@ impl Db {
     /// The attempts live inside each match's state JSON, which is why this walks
     /// the recent matches rather than aggregating in SQL.
     pub fn ai_match_attempts(&self) -> Result<Vec<AttemptsRow>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut statement = conn.prepare(
             "SELECT white_json, black_json, state_json FROM ai_matches ORDER BY created DESC LIMIT 200",
         )?;

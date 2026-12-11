@@ -102,9 +102,20 @@ impl IntoResponse for ApiError {
             ApiError::Unavailable(m) => (StatusCode::SERVICE_UNAVAILABLE, m.to_owned()),
             ApiError::Upstream(m) => (StatusCode::BAD_GATEWAY, m),
             ApiError::Conflict(m) => (StatusCode::CONFLICT, m),
-            ApiError::Internal(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+            ApiError::Internal(e) => (internal_status(&e), e.to_string()),
         };
         (status, Json(serde_json::json!({ "error": message }))).into_response()
+    }
+}
+
+/// The database says which of its errors are the caller's: those get a 4xx, and
+/// everything else is ours.
+fn internal_status(e: &anyhow::Error) -> StatusCode {
+    match e.downcast_ref::<rbc_db::Refusal>() {
+        Some(rbc_db::Refusal::Invalid(_)) => StatusCode::BAD_REQUEST,
+        Some(rbc_db::Refusal::NotFound(_)) => StatusCode::NOT_FOUND,
+        Some(rbc_db::Refusal::Conflict(_)) => StatusCode::CONFLICT,
+        None => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
 
@@ -294,5 +305,25 @@ fn negate(e: Eval) -> Eval {
     match e {
         Eval::Cp(c) => Eval::Cp(-c),
         Eval::Mate(m) => Eval::Mate(-m),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rbc_db::Refusal;
+
+    /// A refusal keeps its kind through added context, and only a refusal does.
+    #[test]
+    fn database_refusals_answer_4xx_and_failures_answer_500() {
+        let status = |e: anyhow::Error| ApiError::from(e).into_response().status();
+        let refused = |r: Refusal| anyhow::Error::new(r);
+        assert_eq!(status(refused(Refusal::Invalid("x".into()))), 400);
+        assert_eq!(status(refused(Refusal::NotFound("x".into()))), 404);
+        assert_eq!(
+            status(refused(Refusal::Conflict("x".into())).context("while saving")),
+            409
+        );
+        assert_eq!(status(anyhow::anyhow!("disk I/O error")), 500);
     }
 }
