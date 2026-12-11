@@ -543,3 +543,33 @@ pub async fn console_stop(
     .await?;
     Ok(Json(serde_json::json!({ "running": false })))
 }
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+
+    /// The Review page reads a report as rbc-wire's `ReportReply`, so a field
+    /// renamed in brick-chess-analysis fails here rather than as a blank review.
+    #[test]
+    fn a_report_reads_as_the_review_page_reads_it() {
+        let played = |san: &str, uci: &str, before: i32, after: i32| MoveInput {
+            san: san.into(),
+            uci: uci.into(),
+            eval_before: Eval::Cp(before),
+            eval_after: Eval::Cp(after),
+            best_move: Some("e2e4".into()),
+        };
+        let report = brick_chess_analysis::analyze(
+            &[played("e4", "e2e4", 30, 30), played("f6", "f7f6", 30, -250)],
+            &AnalysisConfig::default(),
+        );
+        let sent = serde_json::to_value(ReportResponse { report }).unwrap();
+        let read: rbc_wire::ReportReply = serde_json::from_value(sent).unwrap();
+        let labels: Vec<_> = read.report.moves.iter().map(|m| m.lichess).collect();
+        assert_eq!(labels[0], rbc_wire::MoveLabel::Best);
+        assert!(labels[1].is_error(), "{labels:?}");
+        assert_eq!(read.report.moves[1].uci, "f7f6");
+        assert_eq!(read.report.white_counts.best, 1);
+        assert_ne!(read.report.black_counts, rbc_wire::LabelCounts::default());
+    }
+}

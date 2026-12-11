@@ -14,11 +14,13 @@ mod dock;
 mod games;
 mod play;
 mod providers;
+mod review;
 mod runtime;
 mod settings;
 mod studies;
 mod tournaments;
 mod training;
+mod you;
 
 pub use accounts::{
     AccountImport, AccountImported, AccountProfile, AccountView, LinkAccount, UnlinkAccount,
@@ -54,6 +56,7 @@ pub use providers::{
     LocalEndpoint, LocalScan, ModelCard, NewProvider, ProbeFailure, Provider, ProviderList,
     ProviderTest,
 };
+pub use review::{AnalyzedMove, GameReport, LabelCounts, MoveLabel, ReportReply};
 pub use runtime::{BaseModel, Code, Phase, PythonInfo, RuntimeMode, RuntimeStatus};
 pub use settings::{
     EngineEntry, SaveSession, SessionNotice, Settings, SettingsInput, StoredSession, UI_LOOKS,
@@ -72,3 +75,4 @@ pub use training::{
     CardReview, Imported, NewRepertoire, Puzzle, PuzzleAttempt, PuzzleCsv, PuzzleRated, PuzzleTry,
     Repertoire, RepertoireCard, ThemeCount,
 };
+pub use you::{You, YourGame, YourMistake, YourOpening};
