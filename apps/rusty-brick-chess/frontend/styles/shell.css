@@ -382,9 +382,10 @@ kbd {
 
 /* ---- Analysis (UI v2): the board, then one panel with tabs; the coach takes
    a third column from 1600px (below that the board would shrink too far)
-   instead of covering the page. ---- */
+   instead of covering the page. Puzzles and Practice carry the class
+   "analysis" too and share these rules. ---- */
 .analysis .engine-pane { gap: .6rem; padding: .85rem 1rem; }
-.analysis .engine-pane .panel-sub { text-transform: none; letter-spacing: 0; font-size: .85rem; font-weight: 600; color: var(--muted); margin-top: .6rem; }
+.analysis .engine-pane .panel-sub { margin-top: .6rem; }
 .analysis-mode { display: inline-flex; gap: 0; align-self: flex-start; border: 1px solid var(--line); border-radius: var(--radius-s); overflow: hidden; }
 .analysis .analysis-mode button { border: 0; border-radius: 0; background: transparent; color: var(--ink-2); padding: .35rem .8rem; }
 .analysis .analysis-mode button[aria-pressed="true"] { background: var(--act); color: var(--act-ink); }
@@ -400,7 +401,6 @@ kbd {
 .analysis .line .preview-engine-line:hover,
 .analysis .line .preview-engine-line:focus-visible { background: var(--raised); border-color: var(--line-strong); }
 .analysis .line-score { font-weight: 600; }
-.analysis .eval-graph { background: var(--surface); }
 .analysis .eval-svg { background: var(--eval-b); height: 96px; }
 .analysis .eval-svg .eval-cursor { stroke: var(--live); stroke-width: 1.5; }
 .analysis .eval-svg .eval-dot { fill: var(--live); }
@@ -445,10 +445,6 @@ kbd {
 
 /* ---- Puzzles: the board, and one panel that asks the question first. ---- */
 .puzzle-board[hidden] { display: none; }
-.puzzles-page .engine-pane { gap: .6rem; padding: .85rem 1rem; }
-.puzzles-page .engine-pane .panel-sub { text-transform: none; letter-spacing: 0; font-size: .85rem; font-weight: 600; color: var(--muted); margin-top: .6rem; }
-.puzzles-page .an-tab { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--ink-2); padding: .45rem .7rem; margin-bottom: -1px; font-weight: 600; }
-.puzzles-page .an-tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--live); }
 .tab-count { margin-left: .4rem; padding: 0 .4rem; border-radius: 999px; background: var(--live); color: var(--live-ink); font: 600 .72rem/1.35 var(--num); }
 .puzzle-now { display: flex; flex-direction: column; gap: .45rem; }
 .puzzle-turn { margin: 0; font-family: var(--display); font-weight: var(--display-wt); font-stretch: calc(var(--display-wdth) * 1%); font-size: 1.5rem; color: var(--ink); }
@@ -492,7 +488,7 @@ kbd {
   .opening-layout > .opening-board .board-wrap { margin-inline: auto 0 !important; }
   .opening-layout > .panel { max-height: 100%; overflow-y: auto; }
 }
-.main > .opening-shell { overflow-y: auto; }
+.main > .opening-shell { overflow: hidden auto; }
 .opening-shell > .opening-layout > .panel { min-height: 0; }
 .opening-name { font-family: var(--display); font-weight: var(--display-wt); font-stretch: calc(var(--display-wdth) * 1%); font-size: 1.2rem; color: var(--ink); }
 .table.open .row { grid-template-columns: minmax(3.5rem, 1fr) 4rem 3.5rem 3.5rem 3.5rem; font-family: var(--num); font-variant-numeric: tabular-nums; font-size: .85rem; }
@@ -507,7 +503,7 @@ kbd {
 .table.open .row span:not(:first-child) { text-align: right; }
 .opening-shell .explorer-move { background: none; border: 0; padding: 0; font: inherit; font-weight: 700; color: var(--ink); cursor: pointer; }
 .opening-shell .explorer-move:hover { color: var(--live); }
-.rep-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; padding: .55rem .7rem; border: 1px solid var(--line); border-radius: var(--radius-s); margin-bottom: .4rem; }
+.rep-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; padding: .55rem .7rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-s); margin-bottom: .4rem; }
 .rep-row .rep-name { font-weight: 600; color: var(--ink); }
 .opening-shell .panel-head .chip.active { background: var(--act); color: var(--act-ink); border-color: transparent; }
 .opening-shell select, .practice-controls select { padding: .35rem .5rem; }
@@ -517,9 +513,6 @@ kbd {
 .practice-modes { gap: .15rem; border-bottom: 1px solid var(--line); }
 .practice-controls .practice-modes button.mode { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--ink-2); padding: .45rem .7rem; margin-bottom: -1px; font-weight: 600; }
 .practice-controls .practice-modes button.mode.active { color: var(--ink); border-bottom-color: var(--live); background: none; }
-.practice-row input, .practice-row select { border-radius: var(--radius-s); font-size: .85rem; }
-.practice-row button { border-radius: var(--radius-s); }
-.practice-board .engine-pane .panel-sub { text-transform: none; letter-spacing: 0; font-size: .85rem; font-weight: 600; }
 .practice-stats { font-family: var(--display); font-weight: var(--display-wt); font-stretch: calc(var(--display-wdth) * 1%); font-size: 1.3rem; color: var(--ink); }
 
 /* ---- Library: the games, with the one under the pointer previewed beside them;
@@ -549,14 +542,13 @@ kbd {
 .color-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: .4rem .9rem; margin: .3rem 0 .8rem; }
 .color-choice { display: flex; align-items: center; gap: .55rem; font-size: .85rem; color: var(--ink-2); flex-direction: row !important; text-transform: none !important; letter-spacing: 0 !important; }
 .color-choice input[type="color"] { width: 2.2rem; height: 1.6rem; padding: 0; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: none; cursor: pointer; }
-.color-choice .link { margin-left: auto; font-size: .78rem; }
 
 /* ---- Every page: headings in the look's display face, section labels in
    sentence case, fields that match the look. ---- */
 .main > .panel > .panel-head h2, .main section > .panel-head h2, .main .panel > .panel-head h2 {
   font-family: var(--display); font-weight: var(--display-wt); font-stretch: calc(var(--display-wdth) * 1%); font-size: 1.45rem; color: var(--ink);
 }
-.panel-sub { text-transform: none; letter-spacing: 0; font-size: .85rem; font-weight: 600; color: var(--muted); }
+.panel-sub { margin-top: 1rem; font-size: .85rem; font-weight: 600; color: var(--muted); }
 .settings-form label:not(.checkline):not(.color-choice), .engine-fields label, .filters label { text-transform: none; letter-spacing: 0; font-size: .8rem; }
 .main .panel input[type="text"], .main .panel input[type="number"], .main .panel input[type="search"], .main .panel input[type="date"],
 .main .panel select, .main .panel textarea {
@@ -577,7 +569,7 @@ kbd {
 .competition-view h3 { font-size: 1.05rem; margin: 1.2rem 0 .5rem; }
 .tournament-form, .tournament-actions { display: flex; flex-wrap: wrap; gap: .45rem; margin-bottom: .5rem; }
 .tournament-create { background: var(--act) !important; color: var(--act-ink) !important; border-color: transparent !important; }
-.color-choice .link { background: none; border: 0; padding: 0; color: var(--ink-2); text-decoration: underline; font-size: .78rem; cursor: pointer; }
+.color-choice .link { margin-left: auto; background: none; border: 0; padding: 0; color: var(--ink-2); text-decoration: underline; font-size: .78rem; cursor: pointer; }
 .color-choice .link[hidden] { display: none; }
 /* Assistant: the board takes the middle column; its move list goes under it. */
 .assistant-page .board-pane .layout { grid-template-columns: minmax(0, 1fr) !important; max-width: 560px; margin-inline: auto; }
@@ -717,10 +709,8 @@ kbd {
 .review-ai-you { background: var(--raised); color: var(--ink); justify-self: end; max-width: 90%; }
 .review-ai-coach { background: var(--sunk); color: var(--ink-2); }
 .review-ai-busy { color: var(--muted); font-style: italic; }
-.review-ai-ask { display: flex; gap: .4rem; }
+.review-ai-ask { display: flex; flex-wrap: wrap; gap: .4rem; }
 .review-ai .btn { white-space: nowrap; }
-.review-ai-ask { flex-wrap: wrap; }
-.review-ai-ask input { flex: 1 1 8rem; }
 .review-ai-ask input { flex: 1; min-width: 0; background: var(--sunk); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-s); padding: .4rem .55rem; font: inherit; font-size: .88rem; }
 
 /* ---- Everywhere: a visible focus ring for the keyboard, in the look's live
