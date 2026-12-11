@@ -1,4 +1,4 @@
-use crate::latest::spawn_in_view;
+use crate::latest::{Latest, spawn_in_view};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -8,7 +8,6 @@ use crate::i18n;
 use crate::model::*;
 use crate::views::AppCtx;
 use crate::views::AppState;
-use crate::views::play::seats::START_FEN;
 
 pub fn opening(ctx: AppCtx) -> impl IntoView {
     let AppCtx { opening_fen, .. } = ctx;
@@ -31,19 +30,20 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
         status,
         ..
     } = ctx.state;
-    let opening_request = RwSignal::new(0_u64);
+    let opening_request = Latest::new();
+    // Any request, even for an emptied box, drops the answer on its way and
+    // the table it would replace.
     let request_opening = move |f: String| {
+        let request = opening_request.ticket();
+        opening.set(None);
         if f.trim().is_empty() {
             return;
         }
-        let request = opening_request.get_untracked() + 1;
-        opening_request.set(request);
-        opening.set(None);
         let src = opening_source.get_untracked();
         let source = (src != "local").then_some(src);
         spawn_in_view(async move {
             let result = api::explore(&f, source.as_deref()).await;
-            if opening_request.get_untracked() != request {
+            if !request.current() {
                 return;
             }
             match result {
@@ -369,8 +369,7 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
                                     prop:value=move || opening_source.get()
                                     on:change=move |ev| {
                                         opening_source.set(event_target_value(&ev));
-                                        opening_request.update(|request| *request += 1);
-                                        opening.set(None);
+                                        request_opening(opening_fen.get_untracked());
                                     }
                                 >
                                     <option value="local">{move || i18n::t(&language.get(), "openings.local")}</option>
