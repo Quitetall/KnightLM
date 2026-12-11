@@ -51,7 +51,10 @@ with sqlite3.connect(os.environ["RBC_DB"]) as db:
     const remote=await explore(kind);
     assert.ok(remote.continuations.reduce((sum,move)=>sum+move.games,0)>2,kind+" did not use its cached source fixture");
   }
+  // Changing the source asks again for the position on the board.
+  await evaluate("window.lastOpening = null");
   await setField(source,"local","change");
+  await waitFor(()=>evaluate("window.lastOpening?.ok === true && !new URL(window.lastOpening.url).searchParams.has('source')"),"changing the source did not re-explore");
   await setField(input,"not a FEN");
   await evaluate("window.lastOpening = null");
   await clickText(".opening-shell .load button","Explore");

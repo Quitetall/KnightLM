@@ -1235,7 +1235,7 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     ("db.import_games", "Import games", "Importar partidas"),
     (
-        "db.manage_tools",
+        "db.manage_section",
         "Databases and collections",
         "Bases de datos y colecciones",
     ),
@@ -1876,7 +1876,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     ("status.m06", "collection deleted", "colección eliminada"),
     ("status.m07", "collection renamed", "colección renombrada"),
-    ("status.m08", "engine saved", "motor guardado"),
     (
         "status.m09",
         "finished — no legal moves",
@@ -1906,14 +1905,8 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "abre una partida primero",
     ),
     ("status.m17", "paused", "en pausa"),
-    (
-        "status.m18",
-        "player profile saved",
-        "perfil de jugador guardado",
-    ),
     ("status.m19", "position search", "búsqueda por posición"),
     ("status.m20", "probing…", "consultando…"),
-    ("status.m21", "profile saved", "perfil guardado"),
     ("status.m22", "report exported", "informe exportado"),
     ("status.m23", "saved", "guardado"),
     (

@@ -69,7 +69,9 @@ withBrowser(async (ctx) => {
   };
   const piece = name => evaluate(`!!document.querySelector('.home-solver [data-square="${name}"] svg')`);
   await waitFor(() => piece("h2"), "the puzzle has no position");
-  const wrong = puzzle.best === "h2h3" ? ["a2", "a3"] : ["h2", "h3"];
+  // The move you made in the game is always wrong; another move may be as good as the engine's.
+  assert.equal(puzzle.played, "g4", "the puzzle is not about 2.g4");
+  const wrong = ["g2", "g4"];
   for (const sq of wrong) await square(sq);
   await waitFor(async () => (await state()) === "wrong", "a wrong move was not noticed");
   await waitFor(async () => (await piece(wrong[0])) && !(await piece(wrong[1])), "a wrong move was not taken back");

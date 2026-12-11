@@ -4,6 +4,7 @@ use crate::i18n;
 use crate::model::Tab;
 use crate::views::AppCtx;
 use crate::views::AppState;
+use crate::views::number_input::{on_number_commit, on_number_input};
 use leptos::prelude::*;
 
 pub fn database(ctx: AppCtx) -> impl IntoView {
@@ -92,7 +93,6 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
                         board_only=true
                         read_only=true
                         load_fen=Signal::derive(move || Some((last.clone(), variant.clone())))
-                        lang=language.into()
                     />
                     <h3>{title}</h3>
                     <p class="muted">{about.join(". ")}</p>
@@ -127,7 +127,16 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
                         aria-label=move || i18n::t(&language.get(), "top.search_player")
                         placeholder=move || i18n::t(&language.get(), "top.search_player")
                         prop:value=move || query.get()
-                        on:input=move |ev| query.set(event_target_value(&ev))
+                        // Typing waits for Enter or Search; emptying the box
+                        // shows every game again at once.
+                        on:input=move |ev| {
+                            let value = event_target_value(&ev);
+                            let cleared = value.is_empty() && !query.get_untracked().is_empty();
+                            query.set(value);
+                            if cleared {
+                                reload();
+                            }
+                        }
                     />
                     <button type="submit">{move || i18n::t(&language.get(), "top.search")}</button>
                 </form>
@@ -175,7 +184,7 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
                         prop:value=move || filter_result.get()
                         on:change=move |ev| filter_result.set(event_target_value(&ev))
                     >
-                        <option value="">"Any"</option>
+                        <option value="">{move || i18n::t(&language.get(), "db.any")}</option>
                         <option value="1-0">{move || i18n::t(&language.get(), "db.white_wins")}</option>
                         <option value="0-1">{move || i18n::t(&language.get(), "db.black_wins")}</option>
                         <option value="1/2-1/2">{move || i18n::t(&language.get(), "db.draw")}</option>
@@ -207,16 +216,8 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
                         prop:value=move || filter_variant.get()
                         on:change=move |ev| filter_variant.set(event_target_value(&ev))
                     >
-                        <option value="any">"Any"</option>
-                        <option value="standard">"Standard"</option>
-                        <option value="chess960">"Chess960"</option>
-                        <option value="atomic">"Atomic"</option>
-                        <option value="antichess">"Antichess"</option>
-                        <option value="kingofthehill">"King of the Hill"</option>
-                        <option value="3check">"Three-check"</option>
-                        <option value="crazyhouse">"Crazyhouse"</option>
-                        <option value="racingkings">"Racing Kings"</option>
-                        <option value="horde">"Horde"</option>
+                        <option value="any">{move || i18n::t(&language.get(), "db.any")}</option>
+                        {variant_options()}
                     </select>
                 </label>
                 <label>
@@ -268,15 +269,7 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
                     prop:value=move || position_variant.get()
                     on:change=move |ev| position_variant.set(event_target_value(&ev))
                 >
-                    <option value="standard">"Standard"</option>
-                    <option value="chess960">"Chess960"</option>
-                    <option value="atomic">"Atomic"</option>
-                    <option value="antichess">"Antichess"</option>
-                    <option value="kingofthehill">"King of the Hill"</option>
-                    <option value="3check">"Three-check"</option>
-                    <option value="crazyhouse">"Crazyhouse"</option>
-                    <option value="racingkings">"Racing Kings"</option>
-                    <option value="horde">"Horde"</option>
+                    {variant_options()}
                 </select>
                 <label class="checkline">
                     <input
@@ -415,13 +408,14 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
                     max="200"
                     style="max-width:6rem"
                     prop:value=move || online_max.get().to_string()
-                    on:input=move |ev| online_max.set(event_target_value(&ev).parse().unwrap_or(30))
+                    on:input=on_number_input(online_max)
+                    on:change=on_number_commit(online_max, 1, 200)
                 />
                 <button on:click=import_online>{move || i18n::t(&language.get(), "db.import_online")}</button>
             </div>
             </details>
             <details class="lib-tools">
-                <summary>{move || i18n::t(&language.get(), "db.manage")}</summary>
+                <summary>{move || i18n::t(&language.get(), "db.manage_section")}</summary>
             <div class="dbs">
                 <label>
                     {move || i18n::t(&language.get(), "db.database")}
@@ -579,6 +573,14 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
         </section>
     }
     .into_any()
+}
+
+/// One `<option>` per variant the board plays, in the order every picker shows.
+fn variant_options() -> impl IntoView {
+    crate::model::VARIANTS
+        .into_iter()
+        .map(|(value, label)| view! { <option value=value>{label}</option> })
+        .collect_view()
 }
 
 /// "2026.12.03" as "2026-12-03"; an unknown date ("????.??.??") as nothing.

@@ -1,10 +1,11 @@
 use crate::api;
 use crate::board::Board;
 use crate::i18n;
-use crate::latest::{Latest, spawn_in_view};
+use crate::latest::spawn_in_view;
 use crate::model::*;
 use crate::views::AppCtx;
 use crate::views::AppState;
+use crate::views::number_input::{on_number_commit, on_number_input};
 use leptos::prelude::*;
 
 pub fn practice(ctx: AppCtx) -> impl IntoView {
@@ -15,6 +16,7 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
         language,
         match_black,
         match_depth,
+        match_epoch,
         match_moves,
         match_pgn,
         match_play,
@@ -36,11 +38,6 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
         practice_sans,
         practice_step,
         selected_game_id,
-        settings_coords,
-        settings_dark,
-        settings_light,
-        settings_pieces,
-        settings_theme,
         spar_color,
         spar_player,
         spar_finished,
@@ -59,59 +56,61 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
     let start_guess = move |a| ctx.start_guess.run(a);
     let start_match = move |a| ctx.start_match.run(a);
     let start_spar = move |a| ctx.start_spar.run(a);
-    let search = Latest::new();
+    // The games to practise on, for what the filter says. A newer filter
+    // cancels the older search (the Effect's next run aborts its task).
     Effect::new(move |_| {
-        let query = practice_query.get();
-        let ticket = search.ticket();
+        let filters = api::Filters {
+            player: practice_query.get(),
+            ..api::Filters::default()
+        };
         spawn_in_view(async move {
-            let result = api::list_games(&api::Filters {
-                player: query,
-                ..api::Filters::default()
-            })
-            .await;
-            if !ticket.current() {
-                return;
-            }
-            match result {
+            match api::list_games(&filters).await {
                 Ok((list, _)) => practice_games.set(list),
                 Err(error) => practice_feedback.set(error),
             }
         });
     });
+    // The match board saw the game end: a fifth repetition or the 75-move rule
+    // is in its history, which the engine, given only the position, cannot see.
+    let on_match_over = move |(result, reason): (String, String)| {
+        if !match_running.get_untracked() {
+            return;
+        }
+        // The engine move asked for after the last one is no longer wanted.
+        match_epoch.update(|epoch| *epoch = epoch.wrapping_add(1));
+        match_status.set(i18n::tf(
+            &language.get_untracked(),
+            "status.d25",
+            &[
+                ("result", result.clone()),
+                ("over", reason.replace('_', " ")),
+            ],
+        ));
+        match_result.set(result);
+        match_running.set(false);
+    };
+    let modes = [
+        (PracticeMode::Guess, "practice.guess"),
+        (PracticeMode::Spar, "practice.spar"),
+        (PracticeMode::Engine, "practice.match"),
+    ];
     view! {
         <section class="practice">
             <div class="panel practice-controls">
                 <div class="row-btns practice-modes" role="tablist" aria-label=move || i18n::t(&language.get(), "nav.practice")>
-                    <button
-                        class=move || {
-                            if practice_mode.get() == PracticeMode::Guess { "mode active" } else { "mode" }
-                        }
-                        role="tab"
-                        aria-selected=move || if practice_mode.get() == PracticeMode::Guess { "true" } else { "false" }
-                        on:click=move |_| practice_mode.set(PracticeMode::Guess)
-                    >
-                        {move || i18n::t(&language.get(), "practice.guess")}
-                    </button>
-                    <button
-                        class=move || {
-                            if practice_mode.get() == PracticeMode::Spar { "mode active" } else { "mode" }
-                        }
-                        role="tab"
-                        aria-selected=move || if practice_mode.get() == PracticeMode::Spar { "true" } else { "false" }
-                        on:click=move |_| practice_mode.set(PracticeMode::Spar)
-                    >
-                        {move || i18n::t(&language.get(), "practice.spar")}
-                    </button>
-                    <button
-                        class=move || {
-                            if practice_mode.get() == PracticeMode::Engine { "mode active" } else { "mode" }
-                        }
-                        role="tab"
-                        aria-selected=move || if practice_mode.get() == PracticeMode::Engine { "true" } else { "false" }
-                        on:click=move |_| practice_mode.set(PracticeMode::Engine)
-                    >
-                        {move || i18n::t(&language.get(), "practice.match")}
-                    </button>
+                    {modes
+                        .into_iter()
+                        .map(|(mode, label)| view! {
+                            <button
+                                class=move || if practice_mode.get() == mode { "mode active" } else { "mode" }
+                                role="tab"
+                                aria-selected=move || if practice_mode.get() == mode { "true" } else { "false" }
+                                on:click=move |_| practice_mode.set(mode)
+                            >
+                                {move || i18n::t(&language.get(), label)}
+                            </button>
+                        })
+                        .collect_view()}
                 </div>
                 {move || {
                     if practice_mode.get() == PracticeMode::Guess {
@@ -233,10 +232,8 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
                                     title=move || i18n::t(&language.get(), "settings.depth_label")
                                     style="max-width:6rem"
                                     prop:value=move || match_depth.get().to_string()
-                                    on:input=move |ev| {
-                                        match_depth
-                                            .set(event_target_value(&ev).parse().unwrap_or(10))
-                                    }
+                                    on:input=on_number_input(match_depth)
+                                    on:change=on_number_commit(match_depth, 1, 30)
                                 />
                                 <input
                                     type="text"
@@ -270,12 +267,6 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
                                     on_position=Callback::new(move |f: String| fen.set(f))
                                     goto=Signal::derive(move || practice_goto.get())
                                     keybinds=Signal::derive(move || keybinds.get())
-                                    theme=Signal::derive(move || settings_theme.get())
-                                    pieces=Signal::derive(move || settings_pieces.get())
-                                    light_color=Signal::derive(move || settings_light.get())
-                                    dark_color=Signal::derive(move || settings_dark.get())
-                                    coords=Signal::derive(move || settings_coords.get())
-                                    lang=Signal::derive(move || language.get())
                                 />
                             }
                                 .into_any()
@@ -287,20 +278,14 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
                                     orientation=Signal::derive(move || spar_player.get())
                                     play=Signal::derive(move || spar_play.get())
                                     interaction_disabled=Signal::derive(move || {
-                                        let is_black = fen.get().split_whitespace().nth(1) == Some("b");
+                                        let black = !white_to_move(&fen.get());
                                         spar_pgn.with(String::is_empty) || spar_thinking.get()
-                                            || spar_finished.get() || is_black != (spar_player.get() == "black")
+                                            || spar_finished.get() || black != (spar_player.get() == "black")
                                     })
                                     on_move=Callback::new(on_spar_move)
                                     on_position=Callback::new(move |f: String| fen.set(f))
                                     on_play=Callback::new(on_spar_move)
                                     keybinds=Signal::derive(move || keybinds.get())
-                                    theme=Signal::derive(move || settings_theme.get())
-                                    pieces=Signal::derive(move || settings_pieces.get())
-                                    light_color=Signal::derive(move || settings_light.get())
-                                    dark_color=Signal::derive(move || settings_dark.get())
-                                    coords=Signal::derive(move || settings_coords.get())
-                                    lang=Signal::derive(move || language.get())
                                 />
                             }
                                 .into_any()
@@ -311,15 +296,10 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
                                     title=Signal::derive(move || i18n::t(&language.get(), "practice.match").to_string())
                                     play=Signal::derive(move || match_play.get())
                                     on_play=Callback::new(on_match_play)
+                                    on_game_over=Callback::new(on_match_over)
                                     on_position=Callback::new(move |f: String| fen.set(f))
                                     read_only=true
                                     keybinds=Signal::derive(move || keybinds.get())
-                                    theme=Signal::derive(move || settings_theme.get())
-                                    pieces=Signal::derive(move || settings_pieces.get())
-                                    light_color=Signal::derive(move || settings_light.get())
-                                    dark_color=Signal::derive(move || settings_dark.get())
-                                    coords=Signal::derive(move || settings_coords.get())
-                                    lang=Signal::derive(move || language.get())
                                 />
                             }
                                 .into_any()
