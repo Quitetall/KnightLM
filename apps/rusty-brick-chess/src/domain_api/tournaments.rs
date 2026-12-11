@@ -193,13 +193,11 @@ pub async fn tournament_action(
                             }
                         }
                         if let Some(result) = game.result() {
-                            use rbc_ai::tournament::Outcome;
-                            let outcome = match result.score.as_str() {
-                                "1-0" => Outcome::White,
-                                "0-1" => Outcome::Black,
-                                _ => Outcome::Draw,
-                            };
-                            results.push((pairing.white.clone(), pairing.black.clone(), outcome));
+                            results.push((
+                                pairing.white.clone(),
+                                pairing.black.clone(),
+                                result.score,
+                            ));
                         }
                     } else {
                         let game = Match::new(MatchConfig {

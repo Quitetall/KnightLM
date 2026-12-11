@@ -1,9 +1,9 @@
 //! Match-level behaviour with scripted models: move sequences, a model that
-//! has to be corrected, provider failures that must not decide a game, and the
-//! three ways a game ends.
+//! has to be corrected, provider failures that must not decide a game, and a
+//! finished game that asks no more of the models.
 //!
-//! These are the match's rules, not the wire's: `runtime_mock.rs` covers the
-//! HTTP side with a real socket. One command runs everything here:
+//! `match.rs` covers the rules themselves and `runtime_mock.rs` the HTTP side
+//! with a real socket. One command runs everything here:
 //!
 //! ```sh
 //! cargo test -p rbc-ai --all-features
@@ -12,12 +12,13 @@
 
 use std::sync::Mutex;
 
-use rbc_ai::game::{Match, MatchConfig, MatchState, Player, TimeControl};
+use rbc_ai::game::{Match, MatchConfig, MatchState, Player};
 use rbc_ai::play::{WatchSeats, watch_seats, watch_step};
 use rbc_ai::protocol::{ErrorInfo, StopReason};
 use rbc_ai::provider::{
     Cancellation, CompletionRequest, CompletionResponse, Provider, ProviderEvent, error_code,
 };
+use rbc_ai::tournament::Outcome;
 
 // --- a scripted model ------------------------------------------------------
 
@@ -233,7 +234,7 @@ fn match_ends_on_checkmate() {
 
     let result = game.result().expect("a result");
     assert_eq!(game.state(), &MatchState::Finished);
-    assert_eq!(result.score, "0-1", "black delivered mate");
+    assert_eq!(result.score, Outcome::Black, "black delivered mate");
     assert!(
         result.termination.contains("mate"),
         "{}",
@@ -242,71 +243,4 @@ fn match_ends_on_checkmate() {
     assert!(game.legal_moves().is_empty(), "the game is over");
     // A finished game refuses further play.
     assert!(watch_step(&mut game, &script, &seats, &Cancellation::new()).is_err());
-}
-
-#[test]
-fn match_ends_on_resignation() {
-    let mut game = two_models(watching());
-    let script = Script::replies(&["e4"]);
-    let seats = seats(&game);
-    watch_step(&mut game, &script, &seats, &Cancellation::new()).expect("e4");
-
-    game.resign(shakmaty::Color::White);
-
-    let result = game.result().expect("a result");
-    assert_eq!(result.score, "0-1", "white resigned");
-    assert_eq!(game.state(), &MatchState::Finished);
-    assert!(
-        result.termination.contains("resign"),
-        "{}",
-        result.termination
-    );
-}
-
-#[test]
-fn match_ends_at_the_ply_limit() {
-    let mut config = watching();
-    config.max_plies = 2;
-    let mut game = two_models(config);
-    let script = Script::replies(&["e4", "e5"]);
-    let seats = seats(&game);
-
-    watch_step(&mut game, &script, &seats, &Cancellation::new()).expect("first");
-    watch_step(&mut game, &script, &seats, &Cancellation::new()).expect("second");
-
-    assert_eq!(game.state(), &MatchState::Finished);
-    let result = game.result().expect("a result");
-    assert!(
-        result.termination.contains("plies"),
-        "{}",
-        result.termination
-    );
-    assert_eq!(result.score, "1/2-1/2", "a truncated game scores as a draw");
-}
-
-// --- clocks ----------------------------------------------------------------
-
-#[test]
-fn match_clock_runs_and_a_flag_falls() {
-    let mut config = watching();
-    config.time_control = Some(TimeControl {
-        initial_ms: 1_000,
-        increment_ms: 0,
-    });
-    let mut game = two_models(config);
-    let script = Script::replies(&["e4", "e5"]);
-    let seats = seats(&game);
-
-    // The clock starts with the match, so it has to be ticked once.
-    game.tick(0);
-    watch_step(&mut game, &script, &seats, &Cancellation::new()).expect("e4");
-
-    // After e4 it is black's turn, so it is black's clock that runs out.
-    let flagged = game.tick(1_500).expect("the side to move ran out of time");
-    assert_eq!(flagged.score, "1-0", "black flagged");
-    assert!(
-        flagged.termination.contains("time"),
-        "{}",
-        flagged.termination
-    );
 }

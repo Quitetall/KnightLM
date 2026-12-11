@@ -85,7 +85,7 @@ pub struct Pairing {
 }
 
 /// The result of a game, from white's side.
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Outcome {
     White,
     Black,
@@ -105,6 +105,22 @@ impl Outcome {
     /// Black's score.
     pub const fn black_score(self) -> f64 {
         1.0 - self.white_score()
+    }
+
+    /// The PGN result token.
+    pub const fn pgn(self) -> &'static str {
+        match self {
+            Self::White => "1-0",
+            Self::Black => "0-1",
+            Self::Draw => "1/2-1/2",
+        }
+    }
+
+    /// The outcome a PGN result token names; `None` for `*` and anything else.
+    pub fn from_pgn(token: &str) -> Option<Self> {
+        [Self::White, Self::Black, Self::Draw]
+            .into_iter()
+            .find(|outcome| outcome.pgn() == token)
     }
 }
 
@@ -912,12 +928,7 @@ pub fn combined_pgn(name: &str, rounds: &[Round], games_by_round: &[Vec<String>]
         let games = games_by_round.get(round_index).cloned().unwrap_or_default();
         for (game_index, game) in round.games.iter().enumerate() {
             index += 1;
-            let result = match game.outcome {
-                Some(Outcome::White) => "1-0",
-                Some(Outcome::Black) => "0-1",
-                Some(Outcome::Draw) => "1/2-1/2",
-                None => "*",
-            };
+            let result = game.outcome.map_or("*", Outcome::pgn);
             out.push_str(&format!("[Event \"{name}\"]\n"));
             out.push_str(&format!("[Round \"{}\"]\n", round.number));
             out.push_str(&format!("[Board \"{}\"]\n", game_index + 1));
