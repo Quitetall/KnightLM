@@ -118,9 +118,8 @@ struct Models {
     runtime: Runtime,
     /// Chat on is a coach turn (the model may talk and draw on the board).
     chat_on: RwSignal<bool>,
-    /// 0 is the opponent itself; k + 1 is the k-th model of `coach_options`.
-    coach_choice: RwSignal<usize>,
-    stored_coach: RwSignal<Option<(String, String)>>,
+    /// The coach model as (provider, model); None is the opponent itself.
+    coach: RwSignal<Option<(String, String)>>,
     thinking: RwSignal<bool>,
     samples: RwSignal<u8>,
     temperature: RwSignal<f32>,
@@ -136,8 +135,7 @@ impl Models {
             scanning: RwSignal::new(false),
             runtime: Runtime::new(),
             chat_on: RwSignal::new(true),
-            coach_choice: RwSignal::new(0),
-            stored_coach: RwSignal::new(None),
+            coach: RwSignal::new(None),
             thinking: RwSignal::new(false),
             samples: RwSignal::new(5),
             temperature: RwSignal::new(0.6),
@@ -194,7 +192,10 @@ impl Models {
                 if let Some(chat) = chat {
                     self.chat_on.set(chat);
                 }
-                self.stored_coach.set(coach);
+                // A pick made while the seats loaded wins.
+                if self.coach.get_untracked().is_none() {
+                    self.coach.set(coach);
+                }
             }
         });
     }
@@ -246,13 +247,16 @@ impl Models {
         options
     }
 
+    /// The coach a turn uses: the one chosen, while it is on offer (the coach
+    /// list shows "same as opponent" otherwise).
     fn coach_seat(self) -> Option<(String, String)> {
-        let index = self.coach_choice.get_untracked().checked_sub(1)?;
-        self.coach_options().into_iter().nth(index)
+        self.coach
+            .get_untracked()
+            .filter(|coach| self.coach_options().contains(coach))
     }
 
     fn save_chat(self) {
-        let (chat, coach) = (self.chat_on.get_untracked(), self.coach_seat());
+        let (chat, coach) = (self.chat_on.get_untracked(), self.coach.get_untracked());
         // Outlives the view: a write is finished even if the view closes.
         spawn_local(async move {
             if let Err(error) = db_api::save_chat_seats(chat, coach).await {
@@ -976,16 +980,6 @@ pub fn play(ctx: AppCtx) -> impl IntoView {
             play.setup.ai.set("knightlm".into());
         }
     });
-    // The stored coach seat selects its option once the lists have loaded.
-    Effect::new(move |_| {
-        let options = play.models.coach_options();
-        if let Some(stored) = play.models.stored_coach.get()
-            && play.models.coach_choice.get_untracked() == 0
-            && let Some(index) = options.iter().position(|option| *option == stored)
-        {
-            play.models.coach_choice.set(index + 1);
-        }
-    });
     // The clocks run between server updates.
     if let Ok(handle) = set_interval_with_handle(
         move || {
@@ -1668,15 +1662,28 @@ fn ai_fields(play: Play) -> impl IntoView {
             <summary>{t("play.model_settings")}</summary>
             <label class="lab">
                 {t("play.coach_model")}
+                // An option's value is "provider|model"; providers hold no '|'.
                 <select class="play-coach" disabled=move || !models.chat_on.get()
-                    prop:value=move || models.coach_choice.get().to_string()
+                    prop:value=move || {
+                        models.coach.get()
+                            .filter(|coach| models.coach_options().contains(coach))
+                            .map(|(provider, model)| format!("{provider}|{model}"))
+                            .unwrap_or_default()
+                    }
                     on:change=move |event| {
-                        models.coach_choice.set(event_target_value(&event).parse().unwrap_or(0));
+                        let picked = event_target_value(&event);
+                        models.coach.set(
+                            picked.split_once('|').map(|(provider, model)| (provider.to_string(), model.to_string())),
+                        );
                         models.save_chat();
                     }>
-                    <option value="0">{t("play.coach_same")}</option>
-                    {move || models.coach_options().into_iter().enumerate().map(|(index, (_, model))| view! {
-                        <option value=index + 1 selected=move || models.coach_choice.get() == index + 1>{model}</option>
+                    <option value="">{t("play.coach_same")}</option>
+                    {move || models.coach_options().into_iter().map(|(provider, model)| {
+                        let value = format!("{provider}|{model}");
+                        let pair = (provider, model.clone());
+                        view! {
+                            <option value=value selected=move || models.coach.get().as_ref() == Some(&pair)>{model}</option>
+                        }
                     }).collect_view()}
                 </select>
             </label>
