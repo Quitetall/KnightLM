@@ -26,13 +26,17 @@ pub(super) fn rail(chat: Chat, ctx: AppState) -> impl IntoView {
         ..
     } = ctx.shell;
     let pin_session = crate::handlers::pin_session(ctx);
-    // The conversation this tab is pinned to, when it is a pinned tab.
+    // A pinned tab starts on its conversation; every other tab returns to the
+    // one that was last open. Read now: until the list arrives nothing is
+    // selected, and the remember effect below clears the stored one.
     let active = active_ws.get_untracked();
-    let pinned = workspaces.with_untracked(|list| {
-        list.iter()
-            .find(|ws| ws.key == active)
-            .and_then(|ws| ws.session_id.clone())
-    });
+    let remembered = workspaces
+        .with_untracked(|list| {
+            list.iter()
+                .find(|ws| ws.key == active)
+                .and_then(|ws| ws.session_id.clone())
+        })
+        .or_else(crate::model::read_active_ai_session);
     // Rail controls: a search filter and an inline rename.
     let query = RwSignal::new(String::new());
     let renaming = RwSignal::new(None::<String>);
@@ -41,15 +45,12 @@ pub(super) fn rail(chat: Chat, ctx: AppState) -> impl IntoView {
     // Load the session rail once on mount. Restoring the first session keeps the
     // tab useful after a reload; an empty list shows the new-chat empty state.
     Effect::new(move |_| {
-        // A pinned tab starts on its conversation; every other tab returns to
-        // the one that was last open.
-        let pinned = pinned.clone();
+        let remembered = remembered.clone();
         tasks.spawn(async move {
             match ai_api::list_ai_sessions().await {
                 Ok(list) => {
                     // Return to the conversation that was open, when it still
                     // exists; otherwise start from the newest one.
-                    let remembered = pinned.or_else(crate::model::read_active_ai_session);
                     let restored = remembered
                         .filter(|id| list.iter().any(|session| &session.id == id))
                         .or_else(|| list.first().map(|session| session.id.clone()));
