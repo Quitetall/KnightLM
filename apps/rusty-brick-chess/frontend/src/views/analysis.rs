@@ -7,6 +7,7 @@ use crate::views::AppCtx;
 use crate::views::AppState;
 use brick_chess::scene::index_to_name;
 use leptos::prelude::*;
+use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 
 struct LinePreview {
