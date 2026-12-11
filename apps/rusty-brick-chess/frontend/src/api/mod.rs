@@ -169,7 +169,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::{Filters, compare_query, encode, error_text, url_with};
-    use rbc_wire::{CompareQuery, GameQuery, OpeningQuery, YouQuery};
+    use rbc_wire::{CompareQuery, GameQuery, OpeningQuery, ReplayQuery, YouQuery};
     use serde::{Serialize, de::DeserializeOwned};
 
     /// The URL `get_with` asks for, after checking that the server's `Query`
@@ -216,6 +216,13 @@ mod tests {
         assert_eq!(
             url_read_back("/api/you", player),
             "/api/you?player=Anna+%26+Bo%2Bb%3F"
+        );
+        let replay = ReplayQuery {
+            fen: Some(fen.into()),
+        };
+        assert_eq!(
+            url_read_back("/api/ai/sessions/s/replay/3", replay),
+            "/api/ai/sessions/s/replay/3?fen=rnbqkbnr%2Fpppppppp%2F8%2F8%2F8%2F8%2FPPPPPPPP%2FRNBQKBNR+w+KQkq+-+0+1"
         );
     }
 

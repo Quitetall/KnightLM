@@ -446,6 +446,14 @@ pub struct AiTurnSent {
     pub error: Option<String>,
 }
 
+/// `GET /api/ai/sessions/{id}/replay/{seq}`: the position to rebuild the
+/// turn's context for. Left out or blank, it is where the session's board
+/// starts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReplayQuery {
+    pub fen: Option<String>,
+}
+
 /// `GET /api/ai/sessions/{id}/replay/{seq}`: a stored turn's context rebuilt
 /// for a position, and how it differs from the one the turn was sent with.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
