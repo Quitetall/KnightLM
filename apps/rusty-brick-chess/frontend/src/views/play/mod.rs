@@ -1404,7 +1404,6 @@ fn board(play: Play) -> impl IntoView {
                     board_only=true
                     resize_key="play"
                     read_only=true
-                    lang=language.into()
                 />
             </div>
         }
@@ -1451,7 +1450,6 @@ fn board(play: Play) -> impl IntoView {
                     shapes.extend(play.marks.get());
                     shapes
                 })
-                lang=language.into()
                 // Right-drag draws an arrow, a right-click marks a square (again
                 // removes it); with premoves queued a right-click cancels them instead.
                 on_shape=Callback::new(move |shape: brick_chess::Shape| {
@@ -1967,7 +1965,6 @@ fn chat_box(play: Play) -> impl IntoView {
                                 load_fen=Signal::derive(move || Some((fen.clone(), "standard".into())))
                                 board_only=true
                                 read_only=true
-                                lang=language.into()
                             />
                         </div>
                     })}

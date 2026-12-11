@@ -549,7 +549,6 @@ fn stage(rv: Review) -> impl IntoView {
             on_move=Callback::new(move |(uci, san, fen): (String, String, String)| {
                 rv.played(&uci, san, fen);
             })
-            lang=language.into()
         />
         {move || player(!rv.flipped.get())}
         <div class="review-steps">

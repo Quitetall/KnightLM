@@ -111,9 +111,6 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
         selected_moves,
         selected_pgn,
         selected_title,
-        settings_coords,
-        settings_dark,
-        settings_light,
         settings_pieces,
         settings_theme,
         shapes,
@@ -520,12 +517,6 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                     on_shape=Callback::new(move |s: brick_chess::Shape| {
                         shapes.update(|v| v.push(s));
                     })
-                    theme=Signal::derive(move || settings_theme.get())
-                    pieces=Signal::derive(move || settings_pieces.get())
-                                    light_color=Signal::derive(move || settings_light.get())
-                                    dark_color=Signal::derive(move || settings_dark.get())
-                                    coords=Signal::derive(move || settings_coords.get())
-                                    lang=Signal::derive(move || language.get())
                     on_theme=Callback::new(move |v: String| {
                         settings_theme.set(v);
                         persist_settings();
@@ -569,12 +560,6 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                                 let ply = preview_ply.get();
                                 Some((line.fens.get(ply)?.clone(), line.position.variant.clone()))
                             }))
-                            theme=Signal::derive(move || settings_theme.get())
-                            pieces=Signal::derive(move || settings_pieces.get())
-                            light_color=Signal::derive(move || settings_light.get())
-                            dark_color=Signal::derive(move || settings_dark.get())
-                            coords=Signal::derive(move || settings_coords.get())
-                            lang=Signal::derive(move || language.get())
                         />
                     </section>
                 </Show>
