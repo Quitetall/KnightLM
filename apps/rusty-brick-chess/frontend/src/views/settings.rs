@@ -186,14 +186,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                 class="look-picker"
                                 prop:value=move || ui_look.get()
                                 on:change=move |ev| {
-                                    let look = event_target_value(&ev);
-                                    ui_look.set(look.clone());
-                                    // Outlives the view: a write is finished even if the view closes.
-                                    spawn_local(async move {
-                                        if let Err(error) = api::save_ui_look(&look).await {
-                                            settings_status.set(error);
-                                        }
-                                    });
+                                    crate::handlers::set_look(ctx.state, event_target_value(&ev), settings_status)
                                 }
                             >
                                 {crate::look::LOOKS

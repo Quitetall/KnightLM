@@ -329,17 +329,9 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
                                         <button
                                             disabled=move || practice_sans.get().is_empty()
                                             on:click=move |_| {
-                                                practice_step.set(0);
-                                                practice_hits.set(0);
-                                                practice_misses.set(0);
-                                                practice_feedback.set(String::new());
-                                                practice_goto.set(Some(0));
                                                 if let Some(game) = practice_game.get_untracked() {
-                                                    let variant = game
-                                                        .variant
-                                                        .clone()
-                                                        .unwrap_or_else(|| "standard".into());
-                                                    practice_pgn.set(line_pgn(&game.fen, &[], &variant));
+                                                    crate::handlers::reset_guess(ctx.state, &game);
+                                                    practice_feedback.set(String::new());
                                                 }
                                             }
                                         >
