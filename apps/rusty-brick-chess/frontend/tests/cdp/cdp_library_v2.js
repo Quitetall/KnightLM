@@ -1,11 +1,12 @@
 // The Library in the UI v2 layout: the first game is previewed (its last
 // position and what to do with it), pointing at another game previews that one,
 // Open in Analysis and Review work from the preview, importing and managing
-// databases are folded away, and the page fits three window sizes.
+// databases are folded away, the page fits three window sizes, and a new
+// database drops the tabs' links to the old one's games but keeps their lines.
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, view, open, screenshot }) => {
+withBrowser(async ({ command, evaluate, click, clickText, setField, view, open, screenshot }) => {
   await view("home");
   const ids = await evaluate(`(async () => {
     const add = pgn => fetch("/api/games", {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({pgn})}).then(r => r.json()).then(j => j.imported[0]);
@@ -50,6 +51,26 @@ withBrowser(async ({ command, evaluate, click, view, open, screenshot }) => {
     if (overflow > 0) throw new Error(`the page scrolls sideways at ${width}x${height}: ${overflow}px`);
     await screenshot(`library-${width}x${height}`);
   }
+
+  // Game ids name other games in another file. The Library can be open over an
+  // Analysis tab that stays active, and that tab's line must outlive the switch.
+  const tabs = () => evaluate('JSON.parse(localStorage.getItem("rbc.session.v1") || "null")?.workspaces ?? []');
+  const tabOf = async kind => (await tabs()).find(tab => tab.kind === kind);
+  const analysis = await tabOf("analysis"), review = await tabOf("review");
+  assert.ok(analysis?.pgn.includes("Qxf7") && review, "the Analysis and Review tabs are not saved: " + JSON.stringify(await tabs()));
+  const activate = key => click(`[data-workspace-key="${key}"] .ws-name`);
+  await activate(analysis.key);
+  await view("analysis");
+  await open("workbench", "database");
+  await setField('input[placeholder="New database…"]', "Library v2 second");
+  await clickText('.dbs:has(input[placeholder="New database…"]) button', "Create");
+  await waitFor(async () => (await tabs()).every(tab => tab.game_id === null), "a tab kept a game id of the old database");
+  await open("workbench", "analysis");
+  await activate(review.key);
+  await view("review");
+  await activate(analysis.key);
+  await view("analysis");
+  await waitFor(async () => (await tabOf("analysis"))?.pgn.includes("Qxf7"), "the Analysis tab lost its line in the database switch");
   console.log("RBC_LIBRARY_V2_PASS");
 }).catch(error => {
   console.error(error);
