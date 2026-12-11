@@ -2474,8 +2474,8 @@ mod tests {
     /// a blank label rather than a crash, and nobody notices. Any literal
     /// shaped like a known key family (`"review.x"`, `"common.x"`, ...) must
     /// be a key, wherever it sits: helpers, tables and matches pass keys
-    /// around as data. Any literal handed to `i18n::t` or `tf` must be a key,
-    /// whatever its family.
+    /// around as data. Any literal handed to `i18n::t`, `tf` or `i18n::tn`
+    /// must be a key, whatever its family.
     #[test]
     fn every_key_the_sources_name_exists() {
         let families: std::collections::BTreeSet<&str> = STRINGS
@@ -2599,30 +2599,32 @@ mod tests {
         assert!(empty.is_empty(), "rows missing a language: {empty:?}");
     }
 
-    /// Pull the string literals out of `i18n::t(&lang, "…")` and `tf(…, "…", …)`.
+    /// The key literals of `i18n::t(&lang, "…")` and `tf(…, "…", …)` calls,
+    /// and both of `i18n::tn(&lang, n, "…", "…", …)`.
     fn literals_in(source: &str) -> Vec<String> {
         let mut found = Vec::new();
-        for needle in ["i18n::t(", "i18n::tf(", "tf("] {
-            let mut rest = source;
-            while let Some(at) = rest.find(needle) {
-                rest = &rest[at + needle.len()..];
-                let Some(quote) = rest.find('"') else {
-                    continue;
-                };
-                let after = &rest[quote + 1..];
-                let Some(end) = after.find('"') else { continue };
-                let candidate = &after[..end];
-                // Keys are dotted identifiers; this skips the prose a `tf`
-                // template or an unrelated call may pass in the same shape.
-                if candidate.contains('.')
-                    && candidate
-                        .chars()
-                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._".contains(c))
-                {
-                    found.push(candidate.to_string());
+        for (needle, keys) in [("i18n::t(", 1), ("tf(", 1), ("i18n::tn(", 2)] {
+            for (at, _) in source.match_indices(needle) {
+                let args = &source[at + needle.len()..];
+                for candidate in args.split('"').skip(1).step_by(2).take(keys) {
+                    // Keys are dotted identifiers; this skips the prose a `tf`
+                    // template or an unrelated call may pass in the same shape.
+                    if candidate.contains('.')
+                        && candidate.chars().all(|c| {
+                            c.is_ascii_lowercase() || c.is_ascii_digit() || "._".contains(c)
+                        })
+                    {
+                        found.push(candidate.to_string());
+                    }
                 }
             }
         }
         found
+    }
+
+    #[test]
+    fn literals_in_reads_both_keys_of_tn() {
+        let call = r#"i18n::tn(&lang, n, "db.count_1", "db.count", &[])"#;
+        assert_eq!(literals_in(call), ["db.count_1", "db.count"]);
     }
 }
