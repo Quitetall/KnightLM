@@ -105,12 +105,13 @@ overrides the LoRA targets. A finished run is never extended: retry under a new
 
 ## Dependencies and placement
 
-`Cargo.toml` pins `blut` to the published `=0.3.0-alpha.1` (the version
+`Cargo.toml` pins `blut` to the published `=0.3.0-alpha.2` (the version
 `blut-cookbook-standard` requires; lamu and lamquant still pin the older git rev
 `e1bb077`, whose types do not unify with it) and `blut-cookbook-standard` to
-blut-cookbooks `main` at `081b685` (the merge of PR #15, after the trainer
-track's #10 to #14). `blut-cookbook-core` (its `train_model` stage) comes from
-the same rev, so the graph holds one `blut` (`cargo tree -i blut`).
+blut-cookbooks `main` at `1c70065` (the merge of PR #18, which moved it to this
+engine, after the trainer track's #10 to #15 and the sampling cookbook, #16).
+`blut-cookbook-core` (its `train_model` stage) comes from the same rev, so the
+graph holds one `blut` (`cargo tree -i blut`).
 
 To move to a newer standard cookbook, change both `rev`s in `Cargo.toml` to a
 merge commit on blut-cookbooks `main`, update `STANDARD_REV_SHORT` in
