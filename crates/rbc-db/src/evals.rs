@@ -3,45 +3,11 @@
 use anyhow::Result;
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
-use serde::{Deserialize, Serialize};
 
 use crate::catalogs::{game_names, refresh_catalogs};
 use crate::explorer::adjust_opening_index;
-use crate::games::Game;
 use crate::{Db, Refusal};
-
-/// Editable PGN tags. Only the fields present are written.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct GameTags {
-    #[serde(default)]
-    pub event: Option<String>,
-    #[serde(default)]
-    pub site: Option<String>,
-    #[serde(default)]
-    pub date: Option<String>,
-    #[serde(default)]
-    pub round: Option<String>,
-    #[serde(default)]
-    pub white: Option<String>,
-    #[serde(default)]
-    pub black: Option<String>,
-    #[serde(default)]
-    pub result: Option<String>,
-    #[serde(default)]
-    pub white_elo: Option<i32>,
-    #[serde(default)]
-    pub black_elo: Option<i32>,
-    #[serde(default)]
-    pub time_control: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct EvalRow {
-    pub ply: i64,
-    pub depth: u32,
-    pub cp: Option<i32>,
-    pub mate: Option<i32>,
-}
+use rbc_wire::{EvalRow, Game, GameTags};
 
 impl Db {
     /// Keep a game's review (a report as JSON), replacing an earlier one.

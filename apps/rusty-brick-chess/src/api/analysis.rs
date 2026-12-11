@@ -1,50 +1,5 @@
 use super::*;
-
-/// Which engines answer.
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum Engines {
-    /// The default engine, or the variant engine for a variant.
-    #[default]
-    Default,
-    /// Every configured engine, or the variant engine alone for a variant.
-    All,
-    /// One configured engine, by its name or its path.
-    Named(String),
-}
-
-/// A position, and what to ask the engines about it.
-#[derive(Deserialize)]
-pub struct AnalyzeBody {
-    pub fen: String,
-    #[serde(default)]
-    pub variant: Option<String>,
-    /// The saved depth when absent.
-    #[serde(default)]
-    pub depth: Option<u32>,
-    /// One line when absent.
-    #[serde(default)]
-    pub lines: Option<u32>,
-    #[serde(default)]
-    pub engines: Engines,
-}
-
-#[derive(Serialize)]
-pub struct AnalyzeReply {
-    /// Why the game is over, in standard chess and Chess960. With no move
-    /// left no engine is asked; with too little material to mate, they are.
-    pub game_over: Option<String>,
-    /// One entry per engine asked, in the order of the settings.
-    pub engines: Vec<EngineAnalysis>,
-}
-
-#[derive(Serialize)]
-pub struct EngineAnalysis {
-    pub name: String,
-    pub path: String,
-    pub lines: Vec<knightlm_engine::Analysis>,
-    pub error: Option<String>,
-}
+use rbc_wire::{AnalyzeBody, AnalyzeReply, EngineAnalysis, EngineLine, Engines, GameOver};
 
 /// What the engines say about a position.
 pub async fn analyze(
@@ -95,7 +50,7 @@ const MAX_LINES: u32 = 8;
 const SEARCH_TIMEOUT_S: u64 = 60;
 
 /// The depth to search: the one asked for, else the saved one.
-fn depth(settings: &SettingsResponse, asked: Option<u32>) -> u32 {
+fn depth(settings: &Settings, asked: Option<u32>) -> u32 {
     asked.unwrap_or(settings.depth).clamp(1, MAX_DEPTH)
 }
 
@@ -107,7 +62,7 @@ struct Chosen {
 }
 
 /// The configured engine called `name`, by its name or its path.
-fn configured<'a>(settings: &'a SettingsResponse, name: &str) -> Result<&'a EngineEntry, ApiError> {
+fn configured<'a>(settings: &'a Settings, name: &str) -> Result<&'a EngineEntry, ApiError> {
     settings
         .engines
         .iter()
@@ -118,7 +73,7 @@ fn configured<'a>(settings: &'a SettingsResponse, name: &str) -> Result<&'a Engi
 /// The engine that answers about `fen`: `entry`, else the variant engine for a
 /// variant and the default engine for chess. `variant` is normalized.
 fn choose(
-    settings: &SettingsResponse,
+    settings: &Settings,
     fen: &str,
     variant: &str,
     entry: Option<&EngineEntry>,
@@ -181,7 +136,7 @@ async fn answers(
             let answer = EngineAnalysis {
                 name: engine.name,
                 path: engine.path,
-                lines,
+                lines: lines.into_iter().map(wire_line).collect(),
                 error,
             };
             (index, answer)
@@ -196,17 +151,46 @@ async fn answers(
 }
 
 /// Why the game is over in `pos`, if it is.
-fn game_over(pos: &Chess) -> Option<String> {
+fn game_over(pos: &Chess) -> Option<GameOver> {
     if pos.is_checkmate() {
-        Some("checkmate".into())
+        Some(GameOver::Checkmate)
     } else if pos.is_stalemate() {
-        Some("stalemate".into())
+        Some(GameOver::Stalemate)
     } else if pos.is_insufficient_material() {
-        Some("insufficient material".into())
+        Some(GameOver::InsufficientMaterial)
     } else if pos.legal_moves().is_empty() {
-        Some("no legal moves".into())
+        Some(GameOver::NoLegalMoves)
     } else {
         None
+    }
+}
+
+/// An engine's line as the reply carries it. Every field is named, so a field
+/// the engine gains does not compile until it is sent or left out on purpose.
+fn wire_line(line: knightlm_engine::Analysis) -> EngineLine {
+    let knightlm_engine::Analysis {
+        engine,
+        version,
+        depth,
+        best_move,
+        score_cp,
+        mate,
+        pv,
+        nodes,
+        nps,
+        multipv,
+    } = line;
+    EngineLine {
+        engine,
+        version,
+        depth,
+        best_move,
+        score_cp,
+        mate,
+        pv,
+        nodes,
+        nps,
+        multipv,
     }
 }
 
@@ -328,10 +312,6 @@ pub async fn game_report(
     Ok(Json(ReportResponse { report }))
 }
 
-/// Stockfish's `UCI_Elo` range; other engines that honour the option clamp
-/// it themselves.
-pub(crate) const ENGINE_ELO_MIN: u32 = 1320;
-pub(crate) const ENGINE_ELO_MAX: u32 = 3190;
 /// Depth cap for a strength-limited opponent: a weakened engine gains
 /// nothing from a deep search and should answer quickly.
 const LIMITED_DEPTH: u32 = 14;
@@ -343,7 +323,8 @@ pub(crate) fn strength_options(elo: Option<u32>) -> Vec<(String, String)> {
             ("UCI_LimitStrength".into(), "true".into()),
             (
                 "UCI_Elo".into(),
-                elo.clamp(ENGINE_ELO_MIN, ENGINE_ELO_MAX).to_string(),
+                elo.clamp(rbc_wire::ENGINE_ELO_MIN, rbc_wire::ENGINE_ELO_MAX)
+                    .to_string(),
             ),
         ],
         None => Vec::new(),
@@ -391,14 +372,6 @@ pub struct ReportResponse {
 type TablebaseSlot = Option<(String, Tablebase<Chess>)>;
 
 static TABLEBASE: OnceLock<Mutex<TablebaseSlot>> = OnceLock::new();
-
-#[derive(Serialize)]
-pub struct TablebaseReply {
-    pub wdl: String,
-    pub best_move: Option<String>,
-    pub pieces: usize,
-    pub path: String,
-}
 
 pub async fn tablebase(
     State(state): State<AppState>,
@@ -486,15 +459,10 @@ pub async fn cloud_eval(Query(q): Query<CloudQuery>) -> Result<Json<serde_json::
     Ok(Json(value))
 }
 
-#[derive(Deserialize)]
-pub struct EngineTestBody {
-    pub path: String,
-}
-
-pub async fn test_engine(Json(body): Json<EngineTestBody>) -> Json<crate::console::EngineInfo> {
+pub async fn test_engine(Json(body): Json<rbc_wire::EngineTest>) -> Json<rbc_wire::EngineInfo> {
     let info = tokio::task::spawn_blocking(move || crate::console::probe(&body.path))
         .await
-        .unwrap_or_else(|e| crate::console::EngineInfo {
+        .unwrap_or_else(|e| rbc_wire::EngineInfo {
             ok: false,
             name: String::new(),
             author: String::new(),
@@ -504,16 +472,10 @@ pub async fn test_engine(Json(body): Json<EngineTestBody>) -> Json<crate::consol
     Json(info)
 }
 
-#[derive(Deserialize)]
-pub struct ConsoleStartBody {
-    #[serde(default)]
-    pub path: Option<String>,
-}
-
 pub async fn console_start(
     State(state): State<AppState>,
-    Json(body): Json<ConsoleStartBody>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+    Json(body): Json<rbc_wire::ConsoleStart>,
+) -> Result<Json<rbc_wire::ConsoleStarted>, ApiError> {
     let settings = effective(&state).await?;
     let path = body
         .path
@@ -532,23 +494,20 @@ pub async fn console_start(
         Ok(name)
     })
     .await??;
-    Ok(Json(serde_json::json!({
-        "running": true,
-        "name": if name.is_empty() { "engine".to_string() } else { name },
-    })))
-}
-
-#[derive(Deserialize)]
-pub struct ConsoleCommandBody {
-    pub command: String,
-    #[serde(default)]
-    pub wait_ms: Option<u64>,
+    Ok(Json(rbc_wire::ConsoleStarted {
+        running: true,
+        name: if name.is_empty() {
+            "engine".to_string()
+        } else {
+            name
+        },
+    }))
 }
 
 pub async fn console_command(
     State(state): State<AppState>,
-    Json(body): Json<ConsoleCommandBody>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+    Json(body): Json<rbc_wire::ConsoleCommand>,
+) -> Result<Json<rbc_wire::ConsoleOutput>, ApiError> {
     let slot = state.console.clone();
     let output = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<String>> {
         let mut guard = lock(&slot);
@@ -558,7 +517,7 @@ pub async fn console_command(
         console.command(&body.command, body.wait_ms.unwrap_or(500))
     })
     .await??;
-    Ok(Json(serde_json::json!({ "output": output })))
+    Ok(Json(rbc_wire::ConsoleOutput { output }))
 }
 
 pub async fn console_stop(
@@ -573,4 +532,34 @@ pub async fn console_stop(
     })
     .await?;
     Ok(Json(serde_json::json!({ "running": false })))
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+
+    /// The Review page reads a report as rbc-wire's `ReportReply`, so a field
+    /// renamed in brick-chess-analysis fails here rather than as a blank review.
+    #[test]
+    fn a_report_reads_as_the_review_page_reads_it() {
+        let played = |san: &str, uci: &str, before: i32, after: i32| MoveInput {
+            san: san.into(),
+            uci: uci.into(),
+            eval_before: Eval::Cp(before),
+            eval_after: Eval::Cp(after),
+            best_move: Some("e2e4".into()),
+        };
+        let report = brick_chess_analysis::analyze(
+            &[played("e4", "e2e4", 30, 30), played("f6", "f7f6", 30, -250)],
+            &AnalysisConfig::default(),
+        );
+        let sent = serde_json::to_value(ReportResponse { report }).unwrap();
+        let read: rbc_wire::ReportReply = serde_json::from_value(sent).unwrap();
+        let labels: Vec<_> = read.report.moves.iter().map(|m| m.lichess).collect();
+        assert_eq!(labels[0], rbc_wire::MoveLabel::Best);
+        assert!(labels[1].is_error(), "{labels:?}");
+        assert_eq!(read.report.moves[1].uci, "f7f6");
+        assert_eq!(read.report.white_counts.best, 1);
+        assert_ne!(read.report.black_counts, rbc_wire::LabelCounts::default());
+    }
 }

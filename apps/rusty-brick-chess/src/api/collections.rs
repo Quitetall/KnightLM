@@ -4,14 +4,9 @@ pub async fn collections(State(state): State<AppState>) -> Result<Json<Vec<Colle
     Ok(Json(state.with_db(|db| db.collections()).await?))
 }
 
-#[derive(Deserialize)]
-pub struct CreateCollection {
-    pub name: String,
-}
-
 pub async fn create_collection(
     State(state): State<AppState>,
-    Json(body): Json<CreateCollection>,
+    Json(body): Json<rbc_wire::Named>,
 ) -> Result<(StatusCode, Json<Collection>), ApiError> {
     let c = state
         .with_db(move |db| db.create_collection(&body.name, None))
@@ -19,15 +14,10 @@ pub async fn create_collection(
     Ok((StatusCode::CREATED, Json(c)))
 }
 
-#[derive(Deserialize)]
-pub struct RenameCollection {
-    pub name: String,
-}
-
 pub async fn rename_collection(
     State(state): State<AppState>,
     Path(id): Path<i64>,
-    Json(body): Json<RenameCollection>,
+    Json(body): Json<rbc_wire::Named>,
 ) -> Result<StatusCode, ApiError> {
     if state
         .with_db(move |db| db.rename_collection(id, &body.name))

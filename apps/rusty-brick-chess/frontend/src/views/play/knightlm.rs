@@ -4,9 +4,9 @@
 
 use crate::latest::Tasks;
 use leptos::prelude::*;
-use serde_json::Value;
 
-use crate::{api, i18n};
+use crate::api::{self, Phase, RuntimeMode, RuntimeStatus};
+use crate::i18n;
 
 /// A failure as a sentence: a body that is JSON (or empty) never reaches the screen.
 pub fn plain(error: &str) -> String {
@@ -26,7 +26,7 @@ fn mb(bytes: u64) -> String {
 #[derive(Clone, Copy)]
 pub struct Runtime {
     tasks: Tasks,
-    pub status: RwSignal<Value>,
+    pub status: RwSignal<Option<RuntimeStatus>>,
     polling: RwSignal<bool>,
     pub error: RwSignal<String>,
 }
@@ -35,7 +35,7 @@ impl Runtime {
     pub fn new(tasks: Tasks) -> Self {
         let runtime = Self {
             tasks,
-            status: RwSignal::new(Value::Null),
+            status: RwSignal::new(None),
             polling: RwSignal::new(false),
             error: RwSignal::new(String::new()),
         };
@@ -43,22 +43,25 @@ impl Runtime {
         runtime
     }
 
-    pub fn state(self) -> String {
-        self.status
-            .with(|s| s["phase"]["state"].as_str().unwrap_or("").to_string())
-    }
-
     /// Installed and able to start (or already running).
     pub fn installed(self) -> bool {
-        self.status.with(|s| s["installed"] == true)
+        self.status
+            .with(|s| s.as_ref().is_some_and(|s| s.installed))
     }
 
     /// Downloading or setting up: a game cannot start yet.
     pub fn not_ready(self) -> bool {
-        matches!(
-            self.state().as_str(),
-            "not_installed" | "downloading" | "verifying" | "setting_up"
-        )
+        self.status.with(|s| {
+            s.as_ref().is_some_and(|s| {
+                matches!(
+                    s.phase,
+                    Phase::NotInstalled
+                        | Phase::Downloading { .. }
+                        | Phase::Verifying
+                        | Phase::SettingUp { .. }
+                )
+            })
+        })
     }
 
     /// Poll the runtime while something is in flight.
@@ -68,12 +71,15 @@ impl Runtime {
         }
         self.polling.set(true);
         self.tasks.spawn(async move {
-            while let Ok(value) = api::knightlm_runtime().await {
+            while let Ok(status) = api::knightlm_runtime().await {
                 let active = matches!(
-                    value["phase"]["state"].as_str().unwrap_or(""),
-                    "downloading" | "verifying" | "setting_up" | "starting"
+                    status.phase,
+                    Phase::Downloading { .. }
+                        | Phase::Verifying
+                        | Phase::SettingUp { .. }
+                        | Phase::Starting
                 );
-                self.status.set(value);
+                self.status.set(Some(status));
                 if !active {
                     break;
                 }
@@ -87,7 +93,7 @@ impl Runtime {
         self.error.set(String::new());
         self.tasks.spawn(async move {
             match api::install_knightlm_runtime().await {
-                Ok(value) => self.status.set(value),
+                Ok(status) => self.status.set(Some(status)),
                 Err(error) => self.error.set(plain(&error)),
             }
             self.poll();
@@ -97,12 +103,13 @@ impl Runtime {
     /// Start the model and return the provider reference its seat uses.
     pub async fn start(self, lang: &str) -> Result<String, String> {
         match api::start_knightlm_runtime().await {
-            Ok(value) => {
-                let provider = value["provider_id"]
-                    .as_str()
+            Ok(status) => {
+                let provider = status
+                    .provider_id
+                    .as_deref()
                     .filter(|id| !id.is_empty())
                     .map(|id| format!("provider:{id}"));
-                self.status.set(value);
+                self.status.set(Some(status));
                 provider.ok_or_else(|| i18n::t(lang, "playai.not_registered").to_string())
             }
             Err(error) => {
@@ -116,25 +123,20 @@ impl Runtime {
     pub fn panel(self, language: Signal<String>) -> impl IntoView {
         move || {
             let lang = language.get();
-            let s = self.status.get();
-            let phase = &s["phase"];
+            let status = self.status.get();
             let mut lines: Vec<String> = Vec::new();
             let mut progress: Option<(u64, u64)> = None;
             let mut can_get = false;
-            match phase["state"].as_str().unwrap_or("") {
-                "not_installed" => {
+            match status.as_ref().map(|s| (&s.phase, s)) {
+                Some((Phase::NotInstalled, s)) => {
                     lines.push(i18n::t(&lang, "playai.get_size").to_string());
                     can_get = true;
-                    if s["python"]["found"] == false
-                        && s["python_downloadable"] == false
-                        && s["mode"] == "real"
-                    {
+                    if !s.python.found && !s.python_downloadable && s.mode == RuntimeMode::Real {
                         lines.push(i18n::t(&lang, "playai.no_python").to_string());
                     }
                 }
-                "downloading" => {
-                    let done = phase["bytes"].as_u64().unwrap_or(0);
-                    let total = phase["total"].as_u64().unwrap_or(1).max(1);
+                Some((Phase::Downloading { bytes, total, .. }, _)) => {
+                    let (done, total) = (*bytes, (*total).max(1));
                     progress = Some((done, total));
                     lines.push(i18n::tf(
                         &lang,
@@ -142,26 +144,32 @@ impl Runtime {
                         &[("done", mb(done)), ("total", mb(total))],
                     ));
                 }
-                "verifying" => lines.push(i18n::t(&lang, "playai.verifying").to_string()),
-                "setting_up" => {
+                Some((Phase::Verifying, _)) => {
+                    lines.push(i18n::t(&lang, "playai.verifying").to_string())
+                }
+                Some((Phase::SettingUp { step }, _)) => {
                     lines.push(i18n::t(&lang, "playai.setting_up").to_string());
-                    if let Some(step) = phase["step"].as_str().filter(|s| !s.is_empty()) {
-                        lines.push(step.to_string());
+                    if !step.is_empty() {
+                        lines.push(step.clone());
                     }
                 }
-                "ready" => lines.push(i18n::t(&lang, "playai.ready").to_string()),
-                "starting" => lines.push(i18n::t(&lang, "playai.starting").to_string()),
-                "running" => lines.push(i18n::t(&lang, "playai.running").to_string()),
-                "error" => {
-                    lines.push(plain(phase["message"].as_str().unwrap_or("")));
+                Some((Phase::Ready, _)) => lines.push(i18n::t(&lang, "playai.ready").to_string()),
+                Some((Phase::Starting, _)) => {
+                    lines.push(i18n::t(&lang, "playai.starting").to_string())
+                }
+                Some((Phase::Running { .. }, _)) => {
+                    lines.push(i18n::t(&lang, "playai.running").to_string())
+                }
+                Some((Phase::Error { message, .. }, _)) => {
+                    lines.push(plain(message));
                     can_get = true;
                 }
-                _ => lines.push(i18n::t(&lang, "playai.checking").to_string()),
+                None => lines.push(i18n::t(&lang, "playai.checking").to_string()),
             }
-            if let Some(note) = s["device_note"].as_str().filter(|_| s["installed"] == true) {
-                lines.push(note.to_string());
+            if let Some(s) = status.as_ref().filter(|s| s.installed) {
+                lines.push(s.device_note.clone());
             }
-            if s["mode"] == "fake" {
+            if status.as_ref().is_some_and(|s| s.mode == RuntimeMode::Fake) {
                 lines.push(i18n::t(&lang, "playai.fake_note").to_string());
             }
             view! {

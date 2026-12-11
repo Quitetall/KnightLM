@@ -1,14 +1,6 @@
 use super::*;
 use crate::api::lock;
-
-/// A new session. Its scopes are granted through `PUT /permissions` and its
-/// board through `POST /target`, where they are checked.
-#[derive(Deserialize)]
-pub struct CreateAiSession {
-    pub title: String,
-    #[serde(default)]
-    pub mode: rbc_ai::protocol::SessionMode,
-}
+use rbc_wire::{CompileContext, CreateAiSession, RenameAiSession, SendAiTurn, SetAiTarget};
 
 fn default_json_object() -> String {
     "{}".into()
@@ -50,11 +42,6 @@ pub async fn get_ai_session(
         .ok_or(ApiError::NotFound)
 }
 
-#[derive(Deserialize)]
-pub struct RenameAiSession {
-    pub title: String,
-}
-
 pub async fn rename_ai_session(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -65,11 +52,6 @@ pub async fn rename_ai_session(
             .with_db(move |db| db.rename_ai_session(&id, &body.title))
             .await?,
     ))
-}
-
-#[derive(Deserialize)]
-pub struct SetAiTarget {
-    pub board_id: Option<String>,
 }
 
 pub async fn set_ai_target(
@@ -165,21 +147,8 @@ pub async fn append_ai_turn(
     ))
 }
 
-#[derive(Deserialize)]
-pub struct CompileContextBody {
-    pub fen: Option<String>,
-    #[serde(default)]
-    pub history: Vec<String>,
-    /// Absent or null is chat.
-    pub mode: Option<rbc_context::Mode>,
-    pub side: Option<rbc_context::Side>,
-    pub variant: Option<String>,
-    pub preset: Option<String>,
-    pub token_budget: Option<u32>,
-}
-
 pub async fn compile_context(
-    Json(body): Json<CompileContextBody>,
+    Json(body): Json<CompileContext>,
 ) -> Result<Json<rbc_context::CompiledContext>, ApiError> {
     let name = body.preset.as_deref().unwrap_or("chat-v1");
     let mut spec = rbc_context::ContextSpec::preset(name)
@@ -190,23 +159,19 @@ pub async fn compile_context(
     let input = rbc_context::ContextInput {
         fen: body.fen,
         history: body.history,
-        mode: body.mode.unwrap_or_default(),
-        side: body.side,
+        mode: match body.mode.unwrap_or_default() {
+            rbc_wire::SessionMode::Chat => rbc_context::Mode::Chat,
+            rbc_wire::SessionMode::Play => rbc_context::Mode::Play,
+            rbc_wire::SessionMode::Watch => rbc_context::Mode::Watch,
+        },
+        side: body.side.map(|side| match side {
+            rbc_wire::Side::White => rbc_context::Side::White,
+            rbc_wire::Side::Black => rbc_context::Side::Black,
+        }),
         variant: body.variant,
         ..Default::default()
     };
     Ok(Json(rbc_context::compile(&spec, &input)?))
-}
-
-#[derive(Deserialize)]
-pub struct SendAiTurn {
-    pub message: String,
-    pub fen: Option<String>,
-    pub depth: Option<u32>,
-    /// Sampling temperature for this turn. Absent means the session's default.
-    pub temperature: Option<f32>,
-    /// Model id for this turn. Absent means the session's configured model.
-    pub model: Option<String>,
 }
 
 pub async fn send_ai_turn(
@@ -302,11 +267,11 @@ async fn run_ai_turn(
     {
         model.model = id.to_owned();
     }
-    let knightlm = model.model == rbc_ai::provider::LAMU_KNIGHTLM_MODEL;
+    let knightlm = model.model == rbc_wire::LAMU_KNIGHTLM_MODEL;
     let url = if knightlm {
         // Picking the KnightLM model id routes an Assistant session to LAMU,
         // whatever provider it had.
-        model.provider = rbc_ai::provider::LAMU_PROVIDER.into();
+        model.provider = rbc_wire::LAMU_PROVIDER.into();
         let base = crate::lamu_runtime::ensure_runtime(&state.lamu_child)
             .await
             .map_err(crate::lamu_runtime::upstream)?;

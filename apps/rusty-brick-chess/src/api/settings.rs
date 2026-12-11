@@ -1,44 +1,13 @@
 use super::*;
-
-/// The looks the frontend ships (`styles/tokens.css`).
-pub const UI_LOOKS: [&str; 4] = ["deep", "hall", "hall-dark", "informator"];
-
-#[derive(Serialize, Clone)]
-pub struct SettingsResponse {
-    pub engine_path: Option<String>,
-    pub model_url: Option<String>,
-    pub depth: u32,
-    pub theme: String,
-    /// The app's look: deep (default), hall, hall-dark or informator.
-    pub ui_look: String,
-    pub pieces: String,
-    pub board_light: String,
-    pub board_dark: String,
-    pub show_coords: bool,
-    pub language: String,
-    pub threads: u32,
-    pub hash_mb: u32,
-    pub syzygy_path: Option<String>,
-    pub variant_engine_path: Option<String>,
-    pub animate_last_move: bool,
-    pub sound_enabled: bool,
-    pub sound_theme: String,
-    pub sound_volume: u32,
-    pub piece_animation_ms: u32,
-    pub puzzle_rating: i32,
-    pub profile_name: String,
-    pub profile_player: Option<String>,
-    pub keybinds: String,
-    pub engines: Vec<EngineEntry>,
-}
+use rbc_wire::SettingsInput;
 
 /// The settings in force: each stored value, else its default. A failed read
 /// is an error and not the defaults, which a save would write over the stored
 /// values.
-pub(crate) async fn effective(state: &AppState) -> Result<SettingsResponse, ApiError> {
+pub(crate) async fn effective(state: &AppState) -> Result<Settings, ApiError> {
     let stored = state.with_db(|db| db.settings()).await?;
     let get = |k: &str| stored.get(k).cloned().filter(|v| !v.trim().is_empty());
-    Ok(SettingsResponse {
+    Ok(Settings {
         engine_path: get("engine_path").or_else(|| state.engine_path.clone()),
         model_url: get("model_url").or_else(|| state.model_url.clone()),
         depth: get("depth")
@@ -46,7 +15,7 @@ pub(crate) async fn effective(state: &AppState) -> Result<SettingsResponse, ApiE
             .unwrap_or(state.default_depth),
         theme: get("theme").unwrap_or_else(|| "look".into()),
         ui_look: get("ui_look")
-            .filter(|v| UI_LOOKS.contains(&v.as_str()))
+            .filter(|v| rbc_wire::UI_LOOKS.contains(&v.as_str()))
             .unwrap_or_else(|| "deep".into()),
         pieces: get("pieces").unwrap_or_else(|| "cburnett".into()),
         board_light: get("board_light").unwrap_or_else(|| "#eeeed2".into()),
@@ -109,69 +78,20 @@ pub(crate) async fn effective(state: &AppState) -> Result<SettingsResponse, ApiE
     })
 }
 
-pub async fn get_settings(
-    State(state): State<AppState>,
-) -> Result<Json<SettingsResponse>, ApiError> {
+pub async fn get_settings(State(state): State<AppState>) -> Result<Json<Settings>, ApiError> {
     Ok(Json(effective(&state).await?))
-}
-
-#[derive(Deserialize)]
-pub struct SettingsInput {
-    #[serde(default)]
-    pub engine_path: Option<String>,
-    #[serde(default)]
-    pub model_url: Option<String>,
-    #[serde(default)]
-    pub depth: Option<u32>,
-    #[serde(default)]
-    pub theme: Option<String>,
-    #[serde(default)]
-    pub ui_look: Option<String>,
-    #[serde(default)]
-    pub pieces: Option<String>,
-    #[serde(default)]
-    pub board_light: Option<String>,
-    #[serde(default)]
-    pub board_dark: Option<String>,
-    #[serde(default)]
-    pub show_coords: Option<bool>,
-    #[serde(default)]
-    pub language: Option<String>,
-    #[serde(default)]
-    pub threads: Option<u32>,
-    #[serde(default)]
-    pub hash_mb: Option<u32>,
-    #[serde(default)]
-    pub syzygy_path: Option<String>,
-    #[serde(default)]
-    pub variant_engine_path: Option<String>,
-    #[serde(default)]
-    pub animate_last_move: Option<bool>,
-    #[serde(default)]
-    pub sound_enabled: Option<bool>,
-    #[serde(default)]
-    pub sound_theme: Option<String>,
-    #[serde(default)]
-    pub sound_volume: Option<u32>,
-    #[serde(default)]
-    pub piece_animation_ms: Option<u32>,
-    #[serde(default)]
-    pub profile_name: Option<String>,
-    #[serde(default)]
-    pub profile_player: Option<String>,
-    #[serde(default)]
-    pub keybinds: Option<String>,
-    #[serde(default)]
-    pub engines: Option<Vec<EngineEntry>>,
 }
 
 pub async fn put_settings(
     State(state): State<AppState>,
     Json(body): Json<SettingsInput>,
-) -> Result<Json<SettingsResponse>, ApiError> {
+) -> Result<Json<Settings>, ApiError> {
     // Everything that can be refused is checked before anything is written.
     let ui_look = body.ui_look.map(|v| v.trim().to_owned());
-    if let Some(look) = ui_look.as_deref().filter(|look| !UI_LOOKS.contains(look)) {
+    if let Some(look) = ui_look
+        .as_deref()
+        .filter(|look| !rbc_wire::UI_LOOKS.contains(look))
+    {
         return Err(ApiError::BadRequest(format!("unknown look: {look}")));
     }
     let keybinds = body

@@ -5,18 +5,7 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 use crate::Db;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Annotation {
-    pub id: i64,
-    pub game_id: i64,
-    pub ply: i64,
-    #[serde(default)]
-    pub path: Option<String>,
-    pub comment: Option<String>,
-    pub nag: Option<i64>,
-    pub shapes: Option<String>,
-}
+use rbc_wire::Annotation;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AnnotationInput {

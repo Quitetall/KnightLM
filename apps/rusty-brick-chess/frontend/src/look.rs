@@ -13,7 +13,7 @@ pub const LOOKS: [(&str, &str); 4] = [
 ];
 
 fn is_look(value: &str) -> bool {
-    LOOKS.iter().any(|(look, _)| *look == value)
+    rbc_wire::UI_LOOKS.contains(&value)
 }
 
 /// The look the page has now (set by the boot script), or the default.
@@ -77,7 +77,13 @@ pub fn reduced_motion() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::animation_preset;
+    use super::{LOOKS, animation_preset};
+
+    /// Settings offers each look the server accepts, and no other.
+    #[test]
+    fn the_looks_offered_are_the_ones_the_server_accepts() {
+        assert_eq!(LOOKS.map(|(look, _)| look), rbc_wire::UI_LOOKS);
+    }
 
     #[test]
     fn a_stored_speed_shows_as_the_nearest_choice() {

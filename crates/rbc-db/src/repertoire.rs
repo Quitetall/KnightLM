@@ -3,12 +3,12 @@
 use anyhow::{Context, Result};
 use knightlm_core::state::START_FEN;
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::{Deserialize, Serialize};
 use shakmaty::{CastlingMode, Position, san::SanPlus, uci::UciMove};
 
 use crate::positions::{normalize_variant, position_key};
 use crate::tree::{check_variation_depth, variant_start};
 use crate::{Db, Refusal};
+use rbc_wire::{Repertoire, RepertoireCard};
 
 /// The longest SM-2 interval (100 years). Without a limit the interval triples
 /// per correct answer until SQLite cannot represent the due date.
@@ -16,30 +16,6 @@ const MAX_INTERVAL_DAYS: f64 = 36_500.0;
 
 const CARD_COLUMNS: &str =
     "id, repertoire_id, fen, uci, san, due_at, interval_days, ease, reviews, lapses";
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Repertoire {
-    pub id: i64,
-    pub name: String,
-    pub color: String,
-    pub cards: i64,
-    pub due: i64,
-    pub created_at: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RepertoireCard {
-    pub id: i64,
-    pub repertoire_id: i64,
-    pub fen: String,
-    pub uci: String,
-    pub san: String,
-    pub due_at: String,
-    pub interval_days: f64,
-    pub ease: f64,
-    pub reviews: i64,
-    pub lapses: i64,
-}
 
 impl Db {
     pub fn create_repertoire(&self, name: &str, color: &str) -> Result<Repertoire> {

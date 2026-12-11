@@ -2,22 +2,10 @@
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{Db, NOW};
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Workspace {
-    pub id: String,
-    pub title: String,
-    pub kind: String,
-    pub position: i64,
-    pub active_board_id: Option<String>,
-    pub created: i64,
-    pub updated: i64,
-    pub archived: bool,
-}
+use rbc_wire::Workspace;
 
 fn workspace_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Workspace> {
     Ok(Workspace {

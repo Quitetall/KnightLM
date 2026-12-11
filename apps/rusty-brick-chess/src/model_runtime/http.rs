@@ -4,14 +4,14 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::State;
-use serde_json::{Value, json};
+use rbc_wire::{BaseModel, RuntimeMode, RuntimeStatus};
 
 use super::{Code, Coded, Runtime, host_target, runtime_for};
 use crate::api::{ApiError, AppState, blocking};
 
 impl Runtime {
     /// The body every route answers with.
-    fn status_json(&self, db: &rbc_db::Db) -> Value {
+    fn status(&self, db: &rbc_db::Db) -> RuntimeStatus {
         let phase = self.phase();
         let python = self.python_info(false);
         let note = if self.config.fake {
@@ -21,21 +21,28 @@ impl Runtime {
         } else {
             "No GPU was found. The model runs on the CPU, so each reply can take tens of seconds."
         };
-        json!({
-            "phase": phase,
-            "mode": if self.config.fake { "fake" } else { "real" },
-            "installed": self.files_installed(),
-            "download_bytes": self.config.manifest.total_bytes(),
-            // What a private Python would add (0 when one is already usable), and whether this
-            // computer has a pinned one to download at all.
-            "python_download_bytes": self.python_download_bytes(false),
-            "python_downloadable": self.config.manifest.python_for(host_target()).is_some(),
-            "python": python,
-            "device_note": note,
-            "dev_source": self.config.dev_base_dir.is_some(),
-            "base": {"repo": self.config.manifest.base.repo, "revision": self.config.manifest.base.revision, "license": self.config.manifest.base.license},
-            "provider_id": self.provider_id(db),
-        })
+        let base = &self.config.manifest.base;
+        RuntimeStatus {
+            phase,
+            mode: if self.config.fake {
+                RuntimeMode::Fake
+            } else {
+                RuntimeMode::Real
+            },
+            installed: self.files_installed(),
+            download_bytes: self.config.manifest.total_bytes(),
+            python_download_bytes: self.python_download_bytes(false),
+            python_downloadable: self.config.manifest.python_for(host_target()).is_some(),
+            python,
+            device_note: note.into(),
+            dev_source: self.config.dev_base_dir.is_some(),
+            base: BaseModel {
+                repo: base.repo.clone(),
+                revision: base.revision.clone(),
+                license: base.license.clone(),
+            },
+            provider_id: self.provider_id(db),
+        }
     }
 }
 
@@ -67,42 +74,40 @@ fn refusal(error: anyhow::Error) -> ApiError {
 }
 
 /// `GET /api/knightlm/runtime`
-pub async fn get_status(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+pub async fn get_status(State(state): State<AppState>) -> Result<Json<RuntimeStatus>, ApiError> {
     let runtime = runtime(&state)?;
-    Ok(Json(
-        blocking(move || runtime.status_json(&state.db)).await?,
-    ))
+    Ok(Json(blocking(move || runtime.status(&state.db)).await?))
 }
 
 /// `POST /api/knightlm/runtime/install` (returns at once; poll the status)
-pub async fn post_install(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+pub async fn post_install(State(state): State<AppState>) -> Result<Json<RuntimeStatus>, ApiError> {
     let runtime = runtime(&state)?;
     blocking(move || {
         runtime.install()?;
-        Ok(Json(runtime.status_json(&state.db)))
+        Ok(Json(runtime.status(&state.db)))
     })
     .await?
     .map_err(refusal)
 }
 
 /// `POST /api/knightlm/runtime/start` (waits until the server answers, then registers it)
-pub async fn post_start(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+pub async fn post_start(State(state): State<AppState>) -> Result<Json<RuntimeStatus>, ApiError> {
     let runtime = runtime(&state)?;
     blocking(move || {
         runtime.start(&state.db)?;
-        Ok(Json(runtime.status_json(&state.db)))
+        Ok(Json(runtime.status(&state.db)))
     })
     .await?
     .map_err(refusal)
 }
 
 /// `POST /api/knightlm/runtime/stop`
-pub async fn post_stop(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+pub async fn post_stop(State(state): State<AppState>) -> Result<Json<RuntimeStatus>, ApiError> {
     let runtime = runtime(&state)?;
     Ok(Json(
         blocking(move || {
             runtime.stop();
-            runtime.status_json(&state.db)
+            runtime.status(&state.db)
         })
         .await?,
     ))

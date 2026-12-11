@@ -447,7 +447,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
         error.set(String::new());
         // Outlives the view: a write is finished even if the view closes.
         spawn_detached(async move {
-            match ai_api::create_ai_session(&title, "chat").await {
+            match ai_api::create_ai_session(&title, rbc_wire::SessionMode::Chat).await {
                 Ok(session) => {
                     let id = session.id.clone();
                     sessions.update(|list| list.insert(0, session));
@@ -694,7 +694,13 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
         let fen = fen.get();
         let fen = (!fen.trim().is_empty()).then_some(fen);
         tasks.spawn(async move {
-            let answer = ai_api::compile_context(fen.as_deref(), "chat", None, "chat-v1").await;
+            let answer = ai_api::compile_context(
+                fen.as_deref(),
+                rbc_wire::SessionMode::Chat,
+                None,
+                "chat-v1",
+            )
+            .await;
             if !ticket.current() {
                 return;
             }
@@ -1267,7 +1273,8 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                                     let msg = approvals_msg;
                                                     // Outlives the view: a write is finished even if the view closes.
                                                     spawn_detached(async move {
-                                                        if let Err(error) = ai_api::set_ai_permissions(&id, &scopes).await {
+                                                        let in_app: Vec<_> = scopes.iter().filter_map(|scope| rbc_wire::PermissionScope::parse(scope)).collect();
+                                                        if let Err(error) = ai_api::set_ai_permissions(&id, &in_app).await {
                                                             msg.set(error);
                                                         }
                                                     });
@@ -1698,12 +1705,12 @@ mod tests {
     use super::*;
 
     fn turn(seq: i64, role: &str, context_sha256: &str) -> ai_api::AiTurnInfo {
-        serde_json::from_value(serde_json::json!({
-            "seq": seq,
-            "role": role,
-            "context_sha256": context_sha256,
-        }))
-        .expect("a turn")
+        ai_api::AiTurnInfo {
+            seq,
+            role: role.to_owned(),
+            context_sha256: context_sha256.to_owned(),
+            ..Default::default()
+        }
     }
 
     /// A replay answer is shown only while the turn it re-ran is still the

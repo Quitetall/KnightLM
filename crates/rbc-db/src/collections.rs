@@ -2,17 +2,9 @@
 
 use anyhow::Result;
 use rusqlite::params;
-use serde::{Deserialize, Serialize};
 
 use crate::{Db, Refusal};
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Collection {
-    pub id: i64,
-    pub name: String,
-    pub description: Option<String>,
-    pub games: i64,
-}
+use rbc_wire::Collection;
 
 impl Db {
     pub fn collections(&self) -> Result<Vec<Collection>> {

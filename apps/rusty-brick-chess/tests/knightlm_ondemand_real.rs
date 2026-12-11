@@ -15,7 +15,8 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use rusty_brick_chess::model_runtime::{Config, Manifest, Phase, install_runtime};
+use rbc_wire::Phase;
+use rusty_brick_chess::model_runtime::{Config, Manifest, install_runtime};
 
 #[test]
 #[ignore = "downloads Python, about 1 GB of packages and about 1 GB of weights"]

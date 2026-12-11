@@ -8,31 +8,8 @@
 //! function that touches one, and it returns the value to the caller without
 //! recording it anywhere.
 
+use rbc_wire::ModelCard;
 use serde::{Deserialize, Serialize};
-
-/// What a model can do, as far as this build cares.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
-pub struct ModelCard {
-    pub id: String,
-    #[serde(default)]
-    pub context: Option<u32>,
-    /// Whether the model accepts images. Derived from the id when the endpoint
-    /// does not say: providers report a list of ids and nothing else.
-    #[serde(default)]
-    pub vision: bool,
-    /// Whether the model can be asked to think before answering.
-    #[serde(default)]
-    pub reasoning: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LocalEndpoint {
-    pub label: String,
-    pub base_url: String,
-    /// True when a models list actually came back.
-    pub responding: bool,
-    pub models: Vec<String>,
-}
 
 /// Guess capabilities from an id, because `/v1/models` returns little else.
 pub fn capabilities_of(id: &str) -> ModelCard {

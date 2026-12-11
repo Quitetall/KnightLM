@@ -1,21 +1,9 @@
 use super::*;
+use rbc_wire::{AddTreeMove, PgnText, TreeMoveAdded, TreePath, TruncateMoves};
 
 #[derive(Deserialize)]
 pub struct ProfileQuery {
     pub player: String,
-}
-
-#[derive(Serialize)]
-pub struct Profile {
-    pub name: String,
-    pub games: i64,
-    pub as_white: i64,
-    pub as_black: i64,
-    pub wins: i64,
-    pub draws: i64,
-    pub losses: i64,
-    pub unfinished: i64,
-    pub score_pct: f32,
 }
 
 pub async fn profile(
@@ -85,39 +73,21 @@ pub async fn update_game(
     edited(&state, id, move |db| db.update_tags(id, &tags)).await
 }
 
-#[derive(Deserialize)]
-pub struct TreeBody {
-    pub pgn: String,
-}
-
-#[derive(Deserialize)]
-pub struct PathBody {
-    pub path: String,
-}
-
-#[derive(Deserialize)]
-pub struct AddMoveBody {
-    pub parent: String,
-    pub san: String,
-    #[serde(default)]
-    pub clock: Option<String>,
-}
-
 pub async fn add_tree_move(
     State(state): State<AppState>,
     Path(id): Path<i64>,
-    Json(body): Json<AddMoveBody>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+    Json(body): Json<AddTreeMove>,
+) -> Result<Json<TreeMoveAdded>, ApiError> {
     let (game, path) = state
         .with_db(move |db| db.add_tree_move(id, &body.parent, &body.san, body.clock.as_deref()))
         .await?;
-    Ok(Json(serde_json::json!({ "game": game, "path": path })))
+    Ok(Json(TreeMoveAdded { game, path }))
 }
 
 pub async fn update_tree(
     State(state): State<AppState>,
     Path(id): Path<i64>,
-    Json(body): Json<TreeBody>,
+    Json(body): Json<PgnText>,
 ) -> Result<Json<Game>, ApiError> {
     edited(&state, id, move |db| db.update_pgn_tree(id, &body.pgn)).await
 }
@@ -125,7 +95,7 @@ pub async fn update_tree(
 pub async fn delete_tree_node(
     State(state): State<AppState>,
     Path(id): Path<i64>,
-    Json(body): Json<PathBody>,
+    Json(body): Json<TreePath>,
 ) -> Result<Json<Game>, ApiError> {
     edited(&state, id, move |db| db.delete_tree_node(id, &body.path)).await
 }
@@ -133,20 +103,15 @@ pub async fn delete_tree_node(
 pub async fn promote_variation(
     State(state): State<AppState>,
     Path(id): Path<i64>,
-    Json(body): Json<PathBody>,
+    Json(body): Json<TreePath>,
 ) -> Result<Json<Game>, ApiError> {
     edited(&state, id, move |db| db.promote_variation(id, &body.path)).await
-}
-
-#[derive(Deserialize)]
-pub struct TruncateBody {
-    pub ply: usize,
 }
 
 pub async fn truncate_moves(
     State(state): State<AppState>,
     Path(id): Path<i64>,
-    Json(body): Json<TruncateBody>,
+    Json(body): Json<TruncateMoves>,
 ) -> Result<Json<Game>, ApiError> {
     edited(&state, id, move |db| db.truncate_mainline(id, body.ply)).await
 }

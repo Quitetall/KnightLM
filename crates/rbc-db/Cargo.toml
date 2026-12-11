@@ -15,6 +15,7 @@ shakmaty.workspace = true
 uuid.workspace = true
 knightlm-notation = { path = "../notation" }
 knightlm-core = { path = "../core" }
+rbc-wire = { path = "../rbc-wire" }
 
 [dev-dependencies]
 rusqlite = { version = "0.43", features = ["trace"] }

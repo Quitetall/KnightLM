@@ -3,23 +3,10 @@
 
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 use crate::Db;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PlayerRow {
-    pub name: String,
-    pub elo: Option<i32>,
-    pub games: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct EventRow {
-    pub name: String,
-    pub games: i64,
-}
+use rbc_wire::{EventRow, PlayerRow, Stats};
 
 impl Db {
     pub fn build_catalogs(&self) -> Result<()> {
@@ -81,21 +68,6 @@ impl Db {
             top_events,
         })
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Stats {
-    pub games: i64,
-    pub white_wins: i64,
-    pub draws: i64,
-    pub black_wins: i64,
-    pub unfinished: i64,
-    pub players: i64,
-    pub events: i64,
-    pub collections: i64,
-    pub puzzles: i64,
-    pub top_players: Vec<PlayerRow>,
-    pub top_events: Vec<EventRow>,
 }
 
 /// The names one game puts in the player and event catalogs.

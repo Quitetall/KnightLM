@@ -2,15 +2,8 @@
 
 use super::*;
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct Puzzle {
-    pub id: String,
-    pub fen: String,
-    pub moves: String,
-    pub moves_san: String,
-    pub rating: i32,
-    pub themes: Option<String>,
-}
+use rbc_wire::{Imported, PuzzleCsv, PuzzleRated, PuzzleTry};
+pub use rbc_wire::{Puzzle, PuzzleAttempt, ThemeCount};
 
 pub async fn next_puzzle(
     rating: Option<i32>,
@@ -28,45 +21,24 @@ pub async fn next_puzzle(
     get(&url).json().await
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct ThemeCount {
-    pub theme: String,
-    pub count: i64,
-}
-
 pub async fn puzzle_themes() -> Result<Vec<ThemeCount>, String> {
     get("/api/puzzles/themes").json().await
 }
 
 pub async fn puzzle_attempt(puzzle_id: &str, solved: bool) -> Result<(i32, i32), String> {
-    let body = json!({
-        "puzzle_id": puzzle_id,
-        "solved": solved,
-    });
-    let v: Value = post("/api/puzzles/attempt", &body).json().await?;
-    Ok((
-        v["rating_before"].as_i64().unwrap_or(0) as i32,
-        v["rating_after"].as_i64().unwrap_or(0) as i32,
-    ))
+    let body = PuzzleTry {
+        puzzle_id: puzzle_id.into(),
+        solved,
+    };
+    let rated: PuzzleRated = post("/api/puzzles/attempt", &body).json().await?;
+    Ok((rated.rating_before, rated.rating_after))
 }
 
 pub async fn import_puzzles(csv: &str) -> Result<usize, String> {
-    #[derive(Deserialize)]
-    struct Imported {
-        imported: usize,
-    }
-    let r: Imported = post("/api/puzzles/import", &json!({ "csv": csv }))
+    let done: Imported = post("/api/puzzles/import", &PuzzleCsv { csv: csv.into() })
         .json()
         .await?;
-    Ok(r.imported)
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct PuzzleAttempt {
-    pub puzzle_id: String,
-    pub solved: bool,
-    pub rating_before: i32,
-    pub rating_after: i32,
+    Ok(done.imported)
 }
 
 pub async fn puzzle_attempts(limit: u32) -> Result<Vec<PuzzleAttempt>, String> {

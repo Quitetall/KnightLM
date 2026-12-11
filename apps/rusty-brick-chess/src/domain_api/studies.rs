@@ -1,13 +1,10 @@
 use knightlm_core::state::START_FEN;
 
 use super::*;
-
-#[derive(Deserialize)]
-pub struct CreateStudy {
-    pub title: String,
-    #[serde(default)]
-    pub description_md: String,
-}
+use rbc_wire::{
+    CreateChapter, CreateStudy, NewChapterBoard, PrimaryBoard, PublishStudy, ReorderChapters,
+    SetProgress, UpdateChapter, UpdateStudy,
+};
 
 pub async fn list_studies(State(state): State<AppState>) -> Result<Json<Vec<Study>>, ApiError> {
     Ok(Json(state.with_db(|db| db.studies()).await?))
@@ -31,16 +28,6 @@ pub async fn list_chapters(
     Ok(Json(state.with_db(move |db| db.chapters(&id)).await?))
 }
 
-#[derive(Deserialize)]
-pub struct CreateChapter {
-    pub title: String,
-    /// Defaults to the start position.
-    #[serde(default)]
-    pub start_fen: Option<String>,
-    #[serde(default)]
-    pub notes_md: String,
-}
-
 pub async fn create_chapter(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -59,11 +46,6 @@ pub async fn create_chapter(
         "chapter": chapter,
         "board": board,
     })))
-}
-
-#[derive(Deserialize)]
-pub struct PublishStudy {
-    pub expected_version: i64,
 }
 
 pub async fn publish_study(
@@ -92,7 +74,7 @@ pub struct ProgressQuery {
 }
 
 fn default_user() -> String {
-    "local".into()
+    rbc_wire::DEFAULT_READER.into()
 }
 
 pub async fn get_progress(
@@ -107,26 +89,10 @@ pub async fn get_progress(
     ))
 }
 
-#[derive(Deserialize)]
-pub struct ProgressBody {
-    pub chapter_id: String,
-    pub board_id: String,
-    #[serde(default = "default_user")]
-    pub user: String,
-    #[serde(default)]
-    pub completed: bool,
-    #[serde(default)]
-    pub attempts: i64,
-    pub score: Option<f64>,
-    #[serde(default)]
-    pub hints: i64,
-    pub mastery: Option<f64>,
-}
-
 pub async fn put_progress(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    Json(body): Json<ProgressBody>,
+    Json(body): Json<SetProgress>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     state
         .with_db(move |db| {
@@ -147,14 +113,6 @@ pub async fn put_progress(
 }
 
 // --- studies: editor operations -------------------------------------------
-
-/// A study's own fields; an absent one is left as it is.
-#[derive(Deserialize)]
-pub struct UpdateStudy {
-    pub title: Option<String>,
-    pub description_md: Option<String>,
-    pub tags: Option<Vec<String>>,
-}
 
 /// `PUT /api/studies/{id}` — a study's own fields.
 pub async fn update_study(
@@ -183,13 +141,6 @@ pub async fn delete_study(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let removed = state.with_db(move |db| db.delete_study(&id)).await?;
     Ok(Json(serde_json::json!({ "removed": removed })))
-}
-
-/// A chapter's title and notes; an absent one is left as it is.
-#[derive(Deserialize)]
-pub struct UpdateChapter {
-    pub title: Option<String>,
-    pub notes_md: Option<String>,
 }
 
 /// `PUT /api/studies/{id}/chapters/{chapter_id}` — title and notes.
@@ -235,11 +186,6 @@ pub async fn duplicate_chapter(
     ))
 }
 
-#[derive(Deserialize)]
-pub struct ReorderChapters {
-    pub chapter_ids: Vec<String>,
-}
-
 /// `POST /api/studies/{id}/chapters/reorder` — the listed chapters first, the
 /// rest after them in their order.
 pub async fn reorder_chapters(
@@ -256,21 +202,10 @@ pub async fn reorder_chapters(
     Ok(Json(serde_json::json!({ "chapter_ids": chapter_ids })))
 }
 
-/// `POST /api/studies/{id}/chapters/{chapter_id}/boards` — a board in the strip.
-#[derive(serde::Deserialize)]
-pub struct ChapterBoardBody {
-    #[serde(default)]
-    pub title: Option<String>,
-    #[serde(default)]
-    pub fen: Option<String>,
-    #[serde(default)]
-    pub content_json: Option<String>,
-}
-
 pub async fn add_chapter_board(
     State(state): State<AppState>,
     Path((id, chapter_id)): Path<(String, String)>,
-    Json(body): Json<ChapterBoardBody>,
+    Json(body): Json<NewChapterBoard>,
 ) -> Result<Json<rbc_db::Board>, ApiError> {
     let title = body.title.unwrap_or_else(|| "Board".to_string());
     let fen = body.fen.unwrap_or_else(|| START_FEN.to_string());
@@ -282,16 +217,11 @@ pub async fn add_chapter_board(
     ))
 }
 
-#[derive(Deserialize)]
-pub struct SetPrimary {
-    pub board_id: String,
-}
-
 /// `POST /api/studies/{id}/chapters/{chapter_id}/primary`.
 pub async fn set_chapter_primary(
     State(state): State<AppState>,
     Path((id, chapter_id)): Path<(String, String)>,
-    Json(body): Json<SetPrimary>,
+    Json(body): Json<PrimaryBoard>,
 ) -> Result<Json<rbc_db::Chapter>, ApiError> {
     Ok(Json(
         state

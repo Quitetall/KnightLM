@@ -8,6 +8,7 @@ use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
 
 use crate::Db;
+pub use rbc_wire::StandingRow;
 
 /// A stored tournament.
 #[derive(Debug, Clone, PartialEq)]
@@ -29,17 +30,6 @@ fn tournament_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TournamentRow> {
         status: row.get(3)?,
         state_json: row.get(4)?,
     })
-}
-
-/// One projected standing.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct StandingRow {
-    pub competitor: String,
-    pub points: f64,
-    pub played: i64,
-    pub wins: i64,
-    pub buchholz: f64,
-    pub sonneborn_berger: f64,
 }
 
 impl Db {

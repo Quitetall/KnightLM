@@ -1,32 +1,27 @@
 use super::*;
+use rbc_wire::{CreateMatch, PlayMove, Resign, Side};
 
-#[derive(Deserialize)]
-pub struct CreateMatch {
-    pub config: MatchConfig,
-    pub session_id: Option<String>,
-}
-
-pub(super) fn match_payload(id: &str, game: &Match) -> serde_json::Value {
-    serde_json::json!({
-        "id": id,
-        "tournament": id.starts_with("tour-"),
-        "state": game.state(),
-        "white": &game.config().white,
-        "black": &game.config().black,
-        "fen": game.fen(),
-        "turn": if game.turn() == shakmaty::Color::White { "white" } else { "black" },
-        "moves": game.moves(),
-        "legal_moves": game.legal_moves(),
-        "result": game.result(),
-        "clock": game.clock(),
-        "pgn": game.pgn(),
-    })
+pub(super) fn match_payload(id: &str, game: &Match) -> rbc_wire::MatchView {
+    rbc_wire::MatchView {
+        id: id.to_owned(),
+        tournament: id.starts_with("tour-"),
+        state: game.state().clone(),
+        white: game.config().white.clone(),
+        black: game.config().black.clone(),
+        fen: game.fen(),
+        turn: rbc_ai::game::side(game.turn()),
+        moves: game.moves().to_vec(),
+        legal_moves: game.legal_moves(),
+        result: game.result().cloned(),
+        clock: game.clock().copied(),
+        pgn: game.pgn(),
+    }
 }
 
 pub async fn create_match(
     State(state): State<AppState>,
     Json(body): Json<CreateMatch>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<rbc_wire::MatchView>, ApiError> {
     let ruleset = &body.config.ruleset;
     if ruleset != rbc_ai::game::STANDARD_RULESET {
         return Err(ApiError::BadRequest(format!(
@@ -93,21 +88,16 @@ pub(super) async fn interactive_match(
 pub async fn get_match(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<rbc_wire::MatchView>, ApiError> {
     let row = stored_match(&state, &id).await?;
     Ok(Json(match_payload(&row.id, &stored_game(&row)?)))
-}
-
-#[derive(Deserialize)]
-pub struct MatchMoveBody {
-    pub mv: String,
 }
 
 pub async fn play_match_move(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    Json(body): Json<MatchMoveBody>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+    Json(body): Json<PlayMove>,
+) -> Result<Json<rbc_wire::MatchView>, ApiError> {
     let (row, mut game) = interactive_match(&state, &id).await?;
     // A timed match is charged against the wall clock; an untimed one ignores
     // the timestamp entirely.
@@ -124,7 +114,7 @@ pub async fn play_match_move(
 pub async fn engine_match_move(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<rbc_wire::MatchView>, ApiError> {
     let (row, mut game) = interactive_match(&state, &id).await?;
     if game.result().is_some() {
         return Err(ApiError::BadRequest("the game is over".into()));
@@ -154,7 +144,7 @@ pub async fn engine_match_move(
 pub async fn draw_match(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<rbc_wire::MatchView>, ApiError> {
     let (row, mut game) = interactive_match(&state, &id).await?;
     let both_people = matches!(game.config().white, Player::Human { .. })
         && matches!(game.config().black, Player::Human { .. });
@@ -178,7 +168,7 @@ pub async fn draw_match(
 pub async fn tick_match(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<rbc_wire::MatchView>, ApiError> {
     let (row, mut game) = interactive_match(&state, &id).await?;
     if game.clock().is_some() && game.result().is_none() {
         game.tick(now_ms());
@@ -187,21 +177,15 @@ pub async fn tick_match(
     Ok(Json(match_payload(&id, &game)))
 }
 
-#[derive(Deserialize)]
-pub struct ResignBody {
-    pub color: String,
-}
-
 pub async fn resign_match(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    Json(body): Json<ResignBody>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+    Json(body): Json<Resign>,
+) -> Result<Json<rbc_wire::MatchView>, ApiError> {
     let (row, mut game) = interactive_match(&state, &id).await?;
-    let color = match body.color.as_str() {
-        "white" => shakmaty::Color::White,
-        "black" => shakmaty::Color::Black,
-        other => return Err(ApiError::BadRequest(format!("unknown colour {other}"))),
+    let color = match body.color {
+        Side::White => shakmaty::Color::White,
+        Side::Black => shakmaty::Color::Black,
     };
     // Charging the clock before resigning keeps the recorded time honest.
     game.tick(now_ms());
@@ -259,19 +243,6 @@ pub(super) async fn save_match_after(
             "The game changed while this move was being made, so it was not saved. Reload the game.".into(),
         ))
     }
-}
-
-#[derive(Deserialize)]
-pub struct MatchChatBody {
-    pub message: String,
-    /// The coach model for this message; defaults to the stored coach seat, then
-    /// the seat that is playing.
-    #[serde(default)]
-    pub coach: Option<crate::provider_api::SeatRef>,
-    #[serde(default)]
-    pub summary: Option<String>,
-    #[serde(default)]
-    pub history: Vec<ChatEntry>,
 }
 
 /// `GET /api/ai/matches`

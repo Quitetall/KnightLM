@@ -12,6 +12,7 @@ use rbc_db::{
     Annotation, AnnotationInput, Collection, Db, EventRow, Game, GameQuery, GameTags, PlayerRow,
     QueryResponse,
 };
+use rbc_wire::{DatabaseInfo, EngineEntry, Profile, Settings, TablebaseReply, ThemeCount};
 use serde::{Deserialize, Serialize};
 use shakmaty::{
     CastlingMode, Chess, EnPassantMode, Position, fen::Fen, san::SanPlus, uci::UciMove,
@@ -236,16 +237,6 @@ pub async fn health(State(state): State<AppState>) -> Json<serde_json::Value> {
     }))
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct EngineEntry {
-    pub name: String,
-    pub path: String,
-    /// UCI options applied when this engine is spawned (Hash, Threads,
-    /// MultiPV, SyzygyPath, Skill Level, UCI_Elo, ...).
-    #[serde(default)]
-    pub options: BTreeMap<String, String>,
-}
-
 fn variant_uci(name: &str) -> Option<&'static str> {
     match name {
         "atomic" => Some("atomic"),
@@ -270,11 +261,7 @@ fn apply_entry_options(options: &mut knightlm_engine::EngineOptions, entry: Opti
     }
 }
 
-fn engine_options(
-    settings: &SettingsResponse,
-    fen: &str,
-    variant: &str,
-) -> knightlm_engine::EngineOptions {
+fn engine_options(settings: &Settings, fen: &str, variant: &str) -> knightlm_engine::EngineOptions {
     let canonical = rbc_db::normalize_variant(Some(variant));
     let chess960 = canonical == "chess960"
         || knightlm_core::state::parse_chess(fen)
@@ -324,7 +311,7 @@ const NO_VARIANT_ENGINE: &str = "configure a variant-capable engine (e.g. Fairy-
 /// one, else the variant engine for a variant and the default engine for chess.
 /// The position passes [`check_position`] first.
 fn engine_for(
-    settings: &SettingsResponse,
+    settings: &Settings,
     fen: &str,
     variant: &str,
     entry: Option<&EngineEntry>,
@@ -428,6 +415,7 @@ fn negate(e: Eval) -> Eval {
 mod tests {
     use super::*;
     use rbc_db::Refusal;
+    use rbc_wire::{AnalyzeBody, Engines};
 
     /// A refusal keeps its kind through added context, and only a refusal does.
     #[test]
@@ -617,7 +605,7 @@ mod tests {
         state.model_url = Some(format!("http://{}/", listener.local_addr().unwrap()));
         let app = axum::Router::new().route("/", axum::routing::post(model));
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let body = ChatBody {
+        let body = rbc_wire::DockChat {
             message: "what is best here?".into(),
             fen: None,
             depth: Some(1),

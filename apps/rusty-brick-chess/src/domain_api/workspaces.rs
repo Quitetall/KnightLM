@@ -1,15 +1,5 @@
 use super::*;
-
-#[derive(Deserialize)]
-pub struct CreateWorkspace {
-    pub title: String,
-    #[serde(default = "default_workspace_kind")]
-    pub kind: String,
-}
-
-fn default_workspace_kind() -> String {
-    "analysis".into()
-}
+use rbc_wire::{CopyBoard, CreateBoard, CreateWorkspace, ReparentBoard, UpdateBoard};
 
 pub async fn list_workspaces(
     State(state): State<AppState>,
@@ -26,26 +16,6 @@ pub async fn create_workspace(
             .with_db(move |db| db.create_workspace(&body.title, &body.kind))
             .await?,
     ))
-}
-
-#[derive(Deserialize)]
-pub struct CreateBoard {
-    pub parent_kind: String,
-    pub parent_id: String,
-    #[serde(default = "default_board_kind")]
-    pub kind: String,
-    pub title: String,
-    pub start_fen: String,
-    #[serde(default = "default_content")]
-    pub content_json: String,
-}
-
-fn default_board_kind() -> String {
-    "analysis".into()
-}
-
-fn default_content() -> String {
-    "{}".into()
 }
 
 pub async fn list_boards(
@@ -88,12 +58,6 @@ pub async fn get_board(
         .ok_or(ApiError::NotFound)
 }
 
-#[derive(Deserialize)]
-pub struct UpdateBoard {
-    pub expected_revision: i64,
-    pub content_json: String,
-}
-
 pub async fn update_board(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -104,13 +68,6 @@ pub async fn update_board(
         .await?
         .map(Json)
         .map_err(write_error)
-}
-
-#[derive(Deserialize, Default)]
-pub struct CopyBoard {
-    pub parent_kind: Option<String>,
-    pub parent_id: Option<String>,
-    pub title: Option<String>,
 }
 
 pub async fn copy_board(
@@ -130,14 +87,6 @@ pub async fn copy_board(
             })
             .await?,
     ))
-}
-
-#[derive(Deserialize)]
-pub struct ReparentBoard {
-    pub parent_kind: String,
-    pub parent_id: String,
-    /// The revision the caller saw; a board that moved on is a conflict.
-    pub expected_revision: i64,
 }
 
 /// Move a board to another parent.

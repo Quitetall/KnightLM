@@ -16,6 +16,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::game::pgn_tag;
+pub use rbc_wire::Outcome;
 
 /// Which tournament this is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -67,46 +68,6 @@ impl Entrant {
 pub struct Pairing {
     pub white: String,
     pub black: String,
-}
-
-/// The result of a game, from white's side.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum Outcome {
-    White,
-    Black,
-    Draw,
-}
-
-impl Outcome {
-    /// White's score.
-    pub const fn white_score(self) -> f64 {
-        match self {
-            Self::White => 1.0,
-            Self::Draw => 0.5,
-            Self::Black => 0.0,
-        }
-    }
-
-    /// Black's score.
-    pub const fn black_score(self) -> f64 {
-        1.0 - self.white_score()
-    }
-
-    /// The PGN result token.
-    pub const fn pgn(self) -> &'static str {
-        match self {
-            Self::White => "1-0",
-            Self::Black => "0-1",
-            Self::Draw => "1/2-1/2",
-        }
-    }
-
-    /// The outcome a PGN result token names; `None` for `*` and anything else.
-    pub fn from_pgn(token: &str) -> Option<Self> {
-        [Self::White, Self::Black, Self::Draw]
-            .into_iter()
-            .find(|outcome| outcome.pgn() == token)
-    }
 }
 
 /// A finished or pending game.

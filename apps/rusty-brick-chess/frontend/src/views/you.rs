@@ -4,7 +4,7 @@
 
 use crate::latest::Tasks;
 use leptos::prelude::*;
-use serde_json::Value;
+use rbc_wire::{MatchView, Player, Side};
 use wasm_bindgen::JsCast;
 
 use crate::ai_api;
@@ -37,7 +37,7 @@ struct Page {
     tasks: Tasks,
     you: RwSignal<Option<Result<You, String>>>,
     /// An unfinished game, as the match API gives it.
-    live: RwSignal<Option<Value>>,
+    live: RwSignal<Option<MatchView>>,
     study: RwSignal<Option<InStudy>>,
     solved: RwSignal<Solved>,
     /// The mistake open in the solver, if any.
@@ -72,21 +72,21 @@ impl Page {
             let Ok(rows) = ai_api::list_ai_matches().await else {
                 return;
             };
-            let human = |row: &Value, key: &str| {
-                row[key]
-                    .as_str()
-                    .and_then(|json| serde_json::from_str::<Value>(json).ok())
-                    .is_some_and(|seat| seat["kind"] == "human")
+            let human = |json: &str| {
+                matches!(
+                    serde_json::from_str::<Player>(json),
+                    Ok(Player::Human { .. })
+                )
             };
             let open = rows.iter().filter(|row| {
-                row["ended"].is_null() && (human(row, "white_json") || human(row, "black_json"))
+                row.ended.is_none() && (human(&row.white_json) || human(&row.black_json))
             });
-            for id in open.filter_map(|row| row["id"].as_str()).take(LOOK_AT) {
+            for id in open.map(|row| row.id.as_str()).take(LOOK_AT) {
                 let Ok(game) = ai_api::get_ai_match(id).await else {
                     continue;
                 };
-                let begun = game["moves"].as_array().is_some_and(|m| !m.is_empty());
-                let playable = game["tournament"] != true && game["result"].is_null();
+                let begun = !game.moves.is_empty();
+                let playable = !game.tournament && game.result.is_none();
                 if begun && playable {
                     self.live.set(Some(game));
                     return;
@@ -184,24 +184,20 @@ fn hero(page: Page, last: Option<YourGame>) -> AnyView {
         }
         .into_any();
     };
-    let id = game["id"].as_str().unwrap_or("").to_owned();
-    let title = format!(
-        "{} – {}",
-        seat_name(&game["white"]),
-        seat_name(&game["black"])
-    );
-    let number = (game["moves"].as_array().map_or(0, Vec::len) / 2 + 1).to_string();
-    let turn = match (your_color(&game), game["turn"].as_str()) {
-        (Some(you), Some(turn)) if you == turn => "you.move_yours",
-        (Some(_), _) => "you.move_theirs",
-        (None, Some("black")) => "you.move_black",
-        _ => "you.move_white",
+    let id = game.id.clone();
+    let title = format!("{} – {}", seat_name(&game.white), seat_name(&game.black));
+    let number = (game.moves.len() / 2 + 1).to_string();
+    let turn = match your_color(&game) {
+        Some(you) if you == game.turn.as_str() => "you.move_yours",
+        Some(_) => "you.move_theirs",
+        None if game.turn == Side::Black => "you.move_black",
+        None => "you.move_white",
     };
     debug_assert!(is_local(&game) || your_color(&game).is_some());
     view! {
         <div class="home-card home-hero-game">
             {still_board(
-                game["fen"].as_str().unwrap_or_default().to_owned(),
+                game.fen.clone(),
                 orientation(&game, false),
             )}
             <div>

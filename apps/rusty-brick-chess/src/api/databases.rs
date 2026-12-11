@@ -1,12 +1,5 @@
 use super::*;
 
-#[derive(Serialize)]
-pub struct DatabaseInfo {
-    pub name: String,
-    pub path: String,
-    pub current: bool,
-}
-
 pub(super) fn canonical(path: &std::path::Path) -> String {
     std::fs::canonicalize(path)
         .unwrap_or_else(|_| path.to_path_buf())
@@ -38,11 +31,6 @@ pub async fn databases(State(state): State<AppState>) -> Result<Json<Vec<Databas
     Ok(Json(out))
 }
 
-#[derive(Deserialize)]
-pub struct DatabaseBody {
-    pub name: String,
-}
-
 /// Whether `name` (trimmed) can name a database. It becomes `<name>.db` in the
 /// database folder, so it may hold nothing that leads out of it.
 pub fn database_name_ok(name: &str) -> bool {
@@ -64,7 +52,7 @@ fn database_path(state: &AppState, name: &str) -> Result<std::path::PathBuf, Api
 
 pub async fn create_database(
     State(state): State<AppState>,
-    Json(body): Json<DatabaseBody>,
+    Json(body): Json<rbc_wire::Named>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let path = database_path(&state, &body.name)?;
     let _action = state.tournament_actions.lock().await;
@@ -79,7 +67,7 @@ pub async fn create_database(
 
 pub async fn switch_database(
     State(state): State<AppState>,
-    Json(body): Json<DatabaseBody>,
+    Json(body): Json<rbc_wire::Named>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let path = database_path(&state, &body.name)?;
     if !path.exists() {

@@ -2,18 +2,13 @@
 //! named, how clocks read, and what a finished game says. No signals, no I/O,
 //! so all of it is unit-tested on the host.
 
-use serde_json::{Value, json};
+use rbc_wire::{MatchConfig, MatchView, Outcome, Player, Side, TimeControl, WatchSettings};
 
 pub use crate::model::START_FEN;
-/// The built-in test bot: random legal moves, always available.
-pub const BOT_PROVIDER: &str = "local:rbc-test-bot";
-pub const BOT_MODEL: &str = "rbc-test-bot";
-/// KnightLM as served by a running LAMU.
-pub const LAMU_KNIGHTLM: &str = "knightlm-smolvlm-500m";
-
-/// Stockfish's `UCI_Elo` range; the server clamps to the same bounds.
-pub const ELO_MIN: u32 = 1320;
-pub const ELO_MAX: u32 = 3190;
+pub use rbc_wire::{
+    ENGINE_ELO_MAX as ELO_MAX, ENGINE_ELO_MIN as ELO_MIN, LAMU_KNIGHTLM_MODEL as LAMU_KNIGHTLM,
+    LAMU_PROVIDER, TEST_BOT_MODEL as BOT_MODEL, TEST_BOT_PROVIDER as BOT_PROVIDER,
+};
 pub const ELO_DEFAULT: u32 = 1500;
 
 /// Who sits across the board.
@@ -58,14 +53,15 @@ pub const TIME_CONTROLS: [(&str, Option<(u64, u64)>); 7] = [
     ("none", None),
 ];
 
-/// The `time_control` field of a match config, or `null` for no clock.
-pub fn time_control(label: &str) -> Value {
+/// The time control a label names, or `None` for no clock.
+pub fn time_control(label: &str) -> Option<TimeControl> {
     TIME_CONTROLS
         .iter()
         .find(|(known, _)| *known == label)
         .and_then(|(_, control)| *control)
-        .map_or(Value::Null, |(minutes, increment)| {
-            json!({"initial_ms": minutes * 60_000, "increment_ms": increment * 1_000})
+        .map(|(minutes, increment)| TimeControl {
+            initial_ms: minutes * 60_000,
+            increment_ms: increment * 1_000,
         })
 }
 
@@ -79,16 +75,22 @@ pub fn time_for(opponent: Opponent, label: &'static str) -> &'static str {
     }
 }
 
-pub fn person(name: &str) -> Value {
-    json!({"kind": "human", "name": name})
+pub fn person(name: &str) -> Player {
+    Player::Human { name: name.into() }
 }
 
-pub fn engine_seat(elo: u32) -> Value {
-    json!({"kind": "engine", "engine": "", "elo": elo.clamp(ELO_MIN, ELO_MAX)})
+pub fn engine_seat(elo: u32) -> Player {
+    Player::Engine {
+        engine: String::new(),
+        elo: Some(elo.clamp(ELO_MIN, ELO_MAX)),
+    }
 }
 
-pub fn model_seat(provider: &str, model: &str) -> Value {
-    json!({"kind": "model", "provider": provider, "model": model})
+pub fn model_seat(provider: &str, model: &str) -> Player {
+    Player::Model {
+        provider: provider.into(),
+        model: model.into(),
+    }
 }
 
 /// The match config a setup describes. `you_play` is "white" or "black";
@@ -96,62 +98,63 @@ pub fn model_seat(provider: &str, model: &str) -> Value {
 /// where both seats are people named after their colours).
 pub fn match_config(
     opponent: Opponent,
-    opponent_seat: Value,
+    opponent_seat: Player,
     you_play: &str,
     time_label: &str,
-) -> Value {
+) -> MatchConfig {
     let (white, black) = match opponent {
         Opponent::Person => (person("White"), person("Black")),
         _ if you_play == "black" => (opponent_seat, person("You")),
         _ => (person("You"), opponent_seat),
     };
-    json!({
-        "start_fen": START_FEN,
-        "white": white,
-        "black": black,
-        "max_plies": 300,
-        "rated": false,
-        "time_control": time_control(time_label),
-        "watch": {"white_reasoning": true, "black_reasoning": true},
-    })
+    MatchConfig {
+        start_fen: START_FEN.into(),
+        white,
+        black,
+        max_plies: 300,
+        rated: false,
+        time_control: time_control(time_label),
+        watch: WatchSettings::both(),
+        ..MatchConfig::default()
+    }
 }
 
 /// A seat's name on a player bar.
-pub fn seat_name(seat: &Value) -> String {
-    if seat["provider"] == "local:LAMU" && seat["model"] == LAMU_KNIGHTLM {
-        return "KnightLM".into();
-    }
-    match seat["kind"].as_str() {
-        Some("human") => seat["name"].as_str().unwrap_or("You").to_string(),
-        Some("engine") => {
-            let name = seat["engine"].as_str().filter(|n| !n.trim().is_empty());
-            name.unwrap_or("Stockfish").to_string()
+pub fn seat_name(seat: &Player) -> String {
+    match seat {
+        Player::Human { name } => name.clone(),
+        Player::Engine { engine, .. } if engine.trim().is_empty() => "Stockfish".into(),
+        Player::Engine { engine, .. } => engine.clone(),
+        Player::Model { provider, model }
+            if provider == LAMU_PROVIDER && model == LAMU_KNIGHTLM =>
+        {
+            "KnightLM".into()
         }
-        Some("model") if seat["provider"] == BOT_PROVIDER => "Test bot".into(),
-        Some("model") if seat["model"] == "knightlm" => "KnightLM".into(),
+        Player::Model { provider, .. } if provider == BOT_PROVIDER => "Test bot".into(),
+        Player::Model { model, .. } if model == "knightlm" => "KnightLM".into(),
         // The endpoint set in Settings is addressed as local/assistant.
-        Some("model") if seat["provider"] == "local" && seat["model"] == "assistant" => {
+        Player::Model { provider, model } if provider == "local" && model == "assistant" => {
             "Default model".into()
         }
-        Some("model") => seat["model"].as_str().unwrap_or("Model").to_string(),
-        _ => "-".into(),
+        Player::Model { model, .. } => model.clone(),
     }
 }
 
 /// The game's PGN with its White and Black tags set to the names the Play page
 /// shows ("Test bot", "KnightLM"), instead of the provider ids the server writes.
-pub fn named_pgn(payload: &Value) -> String {
+pub fn named_pgn(payload: &MatchView) -> String {
     let tag = |side: &str, name: String| {
         let name = name.replace(['"', '\\'], "");
         format!("[{side} \"{name}\"]")
     };
-    let pgn = payload["pgn"].as_str().unwrap_or("");
-    pgn.lines()
+    payload
+        .pgn
+        .lines()
         .map(|line| {
             if line.starts_with("[White \"") {
-                tag("White", seat_name(&payload["white"]))
+                tag("White", seat_name(&payload.white))
             } else if line.starts_with("[Black \"") {
-                tag("Black", seat_name(&payload["black"]))
+                tag("Black", seat_name(&payload.black))
             } else {
                 line.to_string()
             }
@@ -161,15 +164,12 @@ pub fn named_pgn(payload: &Value) -> String {
 }
 
 /// The line under a seat's name: the engine's strength, the model's provider.
-pub fn seat_detail(seat: &Value) -> String {
-    match seat["kind"].as_str() {
-        Some("engine") => match seat["elo"].as_u64() {
-            Some(elo) => format!("Engine, about {elo} Elo"),
-            None => "Engine, full strength".into(),
-        },
-        Some("model") if seat["provider"] == BOT_PROVIDER => "Random legal moves".into(),
-        Some("model") => {
-            let provider = seat["provider"].as_str().unwrap_or("");
+pub fn seat_detail(seat: &Player) -> String {
+    match seat {
+        Player::Engine { elo: Some(elo), .. } => format!("Engine, about {elo} Elo"),
+        Player::Engine { elo: None, .. } => "Engine, full strength".into(),
+        Player::Model { provider, .. } if provider == BOT_PROVIDER => "Random legal moves".into(),
+        Player::Model { provider, .. } => {
             let provider = provider
                 .strip_prefix("local:")
                 .or_else(|| provider.strip_prefix("provider:"))
@@ -180,61 +180,78 @@ pub fn seat_detail(seat: &Value) -> String {
                 format!("AI model, {provider}")
             }
         }
-        _ => String::new(),
+        Player::Human { .. } => String::new(),
     }
 }
 
 /// The piece that stands for a seat on its player bar.
-pub fn seat_piece(seat: &Value, color: &str) -> String {
+pub fn seat_piece(seat: &Player, color: &str) -> String {
     let side = if color == "black" { 'b' } else { 'w' };
-    let piece = match seat["kind"].as_str() {
-        Some("engine") => 'R',
-        Some("model") => 'N',
-        _ => 'K',
+    let piece = match seat {
+        Player::Engine { .. } => 'R',
+        Player::Model { .. } => 'N',
+        Player::Human { .. } => 'K',
     };
     format!("{side}{piece}")
 }
 
+/// The seat playing `color` ("white" or "black").
+pub fn seat_of<'a>(payload: &'a MatchView, color: &str) -> &'a Player {
+    payload.seat(if color == "black" {
+        Side::Black
+    } else {
+        Side::White
+    })
+}
+
 /// What drives the side to move, if it is not a person: the route that plays
 /// its move.
-pub fn machine_route(payload: &Value) -> Option<&'static str> {
-    if !payload["result"].is_null() {
+pub fn machine_route(payload: &MatchView) -> Option<&'static str> {
+    if payload.result.is_some() {
         return None;
     }
-    let turn = payload["turn"].as_str()?;
-    match payload[turn]["kind"].as_str()? {
-        "engine" => Some("engine-move"),
-        "model" => Some("model-move"),
-        _ => None,
+    match payload.seat(payload.turn) {
+        Player::Engine { .. } => Some("engine-move"),
+        Player::Model { .. } => Some("model-move"),
+        Player::Human { .. } => None,
     }
+}
+
+fn is_person(seat: &Player) -> bool {
+    matches!(seat, Player::Human { .. })
 }
 
 /// Both seats are people at this device.
-pub fn is_local(payload: &Value) -> bool {
-    payload["white"]["kind"] == "human" && payload["black"]["kind"] == "human"
+pub fn is_local(payload: &MatchView) -> bool {
+    is_person(&payload.white) && is_person(&payload.black)
 }
 
-/// The one person's colour in a game against a machine, if there is one.
-pub fn your_color(payload: &Value) -> Option<&'static str> {
+/// The one person's side in a game against a machine, if there is one.
+pub fn your_side(payload: &MatchView) -> Option<Side> {
     if is_local(payload) {
         return None;
     }
-    ["white", "black"]
+    [Side::White, Side::Black]
         .into_iter()
-        .find(|color| payload[*color]["kind"] == "human")
+        .find(|side| is_person(payload.seat(*side)))
+}
+
+/// `your_side` as the board and the markup name it.
+pub fn your_color(payload: &MatchView) -> Option<&'static str> {
+    your_side(payload).map(Side::as_str)
 }
 
 /// Time left on each clock at `now_ms`. The side to move is charged for the
 /// time since its clock last started; the other clock is as stored.
-pub fn live_clocks(payload: &Value, now_ms: i64) -> Option<(i64, i64)> {
-    let clock = payload.get("clock").filter(|clock| clock.is_object())?;
-    let mut white = clock["white_ms"].as_i64()?;
-    let mut black = clock["black_ms"].as_i64()?;
-    if payload["result"].is_null()
-        && let Some(started) = clock["last_at"].as_i64()
+pub fn live_clocks(payload: &MatchView, now_ms: i64) -> Option<(i64, i64)> {
+    let clock = payload.clock?;
+    let mut white = i64::try_from(clock.white_ms).ok()?;
+    let mut black = i64::try_from(clock.black_ms).ok()?;
+    if payload.result.is_none()
+        && let Some(started) = clock.last_at
     {
         let spent = (now_ms - started).max(0);
-        if payload["turn"] == "black" {
+        if payload.turn == Side::Black {
             black = (black - spent).max(0);
         } else {
             white = (white - spent).max(0);
@@ -263,23 +280,21 @@ pub fn clock_text(ms: i64) -> String {
 
 /// A finished game in words: the headline ("You won", "White wins", "Draw")
 /// as an i18n key, and how it ended as another.
-pub fn result_keys(payload: &Value) -> Option<(&'static str, &'static str)> {
-    let result = payload.get("result").filter(|result| !result.is_null())?;
-    let score = result["score"].as_str().unwrap_or("");
-    let winner = match score {
-        "1-0" => Some("white"),
-        "0-1" => Some("black"),
-        _ => None,
+pub fn result_keys(payload: &MatchView) -> Option<(&'static str, &'static str)> {
+    let result = payload.result.as_ref()?;
+    let winner = match result.score {
+        Outcome::White => Some("white"),
+        Outcome::Black => Some("black"),
+        Outcome::Draw => None,
     };
     let head = match (winner, your_color(payload)) {
-        (None, _) if score == "1/2-1/2" => "play.result_draw",
-        (None, _) => "play.result_over",
+        (None, _) => "play.result_draw",
         (Some(won), Some(you)) if won == you => "play.result_you_won",
         (Some(_), Some(_)) => "play.result_you_lost",
         (Some("white"), None) => "play.result_white_won",
         (Some(_), None) => "play.result_black_won",
     };
-    let why = match result["termination"].as_str().unwrap_or("") {
+    let why = match result.termination.as_str() {
         "checkmate" => "play.by_checkmate",
         "timeout" => "play.on_time",
         "resignation" => "play.by_resignation",
@@ -295,11 +310,11 @@ pub fn result_keys(payload: &Value) -> Option<(&'static str, &'static str)> {
 
 /// Which way the board faces: your colour against a machine; in a game
 /// between two people, white, or the side to move when the board turns.
-pub fn orientation(payload: &Value, turn_board: bool) -> &'static str {
+pub fn orientation(payload: &MatchView, turn_board: bool) -> &'static str {
     if let Some(color) = your_color(payload) {
         return color;
     }
-    if turn_board && is_local(payload) && payload["turn"] == "black" {
+    if turn_board && is_local(payload) && payload.turn == Side::Black {
         "black"
     } else {
         "white"
@@ -309,37 +324,91 @@ pub fn orientation(payload: &Value, turn_board: bool) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rbc_wire::{ClockState, MatchResult, MatchState};
+    use serde_json::json;
 
-    fn payload(white: Value, black: Value) -> Value {
-        json!({"white": white, "black": black, "turn": "white", "result": null})
+    fn payload(white: Player, black: Player) -> MatchView {
+        MatchView {
+            id: "m1".into(),
+            tournament: false,
+            state: MatchState::AwaitingWhite,
+            white,
+            black,
+            fen: START_FEN.into(),
+            turn: Side::White,
+            moves: Vec::new(),
+            legal_moves: Vec::new(),
+            result: None,
+            clock: None,
+            pgn: String::new(),
+        }
+    }
+
+    fn result(score: Outcome, termination: &str) -> Option<MatchResult> {
+        Some(MatchResult {
+            score,
+            termination: termination.into(),
+        })
     }
 
     #[test]
     fn a_person_game_seats_two_people_and_ignores_the_opponent_seat() {
         let config = match_config(Opponent::Person, engine_seat(2000), "black", "5+3");
-        assert_eq!(config["white"], person("White"));
-        assert_eq!(config["black"], person("Black"));
+        assert_eq!(config.white, person("White"));
+        assert_eq!(config.black, person("Black"));
         assert_eq!(
-            config["time_control"],
-            json!({"initial_ms": 300_000, "increment_ms": 3_000})
+            config.time_control,
+            Some(TimeControl {
+                initial_ms: 300_000,
+                increment_ms: 3_000
+            })
         );
     }
 
     #[test]
     fn you_sit_on_the_colour_you_chose() {
         let config = match_config(Opponent::Engine, engine_seat(1600), "black", "none");
-        assert_eq!(config["white"]["kind"], "engine");
-        assert_eq!(config["white"]["elo"], 1600);
-        assert_eq!(config["black"], person("You"));
-        assert!(config["time_control"].is_null());
+        assert_eq!(
+            config.white,
+            Player::Engine {
+                engine: String::new(),
+                elo: Some(1600)
+            }
+        );
+        assert_eq!(config.black, person("You"));
+        assert_eq!(config.time_control, None);
         let config = match_config(
             Opponent::Ai,
             model_seat(BOT_PROVIDER, BOT_MODEL),
             "white",
             "3+2",
         );
-        assert_eq!(config["white"], person("You"));
-        assert_eq!(config["black"]["provider"], BOT_PROVIDER);
+        assert_eq!(config.white, person("You"));
+        assert_eq!(config.black, model_seat(BOT_PROVIDER, BOT_MODEL));
+    }
+
+    /// The fields the Play page sent when it wrote the config by hand.
+    #[test]
+    fn a_config_is_sent_as_the_server_reads_it() {
+        let config = match_config(Opponent::Engine, engine_seat(1600), "white", "5+3");
+        let sent = serde_json::to_value(&config).unwrap();
+        assert_eq!(sent["start_fen"], START_FEN);
+        assert_eq!(sent["white"], json!({"kind": "human", "name": "You"}));
+        assert_eq!(
+            sent["black"],
+            json!({"kind": "engine", "engine": "", "elo": 1600})
+        );
+        assert_eq!(sent["max_plies"], 300);
+        assert_eq!(sent["rated"], false);
+        assert_eq!(
+            sent["time_control"],
+            json!({"initial_ms": 300_000, "increment_ms": 3_000})
+        );
+        assert_eq!(
+            sent["watch"],
+            json!({"white_reasoning": true, "black_reasoning": true})
+        );
+        assert_eq!(sent["ruleset"], rbc_wire::STANDARD_RULESET);
     }
 
     #[test]
@@ -351,14 +420,21 @@ mod tests {
 
     #[test]
     fn engine_strength_is_clamped_to_what_stockfish_accepts() {
-        assert_eq!(engine_seat(800)["elo"], ELO_MIN);
-        assert_eq!(engine_seat(9000)["elo"], ELO_MAX);
+        let elo = |seat: Player| match seat {
+            Player::Engine { elo, .. } => elo,
+            _ => None,
+        };
+        assert_eq!(elo(engine_seat(800)), Some(ELO_MIN));
+        assert_eq!(elo(engine_seat(9000)), Some(ELO_MAX));
     }
 
     #[test]
     fn an_unknown_time_label_means_no_clock() {
-        assert!(time_control("7+7").is_null());
-        assert_eq!(time_control("1+0")["initial_ms"], 60_000);
+        assert_eq!(time_control("7+7"), None);
+        assert_eq!(
+            time_control("1+0").map(|control| control.initial_ms),
+            Some(60_000)
+        );
     }
 
     #[test]
@@ -367,7 +443,7 @@ mod tests {
         assert_eq!(seat_detail(&engine_seat(1500)), "Engine, about 1500 Elo");
         assert_eq!(seat_name(&model_seat(BOT_PROVIDER, BOT_MODEL)), "Test bot");
         assert_eq!(
-            seat_name(&model_seat("local:LAMU", LAMU_KNIGHTLM)),
+            seat_name(&model_seat(LAMU_PROVIDER, LAMU_KNIGHTLM)),
             "KnightLM"
         );
         assert_eq!(
@@ -395,12 +471,12 @@ mod tests {
     fn the_machine_to_move_is_driven_by_its_own_route() {
         let mut game = payload(engine_seat(1500), person("You"));
         assert_eq!(machine_route(&game), Some("engine-move"));
-        game["turn"] = json!("black");
+        game.turn = Side::Black;
         assert_eq!(machine_route(&game), None);
         let mut game = payload(person("You"), model_seat(BOT_PROVIDER, BOT_MODEL));
-        game["turn"] = json!("black");
+        game.turn = Side::Black;
         assert_eq!(machine_route(&game), Some("model-move"));
-        game["result"] = json!({"score": "1-0", "termination": "resignation"});
+        game.result = result(Outcome::White, "resignation");
         assert_eq!(
             machine_route(&game),
             None,
@@ -411,21 +487,25 @@ mod tests {
     #[test]
     fn only_the_side_to_move_loses_time() {
         let mut game = payload(person("White"), person("Black"));
-        game["clock"] = json!({"white_ms": 60_000, "black_ms": 50_000, "last_at": 1_000});
+        game.clock = Some(ClockState {
+            white_ms: 60_000,
+            black_ms: 50_000,
+            last_at: Some(1_000),
+        });
         assert_eq!(live_clocks(&game, 11_000), Some((50_000, 50_000)));
-        game["turn"] = json!("black");
+        game.turn = Side::Black;
         assert_eq!(
             live_clocks(&game, 61_000),
             Some((60_000, 0)),
             "never below zero"
         );
-        game["result"] = json!({"score": "1-0"});
+        game.result = result(Outcome::White, "timeout");
         assert_eq!(
             live_clocks(&game, 61_000),
             Some((60_000, 50_000)),
             "a finished game stops"
         );
-        game["clock"] = Value::Null;
+        game.clock = None;
         assert_eq!(live_clocks(&game, 0), None);
     }
 
@@ -441,28 +521,28 @@ mod tests {
     #[test]
     fn results_speak_to_you_against_a_machine_and_by_colour_otherwise() {
         let mut game = payload(person("You"), engine_seat(1500));
-        game["result"] = json!({"score": "1-0", "termination": "checkmate"});
+        game.result = result(Outcome::White, "checkmate");
         assert_eq!(
             result_keys(&game),
             Some(("play.result_you_won", "play.by_checkmate"))
         );
-        game["result"] = json!({"score": "0-1", "termination": "timeout"});
+        game.result = result(Outcome::Black, "timeout");
         assert_eq!(
             result_keys(&game),
             Some(("play.result_you_lost", "play.on_time"))
         );
         let mut game = payload(person("White"), person("Black"));
-        game["result"] = json!({"score": "0-1", "termination": "resignation"});
+        game.result = result(Outcome::Black, "resignation");
         assert_eq!(
             result_keys(&game),
             Some(("play.result_black_won", "play.by_resignation"))
         );
-        game["result"] = json!({"score": "1/2-1/2", "termination": "agreement"});
+        game.result = result(Outcome::Draw, "agreement");
         assert_eq!(
             result_keys(&game),
             Some(("play.result_draw", "play.by_agreement"))
         );
-        game["result"] = Value::Null;
+        game.result = None;
         assert_eq!(result_keys(&game), None);
     }
 
@@ -471,7 +551,7 @@ mod tests {
         let game = payload(engine_seat(1500), person("You"));
         assert_eq!(orientation(&game, true), "black");
         let mut local = payload(person("White"), person("Black"));
-        local["turn"] = json!("black");
+        local.turn = Side::Black;
         assert_eq!(orientation(&local, false), "white");
         assert_eq!(orientation(&local, true), "black");
     }
@@ -479,8 +559,9 @@ mod tests {
     #[test]
     fn a_saved_game_carries_the_names_play_shows() {
         let pgn = "[Event \"Assistant match\"]\n[White \"You\"]\n[Black \"local:rbc-test-bot/rbc-test-bot\"]\n[Result \"0-1\"]\n\n1. e4 e5 0-1";
-        let payload = json!({"white": person("You"), "black": model_seat(BOT_PROVIDER, BOT_MODEL), "pgn": pgn});
-        let named = named_pgn(&payload);
+        let mut game = payload(person("You"), model_seat(BOT_PROVIDER, BOT_MODEL));
+        game.pgn = pgn.into();
+        let named = named_pgn(&game);
         assert!(named.contains("[White \"You\"]"));
         assert!(named.contains("[Black \"Test bot\"]"));
         assert!(!named.contains("rbc-test-bot"));

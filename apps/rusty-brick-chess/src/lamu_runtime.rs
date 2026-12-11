@@ -114,7 +114,7 @@ pub(crate) async fn knightlm_move_endpoint(child: &Mutex<Option<Child>>) -> Resu
             .body_mut().read_json()?;
         let port = vram["loaded"].as_array()
             .and_then(|entries| entries.iter().find(|entry| {
-                entry["model"] == rbc_ai::provider::LAMU_KNIGHTLM_MODEL && entry["state"] == "loaded"
+                entry["model"] == rbc_wire::LAMU_KNIGHTLM_MODEL && entry["state"] == "loaded"
             }))
             .and_then(|entry| entry["port"].as_u64())
             .and_then(|port| u16::try_from(port).ok())

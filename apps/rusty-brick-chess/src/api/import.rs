@@ -1,39 +1,5 @@
 use super::*;
-
-#[cfg(test)]
-mod lichess_hint_tests {
-    use super::lichess_auth_hint;
-
-    fn status(code: u16) -> anyhow::Error {
-        anyhow::Error::from(ureq::Error::StatusCode(code))
-    }
-
-    #[test]
-    fn missing_token_gets_an_actionable_message() {
-        let m = lichess_auth_hint(&status(401), "the opening explorer", false).unwrap();
-        assert!(
-            m.contains("personal access token") && m.contains("Linked accounts"),
-            "{m}"
-        );
-    }
-
-    #[test]
-    fn rejected_token_says_so_and_never_echoes_it() {
-        let m = lichess_auth_hint(&status(401), "game import", true).unwrap();
-        assert!(m.contains("rejected the access token"), "{m}");
-    }
-
-    #[test]
-    fn other_failures_are_not_rewritten() {
-        assert!(lichess_auth_hint(&status(500), "x", true).is_none());
-        assert!(lichess_auth_hint(&anyhow::anyhow!("offline"), "x", true).is_none());
-    }
-}
-
-#[derive(Deserialize)]
-pub struct ImportBody {
-    pub pgn: String,
-}
+use rbc_wire::{GamesImported, OnlineImport, OnlineImported, PgnText};
 
 /// The request body limit of `POST /api/games` (axum's default, named so the
 /// desktop shell can refuse a larger file before sending it). A strict import
@@ -42,24 +8,12 @@ pub const PGN_IMPORT_LIMIT: usize = 2 * 1024 * 1024;
 
 pub async fn import_game(
     State(state): State<AppState>,
-    Json(body): Json<ImportBody>,
-) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
+    Json(body): Json<PgnText>,
+) -> Result<(StatusCode, Json<GamesImported>), ApiError> {
     let ids = state
         .with_db(move |db| db.import_pgn(&body.pgn, None))
         .await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(serde_json::json!({ "imported": ids })),
-    ))
-}
-
-#[derive(Deserialize)]
-pub struct OnlineImport {
-    pub username: String,
-    #[serde(default)]
-    pub max: Option<u32>,
-    #[serde(default)]
-    pub months: Option<u32>,
+    Ok((StatusCode::CREATED, Json(GamesImported { imported: ids })))
 }
 
 /// Explains a Lichess HTTP refusal in terms the user can act on, instead of
@@ -127,7 +81,7 @@ pub(super) async fn fetch_and_import(
 pub async fn import_lichess(
     State(state): State<AppState>,
     Json(body): Json<OnlineImport>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<OnlineImported>, ApiError> {
     let max = body.max.unwrap_or(30).clamp(1, 200);
     let token = stored_lichess_token(&state).await?;
     let has_token = token.is_some();
@@ -137,15 +91,13 @@ pub async fn import_lichess(
         Some(has_token),
     )
     .await?;
-    Ok(Json(
-        serde_json::json!({ "imported": imported, "skipped": skipped }),
-    ))
+    Ok(Json(OnlineImported { imported, skipped }))
 }
 
 pub async fn import_chesscom(
     State(state): State<AppState>,
     Json(body): Json<OnlineImport>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<OnlineImported>, ApiError> {
     let months = body.months.or(body.max).unwrap_or(1);
     let (imported, skipped) = fetch_and_import(
         &state,
@@ -153,7 +105,35 @@ pub async fn import_chesscom(
         None,
     )
     .await?;
-    Ok(Json(
-        serde_json::json!({ "imported": imported, "skipped": skipped }),
-    ))
+    Ok(Json(OnlineImported { imported, skipped }))
+}
+
+#[cfg(test)]
+mod lichess_hint_tests {
+    use super::lichess_auth_hint;
+
+    fn status(code: u16) -> anyhow::Error {
+        anyhow::Error::from(ureq::Error::StatusCode(code))
+    }
+
+    #[test]
+    fn missing_token_gets_an_actionable_message() {
+        let m = lichess_auth_hint(&status(401), "the opening explorer", false).unwrap();
+        assert!(
+            m.contains("personal access token") && m.contains("Linked accounts"),
+            "{m}"
+        );
+    }
+
+    #[test]
+    fn rejected_token_says_so_and_never_echoes_it() {
+        let m = lichess_auth_hint(&status(401), "game import", true).unwrap();
+        assert!(m.contains("rejected the access token"), "{m}");
+    }
+
+    #[test]
+    fn other_failures_are_not_rewritten() {
+        assert!(lichess_auth_hint(&status(500), "x", true).is_none());
+        assert!(lichess_auth_hint(&anyhow::anyhow!("offline"), "x", true).is_none());
+    }
 }

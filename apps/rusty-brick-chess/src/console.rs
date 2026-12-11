@@ -2,6 +2,7 @@
 //! handshake used by "test engine".
 
 use anyhow::{Context, Result, bail};
+use rbc_wire::{EngineInfo, EngineOptionInfo};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -138,24 +139,6 @@ impl Drop for Console {
         let _ = self.send("quit");
         knightlm_engine::reap(&mut self.child, knightlm_engine::QUIT_GRACE);
     }
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct EngineOptionInfo {
-    pub name: String,
-    pub kind: String,
-    pub default: Option<String>,
-    pub min: Option<String>,
-    pub max: Option<String>,
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct EngineInfo {
-    pub ok: bool,
-    pub name: String,
-    pub author: String,
-    pub options: Vec<EngineOptionInfo>,
-    pub error: Option<String>,
 }
 
 /// Spawn an engine just long enough to read its UCI identity and options.
