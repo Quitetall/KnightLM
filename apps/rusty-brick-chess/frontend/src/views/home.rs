@@ -1,5 +1,5 @@
 use crate::i18n;
-use crate::latest::spawn_in_view;
+use crate::latest::{Latest, Tasks};
 use crate::model::*;
 use crate::views::AppCtx;
 use crate::views::AppState;
@@ -65,17 +65,23 @@ pub fn home(ctx: AppCtx) -> impl IntoView {
         settings_status,
         ..
     } = ctx.state;
-    // The chosen player's record, fetched while Home is open. A newer choice
-    // cancels the older request, and a failed fetch is shown, not hidden.
+    let tasks = Tasks::new();
+    // The chosen player's record, fetched while Home is open. Only the newest
+    // choice's answer applies, and a failed fetch is shown, not hidden.
     let profile = RwSignal::new(None::<Result<crate::api::Profile, String>>);
+    let profile_load = Latest::new();
     Effect::new(move |_| {
         let player = profile_player.get().trim().to_owned();
+        let ticket = profile_load.ticket();
         profile.set(None);
         if player.is_empty() {
             return;
         }
-        spawn_in_view(async move {
-            let _ = profile.try_set(Some(crate::api::profile(&player).await));
+        tasks.spawn(async move {
+            let answer = crate::api::profile(&player).await;
+            if ticket.current() {
+                profile.set(Some(answer));
+            }
         });
     });
     let new_workspace = move || ctx.new_workspace.run(());

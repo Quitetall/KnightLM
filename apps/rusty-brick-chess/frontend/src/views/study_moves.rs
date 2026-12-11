@@ -8,9 +8,9 @@
 //! shapes drawn there. The server keeps keys it does not model, so older
 //! builds carry `ply_shapes` through untouched.
 
+use crate::latest::spawn_detached;
 use brick_chess::Shape;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 use serde_json::{Value, json};
 
 use crate::api;
@@ -180,7 +180,7 @@ impl Notes {
         }
         self.saving.set_value(true);
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(self.save(api::update_board));
+        spawn_detached(self.save(api::update_board));
     }
 
     /// Sends the open board's content with `put`, and again for every change

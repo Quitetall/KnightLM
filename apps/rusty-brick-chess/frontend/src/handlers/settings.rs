@@ -1,7 +1,7 @@
 //! Settings handlers: persisted settings, engines, piece sets, sounds, vision, the console.
 
+use crate::latest::spawn_detached;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 
 use crate::model::*;
@@ -81,7 +81,7 @@ pub(crate) fn persist_settings(s: AppState) -> impl Fn() + Copy + 'static {
         saving_settings.set(true);
         // Settings saves carry a full snapshot. Send them in order so an older
         // request cannot overwrite a more recent change.
-        spawn_local(async move {
+        spawn_detached(async move {
             while let Some(settings) = pending_settings.get_untracked() {
                 pending_settings.set(None);
                 let result = api::save_settings(&settings).await;
@@ -148,7 +148,7 @@ pub(crate) fn console_start(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Co
                 if path.is_empty() { "engine" } else { &path }
             )],
         );
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::console_start((!path.is_empty()).then_some(path.as_str())).await {
                 Ok(status) => {
                     console_running.set(true);
@@ -172,7 +172,7 @@ pub(crate) fn console_stop(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Cop
     } = s;
     move |_: leptos::ev::MouseEvent| {
         console_busy.set(true);
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::console_stop().await {
                 Ok(()) => {
                     console_running.set(false);
@@ -211,7 +211,7 @@ pub(crate) fn console_send(s: AppState) -> impl Fn() + Copy + 'static {
         } else {
             800
         };
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::console_command(command.trim(), wait).await {
                 Ok(lines) => console_push(console_log, lines),
                 Err(error) => console_push(console_log, [format!("< {error}")]),
@@ -294,7 +294,7 @@ pub(crate) fn upload_piece_set(s: AppState) -> impl Fn(leptos::ev::Event) + Copy
                     return;
                 }
                 let upload_name = name.clone();
-                spawn_local(async move {
+                spawn_detached(async move {
                     match api::upload_piece_set(&upload_name, &files).await {
                         Ok(list) => {
                             custom_sets.set(list);
@@ -388,7 +388,7 @@ pub(crate) fn run_engine_test(s: AppState) -> impl Fn(MouseEvent) + Copy + 'stat
         let ticket = engine_test_load.ticket();
         engine_test_busy.set(true);
         engine_test.set(None);
-        spawn_local(async move {
+        spawn_detached(async move {
             let info = api::test_engine(&path)
                 .await
                 .unwrap_or_else(|error| api::EngineInfo {
@@ -454,7 +454,7 @@ pub(crate) fn download_vision(s: AppState) -> impl Fn(MouseEvent) + Copy + 'stat
     move |_| {
         vision_busy.set(true);
         vision_msg.set(i18n::t(&language.get(), "status.d32").into());
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::download_vision().await {
                 Ok(status) => {
                     vision.set(Some(status));
@@ -501,7 +501,7 @@ pub(crate) fn scan_image(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + 'st
                 return;
             };
             vision_msg.set(i18n::t(&language.get(), "status.d34").into());
-            spawn_local(async move {
+            spawn_detached(async move {
                 match api::recognize_image(&url).await {
                     Ok(found) => {
                         let fen = format!("{} {} - - 0 1", found.placement, found.turn);
@@ -555,7 +555,7 @@ pub(crate) fn upload_sound(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + '
                 ));
                 return;
             };
-            spawn_local(async move {
+            spawn_detached(async move {
                 match api::upload_sound(&stem, &url).await {
                     Ok(()) => {
                         sound_msg.set(i18n::tf(
@@ -576,7 +576,7 @@ pub(crate) fn upload_sound(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + '
 /// Switches the app's look and saves it; a failed save is told in `report`.
 pub(crate) fn set_look(s: AppState, look: String, report: RwSignal<String>) {
     s.ui_look.set(look.clone());
-    spawn_local(async move {
+    spawn_detached(async move {
         if let Err(error) = api::save_ui_look(&look).await {
             report.set(error);
         }

@@ -21,9 +21,9 @@ mod markdown;
 mod sound;
 mod views;
 
+use crate::latest::spawn_detached;
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
@@ -154,7 +154,7 @@ pub fn App() -> impl IntoView {
     let add_game_to_collection = handlers::add_game_to_collection(state);
 
     Effect::new(move |_| {
-        spawn_local(async move {
+        spawn_detached(async move {
             let loaded = api::with_retries(api::get_settings).await;
             if let Err(error) = &loaded {
                 let lang = language.get_untracked();
@@ -196,7 +196,7 @@ pub fn App() -> impl IntoView {
     });
 
     Effect::new(move |_| {
-        spawn_local(async move {
+        spawn_detached(async move {
             if let Ok(status) = api::vision_status().await {
                 vision.set(Some(status));
             }
@@ -224,7 +224,7 @@ pub fn App() -> impl IntoView {
     });
 
     Effect::new(move |_| {
-        spawn_local(async move {
+        spawn_detached(async move {
             if let Ok(t) = api::puzzle_themes().await {
                 puzzle_themes.set(t);
             }
@@ -237,7 +237,7 @@ pub fn App() -> impl IntoView {
     Effect::new(move |_| {
         let request = home_refresh.get();
         if matches!(tab.get(), Tab::Home | Tab::Blank) {
-            spawn_local(async move {
+            spawn_detached(async move {
                 if let Ok((list, _)) = api::list_games(&api::Filters::default()).await
                     && home_refresh.get_untracked() == request
                 {
@@ -277,7 +277,7 @@ pub fn App() -> impl IntoView {
 
     // Tell a person, once, that the v4 reset moved their old tabs aside.
     Effect::new(move |_| {
-        spawn_local(async move {
+        spawn_detached(async move {
             const SEEN: &str = "rbc.resetNotice.seen";
             if store::get(SEEN).is_some() {
                 return;
@@ -331,7 +331,7 @@ pub fn App() -> impl IntoView {
         let client = client.clone();
         let write = session_save.ticket();
         write_session(&session);
-        spawn_local(async move {
+        spawn_detached(async move {
             TimeoutFuture::new(350).await;
             if write.current() {
                 // Kept in this browser either way; say when the server copy
@@ -413,7 +413,7 @@ pub fn App() -> impl IntoView {
             return;
         }
         let client = client_for_restore.clone();
-        spawn_local(async move {
+        spawn_detached(async move {
             let loaded = api::with_retries(|| api::load_session(&client)).await;
             match loaded {
                 Ok(Some(raw)) => match serde_json::from_str::<Session>(&raw) {
@@ -661,7 +661,7 @@ pub fn App() -> impl IntoView {
         if !on || clock.get_untracked().is_none() {
             return;
         }
-        spawn_local(async move {
+        spawn_detached(async move {
             loop {
                 TimeoutFuture::new(1000).await;
                 if clock_epoch.get_untracked() != epoch || !clock_active.get_untracked() {

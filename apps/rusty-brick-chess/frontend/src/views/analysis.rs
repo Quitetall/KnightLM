@@ -1,14 +1,13 @@
 use crate::api;
 use crate::board::Board;
 use crate::i18n;
-use crate::latest::{Latest, spawn_in_view};
+use crate::latest::{Latest, Tasks, spawn_detached};
 use crate::model::*;
 use crate::views::AppCtx;
 use crate::views::AppState;
 use crate::views::number_input::{on_number_commit, on_number_input};
 use brick_chess::scene::index_to_name;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 
 struct LinePreview {
@@ -205,15 +204,16 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
     };
     // The opening explorer for the board's position, fetched while its tab is open.
     let explored = RwSignal::new(None::<Result<api::Explorer, String>>);
+    let tasks = Tasks::new();
     let explore = Latest::new();
     Effect::new(move |_| {
+        let ticket = explore.ticket();
         if pane.get() != "explorer" {
             return;
         }
         let position = ctx.analysis_position.get();
-        let ticket = explore.ticket();
         explored.set(None);
-        spawn_in_view(async move {
+        tasks.spawn(async move {
             let result = api::explore(&position.fen, None).await;
             if ticket.current() {
                 explored.set(Some(result));
@@ -1194,7 +1194,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                             let status = ctx.status;
                             // Outlives the view: the box and its text are app state, and a box
                             // left open without its game's text would save nothing useful.
-                            spawn_local(async move {
+                            spawn_detached(async move {
                                 let loaded = api::game_pgn_text(id).await;
                                 // Only into the box still open for this game.
                                 if edit_moves_for.get_untracked() != Some(id) {

@@ -1,7 +1,7 @@
 use crate::api;
 use crate::board::Board;
 use crate::i18n;
-use crate::latest::{Latest, spawn_in_view};
+use crate::latest::{Latest, Tasks, spawn_detached};
 use crate::model::*;
 use crate::views::AppCtx;
 use crate::views::AppState;
@@ -9,7 +9,6 @@ use crate::views::mistakes::{Solver, fetch_you, played, read_solved, unsolved};
 use crate::views::number_input::{on_number_commit, on_number_input};
 use crate::views::you::side;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 
 pub fn puzzle(ctx: AppCtx) -> impl IntoView {
     let AppState {
@@ -32,6 +31,7 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
         status,
         ..
     } = ctx.state;
+    let tasks = Tasks::new();
     // The board back at the puzzle's start, for a new try.
     let restart = move |fen: &str, sans: &[String], has_setup: bool| {
         let start = usize::from(has_setup);
@@ -47,7 +47,7 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
         let theme = if theme.is_empty() { None } else { Some(theme) };
         let rating = puzzle_rating.get_untracked();
         let ticket = puzzle_load.ticket();
-        spawn_in_view(async move {
+        tasks.spawn(async move {
             let result = api::next_puzzle(Some(rating), theme.as_deref()).await;
             if !ticket.current() {
                 return;
@@ -87,7 +87,7 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
         }
         puzzle_recorded.set(true);
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::puzzle_attempt(&id, solved).await {
                 Ok((before, after)) => {
                     // The before/after line belongs to this try only; the
@@ -181,7 +181,7 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
     });
     // Solved in a row, from the newest attempt back.
     let streak = move || attempts.with(|list| list.iter().take_while(|a| a.solved).count());
-    let mine = Mine::new(ctx);
+    let mine = Mine::new(ctx, tasks);
     let source = RwSignal::new(None::<&'static str>);
     // Open on your own mistakes when there are any left, else the library;
     // chosen once, so solving the last one does not move you.
@@ -366,7 +366,7 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
                         return;
                     }
                     // Outlives the view: a write is finished even if the view closes.
-                    spawn_local(async move {
+                    spawn_detached(async move {
                         match api::import_puzzles(&csv).await {
                             Ok(n) => {
                                 status.set(i18n::tf(&language.get(), "status.d18", &[("n", n.to_string())]));
@@ -400,7 +400,7 @@ struct Mine {
 }
 
 impl Mine {
-    fn new(ctx: AppCtx) -> Self {
+    fn new(ctx: AppCtx, tasks: Tasks) -> Self {
         let you = RwSignal::new(None::<Result<api::You, String>>);
         let solved = RwSignal::new(read_solved());
         let left = Memo::new(move |_| you.with(|you| solved.with(|solved| unsolved(you, solved))));
@@ -408,10 +408,10 @@ impl Mine {
             ctx,
             you,
             left,
-            solver: Solver::new(ctx, solved, RwSignal::new(None)),
+            solver: Solver::new(ctx, tasks, solved, RwSignal::new(None)),
             hint: RwSignal::new(false),
         };
-        fetch_you(ctx, you);
+        fetch_you(ctx, tasks, you);
         // The first unsolved one, once they arrive.
         Effect::new(move |_| {
             if mine.solver.current.with_untracked(Option::is_none)

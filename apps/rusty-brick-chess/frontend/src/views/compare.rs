@@ -4,9 +4,8 @@
 //! sees as a compact directory, so the question you ask about a comparison is
 //! about the comparison you are looking at.
 
-use crate::latest::{Latest, spawn_in_view};
+use crate::latest::{Latest, Tasks, spawn_detached};
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 
 use crate::api::{self, StudyInfo};
 use crate::i18n;
@@ -15,6 +14,7 @@ use crate::views::AppCtx;
 
 #[component]
 pub fn CompareView(ctx: AppCtx) -> impl IntoView {
+    let tasks = Tasks::new();
     let language = ctx.language;
     let message = ctx.status;
     let studies = RwSignal::new(Vec::<StudyInfo>::new());
@@ -35,14 +35,14 @@ pub fn CompareView(ctx: AppCtx) -> impl IntoView {
     // cannot land under a later pair's chip.
     let shown = Latest::new();
 
-    spawn_in_view(async move {
+    tasks.spawn(async move {
         match api::list_studies().await {
             Ok(list) => studies.set(list),
             Err(error) => message.set(error),
         }
     });
     let restore = shown.ticket();
-    spawn_in_view(async move {
+    tasks.spawn(async move {
         let scope = api::compare_scope().await;
         // Studies the person picked meanwhile win over the restored scope.
         if !restore.current()
@@ -77,7 +77,7 @@ pub fn CompareView(ctx: AppCtx) -> impl IntoView {
         };
         let ticket = shown.ticket();
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::set_compare_scope(&l, &r).await {
                 Ok(_) => {
                     if !ticket.current() {
@@ -176,7 +176,7 @@ pub fn CompareView(ctx: AppCtx) -> impl IntoView {
                             return;
                         };
                         // Outlives the view: a write is finished even if the view closes.
-                        spawn_local(async move {
+                        spawn_detached(async move {
                             match api::compare_markdown(&l, &r).await {
                                 Ok(markdown) => crate::model::download("diff.md", &markdown),
                                 Err(error) => message.set(error),
@@ -228,7 +228,7 @@ pub fn CompareView(ctx: AppCtx) -> impl IntoView {
                                 on:click=move |_| {
                                     let ticket = shown.ticket();
                                     // Outlives the view: a write is finished even if the view closes.
-                                    spawn_local(async move {
+                                    spawn_detached(async move {
                                         // Clear only what the server cleared, or the
                                         // scope would come back on the next visit.
                                         if let Err(error) = api::clear_compare_scope().await {

@@ -9,9 +9,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use crate::latest::spawn_in_view;
+use crate::latest::{Tasks, spawn_detached};
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 
 use crate::api::{self, EvalRow, GameReport, MoveLabel};
 use crate::board::Board;
@@ -166,6 +165,7 @@ pub fn review_title(lang: &str, white: &str, black: &str) -> String {
 #[derive(Clone, Copy)]
 struct Review {
     ctx: AppCtx,
+    tasks: Tasks,
     id: i64,
     game: RwSignal<Option<Result<Game, String>>>,
     /// `Ok(None)` while the engine works.
@@ -214,7 +214,7 @@ impl Review {
     fn load(self) {
         let depth = self.ctx.state.settings_depth.get_untracked().clamp(1, 20);
         self.verdict.set(Ok(None));
-        spawn_in_view(async move {
+        self.tasks.spawn(async move {
             let (game, sans) = match api::get_game(self.id).await {
                 Ok(d) => {
                     let sans = d.sans();
@@ -231,19 +231,19 @@ impl Review {
                     (game, sans)
                 }
                 Err(error) => {
-                    let _ = self.game.try_set(Some(Err(error)));
+                    self.game.set(Some(Err(error)));
                     return;
                 }
             };
             let plies = game.plies();
-            let _ = self.game.try_set(Some(Ok(game)));
+            self.game.set(Some(Ok(game)));
             if plies == 0 {
                 return;
             }
             let key = (self.id, depth);
             let done = DONE.with(|d| d.borrow().get(&key).cloned());
             if let Some(done) = done.filter(|(report, _)| made_for(report, &sans[..plies])) {
-                let _ = self.verdict.try_set(Ok(Some(done)));
+                self.verdict.set(Ok(Some(done)));
                 return;
             }
             let verdict = match api::game_report(self.id, depth).await {
@@ -264,7 +264,7 @@ impl Review {
                 }
                 Err(error) => Err(error),
             };
-            let _ = self.verdict.try_set(verdict);
+            self.verdict.set(verdict);
         });
     }
 
@@ -286,9 +286,9 @@ impl Review {
             return;
         };
         let moves = self.line.with_untracked(Vec::len);
-        spawn_in_view(async move {
+        self.tasks.spawn(async move {
             if let Ok(a) = api::analyze(&fen, 14, &variant).await
-                && self.line.try_with_untracked(Vec::len) == Some(moves)
+                && self.line.with_untracked(Vec::len) == moves
             {
                 self.line_eval
                     .set(eval_bar(a.score_cp, a.mate, white_to_move(&fen)));
@@ -298,8 +298,10 @@ impl Review {
 }
 
 fn review_game(ctx: AppCtx, id: i64) -> impl IntoView {
+    let tasks = Tasks::new();
     let rv = Review {
         ctx,
+        tasks,
         id,
         game: RwSignal::new(None),
         verdict: RwSignal::new(Ok(None)),
@@ -671,7 +673,7 @@ fn ai(rv: Review) -> impl IntoView {
         busy.set(true);
         turns.update(|t| t.push((true, shown)));
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_detached(async move {
             let id = match session.get_value() {
                 Some(id) => Ok(id),
                 None => {

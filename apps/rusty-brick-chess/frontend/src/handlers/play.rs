@@ -1,8 +1,8 @@
 //! Play handlers: the assistant chat, engine replies, practice, sparring and engine matches.
 
+use crate::latest::spawn_detached;
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 
 use crate::model::*;
 use crate::views::AppState;
@@ -95,7 +95,7 @@ pub(crate) fn send_chat(
         let ticket = chat_reply.ticket();
         chat_messages.update(|list| list.push(("user".into(), message.clone())));
         chat_text.set(String::new());
-        spawn_local(async move {
+        spawn_detached(async move {
             let result = api::chat(&position.fen, &message).await;
             if tab.get_untracked() != Tab::Analysis
                 || analysis_position.get_untracked() != position
@@ -156,7 +156,7 @@ pub(crate) fn ask_engine(s: AppState) -> impl Fn(String) + Copy + 'static {
         let game = selected_game_id.get_untracked();
         let variant = board_variant.get_untracked();
         let side = play_as.get_untracked();
-        spawn_local(async move {
+        spawn_detached(async move {
             let reply = api::analyze(&position, depth, &variant).await;
             if !ticket.current() {
                 return;
@@ -232,7 +232,7 @@ pub(crate) fn record_played_move(s: AppState) -> impl Fn(&str, bool) + Copy + 's
         if !start {
             return;
         }
-        spawn_local(async move {
+        spawn_detached(async move {
             while let Some(next) = RECORDING.with(|recording| recording.borrow_mut().1.pop_front())
             {
                 // Moves of a game you have since left stay unrecorded.
@@ -408,7 +408,7 @@ pub(crate) fn start_guess(s: AppState) -> impl Fn(i64) + Copy + 'static {
             return;
         }
         let ticket = load.ticket();
-        spawn_local(async move {
+        spawn_detached(async move {
             let answer = api::get_game(id).await;
             if !ticket.current() {
                 return;
@@ -525,7 +525,7 @@ pub(crate) fn advance_spar(s: AppState) -> impl Fn(String) + Copy + 'static {
         spar_status.set(i18n::t(&language.get_untracked(), "analysis.engine_thinking").into());
         let epoch = spar_epoch.get_untracked();
         let depth = settings_depth.get_untracked();
-        spawn_local(async move {
+        spawn_detached(async move {
             let reply = api::analyze(&position, depth, "standard").await;
             if spar_epoch.get_untracked() != epoch {
                 return;
@@ -625,7 +625,7 @@ pub(crate) fn request_match_move(s: AppState) -> impl Fn(String, u32) + Copy + '
             "play.is_thinking",
             &[("name", entry.name.clone())],
         ));
-        spawn_local(async move {
+        spawn_detached(async move {
             let body = api::AnalyzeBody {
                 fen: &board_fen,
                 variant: "standard",
@@ -698,7 +698,7 @@ pub(crate) fn on_match_play(s: AppState) -> impl Fn((String, String, String)) + 
             &[("side", side.to_string())],
         ));
         let epoch = match_epoch.get_untracked();
-        spawn_local(async move {
+        spawn_detached(async move {
             TimeoutFuture::new(150).await;
             request_match_move(fen_after, epoch);
         });
@@ -742,7 +742,7 @@ pub(crate) fn start_match(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy
         match_status.set(i18n::t(&language.get(), "status.m27").into());
         match_play.set(None);
         match_running.set(true);
-        spawn_local(async move {
+        spawn_detached(async move {
             for _ in 0..20 {
                 TimeoutFuture::new(100).await;
                 if match_epoch.get_untracked() != epoch || !match_running.get_untracked() {

@@ -6,9 +6,8 @@
 //! tab is showing and the tab's pinned conversation, and it publishes the open
 //! session and its target board back for the board strip.
 
-use crate::latest::spawn_in_view;
+use crate::latest::{Latest, Tasks, spawn_detached};
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 
 use crate::api;
 use wasm_bindgen::JsCast;
@@ -120,6 +119,15 @@ fn sha8(sha: &str) -> String {
     sha.chars().take(8).collect()
 }
 
+/// The newest answer with a stored context: the one the inspector shows and
+/// Replay re-runs.
+fn newest_with_context(turns: &[ai_api::AiTurnInfo]) -> Option<&ai_api::AiTurnInfo> {
+    turns
+        .iter()
+        .rev()
+        .find(|turn| turn.role == "assistant" && !turn.context_sha256.is_empty())
+}
+
 pub fn assistant(ctx: AppCtx) -> impl IntoView {
     let AppState {
         assistant_draft: draft,
@@ -134,6 +142,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
         settings_loaded,
         ..
     } = ctx.state;
+    let tasks = Tasks::new();
     let pin_session = ctx.pin_session;
     // The conversation this tab is pinned to, when it is a pinned tab.
     let active = active_ws.get_untracked();
@@ -185,7 +194,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
     ];
 
     // The reference list behind `@`: boards and studies, loaded once.
-    spawn_in_view(async move {
+    tasks.spawn(async move {
         let mut refs = Vec::new();
         if let Ok(studies) = api::list_studies().await {
             for study in studies {
@@ -361,7 +370,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
         // A pinned tab starts on its conversation; every other tab returns to
         // the one that was last open.
         let pinned = pinned_for_load.clone();
-        spawn_in_view(async move {
+        tasks.spawn(async move {
             match ai_api::list_ai_sessions().await {
                 Ok(list) => {
                     // Return to the conversation that was open, when it still
@@ -386,9 +395,11 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
     });
 
     // Reload the transcript whenever the selected session changes, or when a
-    // streamed turn tells us it has finished.
+    // streamed turn tells us it has finished. Only the newest load applies.
+    let transcript_load = Latest::new();
     Effect::new(move |_| {
         let _ = refresh.get();
+        let ticket = transcript_load.ticket();
         let Some(id) = selected.get() else {
             turns.set(Vec::new());
             return;
@@ -399,14 +410,15 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
         inspector.set(None);
         legacy_context.set(None);
         replay.set(None);
-        spawn_in_view(async move {
-            match ai_api::list_ai_turns(&id).await {
+        tasks.spawn(async move {
+            let answer = ai_api::list_ai_turns(&id).await;
+            if !ticket.current() {
+                return;
+            }
+            match answer {
                 // Ignore a late response for a session the user already left.
                 Ok(list) if selected.get_untracked().as_deref() == Some(id.as_str()) => {
-                    if let Some(turn) = list
-                        .iter()
-                        .rev()
-                        .find(|turn| turn.role == "assistant" && !turn.context_sha256.is_empty())
+                    if let Some(turn) = newest_with_context(&list)
                         && let Ok(data) =
                             serde_json::from_str::<serde_json::Value>(&turn.context_json)
                     {
@@ -434,7 +446,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
         let title = i18n::t(&language.get_untracked(), "assistant.new_chat").to_string();
         error.set(String::new());
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_detached(async move {
             match ai_api::create_ai_session(&title, "chat").await {
                 Ok(session) => {
                     let id = session.id.clone();
@@ -562,7 +574,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
         }
 
         // Outlives the view: a write is finished even if the view closes.
-        spawn_local(async move {
+        spawn_detached(async move {
             let result = ai_api::send_ai_message(
                 &id,
                 &message,
@@ -618,17 +630,21 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
     // the assistant is writing to, even when it is not the one on screen, and
     // read its auto-approve scopes: one read serves both. A switch clears both
     // first, so one session's target or grants are never shown (or written
-    // back) for another; the read is cancelled when the selection changes again.
+    // back) for another; only the read for the newest selection applies.
+    let session_load = Latest::new();
     Effect::new(move |_| {
         let id = selected.get();
+        let ticket = session_load.ticket();
         ai_session_id.set(id.clone());
         ai_target_board.set(None);
         in_app_grants.set(None);
         let Some(id) = id else {
             return;
         };
-        spawn_in_view(async move {
-            if let Ok(session) = ai_api::get_ai_session(&id).await {
+        tasks.spawn(async move {
+            if let Ok(session) = ai_api::get_ai_session(&id).await
+                && ticket.current()
+            {
                 ai_target_board.set(session.target_board_id);
                 let profile: serde_json::Value =
                     serde_json::from_str(&session.permissions_json).unwrap_or_default();
@@ -652,7 +668,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
         if !approvals_open.get_untracked() {
             return;
         }
-        spawn_in_view(async move {
+        tasks.spawn(async move {
             let result = ai_api::list_approvals().await;
             if refresh_approvals.try_get_untracked() != Some(revision) {
                 return;
@@ -668,15 +684,21 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
     });
 
     // While the inspector is live, rebuild the context for the current board so
-    // it can be compared with what was actually sent.
+    // it can be compared with what was actually sent. Only the newest applies.
+    let live_load = Latest::new();
     Effect::new(move |_| {
+        let ticket = live_load.ticket();
         if !context_live.get() || !inspector_open.get() {
             return;
         }
         let fen = fen.get();
         let fen = (!fen.trim().is_empty()).then_some(fen);
-        spawn_in_view(async move {
-            match ai_api::compile_context(fen.as_deref(), "chat", None, "chat-v1").await {
+        tasks.spawn(async move {
+            let answer = ai_api::compile_context(fen.as_deref(), "chat", None, "chat-v1").await;
+            if !ticket.current() {
+                return;
+            }
+            match answer {
                 Ok(compiled) => live_context.set(Some(compiled)),
                 // The message signal, not the error binding.
                 Err(message) => error.set(message),
@@ -752,7 +774,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                         // The editor stays open until the rename lands, so a
                                         // refused one can be corrected and saved again.
                                         // Outlives the view: a write is finished even if the view closes.
-                                        spawn_local(async move {
+                                        spawn_detached(async move {
                                             match ai_api::rename_ai_session(&id, &title).await {
                                                 Ok(_) => {
                                                     sessions.update(|list| {
@@ -845,7 +867,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                             on:click=move |_| {
                                                 let id = id_archive.clone();
                                                 // Outlives the view: a write is finished even if the view closes.
-                                                spawn_local(async move {
+                                                spawn_detached(async move {
                                                     match ai_api::archive_ai_session(&id).await {
                                                         Ok(()) if alive.current() => {
                                                             sessions_for_archive.update(|list| list.retain(|s| s.id != id));
@@ -1077,12 +1099,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                     {move || {
                         // Tracked: the button appears once the transcript has
                         // loaded a turn with a stored context.
-                        let seq = turns
-                            .get()
-                            .iter()
-                            .rev()
-                            .find(|turn| turn.role == "assistant" && !turn.context_sha256.is_empty())
-                            .map(|turn| turn.seq);
+                        let seq = turns.with(|turns| newest_with_context(turns).map(|turn| turn.seq));
                         let Some(seq) = seq else { return ().into_any() };
                         let id = selected.get_untracked();
                         view! {
@@ -1090,8 +1107,18 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                 let Some(id) = id.clone() else { return };
                                 let replay = replay;
                                 let position = fen.get_untracked();
-                                spawn_in_view(async move {
-                                    replay.set(Some(ai_api::replay_ai_turn(&id, seq, &position).await));
+                                tasks.spawn(async move {
+                                    let answer = ai_api::replay_ai_turn(&id, seq, &position).await;
+                                    // Shown only under the turn it re-ran: a newer answer,
+                                    // a reload or another conversation may have come meanwhile.
+                                    let shown = turns.with_untracked(|turns| {
+                                        newest_with_context(turns).map(|turn| turn.seq)
+                                    });
+                                    if selected.get_untracked().as_deref() == Some(id.as_str())
+                                        && shown == Some(seq)
+                                    {
+                                        replay.set(Some(answer));
+                                    }
                                 });
                             }>
                                 {move || i18n::t(&language.get(), "assistant.replay")}
@@ -1140,7 +1167,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                                 let id = id_approve.clone();
                                                 let msg = msg;
                                                 // Outlives the view: a write is finished even if the view closes.
-                                                spawn_local(async move {
+                                                spawn_detached(async move {
                                                     match ai_api::resolve_approval(&id, true).await {
                                                         Ok(report) => {
                                                             approve.update(|list| list.retain(|a| a.id != id));
@@ -1165,7 +1192,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                             <button on:click=move |_| {
                                                 let id = id_deny.clone();
                                                 // Outlives the view: a write is finished even if the view closes.
-                                                spawn_local(async move {
+                                                spawn_detached(async move {
                                                     match ai_api::resolve_approval(&id, false).await {
                                                         Ok(_) => {
                                                             deny.update(|list| list.retain(|a| a.id != id));
@@ -1189,7 +1216,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                     let ids: Vec<String> = approvals.get_untracked().iter().map(|a| a.id.clone()).collect();
                                     let msg = approvals_msg;
                                     // Outlives the view: a write is finished even if the view closes.
-                                    spawn_local(async move {
+                                    spawn_detached(async move {
                                         let mut failed = 0;
                                         for id in ids {
                                             if ai_api::resolve_approval(&id, true).await.is_err() {
@@ -1239,7 +1266,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                                     in_app_grants.set(Some((id.clone(), scopes.clone())));
                                                     let msg = approvals_msg;
                                                     // Outlives the view: a write is finished even if the view closes.
-                                                    spawn_local(async move {
+                                                    spawn_detached(async move {
                                                         if let Err(error) = ai_api::set_ai_permissions(&id, &scopes).await {
                                                             msg.set(error);
                                                         }
@@ -1459,7 +1486,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                     return;
                                 };
                                 // Outlives the view: a write is finished even if the view closes.
-                                spawn_local(async move {
+                                spawn_detached(async move {
                                     match api::recognize_image(&data).await {
                                         Ok(vision) => {
                                             attachments.update(|list| {
@@ -1588,7 +1615,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                 // Ask the server to stop the turn; the
                                 // stream closes when the turn reports done.
                                 // Outlives the view: a write is finished even if the view closes.
-                                spawn_local(async move {
+                                spawn_detached(async move {
                                     if let Err(error_text) = ai_api::cancel_ai_turn(&id).await {
                                         let _ = error.try_set(error_text);
                                     }
@@ -1663,5 +1690,40 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                 </div>
             </aside>
         </section>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn turn(seq: i64, role: &str, context_sha256: &str) -> ai_api::AiTurnInfo {
+        serde_json::from_value(serde_json::json!({
+            "seq": seq,
+            "role": role,
+            "context_sha256": context_sha256,
+        }))
+        .expect("a turn")
+    }
+
+    /// A replay answer is shown only while the turn it re-ran is still the
+    /// newest with a context: a turn that streams in while the model re-runs
+    /// takes the inspector, and the late answer must not land under it.
+    #[test]
+    fn a_replay_belongs_to_the_newest_answer_with_a_context() {
+        let seq = |turns: &[ai_api::AiTurnInfo]| newest_with_context(turns).map(|turn| turn.seq);
+        let mut turns = vec![turn(4, "user", ""), turn(5, "assistant", "aa")];
+        assert_eq!(seq(&turns), Some(5));
+        turns.push(turn(6, "user", ""));
+        assert_eq!(seq(&turns), Some(5), "the question alone changes nothing");
+        turns.push(turn(7, "assistant", "bb"));
+        assert_eq!(seq(&turns), Some(7), "a replay of 5 no longer applies");
+        turns.push(turn(8, "assistant", ""));
+        assert_eq!(
+            seq(&turns),
+            Some(7),
+            "an answer without a context is not replayed"
+        );
+        assert_eq!(seq(&[]), None, "nothing while the transcript reloads");
     }
 }

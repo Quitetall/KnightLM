@@ -1,7 +1,7 @@
 //! Workspace and board-strip handlers: tabs, stored boards, sessions, navigation.
 
+use crate::latest::spawn_detached;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 
 use crate::model::*;
 use crate::views::AppState;
@@ -180,7 +180,7 @@ pub(crate) fn reload_boards(s: AppState) -> impl Fn(u32, String) + Copy + 'stati
             n
         });
         boards_busy.set(true);
-        spawn_local(async move {
+        spawn_detached(async move {
             let answer = api::list_boards(&server_id).await;
             let (current, idle) = RELOADS.with(|reloads| {
                 let mut reloads = reloads.borrow_mut();
@@ -272,7 +272,7 @@ pub(crate) fn ensure_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
             return;
         };
         boards_busy.set(true);
-        spawn_local(async move {
+        spawn_detached(async move {
             match pending.await {
                 Ok(id) => reload_boards(key, id),
                 Err(error) => {
@@ -341,7 +341,7 @@ pub(crate) fn new_board(s: AppState) -> impl Fn() + Copy + 'static {
         let kind = ws.kind;
         let server_id = ws.backend().map(str::to_string);
         boards_busy.set(true);
-        spawn_local(async move {
+        spawn_detached(async move {
             let Some(server_id) = server_id else {
                 boards_msg.set("the workspace has no server side yet".to_string());
                 boards_busy.set(false);
@@ -380,7 +380,7 @@ pub(crate) fn copy_active_board(s: AppState) -> impl Fn() + Copy + 'static {
         let id = board.id.clone();
         let server_id = ws.backend().map(str::to_string);
         boards_busy.set(true);
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::copy_board(&id, Some("copy")).await {
                 Ok(_) => match server_id {
                     Some(server_id) => reload_boards(key, server_id),
@@ -439,7 +439,7 @@ pub(crate) fn move_active_board(s: AppState) -> impl Fn() + Copy + 'static {
         };
         let source_server = ws.backend().map(str::to_string);
         boards_busy.set(true);
-        spawn_local(async move {
+        spawn_detached(async move {
             let target_server = match pending.await {
                 Ok(id) => id,
                 Err(error) => {
@@ -488,7 +488,7 @@ pub(crate) fn toggle_active_board_lock(s: AppState) -> impl Fn() + Copy + 'stati
         let locked = board.locked();
         let server_id = ws.backend().map(str::to_string);
         boards_busy.set(true);
-        spawn_local(async move {
+        spawn_detached(async move {
             match api::lock_board(&id, !locked).await {
                 Ok(_) => match server_id {
                     Some(server_id) => reload_boards(key, server_id),
@@ -636,7 +636,7 @@ pub(crate) fn create_analysis_workspace(
         // actions can only refuse ("the workspace has no server side yet"),
         // which left a fresh tab unable to store a board at all.
         if let Some(pending) = server_workspace(workspaces, key) {
-            spawn_local(async move {
+            spawn_detached(async move {
                 if let Err(error) = pending.await {
                     boards_msg.set(error);
                 }
@@ -1193,7 +1193,7 @@ pub(crate) fn resolve_close(s: AppState) -> impl Fn(CloseChoice) + Copy + 'stati
                 let Some(pgn) = find_workspace(workspaces, key).map(|w| w.pgn) else {
                     return;
                 };
-                spawn_local(async move {
+                spawn_detached(async move {
                     match api::import_pgn_ids(&pgn).await {
                         Ok(_) => close_workspace(key),
                         Err(error) => status.set(error),
@@ -1218,7 +1218,7 @@ pub(crate) fn load_game_extras(s: AppState, id: i64) {
         ..
     } = s;
     let open = move || ticket.current() && selected_game_id.get_untracked() == Some(id);
-    spawn_local(async move {
+    spawn_detached(async move {
         let found = api::annotations(id).await;
         if !open() {
             return;
