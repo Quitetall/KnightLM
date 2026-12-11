@@ -45,8 +45,6 @@ pub fn boards_bar(ctx: AppCtx) -> impl IntoView {
             .find(|ws| ws.key == active_ws.get())
     };
 
-    // The board the assistant is writing to, which may not be the one on screen.
-    let ai_target = move || ai_target_board.get();
     let ai_target_title = move || {
         let target = ai_target_board.get()?;
         let ws = current()?;
@@ -77,7 +75,8 @@ pub fn boards_bar(ctx: AppCtx) -> impl IntoView {
             <span class="boards-label">{move || i18n::t(&language.get(), "boards.label")}</span>
             {chips}
             {move || {
-                let target = ai_target();
+                // The board the assistant is writing to, which may not be the one on screen.
+                let target = ai_target_board.get();
                 let visible = current()
                     .and_then(|ws| ws.active_board_ref().map(|board| board.id.clone()));
                 if target.is_some() && target != visible {

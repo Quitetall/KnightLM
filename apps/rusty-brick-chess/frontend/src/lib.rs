@@ -112,8 +112,6 @@ pub fn App() -> impl IntoView {
         board_variant,
         vision,
         record_moves,
-        db_list,
-        stats,
         engine_results,
         practice_mode,
         practice_query,
@@ -660,14 +658,6 @@ pub fn App() -> impl IntoView {
 
     let add_engine = handlers::add_engine(state);
 
-    let stats_view = move || {
-        views::stats::stats_view(views::stats::StatsCtx {
-            language,
-            stats,
-            db_list,
-        })
-    };
-
     let download_vision = handlers::download_vision(state);
 
     let scan_image = handlers::scan_image(state);
@@ -1075,7 +1065,7 @@ pub fn App() -> impl IntoView {
                     Tab::Practice => practice_view().into_any(),
                     Tab::Openings => opening_view().into_any(),
                     Tab::Puzzles => puzzle_view().into_any(),
-                    Tab::Stats => stats_view().into_any(),
+                    Tab::Stats => views::stats::stats_view(app_ctx).into_any(),
                     Tab::Settings => settings_view().into_any(),
                     Tab::Blank => views::newtab::new_tab(app_ctx).into_any(),
                 }}

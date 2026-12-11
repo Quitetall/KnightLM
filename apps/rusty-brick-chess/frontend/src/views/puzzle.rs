@@ -13,7 +13,6 @@ use leptos::task::spawn_local;
 pub fn puzzle(ctx: AppCtx) -> impl IntoView {
     let AppState {
         attempts,
-        fen: _,
         language,
         puzzle,
         puzzle_csv,

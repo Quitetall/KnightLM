@@ -13,9 +13,7 @@ use crate::views::play::seats::START_FEN;
 pub fn opening(ctx: AppCtx) -> impl IntoView {
     let AppCtx { opening_fen, .. } = ctx;
     let AppState {
-        analysis: _,
         fen,
-        games: _,
         language,
         opening,
         opening_mode,
