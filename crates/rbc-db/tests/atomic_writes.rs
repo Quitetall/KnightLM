@@ -240,6 +240,21 @@ fn a_write_waits_for_another_process_to_finish_its_own() {
     while_the_other_writes(&|| assert!(app.delete_game(id).unwrap()));
 }
 
+/// The import command holds the write lock for a whole batch at a time.
+/// Opening a database that is already set up only reads, so it does not wait.
+#[test]
+fn opening_a_database_another_process_is_writing_does_not_wait() {
+    let scratch = Scratch::new("open-busy");
+    let path = scratch.0.join("shared.db");
+    let path = path.to_str().unwrap();
+    let importer = Db::open(path).unwrap();
+    let conn = importer.connection_for_test();
+    conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let opened = Db::open(path);
+    conn.execute_batch("ROLLBACK").unwrap();
+    opened.expect("open while another process writes");
+}
+
 /// A file that cannot be made ready must not become the open database.
 #[test]
 fn a_failed_switch_keeps_the_open_database() {

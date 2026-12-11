@@ -38,17 +38,20 @@ pub struct PuzzleAttempt {
     pub at: String,
 }
 
-impl Db {
-    pub(crate) fn seed_puzzles(&self) -> Result<()> {
-        self.write(|tx| {
-            let count: i64 = tx.query_row("SELECT COUNT(*) FROM puzzles", [], |row| row.get(0))?;
-            if count == 0 {
-                insert_puzzles(tx, include_str!("../assets/puzzles_sample.csv"))?;
-            }
-            Ok(())
-        })
+/// Fills an empty puzzle table with the bundled sample, before the connection
+/// is shared. It reads first: opening a database that has its puzzles takes no
+/// write lock, so it does not wait while another process (an import) writes.
+pub(crate) fn seed_puzzles(conn: &mut Connection) -> Result<()> {
+    let count: i64 = conn.query_row("SELECT COUNT(*) FROM puzzles", [], |row| row.get(0))?;
+    if count == 0 {
+        let tx = conn.transaction()?;
+        insert_puzzles(&tx, include_str!("../assets/puzzles_sample.csv"))?;
+        tx.commit()?;
     }
+    Ok(())
+}
 
+impl Db {
     /// Import a Lichess puzzle CSV (`PuzzleId,FEN,Moves,Rating,...`).
     ///
     /// One transaction for the whole file: row by row, every insert is its own

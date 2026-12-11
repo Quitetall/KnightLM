@@ -58,6 +58,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use migrate::{migrate, stored_version};
+use puzzles::seed_puzzles;
 
 /// SQLite's clock in whole seconds, the unit of the `created` and `updated`
 /// columns.
@@ -239,11 +240,10 @@ impl Db {
         conn.set_transaction_behavior(TransactionBehavior::Immediate);
         conn.execute_batch(SCHEMA).context("create schema")?;
         migrate(&conn)?;
-        let db = Self {
+        seed_puzzles(&mut conn)?;
+        Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
-        };
-        db.seed_puzzles()?;
-        Ok(db)
+        })
     }
 
     pub fn open_memory() -> Result<Self> {
