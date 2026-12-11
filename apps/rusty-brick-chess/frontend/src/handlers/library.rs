@@ -142,6 +142,8 @@ fn forget_old_database(s: AppState, name: &str) {
     s.library.games.set(Vec::new());
     s.library.total.set(0);
     s.library.home_recent.set(Vec::new());
+    s.practice.practice_games.set(Vec::new());
+    s.practice.practice_pick.set(0);
     // Until the list comes back, a game opened is recorded in the file named,
     // or in no file when the file is new, never in the old one.
     s.library

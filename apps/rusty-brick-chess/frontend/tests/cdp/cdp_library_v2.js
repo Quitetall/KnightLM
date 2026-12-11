@@ -3,8 +3,9 @@
 // Open in Analysis and Review work from the preview, importing and managing
 // databases are folded away, the page fits three window sizes, and a new
 // database drops the tabs' links to the old one's games but keeps their lines,
-// drops the old one's list before the new list arrives, and Review's chooser
-// then offers the new one's games.
+// drops the old one's lists (the Library's and Practice's) and Practice's pick
+// before the new lists arrive, and Review's chooser then offers the new one's
+// games.
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
@@ -44,6 +45,12 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, view, open, 
   await waitFor(async () => !!(await previewed()), "the preview did not come back");
   await click('.lib-preview [data-lib="review"]');
   await view("review");
+
+  // Practice keeps its game list and the game picked from it across pages.
+  await open("train", "practice");
+  await clickText(".practice button", "Guess the move");
+  await waitFor(() => evaluate(`!!document.querySelector('.practice-row select option[value="${ids[0]}"]')`), "Practice does not list the games");
+  await setField(".practice-row select", String(ids[0]), "change");
 
   await open("workbench", "database");
   for (const [width, height] of [[900, 600], [1280, 720], [1920, 1080]]) {
@@ -85,6 +92,12 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, view, open, 
   await clickText('.dbs:has(input[placeholder="New database…"]) button', "Create");
   await waitFor(async () => (await evaluate("window.heldLists.length")) > 0, "the new database's games were not asked for");
   await waitFor(() => evaluate('!document.querySelector(".library [data-game-id]") && !document.querySelector(".lib-preview")'), "the Library still offers the old database's games");
+  const asked = await evaluate("window.heldLists.length");
+  await open("train", "practice");
+  await waitFor(async () => (await evaluate("window.heldLists.length")) > asked, "Practice did not ask for the new database's games");
+  await waitFor(() => evaluate('[...document.querySelector(".practice-row select").options].map(option => option.value).join() === "0"'), "Practice still offers the old database's games");
+  await clickText(".practice-row button", "Practise");
+  await waitFor(() => evaluate('document.querySelector(".practice .engine-body .best")?.textContent === "choose a game first"'), "Practise opened the game picked in the old database");
   await evaluate("window.holdLists = false; window.heldLists.splice(0).forEach(release => release()); true");
   await waitFor(async () => (await tabs()).every(tab => tab.game_id === null), "a tab kept a game id of the old database");
   // The Review tab lost its game, so it offers the recent games: the new file's.
