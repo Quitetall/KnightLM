@@ -191,9 +191,8 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                             >
                                 {crate::look::LOOKS
                                     .into_iter()
-                                    .map(|l| {
-                                        let key = format!("look.{l}");
-                                        view! { <option value=l>{move || i18n::t(&language.get(), &key)}</option> }
+                                    .map(|(look, key)| view! {
+                                        <option value=look>{move || i18n::t(&language.get(), key)}</option>
                                     })
                                     .collect_view()}
                             </select>
@@ -206,10 +205,12 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                 prop:value=move || settings_theme.get()
                                 on:change=move |ev| settings_theme.set(event_target_value(&ev))
                             >
-                                <option value="look">{move || i18n::t(&language.get(), "theme.look")}</option>
-                                <option value="green">{move || i18n::t(&language.get(), "theme.green")}</option>
-                                <option value="brown">{move || i18n::t(&language.get(), "theme.brown")}</option>
-                                <option value="blue">{move || i18n::t(&language.get(), "theme.blue")}</option>
+                                {crate::look::BOARD_THEMES
+                                    .into_iter()
+                                    .map(|(theme, key)| view! {
+                                        <option value=theme>{move || i18n::t(&language.get(), key)}</option>
+                                    })
+                                    .collect_view()}
                                 <option value="custom">"Custom"</option>
                             </select>
                         </label>
@@ -328,7 +329,7 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                                             });
                                                         }
                                                     >
-                                                        {move || i18n::t(&language.get(), "db.delete")}
+                                                        {move || i18n::t(&language.get(), "common.delete")}
                                                     </button>
                                                 </div>
                                             }

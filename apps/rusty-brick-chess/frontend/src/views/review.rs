@@ -53,15 +53,7 @@ impl Game {
     fn name(&self, white: bool, lang: &str) -> String {
         let name = if white { &self.white } else { &self.black };
         if name.trim().is_empty() || name == "?" {
-            i18n::t(
-                lang,
-                if white {
-                    "review.white"
-                } else {
-                    "review.black"
-                },
-            )
-            .to_string()
+            i18n::side(lang, white).to_string()
         } else {
             name.clone()
         }

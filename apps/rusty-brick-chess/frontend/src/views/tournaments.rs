@@ -247,7 +247,7 @@ pub fn tournaments(ctx: AppCtx) -> impl IntoView {
                             <button class="tournament-pause"
                                 disabled=move || tour_busy.get() || tournament_id.get().is_none()
                                 on:click=move |_| act("pause")>
-                                {move || i18n::t(&language.get(), "play.pause")}
+                                {move || i18n::t(&language.get(), "common.pause")}
                             </button>
                             <button class="tournament-export" on:click=move |_| {
                                 if let Some(id) = tournament_id.get_untracked() {

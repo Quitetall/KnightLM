@@ -1806,20 +1806,16 @@ fn game_panel(play: Play, payload: Value) -> impl IntoView {
     let state = payload["state"].as_str().unwrap_or("").replace('_', " ");
     let status = move || {
         let lang = language.get();
+        let side_turn = || {
+            let side = i18n::side(&lang, turn != "black");
+            i18n::tf(&lang, "play.side_turn", &[("side", side.to_string())])
+        };
         if tournament {
             i18n::t(&lang, "play.tournament_step_hint").to_string()
         } else if watching {
-            format!("{state} · {turn} to move")
+            format!("{state} · {}", side_turn())
         } else if local {
-            let side = i18n::t(
-                &lang,
-                if turn == "black" {
-                    "common.black"
-                } else {
-                    "common.white"
-                },
-            );
-            i18n::tf(&lang, "play.side_turn", &[("side", side.to_string())])
+            side_turn()
         } else if !machine_turn {
             i18n::t(&lang, "play.your_turn").to_string()
         } else if play.busy.get() {
@@ -1880,11 +1876,11 @@ fn game_panel(play: Play, payload: Value) -> impl IntoView {
                     <button type="button" class="btn match-step-5" disabled=move || play.busy.get()
                         on:click=move |_| play.act("watch/step", json!({"plies": 5}))>{t("play.step5")}</button>
                     <button type="button" class="btn match-pause"
-                        on:click=move |_| play.act("watch/pause", json!({}))>{t("play.pause")}</button>
+                        on:click=move |_| play.act("watch/pause", json!({}))>{t("common.pause")}</button>
                     <button type="button" class="btn match-resume"
                         on:click=move |_| play.act("watch/resume", json!({}))>{t("play.resume")}</button>
                     <button type="button" class="btn match-reset"
-                        on:click=move |_| play.act("watch/reset", json!({}))>{t("play.reset")}</button>
+                        on:click=move |_| play.act("watch/reset", json!({}))>{t("common.reset")}</button>
                 })}
             </div>
             {(has_model && !watching).then(|| chat_box(play))}
@@ -1954,9 +1950,8 @@ fn result_panel(play: Play, payload: Value) -> impl IntoView {
         <div class="play-result">
             <p class="result-head" role="status">{t(head)}</p>
             <p class="result-why">
-                {move || i18n::tf(&language.get(), if plies.div_ceil(2) == 1 { "play.result_line_one" } else { "play.result_line" }, &[
+                {move || i18n::tn(&language.get(), plies.div_ceil(2), "play.result_line_1", "play.result_line", &[
                     ("why", i18n::t(&language.get(), why).to_string()),
-                    ("moves", plies.div_ceil(2).to_string()),
                 ])}
             </p>
             <div class="result-actions">

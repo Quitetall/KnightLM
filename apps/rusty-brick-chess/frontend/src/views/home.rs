@@ -262,7 +262,7 @@ struct AccountKind {
     hint_key: &'static str,
     /// The provider's own line about the player: Lichess counts games,
     /// Chess.com says whether they are online.
-    detail: fn(&crate::api::AccountProfile) -> Option<String>,
+    detail: fn(&crate::api::AccountProfile, &str) -> Option<String>,
 }
 
 const LICHESS: AccountKind = AccountKind {
@@ -271,7 +271,10 @@ const LICHESS: AccountKind = AccountKind {
     user_key: "home.lichess_user",
     import_key: "home.import_games",
     hint_key: "home.lichess_hint",
-    detail: |p| p.games.map(|games| format!("{games} games")),
+    detail: |p, lang| {
+        p.games
+            .map(|games| i18n::tn(lang, games, "db.count_1", "db.count", &[]))
+    },
 };
 
 const CHESSCOM: AccountKind = AccountKind {
@@ -280,7 +283,7 @@ const CHESSCOM: AccountKind = AccountKind {
     user_key: "home.chesscom_user",
     import_key: "home.import_month",
     hint_key: "home.chesscom_hint",
-    detail: |p| p.status.clone(),
+    detail: |p, _| p.status.clone(),
 };
 
 /// A linked account with its import, or the form that links one. Only
@@ -314,7 +317,7 @@ fn account_card(
                         [
                             p.name.clone(),
                             p.rating.map(|r| format!("{r} blitz/rapid")),
-                            (kind.detail)(p),
+                            (kind.detail)(p, &language.get()),
                         ]
                         .into_iter()
                         .flatten()

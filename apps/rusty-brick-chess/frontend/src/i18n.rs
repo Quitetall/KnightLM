@@ -1,8 +1,9 @@
 //! Minimal UI translations. Keys are stable identifiers. `t` returns the row's
 //! string for the language (Spanish for "es", English otherwise) and an empty
 //! string for a key the table lacks. The tests below check that every key the
-//! sources name exists, that no key is defined twice, and that every row has
-//! both languages.
+//! sources name exists, that every row is named by a source, that no key is
+//! defined twice, and that every row has both languages. Keys are written out
+//! as literals, never built with `format!`, so those checks can see them.
 
 pub const LANGS: [(&str, &str); 2] = [("en", "English"), ("es", "Español")];
 
@@ -73,7 +74,7 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("nav.openings", "Openings", "Aperturas"),
     ("nav.puzzles", "Puzzles", "Problemas"),
     ("nav.stats", "Stats", "Estadísticas"),
-    ("play.side_turn", "{side} to move", "Juegan: {side}"),
+    ("play.side_turn", "{side} to move", "Juegan {side}"),
     ("play.return_live", "Return to live", "Volver a la partida"),
     (
         "play.reviewing_ply",
@@ -252,11 +253,11 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("play.result_draw", "Draw", "Tablas"),
     (
         "play.result_line",
-        "{why}, after {moves} moves.",
-        "{why}, tras {moves} jugadas.",
+        "{why}, after {n} moves.",
+        "{why}, tras {n} jugadas.",
     ),
     (
-        "play.result_line_one",
+        "play.result_line_1",
         "{why}, after 1 move.",
         "{why}, tras 1 jugada.",
     ),
@@ -302,11 +303,9 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("play.ended", "ended", "terminada"),
     ("play.step", "Step", "Paso"),
     ("play.step5", "5 plies", "5 jugadas"),
-    ("play.pause", "Pause", "Pausa"),
     ("play.resume", "Resume", "Continuar"),
     ("play.takeback", "Take back", "Deshacer"),
     ("play.rematch", "Rematch", "Revancha"),
-    ("play.reset", "Reset", "Reiniciar"),
     ("play.save", "Save to library", "Guardar en la biblioteca"),
     ("play.export", "Export PGN", "Exportar PGN"),
     ("play.leaderboard", "Leaderboard", "Clasificación"),
@@ -379,12 +378,9 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("text.bishop", "Bishop", "Alfil"),
     ("text.knight", "Knight", "Caballo"),
     ("text.pawn", "Pawn", "Peón"),
-    ("text.white", "White", "Blancas"),
-    ("text.black", "Black", "Negras"),
     ("text.empty", "empty", "vacía"),
     ("text.file", "{line}-file", "columna {line}"),
     ("text.rank", "rank {line}", "fila {line}"),
-    ("text.to_move", "{side} to move.", "Juegan {side}."),
     ("text.new_position", "New position.", "Nueva posición."),
     ("text.no_moves", "No moves yet.", "Aún no hay jugadas."),
     (
@@ -485,7 +481,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("study.notes", "Notes", "Notas"),
     ("study.preview", "Preview", "Vista previa"),
     ("study.edit", "Edit", "Editar"),
-    ("study.save", "Save", "Guardar"),
     ("study.publish", "Publish", "Publicar"),
     ("study.description", "Description", "Descripción"),
     ("study.tags", "Tags", "Etiquetas"),
@@ -648,7 +643,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("db.statistics", "Statistics", "Estadísticas"),
     ("db.draws", "Draws", "Tablas"),
     ("db.manage", "Manage collection…", "Gestionar colección…"),
-    ("db.delete", "Delete", "Eliminar"),
     (
         "db.delete_game",
         "Delete this game?",
@@ -671,8 +665,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("db.from", "From", "Desde"),
     ("db.to", "To", "Hasta"),
     ("db.result", "Result", "Resultado"),
-    ("db.white", "White", "Blancas"),
-    ("db.black", "Black", "Negras"),
     ("db.moves", "Moves", "Jugadas"),
     ("db.vs", "{white} vs {black}", "{white} contra {black}"),
     ("db.count", "{n} games", "{n} partidas"),
@@ -775,11 +767,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     ("practice.restart", "Restart", "Reiniciar"),
     ("practice.stop", "Stop", "Detener"),
-    (
-        "practice.engine_thinking",
-        "engine is thinking…",
-        "el motor está pensando…",
-    ),
     ("home.accounts", "Accounts", "Cuentas"),
     ("home.link", "Link", "Vincular"),
     ("home.unlink", "Unlink", "Desvincular"),
@@ -895,7 +882,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("board.previous", "Previous", "Anterior"),
     ("board.next", "Next", "Siguiente"),
     ("board.flip", "Flip", "Girar"),
-    ("board.reset", "Reset", "Reiniciar"),
     (
         "board.resize",
         "Resize the board: drag, or use the arrow keys; double-click resets",
@@ -930,8 +916,8 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     (
         "notice.upgraded_body",
-        "Tabs from {count} older sessions were set aside, so you start with a fresh set of tabs.",
-        "Las pestañas de {count} sesiones anteriores se guardaron aparte, así que empiezas con pestañas nuevas.",
+        "Tabs from {n} older sessions were set aside, so you start with a fresh set of tabs.",
+        "Las pestañas de {n} sesiones anteriores se guardaron aparte, así que empiezas con pestañas nuevas.",
     ),
     (
         "notice.upgraded_body_1",
@@ -1011,8 +997,8 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("analysis.you_black", "You are Black", "Juegas con negras"),
     (
         "analysis.engine_thinking",
-        "engine thinking…",
-        "el motor está pensando…",
+        "Engine thinking…",
+        "El motor está pensando…",
     ),
     (
         "analysis.no_analysis",
@@ -1308,12 +1294,12 @@ const STRINGS: &[(&str, &str, &str)] = &[
     (
         "you.move_white",
         "Move {n}. White to move.",
-        "Jugada {n}. Mueven blancas.",
+        "Jugada {n}. Juegan Blancas.",
     ),
     (
         "you.move_black",
         "Move {n}. Black to move.",
-        "Jugada {n}. Mueven negras.",
+        "Jugada {n}. Juegan Negras.",
     ),
     (
         "you.nobody",
@@ -1420,8 +1406,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "El motor juega {move}.",
     ),
     ("you.show", "Show the move", "Mostrar la jugada"),
-    ("you.next", "Next puzzle", "Siguiente puzzle"),
-    ("you.close", "Close", "Cerrar"),
     ("you.openings", "Your openings", "Tus aperturas"),
     ("you.opening", "Opening", "Apertura"),
     ("you.as", "Played as", "Con"),
@@ -1609,8 +1593,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("review.next", "Next move", "Jugada siguiente"),
     ("review.last", "Last move", "Última jugada"),
     ("review.flip", "Flip", "Girar"),
-    ("review.white", "White", "Blancas"),
-    ("review.black", "Black", "Negras"),
     ("cmd.label", "Command bar", "Barra de comandos"),
     ("cmd.hint", "Search or command", "Buscar o ejecutar"),
     (
@@ -1621,8 +1603,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("cmd.none", "Nothing matches.", "Nada coincide."),
     ("cmd.go", "Go to", "Ir a"),
     ("cmd.action", "Action", "Acción"),
-    ("cmd.close_tab", "Close tab", "Cerrar pestaña"),
-    ("cmd.shortcuts", "Keyboard shortcuts", "Atajos de teclado"),
     ("cmd.play", "Play {move}", "Jugar {move}"),
     ("keys.title", "Keyboard shortcuts", "Atajos de teclado"),
     (
@@ -1642,8 +1622,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Primera y última jugada",
     ),
     ("keys.flip", "Flip the board", "Girar el tablero"),
-    ("keys.new_tab", "New tab", "Nueva pestaña"),
-    ("keys.close_tab", "Close tab", "Cerrar pestaña"),
     (
         "keys.cycle",
         "Next and previous tab",
@@ -1696,11 +1674,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Explain the plan and draw the key idea with arrows.",
         "Explica el plan y dibuja la idea clave con flechas.",
     ),
-    (
-        "analysis.engine_thinking_caps",
-        "Engine thinking…",
-        "El motor está pensando…",
-    ),
     ("openings.lichess", "Lichess (online)", "Lichess (en línea)"),
     ("openings.masters", "Masters (online)", "Masters (en línea)"),
     ("openings.local", "Local games", "Partidas locales"),
@@ -1731,7 +1704,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "The engine returned an illegal move.",
         "El motor devolvió una jugada ilegal.",
     ),
-    ("practice.your_move", "Your move.", "Tu turno."),
     (
         "practice.new_analysis_tab",
         "New analysis",
@@ -1756,8 +1728,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     ("puzzles.mine", "From your games", "De tus partidas"),
     ("puzzles.library", "Puzzle library", "Biblioteca de puzzles"),
-    ("puzzles.white_to_move", "White to move", "Juegan blancas"),
-    ("puzzles.black_to_move", "Black to move", "Juegan negras"),
     ("puzzles.hint", "Hint", "Pista"),
     (
         "puzzles.mine_all_done",
@@ -1832,7 +1802,7 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("settings.look", "Look", "Aspecto"),
     ("look.deep", "Deep water (dark)", "Aguas profundas (oscuro)"),
     ("look.hall", "Hall (light)", "Sala (claro)"),
-    ("look.hall-dark", "Hall (dark)", "Sala (oscuro)"),
+    ("look.hall_dark", "Hall (dark)", "Sala (oscuro)"),
     (
         "look.informator",
         "Informator (print)",
@@ -1975,11 +1945,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "{n} partida(s) importada(s)",
     ),
     ("status.d06", "{name} is empty", "{name} está vacío"),
-    (
-        "status.d07",
-        "imported {n} game(s) from {name}",
-        "{n} partida(s) importada(s) desde {name}",
-    ),
     ("status.d08", "{name}: {error}", "{name}: {error}"),
     (
         "status.file_unreadable",
@@ -1993,8 +1958,8 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     (
         "status.d10",
-        "imported {n} game(s) from {provider}",
-        "{n} partida(s) importada(s) desde {provider}",
+        "imported {n} game(s) from {source}",
+        "{n} partida(s) importada(s) desde {source}",
     ),
     (
         "status.d11",
@@ -2053,17 +2018,10 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "importando desde {provider}…",
     ),
     (
-        "status.d23",
-        "imported {count} game(s) from {provider}",
-        "{count} partida(s) importada(s) desde {provider}",
-    ),
-    ("status.d24", "{name} thinking…", "{name} pensando…"),
-    (
         "status.d25",
         "finished — {result} ({over})",
         "terminado — {result} ({over})",
     ),
-    ("status.d26", "{turn} to move", "{turn} juega"),
     (
         "status.d27",
         "Finished — {hits} of {total} moves matched",
@@ -2247,9 +2205,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Search conversations",
         "Buscar conversaciones",
     ),
-    ("assistant.rename", "Rename", "Renombrar"),
-    ("assistant.save", "Save", "Guardar"),
-    ("assistant.cancel", "Cancel", "Cancelar"),
     ("assistant.archive", "Archive", "Archivar"),
     (
         "assistant.pin",
@@ -2412,12 +2367,60 @@ const STRINGS: &[(&str, &str, &str)] = &[
 
 /// Like [`t`], but substitutes `{name}` placeholders. Used for messages that
 /// carry counts or names so the sentence can be translated as a whole.
+/// Values go in verbatim in one pass: a player or file name that contains
+/// `{error}` is not itself substituted. A placeholder with no value is kept.
 pub fn tf(lang: &str, key: &str, args: &[(&str, String)]) -> String {
-    let mut text = t(lang, key).to_string();
-    for (name, value) in args {
-        text = text.replace(&format!("{{{name}}}"), value);
+    let mut rest = t(lang, key);
+    let mut out = String::with_capacity(rest.len());
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let value = after.find('}').and_then(|close| {
+            let name = &after[..close];
+            args.iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, value)| (close, value))
+        });
+        match value {
+            Some((close, value)) => {
+                out.push_str(value);
+                rest = &after[close + 1..];
+            }
+            None => {
+                out.push('{');
+                rest = after;
+            }
+        }
     }
-    text
+    out.push_str(rest);
+    out
+}
+
+/// Like [`tf`] with `{n}` set to `n`, from the `one` row when `n` is 1 and the
+/// `many` row otherwise. Callers name both keys, so the key test sees them.
+pub fn tn<N: PartialEq + From<u8> + ToString>(
+    lang: &str,
+    n: N,
+    one: &str,
+    many: &str,
+    args: &[(&str, String)],
+) -> String {
+    let key = if n == N::from(1) { one } else { many };
+    let mut all = vec![("n", n.to_string())];
+    all.extend_from_slice(args);
+    tf(lang, key, &all)
+}
+
+/// "White" or "Black".
+pub fn side(lang: &str, white: bool) -> &'static str {
+    t(
+        lang,
+        if white {
+            "common.white"
+        } else {
+            "common.black"
+        },
+    )
 }
 
 pub fn t(lang: &str, key: &str) -> &'static str {
@@ -2433,14 +2436,46 @@ pub fn t(lang: &str, key: &str) -> &'static str {
 mod tests {
     use super::*;
 
+    /// The .rs files under src/ other than this one, as (path, text).
+    fn sources() -> Vec<(String, String)> {
+        let root = crate::source_rules::root();
+        let mut files = Vec::new();
+        crate::source_rules::rust_sources(&root.join("src"), &mut files);
+        files
+            .into_iter()
+            .filter(|path| !path.ends_with("i18n.rs"))
+            .map(|path| {
+                let text = std::fs::read_to_string(&path).expect("read source");
+                let file = path.strip_prefix(&root).unwrap_or(&path).display();
+                (file.to_string(), text)
+            })
+            .collect()
+    }
+
+    /// Every string literal in `source` made only of the characters a key
+    /// uses. Anchored on each quote, so a `'"'` char literal or an escaped
+    /// quote cannot put the scan out of step for the rest of a file.
+    fn key_shaped(source: &str) -> impl Iterator<Item = &str> {
+        source.match_indices('"').filter_map(|(open, _)| {
+            let body = &source[open + 1..];
+            let len = body
+                .bytes()
+                .take_while(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'.' || *b == b'_'
+                })
+                .count();
+            (body.as_bytes().get(len) == Some(&b'"')).then(|| &body[..len])
+        })
+    }
+
     /// Every key the sources name must exist in the table.
     ///
     /// `t` returns "" for a key it does not know, so a missing key renders as
-    /// a blank label rather than a crash, and nobody notices. This scans every
-    /// .rs file under src/ except this one. Any literal shaped like a known key
-    /// family (`"review.x"`, `"common.x"`, ...) must be a key, wherever it sits:
-    /// helpers, tables and matches pass keys around as data. Any literal handed
-    /// to `i18n::t` or `tf` must be a key, whatever its family.
+    /// a blank label rather than a crash, and nobody notices. Any literal
+    /// shaped like a known key family (`"review.x"`, `"common.x"`, ...) must
+    /// be a key, wherever it sits: helpers, tables and matches pass keys
+    /// around as data. Any literal handed to `i18n::t`, `tf` or `i18n::tn`
+    /// must be a key, whatever its family.
     #[test]
     fn every_key_the_sources_name_exists() {
         let families: std::collections::BTreeSet<&str> = STRINGS
@@ -2450,20 +2485,7 @@ mod tests {
         let known = |key: &str| STRINGS.iter().any(|(k, _, _)| *k == key);
         let mut missing: Vec<String> = Vec::new();
         for (file, source) in sources() {
-            // Anchored on each quote, so a `'"'` char literal or an escaped
-            // quote cannot put the scan out of step for the rest of a file.
-            for (open, _) in source.match_indices('"') {
-                let body = &source[open + 1..];
-                let len = body
-                    .bytes()
-                    .take_while(|b| {
-                        b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'.' || *b == b'_'
-                    })
-                    .count();
-                if body.as_bytes().get(len) != Some(&b'"') {
-                    continue;
-                }
-                let piece = &body[..len];
+            for piece in key_shaped(&source) {
                 if let Some((family, rest)) = piece.split_once('.')
                     && families.contains(family)
                     && !rest.is_empty()
@@ -2483,50 +2505,22 @@ mod tests {
         assert!(missing.is_empty(), "keys with no string: {missing:#?}");
     }
 
-    /// Every key is named somewhere: a row no source names is never shown, yet
-    /// it is kept up in both languages. A look's label is the one key built at
-    /// run time, as `look.{name}` for each of `LOOKS`.
+    /// A row no source names is never shown, yet still asks to be translated
+    /// and kept in step. Keys are only ever written out as literals, so a
+    /// row whose key appears in no source is dead.
     #[test]
-    fn every_key_is_named_by_a_source() {
-        let text: String = sources().into_iter().map(|(_, source)| source).collect();
-        let looks: Vec<String> = crate::look::LOOKS
+    fn every_row_is_named_by_a_source() {
+        let sources = sources();
+        let named: std::collections::BTreeSet<&str> = sources
             .iter()
-            .map(|look| format!("look.{look}"))
+            .flat_map(|(_, source)| key_shaped(source))
             .collect();
         let unused: Vec<&str> = STRINGS
             .iter()
             .map(|(key, _, _)| *key)
-            .filter(|key| !looks.iter().any(|look| look == key))
-            .filter(|key| !text.contains(&format!("\"{key}\"")))
+            .filter(|key| !named.contains(key))
             .collect();
-        assert!(unused.is_empty(), "keys no source names: {unused:?}");
-    }
-
-    /// Every .rs file under src/ but this one, as (its path, its text).
-    fn sources() -> Vec<(String, String)> {
-        let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let mut stack = vec![crate_dir.join("src")];
-        let mut found = Vec::new();
-        while let Some(dir) = stack.pop() {
-            for entry in std::fs::read_dir(&dir).expect("read src") {
-                let path = entry.expect("entry").path();
-                if path.is_dir() {
-                    stack.push(path);
-                    continue;
-                }
-                if path.extension().is_none_or(|ext| ext != "rs") || path.ends_with("i18n.rs") {
-                    continue;
-                }
-                let source = std::fs::read_to_string(&path).expect("read source");
-                let file = path
-                    .strip_prefix(crate_dir)
-                    .unwrap_or(&path)
-                    .display()
-                    .to_string();
-                found.push((file, source));
-            }
-        }
-        found
+        assert!(unused.is_empty(), "rows no source names: {unused:?}");
     }
 
     /// `t` finds the first row of a key, so a second row is never shown.
@@ -2546,6 +2540,53 @@ mod tests {
         assert_eq!(t("en", "no.such.key"), "");
     }
 
+    #[test]
+    fn side_names_the_colour() {
+        assert_eq!(side("en", false), "Black");
+        assert_eq!(side("es", true), "Blancas");
+    }
+
+    /// Names come from PGN headers and file names, so a value may look like a
+    /// placeholder; it must reach the screen as written.
+    #[test]
+    fn tf_never_substitutes_inside_a_value() {
+        let names =
+            |white: &str, black: &str| [("white", white.to_string()), ("black", black.to_string())];
+        assert_eq!(tf("en", "db.vs", &names("{black}", "B")), "{black} vs B");
+        assert_eq!(
+            tf(
+                "en",
+                "status.d08",
+                &[("name", "{error}.pgn".into()), ("error", "boom".into())]
+            ),
+            "{error}.pgn: boom"
+        );
+        assert_eq!(tf("es", "db.vs", &names("Ann", "Bob")), "Ann contra Bob");
+        assert_eq!(
+            tf("en", "db.vs", &[("white", "Ann".into())]),
+            "Ann vs {black}"
+        );
+    }
+
+    #[test]
+    fn tn_picks_the_singular_row_only_for_one() {
+        let games = |lang, n: i64| tn(lang, n, "db.count_1", "db.count", &[]);
+        assert_eq!(games("en", 1), "1 game");
+        assert_eq!(games("en", 2), "2 games");
+        assert_eq!(games("en", 0), "0 games");
+        assert_eq!(games("es", 1), "1 partida");
+        assert_eq!(games("es", 3), "3 partidas");
+        let why = [("why", "Checkmate".to_string())];
+        assert_eq!(
+            tn("en", 1usize, "play.result_line_1", "play.result_line", &why),
+            "Checkmate, after 1 move."
+        );
+        assert_eq!(
+            tn("en", 4usize, "play.result_line_1", "play.result_line", &why),
+            "Checkmate, after 4 moves."
+        );
+    }
+
     /// Both languages are present for every key: a half-filled row shows English
     /// to a Spanish reader, which is the quiet kind of untranslated.
     #[test]
@@ -2558,30 +2599,32 @@ mod tests {
         assert!(empty.is_empty(), "rows missing a language: {empty:?}");
     }
 
-    /// Pull the string literals out of `i18n::t(&lang, "…")` and `tf(…, "…", …)`.
+    /// The key literals of `i18n::t(&lang, "…")` and `tf(…, "…", …)` calls,
+    /// and both of `i18n::tn(&lang, n, "…", "…", …)`.
     fn literals_in(source: &str) -> Vec<String> {
         let mut found = Vec::new();
-        for needle in ["i18n::t(", "i18n::tf(", "tf("] {
-            let mut rest = source;
-            while let Some(at) = rest.find(needle) {
-                rest = &rest[at + needle.len()..];
-                let Some(quote) = rest.find('"') else {
-                    continue;
-                };
-                let after = &rest[quote + 1..];
-                let Some(end) = after.find('"') else { continue };
-                let candidate = &after[..end];
-                // Keys are dotted identifiers; this skips the prose a `tf`
-                // template or an unrelated call may pass in the same shape.
-                if candidate.contains('.')
-                    && candidate
-                        .chars()
-                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._".contains(c))
-                {
-                    found.push(candidate.to_string());
+        for (needle, keys) in [("i18n::t(", 1), ("tf(", 1), ("i18n::tn(", 2)] {
+            for (at, _) in source.match_indices(needle) {
+                let args = &source[at + needle.len()..];
+                for candidate in args.split('"').skip(1).step_by(2).take(keys) {
+                    // Keys are dotted identifiers; this skips the prose a `tf`
+                    // template or an unrelated call may pass in the same shape.
+                    if candidate.contains('.')
+                        && candidate.chars().all(|c| {
+                            c.is_ascii_lowercase() || c.is_ascii_digit() || "._".contains(c)
+                        })
+                    {
+                        found.push(candidate.to_string());
+                    }
                 }
             }
         }
         found
+    }
+
+    #[test]
+    fn literals_in_reads_both_keys_of_tn() {
+        let call = r#"i18n::tn(&lang, n, "db.count_1", "db.count", &[])"#;
+        assert_eq!(literals_in(call), ["db.count_1", "db.count"]);
     }
 }

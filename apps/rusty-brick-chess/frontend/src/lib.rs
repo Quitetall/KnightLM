@@ -285,7 +285,7 @@ pub fn App() -> impl IntoView {
             if let Ok((reset, legacy)) = api::session_notice().await {
                 if reset {
                     // Holds the count; the banner words it in the current language.
-                    reset_notice.set(legacy.to_string());
+                    reset_notice.set(Some(legacy));
                 }
                 store::set(SEEN, "1");
             }
@@ -977,14 +977,9 @@ pub fn App() -> impl IntoView {
                     <span class="status" aria-live="polite">{move || status.get()}</span>
                 </header>
                 {move || {
-                    let count = reset_notice.get();
-                    (!count.is_empty()).then(|| {
+                    reset_notice.get().map(|count| {
                         let lang = language.get();
-                        let body = if count == "1" {
-                            i18n::t(&lang, "notice.upgraded_body_1").to_owned()
-                        } else {
-                            i18n::tf(&lang, "notice.upgraded_body", &[("count", count)])
-                        };
+                        let body = i18n::tn(&lang, count, "notice.upgraded_body_1", "notice.upgraded_body", &[]);
                         view! {
                             <div class="session-notice app-notice" role="status">
                                 <span class="app-notice-icon" aria-hidden="true">
@@ -999,7 +994,7 @@ pub fn App() -> impl IntoView {
                                     class="app-notice-close"
                                     aria-label=i18n::t(&lang, "common.dismiss")
                                     title=i18n::t(&lang, "common.dismiss")
-                                    on:click=move |_| reset_notice.set(String::new())
+                                    on:click=move |_| reset_notice.set(None)
                                 >
                                     {views::icons::icon("close")}
                                 </button>

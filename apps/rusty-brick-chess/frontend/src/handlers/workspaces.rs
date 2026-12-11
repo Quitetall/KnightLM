@@ -755,12 +755,7 @@ pub(crate) fn open_page_tab(s: AppState) -> impl Fn(WorkspaceKind) + Copy + 'sta
             }
             None => {
                 let key = next_ws_key(s);
-                let title = match kind {
-                    WorkspaceKind::Database => i18n::t(&language.get(), "db.database"),
-                    WorkspaceKind::Openings => i18n::t(&language.get(), "nav.openings"),
-                    WorkspaceKind::Puzzles => i18n::t(&language.get(), "nav.puzzles"),
-                    _ => i18n::t(&language.get(), "nav.analysis"),
-                };
+                let title = i18n::t(&language.get_untracked(), kind.tab().label());
                 workspaces.update(|list| {
                     place_tab(list, active, Workspace::new(key, kind, title.into()))
                 });

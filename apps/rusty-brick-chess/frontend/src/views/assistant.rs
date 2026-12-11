@@ -736,7 +736,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                             <div style="display:flex;gap:.3rem;">
                                 <input
                                     type="text"
-                                    aria-label=move || i18n::t(&language.get(), "assistant.rename")
+                                    aria-label=move || i18n::t(&language.get(), "common.rename")
                                     prop:value=move || rename_text.get()
                                     on:input=move |event| rename_text.set(event_target_value(&event))
                                     class="assistant-field"
@@ -771,10 +771,10 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                         });
                                     }
                                 >
-                                    {move || i18n::t(&language.get(), "assistant.save")}
+                                    {move || i18n::t(&language.get(), "common.save")}
                                 </button>
                                 <button on:click=move |_| renaming.set(None)>
-                                    {move || i18n::t(&language.get(), "assistant.cancel")}
+                                    {move || i18n::t(&language.get(), "common.cancel")}
                                 </button>
                             </div>
                         }.into_any()
@@ -823,8 +823,8 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                             <span class="muted">{mode}</span>
                                         </button>
                                         <button
-                                            title=move || i18n::t(&language.get(), "assistant.rename")
-                                            aria-label=move || i18n::t(&language.get(), "assistant.rename")
+                                            title=move || i18n::t(&language.get(), "common.rename")
+                                            aria-label=move || i18n::t(&language.get(), "common.rename")
                                             on:click=move |_| {
                                                 rename_text.set(title_for_rename.clone());
                                                 renaming.set(Some(id_rename.clone()));

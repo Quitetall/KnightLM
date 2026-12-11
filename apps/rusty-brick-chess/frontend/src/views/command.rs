@@ -91,13 +91,13 @@ fn items(ctx: AppCtx, query: &str) -> Vec<Item> {
     });
     if ctx.state.active_ws.get_untracked() != 0 {
         all.push(Item {
-            label: t("cmd.close_tab"),
+            label: t("ws.close"),
             hint: "Ctrl W".into(),
             action: Action::CloseTab,
         });
     }
     all.push(Item {
-        label: t("cmd.shortcuts"),
+        label: t("keys.title"),
         hint: "?".into(),
         action: Action::Shortcuts,
     });
@@ -107,9 +107,9 @@ fn items(ctx: AppCtx, query: &str) -> Vec<Item> {
         hint: act.clone(),
         action: Action::TextMode(!text_on),
     });
-    for look in crate::look::LOOKS {
+    for (look, key) in crate::look::LOOKS {
         all.push(Item {
-            label: format!("{}: {}", t("settings.look"), t(&format!("look.{look}"))),
+            label: format!("{}: {}", t("settings.look"), t(key)),
             hint: act.clone(),
             action: Action::Look(look),
         });
@@ -318,8 +318,8 @@ pub fn shortcut_sheet(ctx: AppCtx) -> impl IntoView {
                 (format!("{}  {}", key_name(&kb.previous), key_name(&kb.next)), "keys.step"),
                 (format!("{}  {}", key_name(&kb.start), key_name(&kb.end)), "keys.ends"),
                 (key_name(&kb.flip), "keys.flip"),
-                ("Ctrl T  ·  Alt T".into(), "keys.new_tab"),
-                ("Ctrl W  ·  Alt W".into(), "keys.close_tab"),
+                ("Ctrl T  ·  Alt T".into(), "ws.new_tab"),
+                ("Ctrl W  ·  Alt W".into(), "ws.close"),
                 ("Ctrl Tab  ·  Ctrl Shift Tab".into(), "keys.cycle"),
                 ("Ctrl 1–9  ·  Alt 1–9".into(), "keys.position"),
                 ("F2".into(), "keys.rename"),

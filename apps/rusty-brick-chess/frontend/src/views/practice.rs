@@ -357,15 +357,6 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
                             view! {
                                 <div class="engine-body">
                                     <div class="best">{move || spar_status.get()}</div>
-                                    <div class="muted">
-                                        {move || {
-                                            if spar_thinking.get() {
-                                                i18n::t(&language.get(), "practice.engine_thinking")
-                                            } else {
-                                                ""
-                                            }
-                                        }}
-                                    </div>
                                     <div class="row-btns">
                                         <button on:click=start_spar>{move || i18n::t(&language.get(), "practice.new_game")}</button>
                                     </div>
