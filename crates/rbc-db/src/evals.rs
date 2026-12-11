@@ -7,8 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalogs::{game_names, refresh_catalogs};
 use crate::explorer::adjust_opening_index;
-use crate::games::Game;
 use crate::{Db, Refusal};
+use rbc_wire::EvalRow;
+use rbc_wire::Game;
 
 /// Editable PGN tags. Only the fields present are written.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -33,14 +34,6 @@ pub struct GameTags {
     pub black_elo: Option<i32>,
     #[serde(default)]
     pub time_control: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct EvalRow {
-    pub ply: i64,
-    pub depth: u32,
-    pub cp: Option<i32>,
-    pub mate: Option<i32>,
 }
 
 impl Db {

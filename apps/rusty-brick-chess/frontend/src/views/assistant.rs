@@ -1698,12 +1698,12 @@ mod tests {
     use super::*;
 
     fn turn(seq: i64, role: &str, context_sha256: &str) -> ai_api::AiTurnInfo {
-        serde_json::from_value(serde_json::json!({
-            "seq": seq,
-            "role": role,
-            "context_sha256": context_sha256,
-        }))
-        .expect("a turn")
+        ai_api::AiTurnInfo {
+            seq,
+            role: role.to_owned(),
+            context_sha256: context_sha256.to_owned(),
+            ..Default::default()
+        }
     }
 
     /// A replay answer is shown only while the turn it re-ran is still the

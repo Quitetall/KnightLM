@@ -559,11 +559,16 @@ mod tests {
     }
 
     fn board(id: &str, revision: i64) -> api::BoardInfo {
-        serde_json::from_value(json!({
-            "id": id, "kind": "study", "title": "", "variant": "standard", "start_fen": "",
-            "revision": revision, "mutability": "mutable", "lifecycle": "draft", "content_json": "{}",
-        }))
-        .unwrap()
+        api::BoardInfo {
+            id: id.to_owned(),
+            kind: "study".to_owned(),
+            variant: "standard".to_owned(),
+            revision,
+            mutability: "mutable".to_owned(),
+            lifecycle: "draft".to_owned(),
+            content_json: "{}".to_owned(),
+            ..Default::default()
+        }
     }
 
     /// Runs a save to its end; its sends never wait.

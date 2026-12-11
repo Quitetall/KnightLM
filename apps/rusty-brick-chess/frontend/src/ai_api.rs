@@ -1,50 +1,14 @@
 //! Assistant API client: sessions, turns, sends and context compilation.
 //!
-//! The types carry the fields the screens read from `rbc_db::AiSession`,
-//! `rbc_db::AiTurn` and the routes in `apps/rusty-brick-chess/src/domain_api/`.
+//! Sessions and turns are the stored rows (`rbc_wire::AiSession`, `AiTurn`);
+//! the other types carry the fields the screens read from the routes in
+//! `apps/rusty-brick-chess/src/domain_api/`.
 
 use crate::api::{delete, encode, get, post, post_empty, put};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-/// A named assistant conversation (`GET /api/ai/sessions`).
-#[derive(Debug, Clone, Deserialize)]
-pub struct AiSessionInfo {
-    pub id: String,
-    pub title: String,
-    #[serde(default)]
-    pub mode: String,
-    #[serde(default)]
-    pub target_board_id: Option<String>,
-    #[serde(default)]
-    pub permissions_json: String,
-}
-
-/// One append-only transcript entry (`GET /api/ai/sessions/{id}/turns`).
-#[derive(Debug, Clone, Deserialize)]
-pub struct AiTurnInfo {
-    #[serde(default)]
-    pub seq: i64,
-    pub role: String,
-    #[serde(default)]
-    pub content: String,
-    #[serde(default)]
-    pub reasoning: Option<String>,
-    #[serde(default)]
-    pub tool_calls_json: String,
-    #[serde(default)]
-    pub tool_results_json: String,
-    #[serde(default)]
-    pub context_json: String,
-    #[serde(default)]
-    pub context_sha256: String,
-    #[serde(default)]
-    pub tokens_in: i64,
-    #[serde(default)]
-    pub tokens_out: i64,
-    #[serde(default)]
-    pub error_json: Option<String>,
-}
+pub use rbc_wire::{AiSession as AiSessionInfo, AiTurn as AiTurnInfo};
 
 /// A section of the compiled context (`rbc_context::Section`).
 #[derive(Debug, Clone, Deserialize)]

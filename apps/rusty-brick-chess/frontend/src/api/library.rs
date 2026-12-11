@@ -2,12 +2,7 @@
 
 use super::*;
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct Collection {
-    pub id: i64,
-    pub name: String,
-    pub games: i64,
-}
+pub use rbc_wire::{Collection, Stats};
 
 pub async fn collections() -> Result<Vec<Collection>, String> {
     get("/api/collections").json().await
@@ -45,21 +40,6 @@ pub async fn switch_database(name: &str) -> Result<(), String> {
     post("/api/databases/switch", &json!({ "name": name }))
         .done()
         .await
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-pub struct Stats {
-    pub games: i64,
-    pub white_wins: i64,
-    pub draws: i64,
-    pub black_wins: i64,
-    pub unfinished: i64,
-    pub players: i64,
-    pub events: i64,
-    pub collections: i64,
-    pub puzzles: i64,
-    pub top_players: Vec<PlayerRow>,
-    pub top_events: Vec<EventRow>,
 }
 
 pub async fn stats() -> Result<Stats, String> {

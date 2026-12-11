@@ -2,15 +2,7 @@
 
 use super::*;
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct Puzzle {
-    pub id: String,
-    pub fen: String,
-    pub moves: String,
-    pub moves_san: String,
-    pub rating: i32,
-    pub themes: Option<String>,
-}
+pub use rbc_wire::{Puzzle, PuzzleAttempt};
 
 pub async fn next_puzzle(
     rating: Option<i32>,
@@ -59,14 +51,6 @@ pub async fn import_puzzles(csv: &str) -> Result<usize, String> {
         .json()
         .await?;
     Ok(r.imported)
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct PuzzleAttempt {
-    pub puzzle_id: String,
-    pub solved: bool,
-    pub rating_before: i32,
-    pub rating_after: i32,
 }
 
 pub async fn puzzle_attempts(limit: u32) -> Result<Vec<PuzzleAttempt>, String> {

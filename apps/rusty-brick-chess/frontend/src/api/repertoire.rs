@@ -2,26 +2,7 @@
 
 use super::*;
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct Repertoire {
-    pub id: i64,
-    pub name: String,
-    pub color: String,
-    pub cards: i64,
-    pub due: i64,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct RepertoireCard {
-    pub id: i64,
-    pub fen: String,
-    pub uci: String,
-    pub san: String,
-    pub interval_days: f64,
-    pub ease: f64,
-    pub reviews: i64,
-    pub lapses: i64,
-}
+pub use rbc_wire::{Repertoire, RepertoireCard};
 
 pub async fn repertoires() -> Result<Vec<Repertoire>, String> {
     get("/api/repertoires").json().await

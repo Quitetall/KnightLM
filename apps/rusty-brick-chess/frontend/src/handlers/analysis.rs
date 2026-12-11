@@ -33,6 +33,7 @@ pub(crate) fn run_analysis(
                     let ply = position.ply as i64;
                     let row = api::EvalRow {
                         ply,
+                        depth: a.depth,
                         cp: a.score_cp,
                         mate: a.mate,
                     };
@@ -136,7 +137,7 @@ pub(crate) fn adopt_detail(s: AppState) -> impl Fn(api::GameDetail) + Copy + 'st
         if selected_game_id.get_untracked() != Some(id) {
             return;
         }
-        selected_pgn.set(d.pgn());
+        selected_pgn.set(crate::model::game_pgn(&d));
         selected_moves.set(d.sans());
         game_detail.set(Some(d));
         evals.set(Vec::new());
@@ -461,7 +462,7 @@ pub(crate) fn select_node(s: AppState) -> impl Fn(TreeItem) + Copy + 'static {
         clock_active.set(false);
         if item.depth == 0 {
             let full = game_detail
-                .with_untracked(|d| d.as_ref().map(api::GameDetail::pgn))
+                .with_untracked(|d| d.as_ref().map(crate::model::game_pgn))
                 .unwrap_or_default();
             if !full.is_empty() && full != selected_pgn.get_untracked() {
                 selected_pgn.set(full);
@@ -573,7 +574,7 @@ pub(crate) fn tree_nodes(s: AppState) -> impl Fn() -> AnyView + Copy + 'static {
                             return;
                         }
                         let full = game_detail
-                            .with_untracked(|d| d.as_ref().map(api::GameDetail::pgn))
+                            .with_untracked(|d| d.as_ref().map(crate::model::game_pgn))
                             .unwrap_or_default();
                         if !full.is_empty() {
                             selected_pgn.set(full);

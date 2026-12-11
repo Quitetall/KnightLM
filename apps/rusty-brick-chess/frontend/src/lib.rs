@@ -577,7 +577,12 @@ pub fn App() -> impl IntoView {
     Effect::new(move |_| {
         let detail = game_detail.get();
         if let Some(d) = detail {
-            selected_title.set(d.title());
+            selected_title.set(crate::model::game_title(
+                &d.white,
+                &d.black,
+                &d.result,
+                d.variant.as_deref(),
+            ));
             tag_event.set(d.event.unwrap_or_default());
             tag_site.set(d.site.unwrap_or_default());
             tag_date.set(d.date.unwrap_or_default());

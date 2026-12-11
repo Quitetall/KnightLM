@@ -2,6 +2,8 @@
 
 use super::*;
 
+pub use rbc_wire::Explorer;
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Analysis {
     pub best_move: String,
@@ -90,23 +92,6 @@ pub async fn analyze(fen: &str, depth: u32, variant: &str) -> Result<Analysis, S
         .into_iter()
         .next()
         .ok_or_else(|| "The engine returned no line.".into())
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct Continuation {
-    pub uci: String,
-    pub san: String,
-    pub games: i64,
-    pub white: i64,
-    pub draw: i64,
-    pub black: i64,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct Explorer {
-    pub eco: Option<String>,
-    pub name: Option<String>,
-    pub continuations: Vec<Continuation>,
 }
 
 pub async fn explore(fen: &str, source: Option<&str>) -> Result<Explorer, String> {

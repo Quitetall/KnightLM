@@ -2,23 +2,7 @@
 
 use super::*;
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct WorkspaceInfo {
-    pub id: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct BoardInfo {
-    pub id: String,
-    pub kind: String,
-    pub title: String,
-    pub variant: String,
-    pub start_fen: String,
-    pub revision: i64,
-    pub mutability: String,
-    pub lifecycle: String,
-    pub content_json: String,
-}
+pub use rbc_wire::{Board as BoardInfo, Workspace as WorkspaceInfo};
 
 pub async fn list_workspaces() -> Result<Vec<WorkspaceInfo>, String> {
     get("/api/workspaces").json().await

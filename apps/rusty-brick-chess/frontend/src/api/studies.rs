@@ -2,45 +2,10 @@
 
 use super::*;
 
-impl StudyInfo {
-    /// The tags as a comma-separated line, which is how the editor shows them.
-    pub fn tags_text(&self) -> String {
-        serde_json::from_str::<Vec<String>>(&self.tags_json)
-            .map(|tags| tags.join(", "))
-            .unwrap_or_default()
-    }
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct StudyInfo {
-    pub id: String,
-    pub title: String,
-    pub description_md: String,
-    pub lifecycle: String,
-    pub current_version: i64,
-    pub tags_json: String,
-    pub updated: i64,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct ChapterInfo {
-    pub id: String,
-    pub title: String,
-    pub primary_board_id: String,
-    pub board_ids_json: String,
-    pub notes_md: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct StudyVersionInfo {
-    pub version: i64,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct StudyProgressInfo {
-    pub chapter_id: String,
-    pub completed: bool,
-}
+pub use rbc_wire::{
+    Chapter as ChapterInfo, Study as StudyInfo, StudyProgress as StudyProgressInfo,
+    StudyVersion as StudyVersionInfo,
+};
 
 /// Progress rows are kept under this user, so changing it loses sight of the
 /// saved ones.

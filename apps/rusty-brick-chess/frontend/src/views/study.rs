@@ -859,7 +859,7 @@ pub fn StudyView(
                                         placeholder="opening, tactics"
                                         prop:value={
                                             let study = study.clone();
-                                            move || study.tags_text()
+                                            move || study.tags().join(", ")
                                         }
                                         prop:disabled=published
                                         on:change={
@@ -1022,22 +1022,17 @@ mod tests {
     fn chapter(id: &str) -> ChapterInfo {
         ChapterInfo {
             id: id.to_owned(),
-            title: String::new(),
-            primary_board_id: String::new(),
             board_ids_json: "[]".to_owned(),
-            notes_md: String::new(),
+            ..Default::default()
         }
     }
 
     fn study(id: &str) -> StudyInfo {
         StudyInfo {
             id: id.to_owned(),
-            title: String::new(),
-            description_md: String::new(),
             lifecycle: "draft".to_owned(),
-            current_version: 0,
             tags_json: "[]".to_owned(),
-            updated: 0,
+            ..Default::default()
         }
     }
 

@@ -782,7 +782,7 @@ impl Play {
             if then == Then::Stay {
                 return;
             }
-            match db_api::get_game_summary(id).await {
+            match db_api::get_game(id).await {
                 Ok(game) if then == Then::Review => {
                     let title = crate::views::review::review_title(&lang, &game.white, &game.black);
                     ctx.open_review.run((id, title));

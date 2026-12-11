@@ -5,13 +5,13 @@
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::fmt;
 use uuid::Uuid;
 
 use crate::refusal::not_found;
 use crate::{Db, NOW, Refusal};
+use rbc_wire::Board;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoardWriteError {
@@ -46,24 +46,6 @@ impl From<anyhow::Error> for BoardWriteError {
     fn from(value: anyhow::Error) -> Self {
         Self::Db(value.to_string())
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Board {
-    pub id: String,
-    pub parent_kind: String,
-    pub parent_id: String,
-    pub kind: String,
-    pub title: String,
-    pub variant: String,
-    pub start_fen: String,
-    pub revision: i64,
-    pub mutability: String,
-    pub lifecycle: String,
-    pub content_json: String,
-    pub metadata_json: String,
-    pub created: i64,
-    pub updated: i64,
 }
 
 fn board_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Board> {

@@ -2,46 +2,12 @@
 
 use super::*;
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct GameSummary {
-    pub id: i64,
-    pub event: Option<String>,
-    pub date: Option<String>,
-    pub white: String,
-    pub black: String,
-    pub result: String,
-    pub moves: String,
-    pub fen: String,
-    pub ply_count: i64,
-    #[serde(default)]
-    pub variant: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct GameDetail {
-    pub id: i64,
-    pub event: Option<String>,
-    pub site: Option<String>,
-    pub date: Option<String>,
-    pub round: Option<String>,
-    pub white: String,
-    pub black: String,
-    pub white_elo: Option<i32>,
-    pub black_elo: Option<i32>,
-    pub result: String,
-    pub fen: String,
-    pub moves: String,
-    pub movetext: Option<String>,
-    pub time_control: Option<String>,
-    #[serde(default)]
-    pub variant: Option<String>,
-}
+use rbc_wire::QueryResponse;
+pub use rbc_wire::{
+    Annotation, EvalRow, EventRow, Game as GameDetail, Game as GameSummary, PlayerRow,
+};
 
 pub async fn get_game(id: i64) -> Result<GameDetail, String> {
-    get(&format!("/api/games/{id}")).json().await
-}
-
-pub async fn get_game_summary(id: i64) -> Result<GameSummary, String> {
     get(&format!("/api/games/{id}")).json().await
 }
 
@@ -68,25 +34,12 @@ pub async fn delete_game(id: i64) -> Result<(), String> {
     delete(&format!("/api/games/{id}")).done().await
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct EvalRow {
-    pub ply: i64,
-    pub cp: Option<i32>,
-    pub mate: Option<i32>,
-}
-
 pub async fn evals(id: i64, depth: Option<u32>) -> Result<Vec<EvalRow>, String> {
     let url = match depth {
         Some(d) => format!("/api/games/{id}/evals?depth={d}"),
         None => format!("/api/games/{id}/evals"),
     };
     get(&url).json().await
-}
-
-#[derive(Deserialize)]
-struct QueryResponse {
-    games: Vec<GameSummary>,
-    total: i64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -152,15 +105,6 @@ pub async fn import_pgn_ids(pgn: &str) -> Result<Vec<i64>, String> {
     Ok(result.imported)
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct Annotation {
-    pub ply: i64,
-    pub path: Option<String>,
-    pub comment: Option<String>,
-    pub nag: Option<i64>,
-    pub shapes: Option<String>,
-}
-
 pub async fn annotations(game_id: i64) -> Result<Vec<Annotation>, String> {
     get(&format!("/api/games/{game_id}/annotations"))
         .json()
@@ -185,19 +129,6 @@ pub async fn add_annotation(
     post(&format!("/api/games/{game_id}/annotations"), &body)
         .done()
         .await
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct PlayerRow {
-    pub name: String,
-    pub elo: Option<i32>,
-    pub games: i64,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct EventRow {
-    pub name: String,
-    pub games: i64,
 }
 
 pub async fn players() -> Result<Vec<PlayerRow>, String> {

@@ -667,29 +667,9 @@ pub fn game_title(white: &str, black: &str, result: &str, variant: Option<&str>)
     }
 }
 
-impl api::GameDetail {
-    /// The main line.
-    pub fn sans(&self) -> Vec<String> {
-        self.moves.split_whitespace().map(str::to_owned).collect()
-    }
-
-    pub fn variant_name(&self) -> &str {
-        self.variant.as_deref().unwrap_or("standard")
-    }
-
-    /// The main line as a PGN for a board.
-    pub fn pgn(&self) -> String {
-        line_pgn(&self.fen, &self.sans(), self.variant_name())
-    }
-
-    pub fn title(&self) -> String {
-        game_title(
-            &self.white,
-            &self.black,
-            &self.result,
-            self.variant.as_deref(),
-        )
-    }
+/// A game's main line as a PGN for a board.
+pub fn game_pgn(game: &api::GameDetail) -> String {
+    line_pgn(&game.fen, &game.sans(), game.variant_name())
 }
 
 pub fn find_annotation<'a>(
@@ -979,6 +959,7 @@ mod tests {
     fn an_eval_is_plotted_for_white_whoever_moved_first() {
         let row = |ply| api::EvalRow {
             ply,
+            depth: 15,
             cp: Some(100),
             mate: None,
         };

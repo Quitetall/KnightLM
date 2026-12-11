@@ -11,10 +11,11 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::annotations::game_annotations;
 use crate::explorer::adjust_opening_index;
-use crate::games::{Game, get_game};
+use crate::games::get_game;
 use crate::positions::index_positions;
 use crate::refusal::invalid;
 use crate::{Db, Refusal};
+use rbc_wire::Game;
 
 /// The deepest variation nesting a stored tree can have and still be read back:
 /// serde_json refuses JSON nested past 127 levels, and a node at variation level

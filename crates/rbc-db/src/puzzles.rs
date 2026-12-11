@@ -3,40 +3,15 @@
 use anyhow::Result;
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
-use serde::{Deserialize, Serialize};
 use shakmaty::{CastlingMode, Chess, Position, fen::Fen, san::SanPlus, uci::UciMove};
 use std::collections::BTreeMap;
 
 use crate::{Db, Refusal};
+use rbc_wire::{Puzzle, PuzzleAttempt};
 
 // ---------------------------------------------------------------------------
 // Puzzles (Lichess puzzle CSV, CC0)
 // ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Puzzle {
-    pub id: String,
-    pub fen: String,
-    pub moves: String,
-    pub moves_san: String,
-    pub rating: i32,
-    pub rating_deviation: i32,
-    pub popularity: i32,
-    pub nb_plays: i32,
-    pub themes: Option<String>,
-    pub game_url: Option<String>,
-    pub opening_tags: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PuzzleAttempt {
-    pub id: i64,
-    pub puzzle_id: String,
-    pub solved: bool,
-    pub rating_before: i32,
-    pub rating_after: i32,
-    pub at: String,
-}
 
 /// Fills an empty puzzle table with the bundled sample, before the connection
 /// is shared. It reads first: opening a database that has its puzzles takes no
