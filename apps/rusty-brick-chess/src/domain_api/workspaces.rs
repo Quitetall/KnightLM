@@ -24,13 +24,6 @@ pub async fn create_workspace(
     Ok(Json(state.db.create_workspace(&body.title, &body.kind)?))
 }
 
-pub async fn get_workspace(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Result<Json<Workspace>, ApiError> {
-    state.db.workspace(&id)?.map(Json).ok_or(ApiError::NotFound)
-}
-
 #[derive(Deserialize)]
 pub struct CreateBoard {
     pub parent_kind: String,
@@ -83,7 +76,6 @@ pub async fn get_board(
 pub struct UpdateBoard {
     pub expected_revision: i64,
     pub content_json: String,
-    pub actor: Option<String>,
 }
 
 pub async fn update_board(
@@ -93,12 +85,7 @@ pub async fn update_board(
 ) -> Result<Json<Board>, ApiError> {
     state
         .db
-        .update_board_content(
-            &id,
-            body.expected_revision,
-            &body.content_json,
-            body.actor.as_deref(),
-        )
+        .update_board_content(&id, body.expected_revision, &body.content_json, None)
         .map(Json)
         .map_err(write_error)
 }

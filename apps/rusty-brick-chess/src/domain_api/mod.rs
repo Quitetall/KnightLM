@@ -10,16 +10,14 @@ use serde::Deserialize;
 
 use rbc_ai::game::{Match, MatchConfig, MatchSnapshot, Player};
 
+use crate::ai_host::now_ms;
 use crate::api::{ApiError, AppState};
 
 fn write_error(error: BoardWriteError) -> ApiError {
     match error {
-        BoardWriteError::NotFound(id) => ApiError::BadRequest(format!("board {id} not found")),
-        BoardWriteError::Conflict { current } => {
-            ApiError::BadRequest(format!("board revision conflict (current {current})"))
-        }
-        BoardWriteError::CopyRequired => {
-            ApiError::BadRequest("board is locked or published; copy it to edit".into())
+        BoardWriteError::NotFound(_) => ApiError::NotFound,
+        BoardWriteError::Conflict { .. } | BoardWriteError::CopyRequired => {
+            ApiError::Conflict(error.to_string())
         }
         BoardWriteError::Db(message) => ApiError::Internal(anyhow::anyhow!(message)),
     }
@@ -57,11 +55,3 @@ pub use studies::*;
 pub use tournaments::*;
 pub use watch::*;
 pub use workspaces::*;
-
-/// The wall clock, in Unix milliseconds.
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as i64)
-        .unwrap_or(0)
-}

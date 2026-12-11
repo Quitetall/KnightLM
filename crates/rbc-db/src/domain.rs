@@ -122,9 +122,7 @@ pub struct StudyVersion {
     pub study_id: String,
     pub version: i64,
     pub bundle_json: String,
-    pub provenance: Option<String>,
     pub created: i64,
-    pub published: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -207,9 +205,7 @@ fn version_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StudyVersion> {
         study_id: row.get(1)?,
         version: row.get(2)?,
         bundle_json: row.get(3)?,
-        provenance: row.get(4)?,
-        created: row.get(5)?,
-        published: row.get(6)?,
+        created: row.get(4)?,
     })
 }
 
@@ -222,7 +218,7 @@ const STUDY_COLUMNS: &str = "id, title, description_md, lifecycle, current_versi
 const CHAPTER_COLUMNS: &str = "id, study_id, ordinal, title, primary_board_id, \
     board_ids_json, notes_md, metadata_json";
 
-const VERSION_COLUMNS: &str = "id, study_id, version, bundle_json, provenance, created, published";
+const VERSION_COLUMNS: &str = "id, study_id, version, bundle_json, created";
 
 /// The three JSON blobs an AI session is created with.
 ///

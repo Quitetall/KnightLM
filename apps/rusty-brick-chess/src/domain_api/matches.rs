@@ -210,14 +210,6 @@ pub async fn resign_match(
     Ok(Json(match_payload(&id, &game)))
 }
 
-pub async fn match_pgn(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Result<String, ApiError> {
-    let row = state.db.ai_match(&id)?.ok_or(ApiError::NotFound)?;
-    Ok(row.pgn)
-}
-
 // --- playing a match -------------------------------------------------------
 
 /// Casual games are the unrated ones; a rated match is competitive, so the

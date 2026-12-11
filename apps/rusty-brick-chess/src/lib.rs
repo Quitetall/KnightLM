@@ -102,7 +102,6 @@ pub fn router(state: api::AppState) -> Router {
             "/api/workspaces",
             get(domain_api::list_workspaces).post(domain_api::create_workspace),
         )
-        .route("/api/workspaces/{id}", get(domain_api::get_workspace))
         .route("/api/workspaces/{id}/boards", get(domain_api::list_boards))
         .route("/api/boards", post(domain_api::create_board))
         .route(
@@ -154,9 +153,7 @@ pub fn router(state: api::AppState) -> Router {
         )
         .route(
             "/api/studies/{id}",
-            get(domain_api::get_study)
-                .put(domain_api::update_study)
-                .delete(domain_api::delete_study),
+            axum::routing::put(domain_api::update_study).delete(domain_api::delete_study),
         )
         .route(
             "/api/studies/{id}/chapters/{chapter_id}",
@@ -287,7 +284,6 @@ pub fn router(state: api::AppState) -> Router {
             "/api/ai/matches/{id}/resign",
             post(domain_api::resign_match),
         )
-        .route("/api/ai/matches/{id}/pgn", get(domain_api::match_pgn))
         .route("/api/ai/context/compile", post(domain_api::compile_context))
         .route(
             "/api/pieces",

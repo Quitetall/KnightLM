@@ -2,12 +2,12 @@ use super::*;
 
 // --- session permissions ---------------------------------------------------
 
+/// The scopes an in-app session may take without asking. MCP's grants are the
+/// app-wide `mcp_auto_approve` setting, not a session's.
 #[derive(Deserialize)]
 pub struct SetPermissions {
     #[serde(default)]
-    pub in_app: Vec<String>,
-    #[serde(default)]
-    pub mcp: Vec<String>,
+    pub in_app: Vec<rbc_ai::policy::PermissionScope>,
 }
 
 /// `PUT /api/ai/sessions/{id}/permissions`
@@ -20,20 +20,9 @@ pub async fn set_ai_permissions(
     Path(id): Path<String>,
     Json(body): Json<SetPermissions>,
 ) -> Result<Json<rbc_db::AiSession>, ApiError> {
-    let parse = |scopes: &[String]| -> Result<Vec<rbc_ai::policy::PermissionScope>, ApiError> {
-        scopes
-            .iter()
-            .map(|scope| match scope.as_str() {
-                "board-write" => Ok(rbc_ai::policy::PermissionScope::BoardWrite),
-                "study-content" => Ok(rbc_ai::policy::PermissionScope::StudyContent),
-                "destructive" => Ok(rbc_ai::policy::PermissionScope::Destructive),
-                other => Err(ApiError::BadRequest(format!("unknown scope {other}"))),
-            })
-            .collect()
-    };
     let profile = rbc_ai::policy::PermissionProfile {
-        in_app: parse(&body.in_app)?,
-        mcp: parse(&body.mcp)?,
+        in_app: body.in_app,
+        ..Default::default()
     };
     let json = serde_json::to_string(&profile)?;
     Ok(Json(state.db.set_ai_session_permissions(&id, &json)?))
@@ -46,22 +35,18 @@ pub async fn list_approvals(
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let store = rbc_ai::approval::ApprovalStore::new(&state.db);
-    let pending = store
-        .pending(crate::ai_host::now_ms())
-        .map_err(|error| ApiError::Internal(anyhow::anyhow!(error)))?;
+    let pending = store.pending(crate::ai_host::now_ms())?;
     Ok(Json(serde_json::json!({"pending": pending})))
 }
 
-/// `GET /api/ai/approvals/{id}` — the status an MCP client polls.
+/// `GET /api/ai/approvals/{id}` — one request's status. MCP clients poll the
+/// `approval_status` tool instead.
 pub async fn get_approval(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let store = rbc_ai::approval::ApprovalStore::new(&state.db);
-    match store
-        .get(&id)
-        .map_err(|error| ApiError::Internal(anyhow::anyhow!(error)))?
-    {
+    match store.get(&id)? {
         Some(request) => Ok(Json(serde_json::json!(request))),
         None => Err(ApiError::NotFound),
     }
