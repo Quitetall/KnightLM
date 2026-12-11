@@ -18,17 +18,15 @@ mod setup;
 
 use crate::latest::Tasks;
 use leptos::prelude::*;
-use rbc_wire::RolledChat;
 
 use crate::i18n;
 use crate::views::AppState;
 use board::{board, play_keys, player_bar};
 use controller::Play;
-use models::Models;
 use panels::{game_panel, result_panel};
 use premove::premove_legal;
 use seats::your_color;
-use setup::{Setup, setup_panel};
+use setup::setup_panel;
 
 fn now_ms() -> i64 {
     js_sys::Date::now() as i64
@@ -38,37 +36,7 @@ pub fn play(ctx: AppState) -> impl IntoView {
     let language = ctx.settings.language;
     let tasks = Tasks::new();
     let alive = crate::latest::alive();
-    let play = Play {
-        ctx,
-        tasks,
-        alive,
-        language,
-        setup: Setup::load(),
-        models: Models::new(tasks),
-        selected: ctx.shell.play_match_id,
-        detail: RwSignal::new(None),
-        matches: RwSignal::new(Vec::new()),
-        busy: RwSignal::new(false),
-        message: RwSignal::new(String::new()),
-        offer_bot: RwSignal::new(false),
-        last_config: RwSignal::new(None),
-        replay_ply: RwSignal::new(None),
-        vote: RwSignal::new(None),
-        chat_log: RwSignal::new(Vec::new()),
-        chat_ctx: RwSignal::new(RolledChat::default()),
-        chat_input: RwSignal::new(String::new()),
-        coach_marks: RwSignal::new(Vec::new()),
-        coach_ply: RwSignal::new(None),
-        premove: RwSignal::new(Vec::new()),
-        sending: RwSignal::new(None),
-        marks: RwSignal::new(Vec::new()),
-        saved: RwSignal::new(false),
-        saved_id: RwSignal::new(None),
-        saving: RwSignal::new(false),
-        live: RwSignal::new(None),
-        now: RwSignal::new(now_ms()),
-        flagged: RwSignal::new(None),
-    };
+    let play = Play::new(ctx, tasks, alive);
     play.models.load();
     play.reload_list();
     // The first queued premove plays as soon as it is your turn, if it is still
@@ -149,11 +117,14 @@ pub fn play(ctx: AppState) -> impl IntoView {
             <aside class="play-panel" aria-label=move || i18n::t(&language.get(), "nav.play")>
                 {move || match play.detail.get() {
                     None => setup_panel(play).into_any(),
-                    Some(payload) if payload.result.is_none() => {
-                        play.live.set(play.selected.get_untracked());
-                        game_panel(play, payload).into_any()
+                    Some(payload) => {
+                        play.shown(&payload);
+                        if payload.result.is_none() {
+                            game_panel(play, payload).into_any()
+                        } else {
+                            result_panel(play, payload).into_any()
+                        }
                     }
-                    Some(payload) => result_panel(play, payload).into_any(),
                 }}
             </aside>
         </section>

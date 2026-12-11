@@ -1,7 +1,7 @@
 //! The Play page's controller: the game on the board, the page's own state
 //! around it, and every transition that changes them.
 
-use crate::latest::{Tasks, spawn_detached};
+use crate::latest::{Tasks, Ticket, spawn_detached};
 use leptos::prelude::*;
 use rbc_wire::{
     AiMatch, CoachTools, KnightLmVote, MatchChat, MatchConfig, MatchView, Player, RolledChat, Side,
@@ -16,14 +16,16 @@ use crate::ai_api::{self, MatchAction};
 use crate::api as db_api;
 use crate::views::AppState;
 
-/// The game on the board, and everything that changes it.
+/// The game on the board, and everything that changes it. The bookkeeping
+/// only these methods touch is private to this file, so a panel opens, saves
+/// or flags a game only through them.
 #[derive(Clone, Copy)]
 pub(super) struct Play {
     pub(super) ctx: AppState,
-    pub(super) tasks: Tasks,
+    tasks: Tasks,
     /// Current while the Play view exists; async work checks it before
     /// touching the view again (its signals are gone once you leave).
-    pub(super) alive: crate::latest::Ticket,
+    alive: Ticket,
     pub(super) language: RwSignal<String>,
     pub(super) setup: Setup,
     pub(super) models: Models,
@@ -35,12 +37,12 @@ pub(super) struct Play {
     /// After a model failed: offer the test bot instead.
     pub(super) offer_bot: RwSignal<bool>,
     /// The config of the game on the board, for a rematch.
-    pub(super) last_config: RwSignal<Option<MatchConfig>>,
+    last_config: RwSignal<Option<MatchConfig>>,
     pub(super) replay_ply: RwSignal<Option<usize>>,
     pub(super) vote: RwSignal<Option<KnightLmVote>>,
     pub(super) chat_log: RwSignal<Vec<(String, String)>>,
     /// The chat as the server rolled it: the summary and the recent messages.
-    pub(super) chat_ctx: RwSignal<RolledChat>,
+    chat_ctx: RwSignal<RolledChat>,
     pub(super) chat_input: RwSignal<String>,
     pub(super) coach_marks: RwSignal<Vec<brick_chess::Shape>>,
     pub(super) coach_ply: RwSignal<Option<(usize, String)>>,
@@ -53,20 +55,55 @@ pub(super) struct Play {
     pub(super) marks: RwSignal<Vec<brick_chess::Shape>>,
     pub(super) saved: RwSignal<bool>,
     /// The Library game this one was saved as, so saving again adds no copy.
-    pub(super) saved_id: RwSignal<Option<i64>>,
+    saved_id: RwSignal<Option<i64>>,
     /// A save on its way: another waits for it instead of importing twice.
-    pub(super) saving: RwSignal<bool>,
+    saving: RwSignal<bool>,
     /// The game this page last showed in progress. Only a game seen to finish
     /// here is saved by itself; reopening an old one does not import it again.
-    pub(super) live: RwSignal<Option<String>>,
+    live: RwSignal<Option<String>>,
     /// Wall-clock time, refreshed while a timed game runs.
     pub(super) now: RwSignal<i64>,
     /// The game and ply a timeout was reported for, and the time (ms) before
     /// which it is not reported again.
-    pub(super) flagged: RwSignal<Option<(String, usize, i64)>>,
+    flagged: RwSignal<Option<(String, usize, i64)>>,
 }
 
 impl Play {
+    /// The page's controller, made by the page with its own `tasks` and `alive`.
+    pub(super) fn new(ctx: AppState, tasks: Tasks, alive: Ticket) -> Self {
+        Self {
+            ctx,
+            tasks,
+            alive,
+            language: ctx.settings.language,
+            setup: Setup::load(),
+            models: Models::new(tasks),
+            selected: ctx.shell.play_match_id,
+            detail: RwSignal::new(None),
+            matches: RwSignal::new(Vec::new()),
+            busy: RwSignal::new(false),
+            message: RwSignal::new(String::new()),
+            offer_bot: RwSignal::new(false),
+            last_config: RwSignal::new(None),
+            replay_ply: RwSignal::new(None),
+            vote: RwSignal::new(None),
+            chat_log: RwSignal::new(Vec::new()),
+            chat_ctx: RwSignal::new(RolledChat::default()),
+            chat_input: RwSignal::new(String::new()),
+            coach_marks: RwSignal::new(Vec::new()),
+            coach_ply: RwSignal::new(None),
+            premove: RwSignal::new(Vec::new()),
+            sending: RwSignal::new(None),
+            marks: RwSignal::new(Vec::new()),
+            saved: RwSignal::new(false),
+            saved_id: RwSignal::new(None),
+            saving: RwSignal::new(false),
+            live: RwSignal::new(None),
+            now: RwSignal::new(now_ms()),
+            flagged: RwSignal::new(None),
+        }
+    }
+
     pub(super) fn id(self) -> Option<String> {
         self.selected.get_untracked()
     }
@@ -104,7 +141,7 @@ impl Play {
         });
     }
 
-    pub(super) fn clear_game_state(self) {
+    fn clear_game_state(self) {
         self.replay_ply.set(None);
         self.premove.set(Vec::new());
         self.marks.set(Vec::new());
@@ -149,7 +186,7 @@ impl Play {
 
     /// Play the machine's moves while it is a machine's turn in a game against
     /// one person. Watched games (two models) are stepped by hand instead.
-    pub(super) async fn drive(self, id: String) {
+    async fn drive(self, id: String) {
         loop {
             if !self.alive.current() {
                 return;
@@ -198,6 +235,14 @@ impl Play {
                 }
             }
         }
+    }
+
+    /// Let the machine to move play, as it does after your move: in a game
+    /// opened on its turn, or after its turn failed.
+    pub(super) fn ask_move(self) {
+        let Some(id) = self.id() else { return };
+        self.message.set(String::new());
+        self.tasks.spawn(self.drive(id));
     }
 
     fn create(self, config: MatchConfig) {
@@ -286,6 +331,14 @@ impl Play {
                 Err(error) => self.message.set(plain(&error)),
             }
         });
+    }
+
+    /// Play the test bot instead of a model that failed.
+    pub(super) fn use_bot(self) {
+        self.setup.ai.set("bot".into());
+        self.setup.opponent.set(Opponent::Ai);
+        self.offer_bot.set(false);
+        self.start();
     }
 
     pub(super) fn play_move(self, uci: String) {
@@ -421,6 +474,34 @@ impl Play {
         self.detail.set(None);
         self.last_config.set(None);
         self.clear_game_state();
+    }
+
+    /// Put a game from the recent list on the board. A rematch of it uses the
+    /// setup stored with it, not the last game's.
+    pub(super) fn open(self, id: String) {
+        self.clear_game_state();
+        self.last_config.set(None);
+        self.selected.set(Some(id.clone()));
+        self.load_detail(id);
+    }
+
+    /// The panel shows `payload`. A game in progress is marked as seen live;
+    /// one seen live goes to the Library by itself when it ends. Tournament
+    /// games are kept by the tournament.
+    pub(super) fn shown(self, payload: &MatchView) {
+        if payload.result.is_none() {
+            self.live.set(self.selected.get_untracked());
+            return;
+        }
+        let seen_live = self.live.get_untracked().is_some()
+            && self.live.get_untracked() == self.selected.get_untracked();
+        if !payload.tournament
+            && !payload.moves.is_empty()
+            && seen_live
+            && !self.saved.get_untracked()
+        {
+            self.save(Then::Stay);
+        }
     }
 
     /// Put the game in the library (once), then go where `then` says.

@@ -130,20 +130,14 @@ pub(super) fn game_panel(play: Play, payload: MatchView) -> impl IntoView {
             <p class="match-error" role="alert">{move || play.message.get()}</p>
             {move || play.offer_bot.get().then(|| view! {
                 <button type="button" class="btn playai-use-bot" on:click=move |_| {
-                    play.setup.ai.set("bot".into());
-                    play.setup.opponent.set(Opponent::Ai);
                     play.new_game();
-                    play.start();
+                    play.use_bot();
                 }>{t("playai.use_bot")}</button>
             })}
             <div class="match-actions">
                 {(machine_turn && !tournament).then(|| view! {
                     <button type="button" class="btn match-model-move" hidden=move || play.busy.get()
-                        on:click=move |_| {
-                            let Some(id) = play.id() else { return };
-                            play.message.set(String::new());
-                            play.tasks.spawn(play.drive(id));
-                        }>{t("play.ask_move")}</button>
+                        on:click=move |_| play.ask_move()>{t("play.ask_move")}</button>
                 })}
                 {(!watching && !tournament).then(|| view! {
                     <button type="button" class="btn match-takeback"
@@ -227,13 +221,6 @@ pub(super) fn result_panel(play: Play, payload: MatchView) -> impl IntoView {
     // The names the screen shows, as in the Library copy.
     let pgn = named_pgn(&payload);
     let tournament = payload.tournament;
-    // A finished game goes to the Library by itself; tournament games are kept
-    // by the tournament.
-    let seen_live = play.live.get_untracked().is_some()
-        && play.live.get_untracked() == play.selected.get_untracked();
-    if !tournament && plies > 0 && seen_live && !play.saved.get_untracked() {
-        play.save(Then::Stay);
-    }
     view! {
         <div class="play-result">
             <p class="result-head" role="status">{t(head)}</p>

@@ -212,12 +212,7 @@ pub(super) fn setup_panel(play: Play) -> impl IntoView {
             </button>
             <p class="match-error" role="alert">{move || play.message.get()}</p>
             {move || play.offer_bot.get().then(|| view! {
-                <button type="button" class="btn playai-use-bot" on:click=move |_| {
-                    setup.ai.set("bot".into());
-                    setup.opponent.set(Opponent::Ai);
-                    play.offer_bot.set(false);
-                    play.start();
-                }>{t("playai.use_bot")}</button>
+                <button type="button" class="btn playai-use-bot" on:click=move |_| play.use_bot()>{t("playai.use_bot")}</button>
             })}
             {recent_games(play)}
         </div>
@@ -248,12 +243,7 @@ fn recent_games(play: Play) -> impl IntoView {
                         view! {
                             <li>
                                 <button type="button" class="match-card" data-match-id=id
-                                    on:click=move |_| {
-                                        play.clear_game_state();
-                                        play.last_config.set(None);
-                                        play.selected.set(Some(open.clone()));
-                                        play.load_detail(open.clone());
-                                    }>
+                                    on:click=move |_| play.open(open.clone())>
                                     <span class="match-card-seats">{label}</span>
                                     <span class="hint">{move || i18n::t(&language.get(), if ended { "play.ended" } else { "play.live" })}</span>
                                 </button>
