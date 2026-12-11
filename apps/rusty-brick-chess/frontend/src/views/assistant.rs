@@ -2,8 +2,9 @@
 //!
 //! This is the first functional slice of the assistant workspace described in
 //! `30-assistant-ux.md`. It talks to the `/api/ai/*` routes and keeps its own
-//! view state; the shared `AppCtx` only supplies the current language and the
-//! position the analysis tab is showing.
+//! view state. From the app it reads the language, the position the analysis
+//! tab is showing and the tab's pinned conversation, and it publishes the open
+//! session and its target board back for the board strip.
 
 use crate::latest::spawn_in_view;
 use leptos::prelude::*;
@@ -16,47 +17,8 @@ use wasm_bindgen::closure::Closure;
 use crate::ai_api;
 use crate::board::Board;
 use crate::i18n;
-use crate::model::line_pgn;
-use crate::views::AppCtx;
-
-const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-
-/// The only shared state the Assistant needs from the app.
-#[derive(Clone)]
-pub struct AssistantCtx {
-    pub assistant_draft: RwSignal<String>,
-    pub language: RwSignal<String>,
-    pub fen: RwSignal<String>,
-    pub selected_pgn: RwSignal<String>,
-    /// The conversation this tab is pinned to, when it is a pinned tab.
-    pub pinned: Option<String>,
-    /// Open a conversation in a tab of its own.
-    pub pin_session: UnsyncCallback<String, ()>,
-    /// Published back to the shell so the board strip can mark the target.
-    pub ai_session_id: RwSignal<Option<String>>,
-    pub ai_target_board: RwSignal<Option<String>>,
-}
-
-impl AssistantCtx {
-    fn from_app(ctx: AppCtx) -> Self {
-        let pinned = ctx
-            .workspaces
-            .get_untracked()
-            .into_iter()
-            .find(|ws| ws.key == ctx.active_ws.get_untracked())
-            .and_then(|ws| ws.session_id);
-        Self {
-            assistant_draft: ctx.assistant_draft,
-            language: ctx.language,
-            fen: ctx.fen,
-            selected_pgn: ctx.selected_pgn,
-            pinned,
-            pin_session: ctx.pin_session,
-            ai_session_id: ctx.ai_session_id,
-            ai_target_board: ctx.ai_target_board,
-        }
-    }
-}
+use crate::model::{START_FEN, line_pgn};
+use crate::views::{AppCtx, AppState};
 
 /// One tool call as a card: what ran, and what it answered.
 #[derive(Clone, Debug)]
@@ -159,22 +121,31 @@ fn sha8(sha: &str) -> String {
 }
 
 pub fn assistant(ctx: AppCtx) -> impl IntoView {
-    let AssistantCtx {
-        assistant_draft,
+    let AppState {
+        assistant_draft: draft,
         language,
         fen,
-        pin_session,
+        selected_pgn,
+        // Published back to the shell so the board strip can mark the target.
         ai_session_id,
         ai_target_board,
-        pinned,
-        selected_pgn,
-    } = AssistantCtx::from_app(ctx);
+        workspaces,
+        active_ws,
+        ..
+    } = ctx.state;
+    let pin_session = ctx.pin_session;
+    // The conversation this tab is pinned to, when it is a pinned tab.
+    let active = active_ws.get_untracked();
+    let pinned = workspaces.with_untracked(|list| {
+        list.iter()
+            .find(|ws| ws.key == active)
+            .and_then(|ws| ws.session_id.clone())
+    });
 
     // Sessions and the selected conversation.
     let sessions = RwSignal::new(Vec::<ai_api::AiSessionInfo>::new());
     let selected = RwSignal::new(None::<String>);
     let turns = RwSignal::new(Vec::<ai_api::AiTurnInfo>::new());
-    let draft = assistant_draft;
     let sending = RwSignal::new(false);
     let error = RwSignal::new(String::new());
     // --- composer state -------------------------------------------------
@@ -736,10 +707,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                 <div class="panel-head">
                     <h2>{move || i18n::t(&language.get(), "assistant.sessions")}</h2>
                 </div>
-                <button
-                    style="padding:.45rem .7rem;background:#2f4a35;color:#eaf5ec;border:1px solid #3f5f45;border-radius:7px;cursor:pointer;"
-                    on:click=move |_| new_chat()
-                >
+                <button on:click=move |_| new_chat()>
                     {move || i18n::t(&language.get(), "assistant.new_chat")}
                 </button>
                 <input
@@ -748,7 +716,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                     aria-label=move || i18n::t(&language.get(), "assistant.search")
                     prop:value=move || query.get()
                     on:input=move |event| query.set(event_target_value(&event))
-                    style="padding:.35rem .5rem;border-radius:7px;border:1px solid #3f5f45;background:#1b2620;color:#eaf5ec;"
+                    class="assistant-field"
                 />
                 {move || match renaming.get() {
                     Some(id) => {
@@ -761,7 +729,8 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                     aria-label=move || i18n::t(&language.get(), "assistant.rename")
                                     prop:value=move || rename_text.get()
                                     on:input=move |event| rename_text.set(event_target_value(&event))
-                                    style="flex:1 1 auto;min-width:0;padding:.3rem .4rem;border-radius:7px;border:1px solid #3f5f45;background:#1b2620;color:#eaf5ec;"
+                                    class="assistant-field"
+                                    style="flex:1 1 auto;min-width:0;"
                                 />
                                 <button
                                     on:click=move |_| {
@@ -899,11 +868,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                     <h2>{move || i18n::t(&language.get(), "assistant.board")}</h2>
                     <span class="muted">{move || selected_title()}</span>
                 </div>
-                <Board
-                    pgn=board_pgn
-                    read_only=true
-                    lang=Signal::derive(move || language.get())
-                />
+                <Board pgn=board_pgn read_only=true />
             </div>
 
             <aside class="engine-pane" style="min-height:0;overflow:hidden;">
