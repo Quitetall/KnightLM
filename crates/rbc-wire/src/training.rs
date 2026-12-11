@@ -50,3 +50,10 @@ pub struct RepertoireCard {
     pub reviews: i64,
     pub lapses: i64,
 }
+
+/// How many puzzles carry a theme.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThemeCount {
+    pub theme: String,
+    pub count: i64,
+}

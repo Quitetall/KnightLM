@@ -1,12 +1,5 @@
 use super::*;
 
-#[derive(Serialize)]
-pub struct DatabaseInfo {
-    pub name: String,
-    pub path: String,
-    pub current: bool,
-}
-
 pub(super) fn canonical(path: &std::path::Path) -> String {
     std::fs::canonicalize(path)
         .unwrap_or_else(|_| path.to_path_buf())

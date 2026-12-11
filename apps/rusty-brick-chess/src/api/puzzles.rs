@@ -43,12 +43,6 @@ pub async fn next_puzzle(
     ))
 }
 
-#[derive(Serialize)]
-pub struct ThemeCount {
-    pub theme: String,
-    pub count: i64,
-}
-
 pub async fn puzzle_themes(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<ThemeCount>>, ApiError> {

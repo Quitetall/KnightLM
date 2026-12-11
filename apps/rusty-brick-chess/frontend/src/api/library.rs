@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub use rbc_wire::{Collection, Stats};
+pub use rbc_wire::{Collection, DatabaseInfo, Stats};
 
 pub async fn collections() -> Result<Vec<Collection>, String> {
     get("/api/collections").json().await
@@ -18,12 +18,6 @@ pub async fn add_to_collection(collection_id: i64, game_id: i64) -> Result<(), S
     post_empty(&format!("/api/collections/{collection_id}/games/{game_id}"))
         .done()
         .await
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct DatabaseInfo {
-    pub name: String,
-    pub current: bool,
 }
 
 pub async fn databases() -> Result<Vec<DatabaseInfo>, String> {

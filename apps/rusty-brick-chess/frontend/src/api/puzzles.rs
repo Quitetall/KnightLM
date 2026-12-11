@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub use rbc_wire::{Puzzle, PuzzleAttempt};
+pub use rbc_wire::{Puzzle, PuzzleAttempt, ThemeCount};
 
 pub async fn next_puzzle(
     rating: Option<i32>,
@@ -18,12 +18,6 @@ pub async fn next_puzzle(
         url.push_str(&format!("{sep}theme={}", encode(theme)));
     }
     get(&url).json().await
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct ThemeCount {
-    pub theme: String,
-    pub count: i64,
 }
 
 pub async fn puzzle_themes() -> Result<Vec<ThemeCount>, String> {

@@ -4,7 +4,7 @@ use super::*;
 use std::cell::Cell;
 
 use rbc_wire::SettingsInput;
-pub use rbc_wire::{EngineEntry, Settings};
+pub use rbc_wire::{EngineEntry, Profile, Settings};
 
 /// The settings a person can unset.
 fn optional(settings: &mut SettingsInput) -> [&mut Option<String>; 5] {
@@ -112,18 +112,6 @@ pub async fn upload_sound(name: &str, data_url: &str) -> Result<(), String> {
     )
     .done()
     .await
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct Profile {
-    pub name: String,
-    pub as_white: i64,
-    pub as_black: i64,
-    pub wins: i64,
-    pub draws: i64,
-    pub losses: i64,
-    pub unfinished: i64,
-    pub score_pct: f32,
 }
 
 pub async fn profile(player: &str) -> Result<Profile, String> {

@@ -381,14 +381,6 @@ type TablebaseSlot = Option<(String, Tablebase<Chess>)>;
 
 static TABLEBASE: OnceLock<Mutex<TablebaseSlot>> = OnceLock::new();
 
-#[derive(Serialize)]
-pub struct TablebaseReply {
-    pub wdl: String,
-    pub best_move: Option<String>,
-    pub pieces: usize,
-    pub path: String,
-}
-
 pub async fn tablebase(
     State(state): State<AppState>,
     Query(q): Query<OpeningQuery>,

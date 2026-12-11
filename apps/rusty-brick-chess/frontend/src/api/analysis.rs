@@ -4,7 +4,7 @@ use super::*;
 
 pub use rbc_wire::{
     AnalyzeBody, AnalyzeReply, Arrow, Circle, ClientAction, DockReply, EngineAnalysis,
-    EngineLine as Analysis, Engines, Explorer, GameOver,
+    EngineLine as Analysis, Engines, Explorer, GameOver, TablebaseReply as Tablebase,
 };
 
 pub async fn ask_engines(body: &AnalyzeBody) -> Result<AnalyzeReply, String> {
@@ -177,14 +177,6 @@ pub async fn console_command(command: &str, wait_ms: u64) -> Result<Vec<String>,
 
 pub async fn console_stop() -> Result<(), String> {
     post_empty("/api/engine/console/stop").done().await
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct Tablebase {
-    pub wdl: String,
-    pub best_move: Option<String>,
-    pub pieces: usize,
-    pub path: String,
 }
 
 pub async fn tablebase(fen: &str, variant: &str) -> Result<Tablebase, String> {

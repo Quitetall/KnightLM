@@ -12,7 +12,7 @@ use rbc_db::{
     Annotation, AnnotationInput, Collection, Db, EventRow, Game, GameQuery, GameTags, PlayerRow,
     QueryResponse,
 };
-use rbc_wire::{EngineEntry, Settings};
+use rbc_wire::{DatabaseInfo, EngineEntry, Profile, Settings, TablebaseReply, ThemeCount};
 use serde::{Deserialize, Serialize};
 use shakmaty::{
     CastlingMode, Chess, EnPassantMode, Position, fen::Fen, san::SanPlus, uci::UciMove,

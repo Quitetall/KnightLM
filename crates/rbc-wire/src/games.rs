@@ -119,3 +119,25 @@ pub struct Explorer {
     pub name: Option<String>,
     pub continuations: Vec<Continuation>,
 }
+
+/// `GET /api/profile`: a player's record across the database.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Profile {
+    pub name: String,
+    pub games: i64,
+    pub as_white: i64,
+    pub as_black: i64,
+    pub wins: i64,
+    pub draws: i64,
+    pub losses: i64,
+    pub unfinished: i64,
+    pub score_pct: f32,
+}
+
+/// One database file the app can switch to.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DatabaseInfo {
+    pub name: String,
+    pub path: String,
+    pub current: bool,
+}

@@ -120,6 +120,17 @@ pub struct EngineLine {
     pub multipv: Option<u16>,
 }
 
+/// `GET /api/tablebase`: the Syzygy verdict for a position of at most seven
+/// pieces.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TablebaseReply {
+    pub wdl: String,
+    pub best_move: Option<String>,
+    pub pieces: usize,
+    /// The folder the tables were read from.
+    pub path: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::{AnalyzeBody, AnalyzeReply, Engines, GameOver};
