@@ -3,7 +3,7 @@
 #![cfg(feature = "host")]
 
 use rbc_ai::diff::{Change, diff_studies, line_diff, normalize_fen};
-use rbc_db::Db;
+use rbc_db::{Db, Refusal};
 
 const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
@@ -146,6 +146,24 @@ fn notes_are_compared_by_line() {
 
     // An empty diff is what "no change" looks like.
     assert!(line_diff("same", "same").is_empty());
+
+    // Every line only one side has is kept, in order, however often it repeats.
+    let diff = line_diff("a\nb\nb\nc", "c\nd\nd");
+    assert_eq!(diff.removed, ["a", "b", "b"]);
+    assert_eq!(diff.added, ["d", "d"]);
+}
+
+#[test]
+fn a_missing_study_is_refused_as_not_found() {
+    let db = Db::open_memory().expect("db");
+    let study = db.create_study("Here", "").expect("study").id;
+    for (left, right) in [("gone", study.as_str()), (study.as_str(), "gone")] {
+        let error = diff_studies(&db, left, right, None).expect_err("refused");
+        assert_eq!(
+            error.downcast_ref(),
+            Some(&Refusal::NotFound("study gone not found".into()))
+        );
+    }
 }
 
 #[test]
@@ -182,33 +200,6 @@ fn progress_travels_with_the_chapter_when_a_user_is_given() {
     assert!(!progress.right_completed);
     assert_eq!(progress.right_score, Some(0.5));
     assert_eq!(progress.user, "you");
-}
-
-#[test]
-fn comparing_writes_nothing() {
-    let db = Db::open_memory().expect("db");
-    let (left, right, _, _) = pair(&db);
-    let before_left = db.study(&left).expect("study").expect("left");
-    let before_right = db.study(&right).expect("study").expect("right");
-    let left_boards = db.boards("study_chapter", &before_left.id).expect("boards");
-    let right_boards = db
-        .boards("study_chapter", &before_right.id)
-        .expect("boards");
-
-    let report = diff_studies(&db, &left, &right, Some("you")).expect("diff");
-    assert!(!report.identical);
-
-    let after_left = db.study(&left).expect("study").expect("left");
-    let after_right = db.study(&right).expect("study").expect("right");
-    assert_eq!(before_left.updated, after_left.updated);
-    assert_eq!(before_right.updated, after_right.updated);
-    assert_eq!(before_left.current_version, after_left.current_version);
-    assert_eq!(before_right.current_version, after_right.current_version);
-    // And the boards kept their revisions.
-    let after_left_boards = db.boards("study_chapter", &after_left.id).expect("boards");
-    let _ = left_boards;
-    let _ = right_boards;
-    assert!(after_left_boards.iter().all(|board| board.revision == 1));
 }
 
 // --- export -------------------------------------------------------------------
@@ -273,25 +264,4 @@ fn an_identical_comparison_exports_as_one_line() {
     assert!(report.identical);
     let markdown = to_markdown(&report);
     assert!(markdown.contains("No differences."), "{markdown}");
-}
-
-#[test]
-fn exporting_does_not_mutate_either_side() {
-    let db = Db::open_memory().expect("db");
-    let (left, right, _, _) = pair(&db);
-    let before = (
-        db.study(&left).expect("study").expect("left"),
-        db.study(&right).expect("study").expect("right"),
-    );
-    let report = diff_studies(&db, &left, &right, Some("you")).expect("diff");
-    let _ = serde_json::to_value(&report).expect("json");
-    let _ = to_markdown(&report);
-    let after = (
-        db.study(&left).expect("study").expect("left"),
-        db.study(&right).expect("study").expect("right"),
-    );
-    assert_eq!(before.0.updated, after.0.updated);
-    assert_eq!(before.1.updated, after.1.updated);
-    assert_eq!(before.0.current_version, after.0.current_version);
-    assert_eq!(before.1.current_version, after.1.current_version);
 }

@@ -13,21 +13,15 @@
 //! - **A change says where it is.** Every entry carries the chapter and board it
 //!   belongs to, so a caller can focus the right board and ply without guessing.
 
-use anyhow::{Context, Result};
+use std::collections::HashSet;
+
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use rbc_db::Db;
+use rbc_db::{Db, Refusal};
 
 use crate::game::{pgn_movetext, pgn_setup_tags};
-
-/// Which of the two sides an entry belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Side {
-    Left,
-    Right,
-}
 
 /// What happened to a thing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,19 +148,20 @@ pub struct StudySummary {
 
 /// Compare two studies.
 ///
-/// `for_user`, when given, adds the progress overlay to each chapter.
+/// `for_user`, when given, adds the progress overlay to each chapter. A study
+/// that does not exist is [`Refusal::NotFound`].
 pub fn diff_studies(
     db: &Db,
     left: &str,
     right: &str,
     for_user: Option<&str>,
 ) -> Result<DiffReport> {
-    let left_study = db
-        .study(left)?
-        .with_context(|| format!("study {left} not found"))?;
-    let right_study = db
-        .study(right)?
-        .with_context(|| format!("study {right} not found"))?;
+    let study = |id: &str| -> Result<rbc_db::Study> {
+        db.study(id)?
+            .ok_or_else(|| Refusal::NotFound(format!("study {id} not found")).into())
+    };
+    let left_study = study(left)?;
+    let right_study = study(right)?;
 
     let left_chapters = db.chapters(left)?;
     let right_chapters = db.chapters(right)?;
@@ -205,21 +200,9 @@ pub fn diff_studies(
         && chapters.iter().all(|chapter| {
             chapter.change == Change::Unchanged
                 && chapter
-                    .boards_changed
-                    .iter()
-                    .all(|board| !board.change.is_a_change())
-                && chapter.boards_added.is_empty()
-                && chapter.boards_removed.is_empty()
-                && chapter
-                    .notes
-                    .as_ref()
-                    .map(TextDiff::is_empty)
-                    .unwrap_or(true)
-                && chapter
                     .progress
                     .as_ref()
-                    .map(|p| p.left_completed == p.right_completed)
-                    != Some(false)
+                    .is_none_or(|p| p.left_completed == p.right_completed)
         });
 
     Ok(DiffReport {
@@ -388,10 +371,7 @@ fn diff_chapter(
         (Some(_), None) => Change::Removed,
         (None, Some(_)) => Change::Added,
         (Some(left), Some(right)) => {
-            if left.title != right.title
-                || left.notes_md != right.notes_md
-                || left.ordinal != right.ordinal
-            {
+            if left.notes_md != right.notes_md {
                 Change::Changed
             } else {
                 Change::Unchanged
@@ -451,14 +431,14 @@ fn diff_chapter(
         }
     }
 
-    // A chapter is changed when anything inside it is: the fields above only say
-    // whether the chapter *itself* was edited.
-    let boards_differ = !boards_added.is_empty()
+    // A chapter is changed when one of its own fields is, or anything inside it.
+    let differs = !fields.is_empty()
+        || !boards_added.is_empty()
         || !boards_removed.is_empty()
         || boards_changed
             .iter()
             .any(|board| board.change.is_a_change());
-    if boards_differ && matches!(change, Change::Unchanged) {
+    if differs && change == Change::Unchanged {
         change = Change::Changed;
     }
 
@@ -494,14 +474,6 @@ fn diff_chapter(
             right_score: right_row.and_then(|row| row.score),
         }
     });
-
-    let notes_differ = notes
-        .as_ref()
-        .map(|notes| !notes.is_empty())
-        .unwrap_or(false);
-    if notes_differ && matches!(change, Change::Unchanged) {
-        change = Change::Changed;
-    }
 
     ChapterDiff {
         change,
@@ -661,29 +633,13 @@ fn diff_board(pair: BoardPair<'_>) -> BoardDiff {
 
         let left_shapes = shapes_of(left);
         let right_shapes = shapes_of(right);
-        for shape in &left_shapes {
-            if !right_shapes.contains(shape) {
-                diff.shapes_left_only.push(shape.clone());
-            }
-        }
-        for shape in &right_shapes {
-            if !left_shapes.contains(shape) {
-                diff.shapes_right_only.push(shape.clone());
-            }
-        }
+        diff.shapes_left_only = only_in(&left_shapes, &right_shapes);
+        diff.shapes_right_only = only_in(&right_shapes, &left_shapes);
 
         let left_annotations = annotations_of(left);
         let right_annotations = annotations_of(right);
-        for annotation in &left_annotations {
-            if !right_annotations.contains(annotation) {
-                diff.annotations_left_only.push(annotation.clone());
-            }
-        }
-        for annotation in &right_annotations {
-            if !left_annotations.contains(annotation) {
-                diff.annotations_right_only.push(annotation.clone());
-            }
-        }
+        diff.annotations_left_only = only_in(&left_annotations, &right_annotations);
+        diff.annotations_right_only = only_in(&right_annotations, &left_annotations);
 
         let left_notes = left
             .get("notes_md")
@@ -773,7 +729,7 @@ fn string_list(content: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Arrows and circles as comparable strings, so set membership is a `contains`.
+/// Arrows and circles as comparable strings.
 fn shapes_of(content: &Value) -> Vec<String> {
     let mut shapes = Vec::new();
     if let Some(arrows) = content.get("arrows").and_then(|a| a.as_array()) {
@@ -827,17 +783,19 @@ pub fn line_diff(left: &str, right: &str) -> TextDiff {
     let left_lines: Vec<&str> = left.lines().collect();
     let right_lines: Vec<&str> = right.lines().collect();
     TextDiff {
-        removed: left_lines
-            .iter()
-            .filter(|line| !right_lines.contains(line))
-            .map(|line| line.to_string())
-            .collect(),
-        added: right_lines
-            .iter()
-            .filter(|line| !left_lines.contains(line))
-            .map(|line| line.to_string())
-            .collect(),
+        removed: only_in(&left_lines, &right_lines),
+        added: only_in(&right_lines, &left_lines),
     }
+}
+
+/// The items of `side` that `other` does not have, in order, repeats included.
+fn only_in<T: AsRef<str>>(side: &[T], other: &[T]) -> Vec<String> {
+    let other: HashSet<&str> = other.iter().map(AsRef::as_ref).collect();
+    side.iter()
+        .map(AsRef::as_ref)
+        .filter(|item| !other.contains(item))
+        .map(str::to_string)
+        .collect()
 }
 
 /// The report as Markdown: what changed, in the order a person reads it.
@@ -878,20 +836,7 @@ pub fn to_markdown(report: &DiffReport) -> String {
     let changed: Vec<&ChapterDiff> = report
         .chapters
         .iter()
-        .filter(|chapter| {
-            chapter.change.is_a_change()
-                || !chapter.boards_added.is_empty()
-                || !chapter.boards_removed.is_empty()
-                || chapter
-                    .boards_changed
-                    .iter()
-                    .any(|board| board.change.is_a_change())
-                || chapter
-                    .notes
-                    .as_ref()
-                    .map(|n| !n.is_empty())
-                    .unwrap_or(false)
-        })
+        .filter(|chapter| chapter.change.is_a_change())
         .collect();
     if changed.is_empty() {
         return out;
