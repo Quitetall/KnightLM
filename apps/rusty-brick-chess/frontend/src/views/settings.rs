@@ -604,6 +604,8 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                                         item.path = value;
                                                     }
                                                 });
+                                                // A test of the old path says nothing about the new one.
+                                                engine_test.set(None);
                                             }
                                         />
                                     </label>
@@ -733,11 +735,21 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                             </button>
                                             <button
                                                 on:click=move |_| {
-                                                    engines.update(|v| {
-                                                        if i < v.len() {
-                                                            v.remove(i);
+                                                    let removed = engines
+                                                        .try_update(|v| (i < v.len()).then(|| v.remove(i)).is_some())
+                                                        .unwrap_or(false);
+                                                    // The dialog is keyed by row: follow its engine, or
+                                                    // close it with the engine it was open on.
+                                                    if removed {
+                                                        let open = engine_dialog.get_untracked();
+                                                        let after = dialog_after_removal(open, i);
+                                                        if after != open {
+                                                            engine_dialog.set(after);
                                                         }
-                                                    });
+                                                        if after.is_none() {
+                                                            engine_test.set(None);
+                                                        }
+                                                    }
                                                     persist_settings();
                                                 }
                                             >
@@ -944,6 +956,16 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
     .into_any()
 }
 
+/// The engine row the dialog shows after row `removed` goes: the same engine,
+/// one row up if it was below, or none if it was the one removed.
+fn dialog_after_removal(open: Option<usize>, removed: usize) -> Option<usize> {
+    match open {
+        Some(row) if row == removed => None,
+        Some(row) if row > removed => Some(row - 1),
+        other => other,
+    }
+}
+
 /// Highlight and arrow colours, each over the look's own until you change it.
 fn board_colors(language: RwSignal<String>) -> impl IntoView {
     let chosen = RwSignal::new(crate::colors::saved());
@@ -975,5 +997,30 @@ fn board_colors(language: RwSignal<String>) -> impl IntoView {
                 }
             }).collect_view()}
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dialog_after_removal;
+
+    #[test]
+    fn the_engine_dialog_stays_on_its_engine_when_a_row_goes() {
+        assert_eq!(
+            dialog_after_removal(Some(2), 0),
+            Some(1),
+            "a row above: follow it up"
+        );
+        assert_eq!(
+            dialog_after_removal(Some(2), 3),
+            Some(2),
+            "a row below: unchanged"
+        );
+        assert_eq!(
+            dialog_after_removal(Some(2), 2),
+            None,
+            "its own engine: closed"
+        );
+        assert_eq!(dialog_after_removal(None, 0), None);
     }
 }
