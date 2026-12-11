@@ -5,6 +5,7 @@ use crate::latest::{Latest, spawn_in_view};
 use crate::model::*;
 use crate::views::AppCtx;
 use crate::views::AppState;
+use crate::views::number_input::{on_number_commit, on_number_input};
 use brick_chess::scene::index_to_name;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -419,9 +420,8 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                                         max="86400"
                                         title=move || i18n::t(&language.get(), "clock.base")
                                         prop:value=move || clock_base_input.get().to_string()
-                                        on:input=move |ev| {
-                                            clock_base_input.set(event_target_value(&ev).parse().unwrap_or(180))
-                                        }
+                                        on:input=on_number_input(clock_base_input)
+                                        on:change=on_number_commit(clock_base_input, 0, 86400)
                                     />
                                     <input
                                         type="number"
@@ -429,9 +429,8 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                                         max="300"
                                         title=move || i18n::t(&language.get(), "clock.increment")
                                         prop:value=move || clock_inc_input.get().to_string()
-                                        on:input=move |ev| {
-                                            clock_inc_input.set(event_target_value(&ev).parse().unwrap_or(0))
-                                        }
+                                        on:input=on_number_input(clock_inc_input)
+                                        on:change=on_number_commit(clock_inc_input, 0, 300)
                                     />
                                 </div>
                             }
