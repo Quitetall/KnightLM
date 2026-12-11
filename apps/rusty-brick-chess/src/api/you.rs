@@ -2,8 +2,10 @@
 //! the openings you get and the moves you could have played better.
 //!
 //! "You" is the name Play gives a person, the player chosen as your account in
-//! your profile, and the accounts you linked. Accuracy and mistakes come from
-//! the reviews kept in the database; nothing here runs an engine.
+//! your profile, and the accounts you linked. The record counts every game
+//! under those names; recent games, openings and mistakes come from your newest
+//! games under each. Accuracy and mistakes come from the reviews kept in the
+//! database; nothing here runs an engine.
 
 use super::*;
 use brick_chess_analysis::{GameReport, LabelCounts, MoveLabel};
@@ -121,10 +123,10 @@ fn opening(fens: &[String]) -> Option<String> {
     Some(name.split(':').next().unwrap_or(&name).to_owned())
 }
 
-/// The review of a game, if one is kept and is about these moves.
-fn review(state: &AppState, game: &Game) -> Result<Option<GameReport>, ApiError> {
-    let report = state
-        .db
+/// The review of a game, if one is kept and is about these moves. Reviews
+/// stored before a review was checked against its game can be about older moves.
+fn review(db: &Db, game: &Game) -> anyhow::Result<Option<GameReport>> {
+    let report = db
         .review(game.id)?
         .and_then(|json| serde_json::from_str::<GameReport>(&json).ok());
     Ok(report.filter(|r| {
@@ -161,8 +163,8 @@ fn mistakes(game: &Game, as_white: bool, report: &GameReport) -> Vec<YourMistake
         .collect()
 }
 
-fn your_names(state: &AppState, player: Option<String>) -> Result<Vec<String>, ApiError> {
-    let stored = state.db.settings()?;
+fn your_names(db: &Db, player: Option<String>) -> anyhow::Result<Vec<String>> {
+    let stored = db.settings()?;
     let mut names = vec!["You".to_owned()];
     names.extend(player.or_else(|| stored.get("profile_player").cloned()));
     for key in ["lichess_user", "chesscom_user"] {
@@ -194,18 +196,29 @@ pub async fn you(
     State(state): State<AppState>,
     Query(q): Query<YouQuery>,
 ) -> Result<Json<You>, ApiError> {
-    let names = your_names(&state, q.player)?;
+    Ok(Json(state.with_db(move |db| your_chess(db, q.player)).await?))
+}
+
+fn your_chess(db: &Db, player: Option<String>) -> anyhow::Result<You> {
+    let names = your_names(db, player)?;
     let is_you = |name: &str| names.iter().any(|n| n.eq_ignore_ascii_case(name));
     let mut games: BTreeMap<i64, Game> = BTreeMap::new();
     for name in &names {
-        let found = state.db.query(&GameQuery {
+        let found = db.query(&GameQuery {
             player: Some(name.clone()),
             limit: Some(500),
             ..Default::default()
         })?;
         games.extend(found.games.into_iter().map(|g| (g.id, g)));
     }
-    let mut out = You::default();
+    let record = db.player_record(&names)?;
+    let count = |n: i64| usize::try_from(n).unwrap_or(0);
+    let mut out = You {
+        wins: count(record.wins),
+        draws: count(record.draws),
+        losses: count(record.losses),
+        ..You::default()
+    };
     let mut openings: BTreeMap<(String, bool), YourOpening> = BTreeMap::new();
     for game in games.values().rev() {
         let as_white = is_you(&game.white);
@@ -214,36 +227,31 @@ pub async fn you(
         }
         let outcome = outcome(&game.result, as_white);
         let name = opening(&positions(game, BOOK_PLIES));
-        let count = match outcome {
+        let tally = match outcome {
             "won" => Some([1, 0, 0]),
             "drawn" => Some([0, 1, 0]),
             "lost" => Some([0, 0, 1]),
             _ => None,
         };
-        if let Some([w, d, l]) = count {
-            out.wins += w;
-            out.draws += d;
-            out.losses += l;
-            if let Some(name) = &name {
-                let row = openings
-                    .entry((name.clone(), as_white))
-                    .or_insert_with(|| YourOpening {
-                        name: name.clone(),
-                        as_white,
-                        wins: 0,
-                        draws: 0,
-                        losses: 0,
-                    });
-                row.wins += w;
-                row.draws += d;
-                row.losses += l;
-            }
+        if let (Some([w, d, l]), Some(name)) = (tally, &name) {
+            let row = openings
+                .entry((name.clone(), as_white))
+                .or_insert_with(|| YourOpening {
+                    name: name.clone(),
+                    as_white,
+                    wins: 0,
+                    draws: 0,
+                    losses: 0,
+                });
+            row.wins += w;
+            row.draws += d;
+            row.losses += l;
         }
         let listed = out.recent.len() < RECENT;
         if !listed && out.mistakes.len() >= MISTAKES {
             continue;
         }
-        let report = review(&state, game)?;
+        let report = review(db, game)?;
         if let Some(report) = &report {
             let room = MISTAKES - out.mistakes.len();
             out.mistakes
@@ -283,5 +291,5 @@ pub async fn you(
     out.openings
         .sort_by_key(|o| std::cmp::Reverse(o.wins + o.draws + o.losses));
     out.openings.truncate(OPENINGS);
-    Ok(Json(out))
+    Ok(out)
 }
