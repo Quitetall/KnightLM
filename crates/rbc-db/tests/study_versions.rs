@@ -1,7 +1,7 @@
 //! Publish, branch, lock and provenance: the rules that make a version worth
 //! citing.
 
-use rbc_db::Db;
+use rbc_db::{Db, Refusal};
 
 const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
@@ -103,10 +103,58 @@ fn a_lock_refuses_writes_without_publishing_anything() {
         "nothing was published"
     );
 
-    // The tools refuse; the repository itself is not the guard, so this is a
-    // statement about the study's state, not a write attempt.
+    for refused in [
+        db.add_chapter(&id, "Berlin", START, "").map(drop),
+        db.update_study(&id, Some("Renamed"), None, None, None)
+            .map(drop),
+        db.publish_study(&id, 1).map(drop),
+    ] {
+        let error = refused.expect_err("a locked study takes no edits");
+        assert!(
+            matches!(error.downcast_ref(), Some(Refusal::Invalid(why)) if why.contains("locked")),
+            "{error}"
+        );
+    }
+
     let unlocked = db.lock_study(&id, false).expect("unlock");
     assert!(!unlocked.locked);
+    db.add_chapter(&id, "Berlin", START, "")
+        .expect("an unlocked study takes edits again");
+}
+
+/// The server answers 404, 400 or 409 by the kind, so a caller's mistake must
+/// not come back as a database failure.
+#[test]
+fn a_refused_request_says_what_kind_it_is() {
+    let db = Db::open_memory().expect("db");
+    let id = study_with_a_chapter(&db);
+    let chapter = db.chapters(&id).expect("chapters").remove(0).id;
+    let kind = |error: anyhow::Error| match error.downcast_ref::<Refusal>() {
+        Some(Refusal::NotFound(_)) => "not found",
+        Some(Refusal::Conflict(_)) => "conflict",
+        Some(Refusal::Invalid(_)) => "invalid",
+        None => panic!("not a refusal: {error}"),
+    };
+
+    for error in [
+        db.lock_study("nosuch", true).map(drop).unwrap_err(),
+        db.update_chapter(&id, "nosuch", Some("x"), None)
+            .map(drop)
+            .unwrap_err(),
+        db.copy_board("nosuch", None, None, None)
+            .map(drop)
+            .unwrap_err(),
+        db.rename_ai_session("nosuch", "x").map(drop).unwrap_err(),
+    ] {
+        assert_eq!(kind(error), "not found");
+    }
+    let stale = db.publish_study(&id, 7).map(drop).unwrap_err();
+    assert_eq!(kind(stale), "conflict");
+    let elsewhere = db
+        .set_chapter_primary_board(&id, &chapter, "nosuch")
+        .map(drop)
+        .unwrap_err();
+    assert_eq!(kind(elsewhere), "invalid");
 }
 
 #[test]

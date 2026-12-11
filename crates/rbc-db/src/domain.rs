@@ -10,7 +10,7 @@ use serde_json::json;
 use std::fmt;
 use uuid::Uuid;
 
-use crate::Db;
+use crate::{Db, Refusal};
 
 const NOW: &str = "CAST(strftime('%s','now') AS INTEGER)";
 
@@ -283,11 +283,31 @@ fn read_boards(conn: &Connection, parent_kind: &str, parent_id: &str) -> Result<
     Ok(rows)
 }
 
+fn read_chapter(conn: &Connection, study_id: &str, chapter_id: &str) -> Result<Chapter> {
+    conn.query_row(
+        &format!("SELECT {CHAPTER_COLUMNS} FROM study_chapters WHERE id = ?1 AND study_id = ?2"),
+        params![chapter_id, study_id],
+        chapter_row,
+    )
+    .optional()?
+    .ok_or_else(|| Refusal::NotFound(format!("no chapter {chapter_id} in study {study_id}")).into())
+}
+
+fn not_found(what: &str, id: &str) -> Refusal {
+    Refusal::NotFound(format!("{what} {id} not found"))
+}
+
+/// The study, if its content may change now. Every write to a study's content
+/// asks here under the write's own lock, whoever is writing.
 fn editable_study(conn: &Connection, id: &str) -> Result<Study> {
-    let study = read_study(conn, id)?.with_context(|| format!("study {id} not found"))?;
+    let study = read_study(conn, id)?.ok_or_else(|| not_found("study", id))?;
+    anyhow::ensure!(
+        !study.locked,
+        Refusal::Invalid("study is locked; unlock it to edit it".into())
+    );
     anyhow::ensure!(
         study.lifecycle != "published",
-        "published study is read-only; branch a draft to edit it"
+        Refusal::Invalid("published study is read-only; branch a draft to edit it".into())
     );
     Ok(study)
 }
@@ -319,7 +339,9 @@ fn ensure_board_parent_editable(conn: &Connection, id: &str) -> Result<()> {
     if let Some((kind, parent)) = parent
         && published_chapter(conn, &kind, &parent)?
     {
-        anyhow::bail!("published study is read-only; copy the board to edit it");
+        anyhow::bail!(Refusal::Invalid(
+            "published study is read-only; copy the board to edit it".into()
+        ));
     }
     Ok(())
 }
@@ -434,7 +456,7 @@ impl Db {
         let conn = self.conn();
         anyhow::ensure!(
             !published_chapter(&conn, parent_kind, parent_id)?,
-            "published study is read-only"
+            Refusal::Invalid("published study is read-only".into())
         );
         insert_board(
             &conn,
@@ -519,9 +541,7 @@ impl Db {
         parent_id: Option<&str>,
         title: Option<&str>,
     ) -> Result<Board> {
-        let board = self
-            .board(id)?
-            .with_context(|| format!("board {id} not found"))?;
+        let board = self.board(id)?.ok_or_else(|| not_found("board", id))?;
         let new_id = Uuid::new_v4().to_string();
         let mut metadata: serde_json::Value =
             serde_json::from_str(&board.metadata_json).unwrap_or_else(|_| json!({}));
@@ -536,7 +556,7 @@ impl Db {
             let conn = self.conn();
             anyhow::ensure!(
                 !published_chapter(&conn, parent_kind, parent_id)?,
-                "published study is read-only; copy to a draft workspace"
+                Refusal::Invalid("published study is read-only; copy to a draft workspace".into())
             );
             conn.execute(
                 &format!(
@@ -565,7 +585,9 @@ impl Db {
 
     pub fn set_board_mutability(&self, id: &str, mutability: &str) -> Result<Board> {
         if !matches!(mutability, "mutable" | "locked") {
-            anyhow::bail!("mutability must be mutable or locked");
+            anyhow::bail!(Refusal::Invalid(
+                "mutability must be mutable or locked".into()
+            ));
         }
         {
             let conn = self.conn();
@@ -576,8 +598,7 @@ impl Db {
                 params![mutability, id],
             )?;
         }
-        self.board(id)?
-            .with_context(|| format!("board {id} not found"))
+        self.board(id)?.ok_or_else(|| not_found("board", id).into())
     }
 
     pub fn set_board_lifecycle(&self, id: &str, lifecycle: &str) -> Result<Board> {
@@ -593,8 +614,7 @@ impl Db {
                 params![lifecycle, id],
             )?;
         }
-        self.board(id)?
-            .with_context(|| format!("board {id} not found"))
+        self.board(id)?.ok_or_else(|| not_found("board", id).into())
     }
 
     pub fn archive_board(&self, id: &str) -> Result<()> {
@@ -753,10 +773,7 @@ impl Db {
                  WHERE id = ?1",
             params![study_id],
         )?;
-        let chapter = read_chapters(&tx, study_id)?
-            .into_iter()
-            .find(|chapter| chapter.id == chapter_id)
-            .context("chapter just inserted")?;
+        let chapter = read_chapter(&tx, study_id, &chapter_id)?;
         tx.commit()?;
         Ok((chapter, board))
     }
@@ -772,10 +789,7 @@ impl Db {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         editable_study(&tx, study_id)?;
-        let chapter = read_chapters(&tx, study_id)?
-            .into_iter()
-            .find(|chapter| chapter.id == chapter_id)
-            .with_context(|| format!("chapter {chapter_id} not found in study {study_id}"))?;
+        let chapter = read_chapter(&tx, study_id, chapter_id)?;
         let board = insert_board(
             &tx,
             "study_chapter",
@@ -855,8 +869,8 @@ impl Db {
 
     /// Lock or unlock a study.
     ///
-    /// A lock is independent of publishing: a published study already refuses
-    /// edits, and a draft can be locked while it is still a draft.
+    /// A lock refuses every write to the study's content, as publishing does,
+    /// but is independent of it: a draft can be locked and unlocked again.
     pub fn lock_study(&self, id: &str, locked: bool) -> Result<Study> {
         {
             let conn = self.conn();
@@ -866,8 +880,7 @@ impl Db {
                 params![i64::from(locked), id],
             )?;
         }
-        self.study(id)?
-            .with_context(|| format!("study {id} not found"))
+        self.study(id)?.ok_or_else(|| not_found("study", id).into())
     }
 
     /// Branch a new draft study from a published version.
@@ -988,12 +1001,9 @@ impl Db {
                 params![notes, chapter_id, study_id],
             )?;
         }
+        let chapter = read_chapter(&conn, study_id, chapter_id)?;
         conn.commit()?;
-        drop(guard);
-        self.chapters(study_id)?
-            .into_iter()
-            .find(|chapter| chapter.id == chapter_id)
-            .with_context(|| format!("no chapter {chapter_id} in study {study_id}"))
+        Ok(chapter)
     }
 
     /// Remove a chapter; its boards stay in the database.
@@ -1015,12 +1025,7 @@ impl Db {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         editable_study(&tx, study_id)?;
-        let chapters = read_chapters(&tx, study_id)?;
-        let original = chapters
-            .iter()
-            .find(|chapter| chapter.id == chapter_id)
-            .with_context(|| format!("no chapter {chapter_id} in study {study_id}"))?
-            .clone();
+        let original = read_chapter(&tx, study_id, chapter_id)?;
         let ordinal = original.ordinal + 1;
         // Make room: everything at or after the new ordinal shifts down.
         tx.execute(
@@ -1045,10 +1050,7 @@ impl Db {
                     "{}"
                 ],
             )?;
-        let chapter = read_chapters(&tx, study_id)?
-            .into_iter()
-            .find(|chapter| chapter.id == id)
-            .context("the duplicated chapter disappeared")?;
+        let chapter = read_chapter(&tx, study_id, &id)?;
         tx.commit()?;
         Ok(chapter)
     }
@@ -1060,28 +1062,21 @@ impl Db {
         chapter_id: &str,
         board_id: &str,
     ) -> Result<Chapter> {
-        let chapter = self
-            .chapters(study_id)?
-            .into_iter()
-            .find(|chapter| chapter.id == chapter_id)
-            .with_context(|| format!("no chapter {chapter_id} in study {study_id}"))?;
+        let conn = self.conn();
+        editable_study(&conn, study_id)?;
+        let mut chapter = read_chapter(&conn, study_id, chapter_id)?;
         let board_ids: Vec<String> =
             serde_json::from_str(&chapter.board_ids_json).unwrap_or_default();
-        if !board_ids.iter().any(|id| id == board_id) {
-            anyhow::bail!("board {board_id} is not in chapter {chapter_id}");
-        }
-        {
-            let conn = self.conn();
-            editable_study(&conn, study_id)?;
-            conn.execute(
-                "UPDATE study_chapters SET primary_board_id = ?1 WHERE id = ?2 AND study_id = ?3",
-                params![board_id, chapter_id, study_id],
-            )?;
-        }
-        self.chapters(study_id)?
-            .into_iter()
-            .find(|chapter| chapter.id == chapter_id)
-            .context("the chapter disappeared")
+        anyhow::ensure!(
+            board_ids.iter().any(|id| id == board_id),
+            Refusal::Invalid(format!("board {board_id} is not in chapter {chapter_id}"))
+        );
+        conn.execute(
+            "UPDATE study_chapters SET primary_board_id = ?1 WHERE id = ?2 AND study_id = ?3",
+            params![board_id, chapter_id, study_id],
+        )?;
+        chapter.primary_board_id = board_id.to_owned();
+        Ok(chapter)
     }
 
     /// Replace a study's description, or one chapter's markdown notes.
@@ -1101,13 +1096,11 @@ impl Db {
         editable_study(&conn, study_id)?;
         match chapter_id {
             Some(chapter_id) => {
-                let changed = conn.execute(
+                read_chapter(&conn, study_id, chapter_id)?;
+                conn.execute(
                     "UPDATE study_chapters SET notes_md = ?1 WHERE id = ?2 AND study_id = ?3",
                     params![markdown, chapter_id, study_id],
                 )?;
-                if changed == 0 {
-                    anyhow::bail!("no chapter {chapter_id} in study {study_id}");
-                }
             }
             None => {
                 conn.execute(
@@ -1125,9 +1118,13 @@ impl Db {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         let study = editable_study(&tx, study_id)?;
-        if study.current_version != expected_version {
-            anyhow::bail!("study version conflict (current {})", study.current_version);
-        }
+        anyhow::ensure!(
+            study.current_version == expected_version,
+            Refusal::Conflict(format!(
+                "study version conflict (current {})",
+                study.current_version
+            ))
+        );
         let chapters = read_chapters(&tx, study_id)?;
         let mut chapter_values = Vec::new();
         for chapter in &chapters {
@@ -1576,7 +1573,7 @@ impl Db {
             )?;
         }
         self.ai_session(id)?
-            .with_context(|| format!("AI session {id} not found"))
+            .ok_or_else(|| not_found("AI session", id).into())
     }
 
     pub fn archive_ai_session(&self, id: &str) -> Result<()> {
@@ -1600,7 +1597,7 @@ impl Db {
             )?;
         }
         self.ai_session(id)?
-            .with_context(|| format!("AI session {id} not found"))
+            .ok_or_else(|| not_found("AI session", id).into())
     }
 
     /// Add what a turn spent to the session's running total.
@@ -1650,7 +1647,7 @@ impl Db {
             )?;
         }
         self.ai_session(id)?
-            .with_context(|| format!("AI session {id} not found"))
+            .ok_or_else(|| not_found("AI session", id).into())
     }
 
     pub fn set_ai_session_target(&self, id: &str, board_id: Option<&str>) -> Result<AiSession> {
@@ -1663,7 +1660,7 @@ impl Db {
             )?;
         }
         self.ai_session(id)?
-            .with_context(|| format!("AI session {id} not found"))
+            .ok_or_else(|| not_found("AI session", id).into())
     }
 
     pub fn append_ai_turn(&self, session_id: &str, input: &AiTurnInput) -> Result<AiTurn> {
@@ -2019,7 +2016,7 @@ impl Db {
             )?;
         }
         self.ai_match(id)?
-            .with_context(|| format!("AI match {id} not found"))
+            .ok_or_else(|| not_found("AI match", id).into())
     }
 
     /// Save a match only if it still holds `read_state`, the state this
