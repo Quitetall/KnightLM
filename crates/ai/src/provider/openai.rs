@@ -41,8 +41,7 @@ impl OpenAiProvider {
             // Statuses are mapped to [`ErrorInfo`] by hand below.
             .http_status_as_error(false)
             .timeout_global(Some(config.total_timeout))
-            .timeout_connect(Some(config.connect_timeout))
-            .timeout_recv_body(Some(config.idle_timeout));
+            .timeout_connect(Some(config.connect_timeout));
         Ok(Self {
             config,
             agent_config: builder.build(),
@@ -129,7 +128,10 @@ impl OpenAiProvider {
         // cancelled connections out of a shared pool also isolates concurrent turns.
         let agent = ureq::Agent::with_parts(
             self.agent_config.clone(),
-            DefaultConnector::new().chain(super::cancel_transport::CancelConnector(cancel.clone())),
+            DefaultConnector::new().chain(super::cancel_transport::CancelConnector {
+                cancel: cancel.clone(),
+                idle: self.config.idle_timeout,
+            }),
             DefaultResolver::default(),
         );
         let mut builder = agent.post(&self.config.endpoint).header(

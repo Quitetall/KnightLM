@@ -1,4 +1,4 @@
-//! Interruptible reads over ureq's normal TCP, proxy and TLS transports.
+//! Interruptible, idle-bounded reads over ureq's normal TCP, proxy and TLS transports.
 
 use std::io;
 use std::time::{Duration, Instant};
@@ -10,7 +10,11 @@ use ureq::unversioned::transport::{
 use super::Cancellation;
 
 #[derive(Debug)]
-pub(super) struct CancelConnector(pub Cancellation);
+pub(super) struct CancelConnector {
+    pub cancel: Cancellation,
+    /// The longest silence allowed once the response has started.
+    pub idle: Duration,
+}
 
 impl Connector<Box<dyn Transport>> for CancelConnector {
     type Out = CancelTransport;
@@ -22,7 +26,9 @@ impl Connector<Box<dyn Transport>> for CancelConnector {
     ) -> Result<Option<Self::Out>, ureq::Error> {
         Ok(transport.map(|inner| CancelTransport {
             inner,
-            cancel: self.0.clone(),
+            cancel: self.cancel.clone(),
+            idle: self.idle,
+            responding: false,
         }))
     }
 }
@@ -31,6 +37,10 @@ impl Connector<Box<dyn Transport>> for CancelConnector {
 pub(super) struct CancelTransport {
     inner: Box<dyn Transport>,
     cancel: Cancellation,
+    idle: Duration,
+    /// Whether the first response bytes have arrived. Until then the server may
+    /// be loading a model, so only the total timeout applies.
+    responding: bool,
 }
 
 impl Transport for CancelTransport {
@@ -44,6 +54,12 @@ impl Transport for CancelTransport {
 
     fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, ureq::Error> {
         let started = Instant::now();
+        let mut budget = *timeout.after;
+        // ureq's own body timeout is one budget for the whole body, which would
+        // cut a long answer off however steadily it streams.
+        if self.responding {
+            budget = budget.min(self.idle);
+        }
         loop {
             if self.cancel.is_cancelled() {
                 return Err(io::Error::new(
@@ -52,11 +68,7 @@ impl Transport for CancelTransport {
                 )
                 .into());
             }
-            let remaining = if timeout.after.is_not_happening() {
-                Duration::MAX
-            } else {
-                timeout.after.saturating_sub(started.elapsed())
-            };
+            let remaining = budget.saturating_sub(started.elapsed());
             if remaining.is_zero() {
                 return Err(ureq::Error::Timeout(timeout.reason));
             }
@@ -68,6 +80,10 @@ impl Transport for CancelTransport {
                 // A polling deadline is internal. Preserve the original read
                 // deadline and all buffered bytes until progress or cancellation.
                 Err(ureq::Error::Timeout(_)) => continue,
+                Ok(progress) => {
+                    self.responding |= progress;
+                    return Ok(progress);
+                }
                 result => return result,
             }
         }

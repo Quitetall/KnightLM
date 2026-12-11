@@ -398,7 +398,7 @@ pub struct ProviderConfig {
     pub extra_headers: Vec<(String, String)>,
     /// Time allowed to establish the connection.
     pub connect_timeout: Duration,
-    /// Time allowed between two chunks once the response has started.
+    /// Longest silence allowed once the first response bytes have arrived.
     pub idle_timeout: Duration,
     /// Time allowed for the whole request, including the stream.
     pub total_timeout: Duration,

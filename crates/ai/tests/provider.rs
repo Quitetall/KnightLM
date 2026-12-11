@@ -42,6 +42,18 @@ fn short_retry() -> RetryPolicy {
     }
 }
 
+/// Allows 350 ms of silence, and three seconds in all.
+fn impatient(mock: &MockServer) -> OpenAiProvider {
+    let config = ProviderConfig::openai_compatible(mock.url(), "mock", "m")
+        .with_retry(RetryPolicy::none())
+        .with_timeouts(
+            Duration::from_secs(1),
+            Duration::from_millis(350),
+            Duration::from_secs(3),
+        );
+    OpenAiProvider::new(config).expect("provider configuration")
+}
+
 fn ask(tools: Vec<ToolDefinition>) -> CompletionRequest {
     CompletionRequest::new("knightlm-test", vec![ChatMessage::user("analyze this")])
         .with_tools(tools)
@@ -451,16 +463,7 @@ fn polling_preserves_the_configured_body_timeout() {
         "data: {}\n\n",
         delta("first")
     ))]);
-    let provider = OpenAiProvider::new(
-        ProviderConfig::openai_compatible(mock.url(), "mock", "m")
-            .with_retry(RetryPolicy::none())
-            .with_timeouts(
-                Duration::from_secs(1),
-                Duration::from_millis(350),
-                Duration::from_secs(2),
-            ),
-    )
-    .unwrap();
+    let provider = impatient(&mock);
     let started = std::time::Instant::now();
     let (result, _) = run(&provider, &ask(Vec::new()), &Cancellation::new());
     assert_eq!(result.unwrap_err().code, error_code::TIMEOUT);
@@ -469,6 +472,34 @@ fn polling_preserves_the_configured_body_timeout() {
         "polling shortened the configured timeout"
     );
     assert!(started.elapsed() < Duration::from_secs(1));
+}
+
+#[test]
+fn a_steady_stream_outlives_the_idle_bound() {
+    let mock = MockServer::start(vec![Reply::SlowSse {
+        frames: ["a", "b", "c", "d", "e", "f"].map(delta).to_vec(),
+        before: Duration::ZERO,
+        gap: Duration::from_millis(150),
+    }]);
+    let (result, _) = run(&impatient(&mock), &ask(Vec::new()), &Cancellation::new());
+    assert_eq!(
+        result.expect("no silence passed the bound").content,
+        "abcdef"
+    );
+}
+
+#[test]
+fn the_wait_for_the_first_byte_is_bounded_by_the_total_not_the_idle_timeout() {
+    let mock = MockServer::start(vec![Reply::SlowSse {
+        frames: vec![delta("awake")],
+        before: Duration::from_millis(600),
+        gap: Duration::ZERO,
+    }]);
+    let (result, _) = run(&impatient(&mock), &ask(Vec::new()), &Cancellation::new());
+    assert_eq!(
+        result.expect("a slow start is not a stall").content,
+        "awake"
+    );
 }
 
 // --- configuration ---------------------------------------------------------
