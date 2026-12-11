@@ -1003,8 +1003,8 @@ impl Db {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         editable_study(&tx, study_id)?;
-        // Its progress goes with it, or the study's counter keeps counting a
-        // chapter that is gone.
+        // Its progress goes with it, as a deleted study's does: nothing reads
+        // the rows of a chapter that is gone, so they would only pile up.
         tx.execute(
             "DELETE FROM study_progress WHERE study_id = ?1 AND chapter_id = ?2",
             params![study_id, chapter_id],

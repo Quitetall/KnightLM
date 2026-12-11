@@ -49,9 +49,19 @@ fn deleting_a_chapter_deletes_its_progress_and_only_its_progress() {
             .expect("ticked");
     }
     assert!(db.delete_chapter(&study, &one).expect("deleted"));
-    let rows = db.study_progress(&study, "you").expect("rows");
-    let chapters: Vec<&str> = rows.iter().map(|row| row.chapter_id.as_str()).collect();
-    assert_eq!(chapters, [two.as_str()]);
+    // Counted in the table itself: study_progress() already hides the rows of a
+    // chapter that is gone.
+    let stored = |chapter: &str| -> i64 {
+        db.connection_for_test()
+            .query_row(
+                "SELECT COUNT(*) FROM study_progress WHERE study_id = ?1 AND chapter_id = ?2",
+                [study.as_str(), chapter],
+                |row| row.get(0),
+            )
+            .expect("count")
+    };
+    assert_eq!(stored(&one), 0);
+    assert_eq!(stored(&two), 1);
 }
 
 #[test]
