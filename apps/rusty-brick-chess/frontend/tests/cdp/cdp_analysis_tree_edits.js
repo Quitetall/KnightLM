@@ -1,7 +1,7 @@
 // RBCUI-AN-02. Edit stored branches through the board and PGN editor.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, clickText, setField, destination, view }) => {
+withBrowser(async ({ command, evaluate, click, clickText, setField, destination, view, clickSquare }) => {
   await view("home");
   const seed = (white, moves) => evaluate(`(async () => {
     const pgn = ${JSON.stringify(`[White "${white}"]\n[Black "Fixture"]\n[Result "*"]\n\n${moves} *`)};
@@ -33,15 +33,7 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
   })()`), "tree node missing: " + san);
   const fen = () => evaluate('document.querySelector(".recorded-board .fen-line code")?.textContent');
   const action = text => clickText(".detailed-analysis button", text);
-  const boardClick = async square => {
-    const point = await evaluate(`(() => {
-      const rect = document.querySelector('.recorded-board [data-square="${square}"]').getBoundingClientRect();
-      return {x:rect.left + rect.width / 2, y:rect.top + rect.height / 2};
-    })()`);
-    for (const type of ["mousePressed", "mouseReleased"]) {
-      await command("Input.dispatchMouseEvent", {type,...point,button:"left",clickCount:1});
-    }
-  };
+  const boardClick = square => clickSquare(".recorded-board", square);
   await open(first);
   const record = '.detailed-analysis label.checkline:has(input)';
   await evaluate(`(() => {

@@ -1,7 +1,7 @@
 // RBCUI-PLAY-06. Play a real engine from Analysis with both colors.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, setField, view }) => {
+withBrowser(async ({ command, evaluate, click, setField, view, clickSquare }) => {
   await view("home");
   if (!process.env.STOCKFISH_PATH) throw new Error("STOCKFISH_PATH is required");
   if (!await evaluate('fetch("/api/settings",{method:"PUT",headers:{"content-type":"application/json"},body:JSON.stringify({depth:5})}).then(response=>response.ok)')) {
@@ -29,15 +29,7 @@ withBrowser(async ({ command, evaluate, click, setField, view }) => {
     if (check.checked !== ${enabled}) check.click();
   })()`);
   const side = value => setField('.detailed-analysis select:has(option[value="black"]):has(option[value="white"])', value, "change");
-  const square = async name => {
-    const point = await evaluate(`(() => {
-      const box = document.querySelector('${board} [data-square="${name}"]').getBoundingClientRect();
-      return {x:box.left + box.width / 2,y:box.top + box.height / 2};
-    })()`);
-    for (const type of ["mousePressed","mouseReleased"]) {
-      await command("Input.dispatchMouseEvent",{type,...point,button:"left",clickCount:1});
-    }
-  };
+  const square = name => clickSquare(board, name);
   await newAnalysis();
   await load();
   await evaluate(`(() => {

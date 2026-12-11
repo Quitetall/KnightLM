@@ -1,7 +1,7 @@
 // RBCUI-PLAY-07. Exercise a short game through the Analysis clock controls.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, clickText, setField, destination, view }) => {
+withBrowser(async ({ evaluate, click, clickText, setField, destination, view, clickSquare }) => {
   await view("home");
   const importPgn = pgn => evaluate(`fetch("/api/games", {
     method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({pgn:${JSON.stringify(pgn)}}),
@@ -27,15 +27,7 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
     item.click();
     return true;
   })()`), "recorded timed move missing");
-  const square = async name => {
-    const point = await evaluate(`(() => {
-      const rect = document.querySelector('.recorded-board [data-square="${name}"]').getBoundingClientRect();
-      return {x:rect.left + rect.width / 2,y:rect.top + rect.height / 2};
-    })()`);
-    for (const type of ["mousePressed","mouseReleased"]) {
-      await command("Input.dispatchMouseEvent",{type,...point,button:"left",clickCount:1});
-    }
-  };
+  const square = name => clickSquare(".recorded-board", name);
 
   await open(id);
   await waitFor(async () => (await clocks()).join("/") === "White 0:04/Black 0:04", "PGN time control did not initialize");

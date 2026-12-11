@@ -5,7 +5,7 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, setField, destination, view, screenshot }) => {
+withBrowser(async ({ evaluate, click, setField, destination, view, screenshot, clickSquare }) => {
   await view("home");
   assert.ok(!await evaluate('!!document.querySelector(".text-mode")'), "text mode is on before you chose it");
   await destination("settings");
@@ -52,11 +52,7 @@ withBrowser(async ({ command, evaluate, click, setField, destination, view, scre
   assert.match(await log(), /Qh5 please is not a legal move or a question\. Type help/);
 
   // A move on the drawn board is read out too.
-  const sq = name => evaluate(`(() => { const r = document.querySelector('.recorded-board [data-square="${name}"]').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()`);
-  for (const name of ["c7", "c5"]) {
-    const p = await sq(name);
-    for (const type of ["mousePressed", "mouseReleased"]) await command("Input.dispatchMouseEvent", { type, ...p, button: "left", clickCount: 1 });
-  }
+  for (const name of ["c7", "c5"]) await clickSquare(".recorded-board", name);
   await waitFor(async () => /c5\. White to move\./.test(await log()), "a board move was not read out");
   await ask("moves");
   assert.match(await log(), /1\. e4 c5/);

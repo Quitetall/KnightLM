@@ -1,7 +1,7 @@
 // RBCUI-LIB-03. Check catalog, filter, sort, exact/partial positions and preview-only games.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, clickText, setField, destination, view }) => {
+withBrowser(async ({ evaluate, click, clickText, setField, destination, view, clickSquare }) => {
   await view("home");
   const specs = [
     ["Zephyr","Basil","2024.04.01",2100,"1-0","","Shared fixture","1. e4 e5 2. Nf3 Nc6"],
@@ -125,17 +125,8 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
   await view("analysis");
   await waitFor(() => evaluate('document.querySelector(".topbar .status")?.textContent.includes("preview only")'), "unsupported game did not open in preview");
   const before = await evaluate('document.querySelector(".recorded-board .fen-line code")?.textContent');
-  const square = async name => {
-    const point = await evaluate(`(() => {
-      const rect = document.querySelector('.recorded-board [data-square="${name}"]').getBoundingClientRect();
-      return {x:rect.left + rect.width / 2,y:rect.top + rect.height / 2};
-    })()`);
-    for (const type of ["mousePressed","mouseReleased"]) {
-      await command("Input.dispatchMouseEvent",{type,...point,button:"left",clickCount:1});
-    }
-  };
-  await square("e2");
-  await square("e4");
+  await clickSquare(".recorded-board", "e2");
+  await clickSquare(".recorded-board", "e4");
   if (await evaluate('document.querySelector(".recorded-board .fen-line code")?.textContent') !== before) throw new Error("preview-only game accepted a move");
   console.log("RBC_LIBRARY_FILTERS_PASS");
 }).catch(error => {
