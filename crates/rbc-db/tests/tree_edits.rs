@@ -108,6 +108,23 @@ fn placed(db: &Db, id: i64) -> Vec<(String, String)> {
     all
 }
 
+/// The first alternative to a deleted move takes its place, and the others stay
+/// alternatives to that one, with their notes.
+#[test]
+fn deleting_a_move_keeps_every_alternative_to_it() {
+    let db = Db::open_memory().unwrap();
+    let id = game(&db, "1. e4 e5 (1... c5 (1... c6) 2. Nf3) (1... e6) 2. Nf3");
+    note(&db, id, 1, Some("1~1.0"), "French");
+    assert!(db.delete_tree_node(id, "1").unwrap());
+    assert_eq!(db.get(id).unwrap().unwrap().moves, "e4 c5 Nf3");
+    let pgn = db.export_pgn(id).unwrap().unwrap();
+    assert!(
+        pgn.contains("1. e4 c5 (1... c6) (1... e6 {French}) 2. Nf3"),
+        "{pgn}"
+    );
+    assert_eq!(placed(&db, id), [("French".into(), "1~1.0".into())]);
+}
+
 /// A note stays on its move wherever an edit puts the move, and goes only with
 /// the move.
 #[test]

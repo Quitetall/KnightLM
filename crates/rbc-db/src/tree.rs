@@ -54,16 +54,18 @@ impl Db {
         Ok(edited.is_some())
     }
 
-    /// Remove a node and everything after it in its own line.
+    /// Remove a node and everything after it in its own line. Its first
+    /// alternative takes its place, and the others stay alternatives to that.
     pub fn delete_tree_node(&self, id: i64, path: &str) -> Result<bool> {
         let edited = self.edit_movetext(id, Start::Stored, |nodes, _| {
             let (line, idx) = resolve_tree_path(nodes, path)?;
-            let first_variation = line
-                .get_mut(idx)
-                .and_then(|node| (!node.variations.is_empty()).then(|| node.variations.remove(0)));
+            let mut alternatives = std::mem::take(&mut line[idx].variations)
+                .into_iter()
+                .filter(|variation| !variation.is_empty());
             line.truncate(idx);
-            if let Some(variation) = first_variation {
-                line.extend(variation);
+            if let Some(mut first) = alternatives.next() {
+                first[0].variations.extend(alternatives);
+                line.extend(first);
             }
             prune_tree(nodes);
             Ok(())
