@@ -445,12 +445,11 @@ async fn run_ai_turn(
             // ends. Recording is best effort: a failing write must not lose
             // the answer itself.
             let log = rbc_ai::events::EventLog::new(&db_for_turn);
-            let stream = rbc_ai::events::StreamKey::session(plan_for_turn.session_id.clone());
             let outcome = AgentLoop::new(&provider, &registry, &mut host).run(
                 &plan_for_turn,
                 &cancel,
                 &mut |event| {
-                    let _ = log.append(&stream, &event);
+                    let _ = log.append(&plan_for_turn.session_id, &event);
                 },
             );
             Ok(outcome)
