@@ -341,7 +341,11 @@ fn read_tools_say_so_when_a_source_is_not_configured() {
         let result = host.call(&call(tool, arguments));
         assert_eq!(result.code, result_code::UNAVAILABLE, "{tool}");
         assert!(result.summary.contains(what), "{tool}: {}", result.summary);
+        assert!(!host.serves(tool), "{tool} is not offered either");
     }
+    assert!(host.serves("analyze"), "an engine can still be set");
+    let with_openings = ReadHost::new(&db).with_openings(&FakeOpenings);
+    assert!(with_openings.serves("opening_explorer"));
 }
 
 // --- workspaces ------------------------------------------------------------

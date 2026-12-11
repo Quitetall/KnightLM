@@ -86,7 +86,11 @@ impl ToolHost for SessionHost<'_> {
     /// The changeset shows the board as it stands and the call that wants to
     /// change it. It does not yet show the *result* of the write: computing
     /// that needs a dry run of each tool, which lands with the approval UI.
-    fn request_approval(&mut self, call: &ToolCall, summary: String) -> Option<String> {
+    fn request_approval(
+        &mut self,
+        call: &ToolCall,
+        summary: String,
+    ) -> anyhow::Result<Option<String>> {
         let board_id = call
             .arguments
             .get("board_id")
@@ -126,7 +130,8 @@ impl ToolHost for SessionHost<'_> {
                 serde_json::to_string(&call.arguments).unwrap_or_default()
             )];
         }
-        self.approvals
+        let request = self
+            .approvals
             .request(
                 self.origin,
                 Some(&self.session_id),
@@ -134,8 +139,13 @@ impl ToolHost for SessionHost<'_> {
                 &changeset,
                 now_ms(),
             )
-            .ok()
-            .map(|request| request.id)
+            .inspect_err(|error| {
+                eprintln!(
+                    "RustyBrickChess WARNING: could not queue an approval for {}: {error:#}",
+                    call.name
+                );
+            })?;
+        Ok(Some(request.id))
     }
 }
 

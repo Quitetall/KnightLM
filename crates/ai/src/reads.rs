@@ -6,7 +6,8 @@
 //! explorer, the game database, Syzygy — sits behind a small trait with no
 //! transport of its own: the server passes its adapters in, and a test passes a
 //! fake. A service that was not configured answers [`result_code::UNAVAILABLE`]
-//! rather than pretending to have found nothing.
+//! rather than pretending to have found nothing, and one nobody can configure
+//! here is not offered at all.
 
 use serde_json::Value;
 use shakmaty::{
@@ -159,6 +160,17 @@ impl ToolHost for ReadHost<'_> {
                 result_code::NOT_FOUND,
                 format!("no tool called {other}"),
             ),
+        }
+    }
+
+    fn serves(&self, tool: &str) -> bool {
+        match tool {
+            "opening_explorer" => self.openings.is_some(),
+            "search_database" => self.games.is_some(),
+            "tablebase" => self.tablebase.is_some(),
+            // The engine stays offered: it is a setting a person can fix, and
+            // the answer without one says so.
+            _ => true,
         }
     }
 }

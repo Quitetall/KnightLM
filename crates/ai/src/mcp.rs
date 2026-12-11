@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use crate::agent::ToolHost;
 use crate::policy::{Origin, PermissionProfile, PolicyDecision};
 use crate::protocol::{SessionMode, ToolCall, result_code};
+use crate::result::{not_queued, refused, refused_with};
 use crate::tools::ToolRegistry;
 
 /// The protocol version this server speaks.
@@ -164,7 +165,7 @@ pub fn dispatch(
         // Notifications carry no result.
         "notifications/initialized" | "notifications/cancelled" => Ok(None),
         "ping" => Ok(Some(json!({}))),
-        "tools/list" => Ok(Some(tools_list(registry))),
+        "tools/list" => Ok(Some(tools_list(registry, host))),
         "tools/call" => tools_call(&params, registry, host, profile),
         "resources/list" => Ok(Some(resources_list(resources))),
         "resources/read" => resources_read(&params, resources),
@@ -185,17 +186,28 @@ pub fn response(id: Option<&Value>, dispatched: Dispatched) -> Option<Value> {
     let id = id?.clone();
     Some(match dispatched {
         Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
-        Err(error) => json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "error": {"code": error.code, "message": error.message},
-        }),
+        Err(error) => error_envelope(id, error),
     })
 }
 
-fn tools_list(registry: &ToolRegistry) -> Value {
+/// The answer to a message whose id could not be read, because it was oversized
+/// or did not parse.
+pub fn error_response(error: RpcError) -> Value {
+    error_envelope(Value::Null, error)
+}
+
+fn error_envelope(id: Value, error: RpcError) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {"code": error.code, "message": error.message},
+    })
+}
+
+fn tools_list(registry: &ToolRegistry, host: &dyn ToolHost) -> Value {
     let tools: Vec<Value> = registry
         .iter()
+        .filter(|spec| host.serves(&spec.name))
         .map(|spec| {
             json!({
                 "name": spec.name,
@@ -232,7 +244,7 @@ fn tools_call(
     // call is not a privileged path. MCP has no session mode, which the policy
     // already knows, so the mode passed here only ever matters to in-app calls.
     let result = match profile.decide(spec, SessionMode::Chat, Origin::Mcp) {
-        PolicyDecision::Deny => crate::result::refused(
+        PolicyDecision::Deny => refused(
             &call,
             result_code::DENIED,
             format!("{name} is not available over MCP"),
@@ -240,22 +252,18 @@ fn tools_call(
         PolicyDecision::RequiresApproval => {
             let summary =
                 format!("{name} changes stored content and needs approval before it runs");
-            let mut refused =
-                crate::result::refused(&call, result_code::APPROVAL_REQUIRED, summary.clone());
-            let approval_id = host.request_approval(&call, summary.clone());
-            refused.data = Some(match &approval_id {
-                Some(id) => serde_json::json!({
-                    "status": "approval_required",
-                    "approval_id": id,
-                    "changeset_summary": summary,
-                    "poll": "approval_status",
-                }),
-                None => serde_json::json!({
-                    "status": "approval_required",
-                    "changeset_summary": summary,
-                }),
-            });
-            refused
+            match host.request_approval(&call, summary.clone()) {
+                Ok(approval_id) => {
+                    let mut data =
+                        json!({"status": "approval_required", "changeset_summary": summary});
+                    if let Some(id) = approval_id {
+                        data["approval_id"] = json!(id);
+                        data["poll"] = json!("approval_status");
+                    }
+                    refused_with(&call, result_code::APPROVAL_REQUIRED, summary, data)
+                }
+                Err(_) => not_queued(&call),
+            }
         }
         PolicyDecision::Allow => host.call(&call),
     };

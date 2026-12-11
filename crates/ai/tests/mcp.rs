@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use rbc_ai::agent::ToolHost;
 use rbc_ai::mcp::{
     MAX_MESSAGE_BYTES, NoResources, ResourceContent, ResourceEntry, Resources, RpcError,
-    ServerInfo, dispatch, response,
+    ServerInfo, dispatch, error_response, response,
 };
 use rbc_ai::policy::{Origin, PermissionProfile, PermissionScope};
 use rbc_ai::protocol::{ToolCall, ToolResult};
@@ -22,6 +22,8 @@ use rbc_ai::tools::ToolRegistry;
 struct RecordingHost {
     calls: Vec<String>,
     queued: Vec<String>,
+    /// Makes every approval request fail to be recorded.
+    broken_queue: bool,
 }
 
 impl ToolHost for RecordingHost {
@@ -30,10 +32,19 @@ impl ToolHost for RecordingHost {
         rbc_ai::result::ok(call, "ran", json!(null))
     }
 
-    fn request_approval(&mut self, _call: &ToolCall, _summary: String) -> Option<String> {
+    fn serves(&self, tool: &str) -> bool {
+        tool != "tablebase"
+    }
+
+    fn request_approval(
+        &mut self,
+        _call: &ToolCall,
+        _summary: String,
+    ) -> anyhow::Result<Option<String>> {
+        anyhow::ensure!(!self.broken_queue, "disk full");
         let id = format!("approval-{}", self.queued.len() + 1);
         self.queued.push(id.clone());
-        Some(id)
+        Ok(Some(id))
     }
 }
 
@@ -100,6 +111,10 @@ fn mcp_tools_list_carries_the_same_schemas_the_app_uses() {
         .collect();
     assert!(names.contains(&"get_position"), "read tools are exposed");
     assert!(names.contains(&"play_move"), "write tools are exposed");
+    assert!(
+        !names.contains(&"tablebase"),
+        "a tool the host has no service for is not listed"
+    );
     for tool in &tools {
         assert!(
             tool["inputSchema"].is_object(),
@@ -201,6 +216,11 @@ fn mcp_the_error_codes_are_the_json_rpc_ones() {
     assert_eq!(RpcError::invalid_request("x").code, -32600);
     assert_eq!(RpcError::method_not_found("m").code, -32601);
     assert_eq!(RpcError::invalid_params("x").code, -32602);
+    // A message that could not be read has no id to answer to.
+    assert_eq!(
+        error_response(RpcError::parse("x")),
+        json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "x"}})
+    );
 }
 
 #[test]
@@ -383,6 +403,31 @@ fn mcp_a_write_without_a_grant_asks_for_approval_and_runs_nothing() {
     assert_eq!(structured["data"]["poll"], json!("approval_status"));
     assert!(host.calls.is_empty(), "the write did not run");
     assert_eq!(host.queued.len(), 1, "it was queued instead");
+}
+
+#[test]
+fn mcp_a_write_that_could_not_be_queued_is_a_failure_not_a_wait() {
+    let mut host = RecordingHost {
+        broken_queue: true,
+        ..RecordingHost::default()
+    };
+    let result = dispatch(
+        &json!({
+            "jsonrpc": "2.0", "id": 23, "method": "tools/call",
+            "params": {"name": "create_study", "arguments": {"title": "x"}}
+        }),
+        &ToolRegistry::builtin(),
+        &mut host,
+        &NoResources,
+        &PermissionProfile::default(),
+        &ServerInfo::default(),
+    )
+    .expect("dispatched")
+    .expect("answered");
+    assert_eq!(result["isError"], json!(true));
+    assert_eq!(result["structuredContent"]["code"], json!("internal"));
+    assert!(!result.to_string().contains("disk full"), "{result}");
+    assert!(host.calls.is_empty());
 }
 
 #[test]

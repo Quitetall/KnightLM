@@ -115,6 +115,10 @@ fn calls(
 struct FakeHost {
     calls: Vec<ToolCall>,
     queued: VecDeque<ToolResult>,
+    /// Makes every approval request fail to be recorded.
+    broken_queue: bool,
+    /// A tool this host has no service for.
+    unserved: Option<&'static str>,
     /// Runs before a call is answered, so a test can cancel mid-turn.
     before_call: BeforeCall,
 }
@@ -127,6 +131,8 @@ impl FakeHost {
         Self {
             calls: Vec::new(),
             queued: VecDeque::new(),
+            broken_queue: false,
+            unserved: None,
             before_call: None,
         }
     }
@@ -152,6 +158,19 @@ impl ToolHost for FakeHost {
             before(call);
         }
         self.queued.pop_front().unwrap_or_else(|| applied(call, 1))
+    }
+
+    fn serves(&self, tool: &str) -> bool {
+        self.unserved != Some(tool)
+    }
+
+    fn request_approval(
+        &mut self,
+        call: &ToolCall,
+        _summary: String,
+    ) -> anyhow::Result<Option<String>> {
+        anyhow::ensure!(!self.broken_queue, "disk full");
+        Ok(Some(format!("approval-{}", call.id)))
     }
 }
 
@@ -390,6 +409,7 @@ fn agent_loop_stops_after_the_last_allowed_round() {
     plan.limits = TurnLimits {
         max_rounds: 2,
         max_tool_retries: 1,
+        ..TurnLimits::default()
     };
     let (outcome, events) = run(&provider, &mut host, &plan, &Cancellation::new());
 
@@ -406,9 +426,47 @@ fn agent_loop_stops_after_the_last_allowed_round() {
 }
 
 #[test]
-fn agent_loop_does_not_offer_tools_the_mode_denies() {
+fn agent_loop_caps_the_tool_calls_of_one_turn() {
+    let four = vec![
+        read_call("call_1"),
+        read_call("call_2"),
+        read_call("call_3"),
+        read_call("call_4"),
+    ];
+    let mut plan = plan();
+    plan.limits.max_tool_calls = 3;
+
+    let provider = ScriptedProvider::new(vec![calls(1, 1, four.clone())]);
+    let mut host = FakeHost::new();
+    let (outcome, events) = run(&provider, &mut host, &plan, &Cancellation::new());
+    assert_eq!(host.calls.len(), 3, "the fourth call is never made");
+    assert_eq!(outcome.stop_reason, StopReason::Error);
+    assert_eq!(
+        outcome.error.as_ref().expect("error").code,
+        loop_code::TOOL_CALLS_EXHAUSTED
+    );
+    assert!(has(&events, |event| matches!(
+        event,
+        AiEventPayload::Error { error } if error.code == loop_code::TOOL_CALLS_EXHAUSTED
+    )));
+
+    // Exactly the allowance is fine, across rounds.
+    let provider = ScriptedProvider::new(vec![
+        calls(1, 1, four[..2].to_vec()),
+        calls(1, 1, four[2..3].to_vec()),
+        text(1, 1, "done"),
+    ]);
+    let mut host = FakeHost::new();
+    let (outcome, _events) = run(&provider, &mut host, &plan, &Cancellation::new());
+    assert_eq!(host.calls.len(), 3);
+    assert!(outcome.error.is_none(), "{:?}", outcome.error);
+}
+
+#[test]
+fn agent_loop_offers_neither_what_the_mode_denies_nor_what_the_host_lacks() {
     let provider = ScriptedProvider::new(vec![text(1, 1, "ok")]);
     let mut host = FakeHost::new();
+    host.unserved = Some("tablebase");
     let mut plan = plan();
     plan.mode = SessionMode::Play;
     let registry = ToolRegistry::builtin();
@@ -423,6 +481,7 @@ fn agent_loop_does_not_offer_tools_the_mode_denies() {
         !offered.contains(&"create_study".to_string()),
         "a study write is not offered in a play session"
     );
+    assert!(!offered.contains(&"tablebase".to_string()));
 }
 
 #[test]
@@ -468,9 +527,29 @@ fn agent_loop_asks_for_approval_instead_of_writing() {
     assert_eq!(outcome.tool_results[0].code, result_code::APPROVAL_REQUIRED);
     assert!(has(&events, |event| matches!(
         event,
-        AiEventPayload::ApprovalRequired { approval_id, .. } if approval_id == "call_1"
+        AiEventPayload::ApprovalRequired { approval_id, .. } if approval_id == "approval-call_1"
     )));
     assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+}
+
+#[test]
+fn agent_loop_does_not_ask_anyone_to_wait_for_a_request_that_was_not_recorded() {
+    let provider = ScriptedProvider::new(vec![
+        calls(1, 1, vec![move_call("call_1")]),
+        text(1, 1, "That did not work."),
+    ]);
+    let mut host = FakeHost::new();
+    host.broken_queue = true;
+    let (outcome, events) = run(&provider, &mut host, &plan(), &Cancellation::new());
+
+    assert!(host.calls.is_empty(), "an unapproved write never runs");
+    let result = &outcome.tool_results[0];
+    assert_eq!(result.code, result_code::INTERNAL);
+    assert!(!result.summary.contains("disk full"), "{}", result.summary);
+    assert!(!has(&events, |event| matches!(
+        event,
+        AiEventPayload::ApprovalRequired { .. }
+    )));
 }
 
 #[test]
@@ -548,6 +627,7 @@ fn agent_loop_stops_when_a_tool_keeps_failing() {
     plan.limits = TurnLimits {
         max_rounds: 5,
         max_tool_retries: 1,
+        ..TurnLimits::default()
     };
 
     let (outcome, _events) = run(&provider, &mut host, &plan, &Cancellation::new());

@@ -381,10 +381,14 @@ impl ToolHost for QueueHost<'_> {
         self.boards.call(call)
     }
 
-    fn request_approval(&mut self, call: &ToolCall, summary: String) -> Option<String> {
-        let board_id = call.arguments.get("board_id")?.as_str()?.to_string();
+    fn request_approval(
+        &mut self,
+        call: &ToolCall,
+        summary: String,
+    ) -> anyhow::Result<Option<String>> {
+        let board_id = call.arguments["board_id"].as_str().expect("a board write");
         let mut changeset = Changeset::for_board(
-            board_id.clone(),
+            board_id,
             "Board 1",
             1,
             call.name.clone(),
@@ -395,10 +399,10 @@ impl ToolHost for QueueHost<'_> {
         // placeholder "no visible change".
         changeset.summary = summary.clone();
         changeset.notes = vec![format!("requested: {} {}", call.name, call.arguments)];
-        self.approvals
-            .request(self.origin, Some(&self.session), call, &changeset, 1_000)
-            .ok()
-            .map(|request| request.id)
+        let request =
+            self.approvals
+                .request(self.origin, Some(&self.session), call, &changeset, 1_000)?;
+        Ok(Some(request.id))
     }
 }
 
@@ -477,6 +481,7 @@ fn plan(mode: SessionMode, permissions: PermissionProfile) -> TurnPlan {
     plan.limits = TurnLimits {
         max_rounds: 3,
         max_tool_retries: 1,
+        ..TurnLimits::default()
     };
     plan
 }

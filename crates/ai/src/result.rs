@@ -62,6 +62,18 @@ pub fn refused_with(
     }
 }
 
+/// A write that needs a person, whose request could not be recorded.
+pub fn not_queued(call: &ToolCall) -> ToolResult {
+    refused(
+        call,
+        result_code::INTERNAL,
+        format!(
+            "{} needs approval, but the request could not be queued; it did not run",
+            call.name
+        ),
+    )
+}
+
 /// A failure the tool could not describe any other way.
 pub fn internal(call: &ToolCall, error: ErrorInfo) -> ToolResult {
     refused_with(call, &error.code, error.message.clone(), Value::Null).with_error(error)
