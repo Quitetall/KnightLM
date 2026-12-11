@@ -11,9 +11,14 @@
 use leptos::prelude::*;
 
 /// Spawn a view's load: it is cancelled when the view that started it goes
-/// away, so it can never read that view's signals after they are gone. A write
-/// that must finish uses `spawn_local` instead, marked "Outlives the view", and
-/// checks an `alive()` ticket before touching the view again.
+/// away, so it can never read that view's signals after they are gone. A task
+/// that must finish (a write, or a load into state that outlives the view) uses
+/// `spawn_local` instead, marked "Outlives the view" with the reason, and checks
+/// an `alive()` ticket before touching the view again.
+///
+/// The view is the one whose code is running. After an `await` in a
+/// `spawn_local` task, or in a window listener, there is none, and what is
+/// spawned there is never cancelled: check an `alive()` ticket first.
 pub use leptos::task::spawn_local_scoped_with_cancellation as spawn_in_view;
 
 /// A ticket that stays current for as long as the view that took it exists.
