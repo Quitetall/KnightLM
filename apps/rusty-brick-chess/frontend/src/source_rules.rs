@@ -292,7 +292,7 @@ fn the_view_lifetime_rule_reads_past_a_test_module_declaration_and_refuses_unlis
 #[cfg(test)]
 mod helpers;
 
-pub fn play(ctx: AppCtx) -> impl IntoView {
+pub fn play(ctx: AppState) -> impl IntoView {
     let tasks = Tasks::new();
     let alive = crate::latest::alive();
     Effect::new(move |_| {
