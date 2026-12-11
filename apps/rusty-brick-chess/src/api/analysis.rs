@@ -180,7 +180,11 @@ async fn answers(
         searches.spawn(async move {
             let (lines, error) = match search(&engine, fen, depth, lines).await {
                 Ok(lines) => (lines, None),
-                Err(error) => (Vec::new(), Some(error.to_string())),
+                Err(error) => {
+                    // The reply carries the outermost message; the log keeps the causes.
+                    eprintln!("rbc: engine {}: {error:#}", engine.path);
+                    (Vec::new(), Some(error.to_string()))
+                }
             };
             let answer = EngineAnalysis {
                 name: engine.name,
