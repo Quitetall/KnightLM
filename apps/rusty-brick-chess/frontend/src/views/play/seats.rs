@@ -260,6 +260,14 @@ pub fn live_clocks(payload: &MatchView, now_ms: i64) -> Option<(i64, i64)> {
     Some((white, black))
 }
 
+/// Whether a flag at `plies` in game `id` is to be reported at `now`: not
+/// while an earlier report for it is in flight or waits out its retry delay.
+pub fn flag_due(flagged: Option<&(String, usize, i64)>, id: &str, plies: usize, now: i64) -> bool {
+    !flagged.is_some_and(|(flagged_id, flagged_plies, not_before)| {
+        flagged_id == id && *flagged_plies == plies && now < *not_before
+    })
+}
+
 /// A clock as people read it: `5:00`, and tenths under ten seconds (`0:09.4`).
 pub fn clock_text(ms: i64) -> String {
     let ms = ms.max(0);
@@ -507,6 +515,22 @@ mod tests {
         );
         game.clock = None;
         assert_eq!(live_clocks(&game, 0), None);
+    }
+
+    #[test]
+    fn a_flag_is_reported_again_until_the_game_ends() {
+        let id = "m1";
+        assert!(flag_due(None, id, 10, 5_000));
+        // In flight: not again until it answers.
+        let sent = (id.to_string(), 10, i64::MAX);
+        assert!(!flag_due(Some(&sent), id, 10, 5_000));
+        // It failed, or came too early: again once the delay is over.
+        let retry = (id.to_string(), 10, 6_000);
+        assert!(!flag_due(Some(&retry), id, 10, 5_999));
+        assert!(flag_due(Some(&retry), id, 10, 6_000));
+        // Another ply or another game is a new flag.
+        assert!(flag_due(Some(&sent), id, 11, 5_000));
+        assert!(flag_due(Some(&sent), "m2", 10, 5_000));
     }
 
     #[test]
