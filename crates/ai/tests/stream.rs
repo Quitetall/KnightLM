@@ -39,7 +39,6 @@ fn payloads() -> Vec<AiEventPayload> {
                 tokens_in: 12,
                 tokens_out: 3,
                 latency_ms: 40,
-                cost_estimate: None,
             },
         },
         AiEventPayload::TurnDone {

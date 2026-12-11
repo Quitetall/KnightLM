@@ -29,6 +29,3 @@ pub mod study_bundle;
 pub mod tools;
 pub mod tournament;
 pub mod tournament_store;
-
-/// Protocol/schema revision shared by the in-app assistant and MCP.
-pub const PROTOCOL_VERSION: &str = "1";

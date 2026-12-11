@@ -56,10 +56,6 @@ impl Script {
 }
 
 impl Provider for Script {
-    fn name(&self) -> &str {
-        "scripted"
-    }
-
     fn complete(
         &self,
         _request: &CompletionRequest,

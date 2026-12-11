@@ -41,10 +41,6 @@ impl ScriptedProvider {
 }
 
 impl Provider for ScriptedProvider {
-    fn name(&self) -> &str {
-        "scripted"
-    }
-
     fn complete(
         &self,
         request: &CompletionRequest,
@@ -86,7 +82,6 @@ fn text(tokens_in: u32, tokens_out: u32, content: &str) -> Result<CompletionResp
             tokens_in,
             tokens_out,
             latency_ms: 1,
-            cost_estimate: None,
         },
         stop_reason: StopReason::EndTurn,
         provider_request_id: None,
@@ -107,7 +102,6 @@ fn calls(
             tokens_in,
             tokens_out,
             latency_ms: 1,
-            cost_estimate: None,
         },
         stop_reason: StopReason::ToolCalls,
         provider_request_id: None,

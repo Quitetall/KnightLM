@@ -621,11 +621,5 @@ fn add_usage(total: Usage, next: Usage) -> Usage {
         tokens_in: total.tokens_in.saturating_add(next.tokens_in),
         tokens_out: total.tokens_out.saturating_add(next.tokens_out),
         latency_ms: total.latency_ms.saturating_add(next.latency_ms),
-        cost_estimate: match (total.cost_estimate, next.cost_estimate) {
-            (Some(a), Some(b)) => Some(a + b),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        },
     }
 }

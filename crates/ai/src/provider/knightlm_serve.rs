@@ -77,10 +77,6 @@ fn token_count(value: &Value) -> u32 {
 }
 
 impl Provider for KnightLmServeProvider {
-    fn name(&self) -> &str {
-        "knightlm_serve"
-    }
-
     fn complete(
         &self,
         request: &CompletionRequest,
@@ -129,7 +125,6 @@ impl Provider for KnightLmServeProvider {
                 tokens_in: token_count(&value["input_tokens"]),
                 tokens_out: token_count(&value["output_tokens"]),
                 latency_ms: value["latency_ms"].as_f64().unwrap_or(0.0) as u64,
-                ..Default::default()
             },
             stop_reason: StopReason::EndTurn,
             provider_request_id: None,

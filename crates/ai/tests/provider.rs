@@ -29,8 +29,7 @@ fn delta(text: &str) -> String {
 fn provider(mock: &MockServer, retry: RetryPolicy) -> OpenAiProvider {
     let config = ProviderConfig::openai_compatible(mock.url(), "mock", "knightlm-test")
         .with_api_key("sk-test-secret")
-        .with_retry(retry)
-        .with_temperature(0.1);
+        .with_retry(retry);
     OpenAiProvider::new(config).expect("provider configuration")
 }
 

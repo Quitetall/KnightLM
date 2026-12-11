@@ -52,10 +52,6 @@ impl Scripted {
 }
 
 impl Provider for Scripted {
-    fn name(&self) -> &str {
-        "scripted"
-    }
-
     fn complete(
         &self,
         request: &CompletionRequest,
@@ -374,7 +370,10 @@ fn play_takeback_is_refused_once_the_match_is_finished() {
 fn play_finds_the_model_seat() {
     let game = model_match();
     let seat = model_seat(game.config()).expect("black is a model");
-    assert_eq!(seat.qualified_id(), "scripted/m1");
+    assert_eq!(
+        (seat.provider.as_str(), seat.model.as_str()),
+        ("scripted", "m1")
+    );
 
     let human_only = Match::new(MatchConfig {
         white: Player::Human { name: "a".into() },

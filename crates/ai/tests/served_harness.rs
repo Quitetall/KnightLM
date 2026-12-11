@@ -32,9 +32,6 @@ impl Server {
 }
 
 impl Provider for Server {
-    fn name(&self) -> &str {
-        "served"
-    }
     fn complete(
         &self,
         request: &CompletionRequest,

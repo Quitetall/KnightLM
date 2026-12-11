@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use rbc_ai::game::{Match, MatchConfig, MatchState, Player, WatchSettings};
 use rbc_ai::play::{PlayPolicy, WatchSeats, model_seat, watch_seats, watch_step};
-use rbc_ai::protocol::{ErrorInfo, StopReason};
+use rbc_ai::protocol::{ErrorInfo, ModelRef, StopReason};
 use rbc_ai::provider::{
     Cancellation, CompletionRequest, CompletionResponse, Provider, ProviderEvent, error_code,
 };
@@ -31,10 +31,6 @@ impl Scripted {
 }
 
 impl Provider for Scripted {
-    fn name(&self) -> &str {
-        "scripted"
-    }
-
     fn complete(
         &self,
         _request: &CompletionRequest,
@@ -87,8 +83,8 @@ fn seats() -> WatchSeats {
 #[test]
 fn watch_finds_both_seats() {
     let seats = seats();
-    assert_eq!(seats.white.qualified_id(), "scripted/w");
-    assert_eq!(seats.black.qualified_id(), "scripted/b");
+    assert_eq!(seats.white, ModelRef::new("scripted", "w"));
+    assert_eq!(seats.black, ModelRef::new("scripted", "b"));
 
     // A game with a person in it is not a watched game.
     let mixed = Match::new(MatchConfig {

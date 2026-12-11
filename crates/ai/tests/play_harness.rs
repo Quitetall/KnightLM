@@ -55,9 +55,6 @@ fn response(content: String, stop_reason: StopReason) -> CompletionResponse {
 }
 
 impl Provider for Scripted {
-    fn name(&self) -> &str {
-        "scripted"
-    }
     fn complete(
         &self,
         request: &CompletionRequest,

@@ -87,64 +87,6 @@ impl ModelRef {
             display_name: None,
         }
     }
-
-    /// The `provider/model` key used by ratings and logs.
-    pub fn qualified_id(&self) -> String {
-        format!("{}/{}", self.provider, self.model)
-    }
-}
-
-/// The provider protocol spoken by an endpoint.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum ProviderKind {
-    /// OpenAI-compatible chat completions (the default and first implementation).
-    #[serde(rename = "openai_compatible")]
-    OpenAiCompatible,
-    Anthropic,
-    Google,
-    Ollama,
-    Custom,
-}
-
-impl ProviderKind {
-    /// Stable wire/database spelling.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::OpenAiCompatible => "openai_compatible",
-            Self::Anthropic => "anthropic",
-            Self::Google => "google",
-            Self::Ollama => "ollama",
-            Self::Custom => "custom",
-        }
-    }
-}
-
-impl std::fmt::Display for ProviderKind {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-/// A configured provider endpoint.
-///
-/// Secrets never live in this struct: `key_ref` points at an OS-keyring entry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProviderConfig {
-    pub id: String,
-    pub name: String,
-    pub kind: ProviderKind,
-    /// Base URL including any API prefix, for example `http://localhost:11434/v1`.
-    pub base_url: String,
-    /// Reference to the keyring entry, never the key itself.
-    #[serde(default)]
-    pub key_ref: Option<String>,
-    /// Model ids advertised by the provider, if known.
-    #[serde(default)]
-    pub models: Vec<String>,
-    #[serde(default)]
-    pub created_at: i64,
-    #[serde(default)]
-    pub updated_at: i64,
 }
 
 /// A stable reference to a context specification and template revision.
@@ -170,8 +112,8 @@ impl ContextSpecRef {
     }
 }
 
-/// Token, latency and cost accounting for one turn.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
+/// Token and latency accounting for one turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct Usage {
     #[serde(default)]
     pub tokens_in: u32,
@@ -179,9 +121,6 @@ pub struct Usage {
     pub tokens_out: u32,
     #[serde(default)]
     pub latency_ms: u64,
-    /// Estimated USD cost, when the model has pricing metadata.
-    #[serde(default)]
-    pub cost_estimate: Option<f64>,
 }
 
 /// A normalized error, suitable for both provider and tool failures.
@@ -198,9 +137,6 @@ pub struct ErrorInfo {
     #[serde(default)]
     pub provider_code: Option<String>,
 }
-
-/// The historical name for a turn-level error.
-pub type TurnError = ErrorInfo;
 
 /// A tool invocation proposed by the model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -519,7 +455,6 @@ mod tests {
                 tokens_in: 12,
                 tokens_out: 4,
                 latency_ms: 30,
-                cost_estimate: Some(0.001),
             },
             error: None,
             created_at: 30,
@@ -556,7 +491,6 @@ mod tests {
                     tokens_in: 3,
                     tokens_out: 5,
                     latency_ms: 9,
-                    cost_estimate: None,
                 },
             },
         );
@@ -592,7 +526,6 @@ mod tests {
                     tokens_in: 3,
                     tokens_out: 5,
                     latency_ms: 9,
-                    cost_estimate: None,
                 },
             },
         );
@@ -602,11 +535,7 @@ mod tests {
     }
 
     #[test]
-    fn provider_and_approval_serialize_stably() {
-        assert_eq!(
-            serde_json::to_value(ProviderKind::OpenAiCompatible).unwrap(),
-            json!("openai_compatible")
-        );
+    fn approval_serializes_stably() {
         let approval = ApprovalRequest {
             id: "ap1".into(),
             origin: Origin::InApp,

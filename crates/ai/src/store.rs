@@ -181,7 +181,6 @@ fn turn_from_row(row: rbc_db::AiTurn) -> AiTurn {
             tokens_in: row.tokens_in as u32,
             tokens_out: row.tokens_out as u32,
             latency_ms: row.latency_ms as u64,
-            cost_estimate: None,
         },
         error: row
             .error_json

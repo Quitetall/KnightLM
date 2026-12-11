@@ -61,11 +61,6 @@ impl OpenAiProvider {
         self
     }
 
-    /// The configuration this provider was built from.
-    pub fn config(&self) -> &ProviderConfig {
-        &self.config
-    }
-
     fn request_body(&self, request: &CompletionRequest) -> Value {
         let messages: Vec<Value> = request.messages.iter().map(message_json).collect();
         let mut body = json!({
@@ -144,9 +139,6 @@ impl OpenAiProvider {
         );
         if let Some(key) = &self.config.api_key {
             builder = builder.header("authorization", format!("Bearer {key}"));
-        }
-        for (name, value) in &self.config.extra_headers {
-            builder = builder.header(name.as_str(), value.as_str());
         }
 
         let mut response = builder.send_json(body).map_err(transport_error)?;
@@ -354,17 +346,12 @@ impl OpenAiProvider {
 }
 
 impl Provider for OpenAiProvider {
-    fn name(&self) -> &str {
-        self.config.kind.as_str()
-    }
-
     fn complete(
         &self,
         request: &CompletionRequest,
         cancel: &Cancellation,
         on_event: &mut dyn FnMut(ProviderEvent),
     ) -> Result<CompletionResponse, ErrorInfo> {
-        self.config.validate()?;
         let mut attempts = 0u32;
         loop {
             cancel.check()?;
@@ -480,9 +467,6 @@ impl Accumulator {
                 }
                 if usage.tokens_out > 0 {
                     self.usage.tokens_out = usage.tokens_out;
-                }
-                if usage.cost_estimate.is_some() {
-                    self.usage.cost_estimate = usage.cost_estimate;
                 }
             }
             ProviderEvent::Stopped(reason) => self.stop = Some(*reason),
@@ -811,7 +795,6 @@ impl WireUsage {
             tokens_in: self.prompt_tokens,
             tokens_out: self.completion_tokens,
             latency_ms: 0,
-            cost_estimate: None,
         }
     }
 }

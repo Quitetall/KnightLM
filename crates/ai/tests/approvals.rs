@@ -416,10 +416,6 @@ impl ScriptedProvider {
 }
 
 impl Provider for ScriptedProvider {
-    fn name(&self) -> &str {
-        "scripted"
-    }
-
     fn complete(
         &self,
         _request: &CompletionRequest,
