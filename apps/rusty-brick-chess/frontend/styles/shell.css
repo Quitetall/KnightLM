@@ -591,16 +591,16 @@ kbd {
 .assistant-page .board-pane .layout { grid-template-columns: minmax(0, 1fr) !important; max-width: 560px; margin-inline: auto; }
 .assistant-page .board-pane .panel-head h2 { font-size: 1.1rem; }
 
-/* ---- Study: studies and chapters on the left, the board with its moves in
-   the middle, the chapter's notes on the right. ---- */
+/* ---- Study: studies, chapters and the study's notes on the left; the board
+   with its moves and the comment editor beside it. ---- */
 .study-view {
-  display: grid; grid-template-columns: 250px minmax(0, 1fr) 320px; grid-template-rows: auto minmax(0, 1fr);
+  display: grid; grid-template-columns: 250px minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr);
   gap: 1rem; height: 100%; min-height: 0; align-items: start;
 }
 .study-view > .study-list { grid-column: 1; grid-row: 1; }
 .study-view > .study-chapters { grid-column: 1; grid-row: 2; }
-.study-view > .study-boards { grid-column: 2; grid-row: 1 / 3; min-width: 0; }
-.study-view > .study-notes { grid-column: 3; grid-row: 1 / 3; min-width: 0; }
+.study-view > .study-notes { grid-column: 1; grid-row: 3; min-width: 0; }
+.study-view > .study-boards { grid-column: 2; grid-row: 1 / 4; min-width: 0; }
 .study-view > * {
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .9rem 1rem; min-height: 0; overflow-y: auto; max-height: 100%;
 }
@@ -637,7 +637,7 @@ kbd {
 .board-strip { display: flex; flex-wrap: wrap; gap: .35rem; margin-bottom: .7rem; }
 .strip-board { border-radius: 999px !important; padding: .3rem .8rem !important; }
 .strip-board.selected { background: var(--ink) !important; color: var(--surface) !important; border-color: transparent !important; }
-.study-board-slot { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: .6rem 1.1rem; align-items: start; }
+.study-board-slot { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: .6rem 1.1rem; align-items: start; }
 .study-board-slot > .layout, .study-board-slot > .study-practice-pane, .study-board-slot > .board-hint { grid-column: 1; grid-row: 1 / span 6; }
 .study-board-slot > :not(.layout):not(.study-practice-pane):not(.board-hint) { grid-column: 2; }
 .study-board-slot .layout { grid-template-columns: minmax(0, 1fr) !important; max-width: 620px; }
@@ -682,11 +682,7 @@ kbd {
   .study-board-slot { grid-template-columns: minmax(0, 1fr); }
   .study-board-slot > * { grid-column: 1 !important; grid-row: auto !important; }
 }
-@media (max-width: 1200px) {
-  .study-view { grid-template-columns: 230px minmax(0, 1fr); grid-template-rows: auto auto auto; height: auto; }
-  .study-view > .study-boards { grid-row: 1 / 3; }
-  .study-view > .study-notes { grid-column: 1 / 3; grid-row: 3; }
-}
+@media (max-width: 1200px) { .study-view { height: auto; } }
 @media (max-width: 860px) {
   .study-view { grid-template-columns: minmax(0, 1fr); }
   .study-view > * { grid-column: 1 !important; grid-row: auto !important; }
@@ -771,14 +767,6 @@ kbd {
 /* One filled button per card (Save); the rest are quiet, as in the mockup. */
 .settings-card button { background: var(--raised); color: var(--ink); border: 1px solid var(--line-strong); }
 .settings-card > .row-btns > button:first-child { background: var(--act); color: var(--act-ink); border-color: var(--act-hi); }
-
-/* Study as in the mockup: studies, chapters and the study's notes on the left;
-   the board with its moves and the comment editor beside it. */
-.study-view { grid-template-columns: 250px minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
-.study-view > .study-notes { grid-column: 1; grid-row: 3; }
-.study-view > .study-boards { grid-column: 2; grid-row: 1 / 4; }
-.study-board-slot { grid-template-columns: minmax(0, 1fr) 320px; }
-@media (max-width: 1100px) { .study-board-slot { grid-template-columns: minmax(0, 1fr); } }
 
 /* The open hub's pages, indented under it in the sidebar (as in the mockup). */
 .subnav { list-style: none; margin: .15rem 0 .35rem; padding: 0 0 0 1.6rem; display: grid; gap: 1px; }
