@@ -97,17 +97,6 @@ pub struct AppState {
     pub ann_text: RwSignal<String>,
     pub ann_nag: RwSignal<i64>,
     pub lines: RwSignal<Vec<Analysis>>,
-    pub chat_text: RwSignal<String>,
-    pub dock: RwSignal<String>,
-    pub chat_messages: RwSignal<Vec<(String, String)>>,
-    pub chat_tools: RwSignal<Vec<String>>,
-    pub ai_shapes: RwSignal<Vec<Shape>>,
-    pub console_running: RwSignal<bool>,
-    pub console_name: RwSignal<String>,
-    pub console_log: RwSignal<Vec<String>>,
-    pub console_cmd: RwSignal<String>,
-    pub console_path: RwSignal<String>,
-    pub console_busy: RwSignal<bool>,
     /// The last board error, shown in the strip.
     pub boards_msg: RwSignal<String>,
     /// Whether a board request is in flight.
@@ -121,8 +110,6 @@ pub struct AppState {
     pub game_load: crate::latest::Latest,
     /// The server copy of the session: only the newest change is sent.
     pub session_save: crate::latest::Latest,
-    /// The Analysis chat: only the reply to the newest message is shown.
-    pub chat_reply: crate::latest::Latest,
     /// The engine's reply move in a game against it: a newer position or a
     /// stopped game makes an older reply stale.
     pub engine_reply: crate::latest::Latest,
@@ -138,6 +125,7 @@ pub struct AppState {
     pub puzzles: PuzzlesState,
     pub openings: OpeningState,
     pub assistant: AssistantState,
+    pub dock: DockState,
 }
 
 impl AppState {
@@ -242,24 +230,12 @@ impl AppState {
             ann_text: RwSignal::new(String::new()),
             ann_nag: RwSignal::new(0i64),
             lines: RwSignal::new(Vec::<api::Analysis>::new()),
-            chat_text: RwSignal::new(String::new()),
-            dock: RwSignal::new(String::new()),
-            chat_messages: RwSignal::new(Vec::<(String, String)>::new()),
-            chat_tools: RwSignal::new(Vec::<String>::new()),
-            ai_shapes: RwSignal::new(Vec::<brick_chess::Shape>::new()),
-            console_running: RwSignal::new(false),
-            console_name: RwSignal::new(String::new()),
-            console_log: RwSignal::new(Vec::<String>::new()),
-            console_cmd: RwSignal::new(String::new()),
-            console_path: RwSignal::new(String::new()),
-            console_busy: RwSignal::new(false),
             boards_msg: RwSignal::new(String::new()),
             boards_busy: RwSignal::new(false),
             board_move_target: RwSignal::new(String::new()),
             reset_notice: RwSignal::new(None),
             game_load: crate::latest::Latest::new(),
             session_save: crate::latest::Latest::new(),
-            chat_reply: crate::latest::Latest::new(),
             engine_reply: crate::latest::Latest::new(),
             analysis_position,
             detailed_workspaces: RwSignal::new(std::collections::BTreeSet::new()),
@@ -270,6 +246,7 @@ impl AppState {
             puzzles: PuzzlesState::new(),
             openings: OpeningState::new(),
             assistant: AssistantState::new(),
+            dock: DockState::new(),
         }
     }
 }
@@ -810,6 +787,43 @@ impl AssistantState {
             assistant_draft: RwSignal::new(String::new()),
             ai_session_id: RwSignal::new(read_active_ai_session()),
             ai_target_board: RwSignal::new(None::<String>),
+        }
+    }
+}
+
+/// The Analysis dock: the chat about the position and the engine console.
+#[derive(Clone, Copy)]
+pub struct DockState {
+    pub chat_text: RwSignal<String>,
+    pub dock: RwSignal<String>,
+    pub chat_messages: RwSignal<Vec<(String, String)>>,
+    pub chat_tools: RwSignal<Vec<String>>,
+    pub ai_shapes: RwSignal<Vec<Shape>>,
+    pub console_running: RwSignal<bool>,
+    pub console_name: RwSignal<String>,
+    pub console_log: RwSignal<Vec<String>>,
+    pub console_cmd: RwSignal<String>,
+    pub console_path: RwSignal<String>,
+    pub console_busy: RwSignal<bool>,
+    /// The Analysis chat: only the reply to the newest message is shown.
+    pub chat_reply: crate::latest::Latest,
+}
+
+impl DockState {
+    fn new() -> Self {
+        Self {
+            chat_text: RwSignal::new(String::new()),
+            dock: RwSignal::new(String::new()),
+            chat_messages: RwSignal::new(Vec::<(String, String)>::new()),
+            chat_tools: RwSignal::new(Vec::<String>::new()),
+            ai_shapes: RwSignal::new(Vec::<brick_chess::Shape>::new()),
+            console_running: RwSignal::new(false),
+            console_name: RwSignal::new(String::new()),
+            console_log: RwSignal::new(Vec::<String>::new()),
+            console_cmd: RwSignal::new(String::new()),
+            console_path: RwSignal::new(String::new()),
+            console_busy: RwSignal::new(false),
+            chat_reply: crate::latest::Latest::new(),
         }
     }
 }

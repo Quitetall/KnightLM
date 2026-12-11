@@ -6,17 +6,15 @@ use leptos::prelude::*;
 
 use crate::model::*;
 use crate::views::AppState;
+use crate::views::DockState;
 use crate::views::PracticeState;
 use crate::views::SettingsState;
 use crate::{api, i18n};
 use leptos::ev::MouseEvent;
 
 pub(crate) fn apply_ai_action(s: AppState) -> impl Fn(serde_json::Value) + Copy + 'static {
-    let AppState {
-        ai_shapes,
-        play_uci,
-        ..
-    } = s;
+    let AppState { play_uci, .. } = s;
+    let DockState { ai_shapes, .. } = s.dock;
     move |action: serde_json::Value| match action.get("kind").and_then(|v| v.as_str()) {
         Some("arrow") => {
             let from = action
@@ -78,13 +76,16 @@ pub(crate) fn apply_ai_action(s: AppState) -> impl Fn(serde_json::Value) + Copy 
 pub(crate) fn send_chat(s: AppState) -> impl Fn() + Copy + 'static {
     let AppState {
         analysis_position,
+        tab,
+        ..
+    } = s;
+    let DockState {
         chat_messages,
         chat_reply,
         chat_text,
         chat_tools,
-        tab,
         ..
-    } = s;
+    } = s.dock;
     let apply_ai_action = crate::handlers::apply_ai_action(s);
     move || {
         let message = chat_text.get_untracked();

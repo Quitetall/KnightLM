@@ -6,6 +6,7 @@ use wasm_bindgen::JsCast;
 
 use crate::model::*;
 use crate::views::AppState;
+use crate::views::DockState;
 use crate::views::SettingsState;
 use crate::{api, i18n};
 use leptos::ev::MouseEvent;
@@ -70,14 +71,14 @@ fn console_push(log: RwSignal<Vec<String>>, lines: impl IntoIterator<Item = Stri
 }
 
 pub(crate) fn console_start(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
-    let AppState {
+    let DockState {
         console_busy,
         console_log,
         console_name,
         console_path,
         console_running,
         ..
-    } = s;
+    } = s.dock;
     let SettingsState { engines, .. } = s.settings;
     move |_: leptos::ev::MouseEvent| {
         let path = {
@@ -115,13 +116,13 @@ pub(crate) fn console_start(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Co
 }
 
 pub(crate) fn console_stop(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
-    let AppState {
+    let DockState {
         console_busy,
         console_log,
         console_name,
         console_running,
         ..
-    } = s;
+    } = s.dock;
     move |_: leptos::ev::MouseEvent| {
         console_busy.set(true);
         spawn_detached(async move {
@@ -140,12 +141,12 @@ pub(crate) fn console_stop(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Cop
 }
 
 pub(crate) fn console_send(s: AppState) -> impl Fn() + Copy + 'static {
-    let AppState {
+    let DockState {
         console_busy,
         console_cmd,
         console_log,
         ..
-    } = s;
+    } = s.dock;
     move || {
         // Enter reaches here too, not only the button the busy flag disables.
         if console_busy.get_untracked() {

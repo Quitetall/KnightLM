@@ -4,6 +4,7 @@ use crate::i18n;
 use crate::latest::{Latest, Tasks, spawn_detached};
 use crate::model::*;
 use crate::views::AppState;
+use crate::views::DockState;
 use crate::views::LibraryState;
 use crate::views::OpeningState;
 use crate::views::SettingsState;
@@ -20,16 +21,12 @@ struct LinePreview {
 
 pub fn analysis(ctx: AppState) -> impl IntoView {
     let AppState {
-        ai_shapes,
         analysis,
         analysis_rep,
         analyzing,
         ann_nag,
         ann_text,
         annotating,
-        chat_messages,
-        chat_text,
-        chat_tools,
         clock,
         clock_active,
         clock_base_input,
@@ -38,13 +35,6 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
         clock_inc_input,
         cloud,
         board_variant,
-        console_busy,
-        console_cmd,
-        console_log,
-        console_name,
-        console_path,
-        console_running,
-        dock,
         edit_moves_for,
         editor_castling,
         editor_ep,
@@ -92,6 +82,20 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
         vs_engine,
         ..
     } = ctx;
+    let DockState {
+        ai_shapes,
+        chat_messages,
+        chat_text,
+        chat_tools,
+        console_busy,
+        console_cmd,
+        console_log,
+        console_name,
+        console_path,
+        console_running,
+        dock,
+        ..
+    } = ctx.dock;
     let OpeningState { reps, .. } = ctx.openings;
     let LibraryState {
         add_collection,
