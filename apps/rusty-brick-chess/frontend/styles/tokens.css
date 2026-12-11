@@ -94,14 +94,3 @@
   --radius: 0px; --radius-s: 0px;
   --shadow: none; --board-shadow: none; --rail-hover: rgba(0, 0, 0, .1);
 }
-
-/* Names the pre-v2 rules still use, so they follow the look too. */
-:root {
-  --panel: var(--surface);
-  --panel-2: var(--raised);
-  --text: var(--ink);
-  --accent: var(--act);
-  --pl-slate: var(--bg); --pl-panel: var(--surface); --pl-raised: var(--raised); --pl-line: var(--line);
-  --pl-chalk: var(--ink); --pl-muted: var(--muted); --pl-rust: var(--act); --pl-rust-hi: var(--act-hi); --pl-brass: var(--live);
-  --pl-display: var(--display); --pl-ui: var(--body); --pl-mono: var(--num);
-}
