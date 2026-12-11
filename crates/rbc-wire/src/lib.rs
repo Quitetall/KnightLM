@@ -13,6 +13,7 @@ mod boards;
 mod dock;
 mod games;
 mod play;
+mod providers;
 mod runtime;
 mod settings;
 mod studies;
@@ -46,6 +47,10 @@ pub use play::{
     Outcome, PlayMove, Player, Resign, RolledChat, STANDARD_RULESET, SeatRef, Side, TEST_BOT_MODEL,
     TEST_BOT_PROVIDER, TakenBack, TimeControl, UiEffect, WatchPaused, WatchReset, WatchRun,
     WatchSettings, WatchStep, WatchStepped,
+};
+pub use providers::{
+    LocalEndpoint, LocalScan, ModelCard, NewProvider, ProbeFailure, Provider, ProviderList,
+    ProviderTest,
 };
 pub use runtime::{BaseModel, Code, Phase, PythonInfo, RuntimeMode, RuntimeStatus};
 pub use settings::{

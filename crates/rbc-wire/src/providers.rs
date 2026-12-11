@@ -1,0 +1,94 @@
+//! Model providers: the OpenAI-compatible endpoints a person registers, and
+//! the ones this machine runs.
+
+use serde::{Deserialize, Serialize};
+
+/// What a model can do, as far as this build cares. A provider's list of these
+/// is stored with it, so this is stored data as well as wire data.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct ModelCard {
+    pub id: String,
+    #[serde(default)]
+    pub context: Option<u32>,
+    /// Whether the model accepts images. Derived from the id when the endpoint
+    /// does not say: providers report a list of ids and nothing else.
+    #[serde(default)]
+    pub vision: bool,
+    /// Whether the model can be asked to think before answering.
+    #[serde(default)]
+    pub reasoning: bool,
+}
+
+/// `POST /api/providers`: a new provider, or a preset.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct NewProvider {
+    /// Filled from `preset` when empty.
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub base_url: String,
+    #[serde(default)]
+    pub key_ref: Option<String>,
+    /// A preset id (`knightlm`); its values fill any field left empty.
+    #[serde(default)]
+    pub preset: Option<String>,
+}
+
+/// A registered provider as the client sees it: whether its key reference
+/// resolves and from where, never the key.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Provider {
+    pub id: String,
+    pub label: String,
+    pub kind: String,
+    pub base_url: String,
+    pub key_ref: Option<String>,
+    pub key_resolves: bool,
+    pub key_source: String,
+    pub models: Vec<ModelCard>,
+    pub created: i64,
+    pub updated: i64,
+}
+
+/// `GET /api/providers`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProviderList {
+    pub providers: Vec<Provider>,
+}
+
+/// Why a connection test failed: a stable `code` and words for a person.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProbeFailure {
+    pub code: String,
+    pub message: String,
+}
+
+/// `POST /api/providers/{id}/test`: what the endpoint answered. `detail`
+/// repeats the failure's message for older clients.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProviderTest {
+    pub ok: bool,
+    pub error: Option<ProbeFailure>,
+    pub detail: String,
+    pub models: usize,
+    pub model_ids: Vec<String>,
+    pub latency_ms: u64,
+    /// The endpoint is a KnightLM server.
+    pub knightlm: bool,
+}
+
+/// An endpoint this machine may be running.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocalEndpoint {
+    pub label: String,
+    pub base_url: String,
+    /// True when a models list actually came back.
+    pub responding: bool,
+    pub models: Vec<String>,
+}
+
+/// `GET /api/providers/scan`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocalScan {
+    pub endpoints: Vec<LocalEndpoint>,
+}
