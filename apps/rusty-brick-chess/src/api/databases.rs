@@ -15,7 +15,8 @@ pub(super) fn canonical(path: &std::path::Path) -> String {
 }
 
 pub async fn databases(State(state): State<AppState>) -> Result<Json<Vec<DatabaseInfo>>, ApiError> {
-    let current = canonical(std::path::Path::new(&state.db.path()));
+    let current = state.with_db(|db| Ok(db.path())).await?;
+    let current = canonical(std::path::Path::new(&current));
     let mut out = Vec::new();
     if let Ok(entries) = std::fs::read_dir(&state.db_dir) {
         for entry in entries.flatten() {

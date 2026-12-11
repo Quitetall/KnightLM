@@ -423,6 +423,29 @@ mod tests {
         assert_eq!(status(anyhow::anyhow!("disk I/O error")), 500);
     }
 
+    /// A handler reaches the database through `AppState::with_db`, so a
+    /// lock held by an import never stalls an async worker.
+    #[test]
+    fn api_handlers_use_the_database_off_the_async_workers() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/api");
+        // Built here so this file does not match itself.
+        let call = format!("{}.db.", "state");
+        let mut direct = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            // Without whitespace, so a call split over lines is seen too.
+            let text: String = std::fs::read_to_string(&path)
+                .unwrap()
+                .split_whitespace()
+                .collect();
+            let calls = text.matches(&call).count();
+            if calls > text.matches(&format!("{call}clone()")).count() {
+                direct.push(path.display().to_string());
+            }
+        }
+        assert!(direct.is_empty(), "use with_db in {direct:?}");
+    }
+
     /// A panicking handler answers 500 in the API's shape without its
     /// message, and the layer leaves every other answer alone.
     #[tokio::test]
