@@ -34,7 +34,6 @@ async fn token_gates_the_api_and_browser_mode_is_open() {
 
     let token = rusty_brick_chess::launch_guard::new_token().unwrap();
     let (port, stop) = start(Some(token.clone())).await;
-    let (open_port, open_stop) = start(None).await;
     let token_c = token.clone();
     tokio::task::spawn_blocking(move || {
         for _ in 0..50 {
@@ -59,7 +58,13 @@ async fn token_gates_the_api_and_browser_mode_is_open() {
             page.starts_with("HTTP/1.1 303") && page.to_lowercase().contains("set-cookie"),
             "{page}"
         );
-        // Browser mode: no token configured, no token needed.
+    })
+    .await
+    .unwrap();
+    // Browser mode: no token configured, no token needed. Started only now, so
+    // two servers are not creating the same new database at the same moment.
+    let (open_port, open_stop) = start(None).await;
+    tokio::task::spawn_blocking(move || {
         let browser = request(open_port, "GET /api/health HTTP/1.1");
         assert!(browser.starts_with("HTTP/1.1 200"), "{browser}");
     })
