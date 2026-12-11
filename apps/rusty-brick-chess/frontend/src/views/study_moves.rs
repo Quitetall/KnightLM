@@ -48,12 +48,16 @@ pub fn set_note(content: &mut Value, index: usize, comment: &str, nag: &str) {
     if !content.is_object() {
         *content = json!({});
     }
-    let obj = content.as_object_mut().expect("an object");
+    let Some(obj) = content.as_object_mut() else {
+        return;
+    };
     let items = obj.entry("annotations").or_insert_with(|| json!([]));
     if !items.is_array() {
         *items = json!([]);
     }
-    let items = items.as_array_mut().expect("an array");
+    let Some(items) = items.as_array_mut() else {
+        return;
+    };
     items.retain(|item| item.get("ply").and_then(Value::as_u64) != Some(index as u64));
     let comment = comment.trim();
     if !comment.is_empty() || !nag.is_empty() {
@@ -90,12 +94,16 @@ pub fn toggle_shape(content: &mut Value, pos: usize, shape: Shape) {
     if !content.is_object() {
         *content = json!({});
     }
-    let obj = content.as_object_mut().expect("an object");
+    let Some(obj) = content.as_object_mut() else {
+        return;
+    };
     let map = obj.entry("ply_shapes").or_insert_with(|| json!({}));
     if !map.is_object() {
         *map = json!({});
     }
-    let map = map.as_object_mut().expect("an object");
+    let Some(map) = map.as_object_mut() else {
+        return;
+    };
     if shapes.is_empty() {
         map.remove(&pos.to_string());
     } else {

@@ -1,5 +1,17 @@
 //! RustyBrickChess frontend — a Leptos, En-Croissant-shaped app.
 
+// A panic anywhere stops the whole app until a reload.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo
+    )
+)]
+
 mod ai_api;
 mod api;
 mod board;
