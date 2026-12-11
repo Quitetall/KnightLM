@@ -1,10 +1,9 @@
-//! The event log and the replay diff.
+//! The event log.
 //!
 //! A stream is what a client reconnects to, so the properties that matter are
 //! ordering, a cursor that never repeats or skips, and ids that survive a
-//! restart. The diff is the other half of replay: it says what changed.
+//! restart.
 
-use rbc_ai::context_diff::diff_contexts;
 use rbc_ai::events::{EventLog, StreamKey};
 use rbc_ai::protocol::{AiEventPayload, ErrorInfo, StopReason, Usage};
 use rbc_db::Db;
@@ -222,47 +221,4 @@ fn stream_round_trips_every_payload_shape() {
         .map(|event| event.payload)
         .collect();
     assert_eq!(replayed, payloads);
-}
-
-// --- the replay diff -------------------------------------------------------
-
-#[test]
-fn stream_diff_reports_a_rebuild_that_matches() {
-    let stored = serde_json::json!({"system": {"mode": "chat"}, "position": {"fen": "start"}});
-    let rebuilt = serde_json::json!({"position": {"fen": "start"}, "system": {"mode": "chat"}});
-    let diff = diff_contexts(&stored, &rebuilt);
-    assert!(diff.identical);
-    assert!(diff.is_clean());
-}
-
-#[test]
-fn stream_diff_names_the_section_that_drifted() {
-    let stored = serde_json::json!({
-        "system": {"mode": "chat"},
-        "position": {"fen": "start"},
-        "legal_moves": ["e4"],
-    });
-    let rebuilt = serde_json::json!({
-        "system": {"mode": "chat"},
-        "position": {"fen": "after e4"},
-        "legal_moves": ["e4"],
-    });
-    let diff = diff_contexts(&stored, &rebuilt);
-    assert!(!diff.identical);
-    assert_eq!(diff.changed.len(), 1);
-    assert_eq!(diff.changed[0].id, "position");
-    assert_ne!(
-        diff.changed[0].stored_sha256,
-        diff.changed[0].rebuilt_sha256
-    );
-    assert!(diff.added.is_empty() && diff.removed.is_empty());
-}
-
-#[test]
-fn stream_diff_of_a_turn_rebuilt_without_a_section_says_which_vanished() {
-    let stored = serde_json::json!({"system": 1, "engine": {"score": 12}, "position": 2});
-    let rebuilt = serde_json::json!({"system": 1, "position": 2});
-    let diff = diff_contexts(&stored, &rebuilt);
-    assert_eq!(diff.removed, vec!["engine"]);
-    assert!(!diff.is_clean());
 }

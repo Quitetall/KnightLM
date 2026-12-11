@@ -643,7 +643,7 @@ pub async fn replay_ai_turn(
     if let Some(data) = stored_context.as_object_mut() {
         data.remove("_rbc_packet");
     }
-    let diff = rbc_ai::context_diff::diff_contexts(&stored_context, &compiled.data);
+    let diff = rbc_context::diff_contexts(&stored_context, &compiled.data);
     Ok(Json(serde_json::json!({
         "seq": seq,
         "stored_sha256": turn.context_sha256,

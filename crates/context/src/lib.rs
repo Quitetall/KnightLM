@@ -21,6 +21,7 @@
 pub mod annotations;
 pub mod canonical;
 pub mod compile;
+pub mod diff;
 pub mod evidence;
 pub mod input;
 pub mod output;
@@ -36,6 +37,7 @@ pub use canonical::{
     normalize_text, sha256_hex,
 };
 pub use compile::{canonical_ascii, canonical_fen, compile};
+pub use diff::diff_contexts;
 pub use evidence::{
     BoardSummary, DatabaseEvidence, DatabaseGame, EngineEvidence, EngineLine, Evidence, OpeningRow,
     OpeningsEvidence,
