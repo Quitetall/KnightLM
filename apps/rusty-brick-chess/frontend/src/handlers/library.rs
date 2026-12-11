@@ -6,6 +6,7 @@ use wasm_bindgen::JsCast;
 
 use crate::model::*;
 use crate::views::AppState;
+use crate::views::SettingsState;
 use crate::{api, i18n};
 use leptos::ev::MouseEvent;
 
@@ -93,11 +94,11 @@ pub(crate) fn reload(s: AppState) -> impl Fn() + Copy + 'static {
 
 pub(crate) fn add_collection_clicked(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
     let AppState {
-        language,
         new_collection,
         status,
         ..
     } = s;
+    let SettingsState { language, .. } = s.settings;
     let reload = crate::handlers::reload(s);
     move |_| {
         let name = new_collection.get();
@@ -141,9 +142,8 @@ fn forget_old_database(s: AppState) {
 }
 
 pub(crate) fn switch_db(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + 'static {
-    let AppState {
-        language, status, ..
-    } = s;
+    let AppState { status, .. } = s;
+    let SettingsState { language, .. } = s.settings;
     let reload = crate::handlers::reload(s);
     move |ev: leptos::ev::Event| {
         let name = event_target_value(&ev);
@@ -169,11 +169,11 @@ pub(crate) fn switch_db(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + 'sta
 
 pub(crate) fn create_db(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
     let AppState {
-        language,
         new_database,
         status,
         ..
     } = s;
+    let SettingsState { language, .. } = s.settings;
     let reload = crate::handlers::reload(s);
     move |_: leptos::ev::MouseEvent| {
         let name = new_database.get();
@@ -201,11 +201,11 @@ pub(crate) fn create_db(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy +
 pub(crate) fn rename_collection(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
     let AppState {
         collection_name,
-        language,
         manage_collection,
         status,
         ..
     } = s;
+    let SettingsState { language, .. } = s.settings;
     let reload = crate::handlers::reload(s);
     move |_: leptos::ev::MouseEvent| {
         let id = manage_collection.get();
@@ -229,11 +229,11 @@ pub(crate) fn rename_collection(s: AppState) -> impl Fn(leptos::ev::MouseEvent) 
 pub(crate) fn delete_collection(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
     let AppState {
         active_collection,
-        language,
         manage_collection,
         status,
         ..
     } = s;
+    let SettingsState { language, .. } = s.settings;
     let reload = crate::handlers::reload(s);
     move |_: leptos::ev::MouseEvent| {
         let id = manage_collection.get();
@@ -268,7 +268,6 @@ pub(crate) fn delete_collection(s: AppState) -> impl Fn(leptos::ev::MouseEvent) 
 pub(crate) fn search_position(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
     let AppState {
         games,
-        language,
         library_load,
         partial_search,
         position_fen,
@@ -277,6 +276,7 @@ pub(crate) fn search_position(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + 
         total,
         ..
     } = s;
+    let SettingsState { language, .. } = s.settings;
     move |_: leptos::ev::MouseEvent| {
         let f = position_fen.get();
         if f.trim().is_empty() {
@@ -307,11 +307,11 @@ pub(crate) fn add_game_to_collection(
 ) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
     let AppState {
         add_collection,
-        language,
         selected_game_id,
         status,
         ..
     } = s;
+    let SettingsState { language, .. } = s.settings;
     let reload = crate::handlers::reload(s);
     move |_: leptos::ev::MouseEvent| {
         let Some(gid) = selected_game_id.get() else {
@@ -337,10 +337,10 @@ pub(crate) fn import(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
     let AppState {
         import_busy,
         import_text,
-        language,
         status,
         ..
     } = s;
+    let SettingsState { language, .. } = s.settings;
     let reload = crate::handlers::reload(s);
     move |_| {
         let text = import_text.get_untracked();
@@ -369,11 +369,11 @@ pub(crate) fn import(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
 
 pub(crate) fn import_file(s: AppState) -> impl Fn(String, String) + Copy + 'static {
     let AppState {
-        language,
         recent_files,
         status,
         ..
     } = s;
+    let SettingsState { language, .. } = s.settings;
     let reload = crate::handlers::reload(s);
     move |name: String, text: String| {
         if text.trim().is_empty() {
@@ -411,9 +411,8 @@ pub(crate) fn import_file(s: AppState) -> impl Fn(String, String) + Copy + 'stat
 }
 
 pub(crate) fn read_file(s: AppState) -> impl Fn(web_sys::File) + Copy + 'static {
-    let AppState {
-        language, status, ..
-    } = s;
+    let AppState { status, .. } = s;
+    let SettingsState { language, .. } = s.settings;
     let import_file = crate::handlers::import_file(s);
     move |file: web_sys::File| {
         let name = file.name();
@@ -451,13 +450,13 @@ pub(crate) fn on_file_pick(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + '
 pub(crate) fn import_online(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
     let AppState {
         import_busy,
-        language,
         online_max,
         online_provider,
         online_user,
         status,
         ..
     } = s;
+    let SettingsState { language, .. } = s.settings;
     let reload = crate::handlers::reload(s);
     move |_: leptos::ev::MouseEvent| {
         let user = online_user.get_untracked();
@@ -503,10 +502,10 @@ pub(crate) fn classify(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
         report,
         reporting,
         selected_game_id,
-        settings_depth,
         status,
         ..
     } = s;
+    let SettingsState { settings_depth, .. } = s.settings;
     move |_| {
         let Some(id) = selected_game_id.get() else {
             return;
@@ -543,7 +542,6 @@ pub(crate) fn classify(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
 pub(crate) fn save_tags(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
     let AppState {
         game_detail,
-        language,
         selected_game_id,
         show_tags,
         status,
@@ -559,6 +557,7 @@ pub(crate) fn save_tags(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy +
         tag_white_elo,
         ..
     } = s;
+    let SettingsState { language, .. } = s.settings;
     let reload = crate::handlers::reload(s);
     move |_: leptos::ev::MouseEvent| {
         let Some(id) = selected_game_id.get() else {
@@ -611,13 +610,13 @@ pub(crate) fn save_tags(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy +
 pub(crate) fn delete_current(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
     let AppState {
         game_detail,
-        language,
         selected_game_id,
         selected_pgn,
         status,
         tab,
         ..
     } = s;
+    let SettingsState { language, .. } = s.settings;
     let reload = crate::handlers::reload(s);
     move |_: leptos::ev::MouseEvent| {
         let Some(id) = selected_game_id.get() else {
@@ -656,11 +655,11 @@ pub(crate) fn link_account(s: AppState) -> impl Fn(&'static str) + Copy + 'stati
         account_msg,
         accounts,
         chesscom_user_input,
-        language,
         lichess_token_input,
         lichess_user_input,
         ..
     } = s;
+    let SettingsState { language, .. } = s.settings;
     move |provider: &'static str| {
         let (username, token) = match provider {
             "lichess" => (
@@ -704,9 +703,9 @@ pub(crate) fn unlink_account(s: AppState) -> impl Fn(&'static str) + Copy + 'sta
         account_busy,
         account_msg,
         accounts,
-        language,
         ..
     } = s;
+    let SettingsState { language, .. } = s.settings;
     move |provider: &'static str| {
         account_busy.set(true);
         spawn_detached(async move {
@@ -731,9 +730,9 @@ pub(crate) fn import_account(s: AppState) -> impl Fn(&'static str) + Copy + 'sta
         account_busy,
         account_import_max,
         account_msg,
-        language,
         ..
     } = s;
+    let SettingsState { language, .. } = s.settings;
     let reload = crate::handlers::reload(s);
     move |provider: &'static str| {
         let max = account_import_max.get_untracked().clamp(1, 500);
@@ -762,12 +761,12 @@ pub(crate) fn import_account(s: AppState) -> impl Fn(&'static str) + Copy + 'sta
 
 pub(crate) fn export_report(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
     let AppState {
-        language,
         report,
         selected_title,
         status,
         ..
     } = s;
+    let SettingsState { language, .. } = s.settings;
     move |_: leptos::ev::MouseEvent| {
         let Some(report) = report.get_untracked() else {
             status.set(i18n::t(&language.get(), "status.m05").into());
@@ -807,12 +806,12 @@ pub(crate) fn annotate_game(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Co
     let AppState {
         annotating,
         annotations,
-        language,
         report,
         selected_game_id,
         status,
         ..
     } = s;
+    let SettingsState { language, .. } = s.settings;
     move |_: leptos::ev::MouseEvent| {
         let Some(game_id) = selected_game_id.get_untracked() else {
             status.set(i18n::t(&language.get(), "status.m16").into());

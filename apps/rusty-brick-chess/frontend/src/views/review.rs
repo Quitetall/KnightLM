@@ -18,6 +18,7 @@ use crate::i18n;
 use crate::model::{Tab, WorkspaceKind, eval_bar, white_to_move};
 use crate::review::{self, Step};
 use crate::views::AppState;
+use crate::views::SettingsState;
 use crate::views::icons::icon;
 
 type Verdict = (GameReport, Vec<EvalRow>);
@@ -110,11 +111,8 @@ pub fn review(ctx: AppState) -> impl IntoView {
 
 /// No game yet: recent games, or the Library.
 fn choose(ctx: AppState) -> impl IntoView {
-    let AppState {
-        home_recent,
-        language,
-        ..
-    } = ctx;
+    let AppState { home_recent, .. } = ctx;
+    let SettingsState { language, .. } = ctx.settings;
     let tr = move |key: &'static str| i18n::t(&language.get(), key);
     view! {
         <section class="newtab review-choose" aria-labelledby="review-choose-h">
@@ -181,7 +179,7 @@ struct Review {
 
 impl Review {
     fn lang(self) -> String {
-        self.ctx.language.get()
+        self.ctx.settings.language.get()
     }
 
     fn with_game<T>(self, f: impl FnOnce(&Game) -> T) -> Option<T> {
@@ -212,7 +210,12 @@ impl Review {
 
     /// Load the game, then have the engine go over it (or reuse an earlier review).
     fn load(self) {
-        let depth = self.ctx.settings_depth.get_untracked().clamp(1, 20);
+        let depth = self
+            .ctx
+            .settings
+            .settings_depth
+            .get_untracked()
+            .clamp(1, 20);
         self.verdict.set(Ok(None));
         self.tasks.spawn(async move {
             let (game, sans) = match api::get_game(self.id).await {
@@ -313,7 +316,7 @@ fn review_game(ctx: AppState, id: i64) -> impl IntoView {
     };
     rv.load();
     keys(rv);
-    let language = ctx.language;
+    let language = ctx.settings.language;
     view! {
         <section class="review">
             {move || match rv.game.get() {
@@ -333,9 +336,9 @@ fn review_game(ctx: AppState, id: i64) -> impl IntoView {
 /// pane no taller than the board. Hidden panes stay mounted, so a question
 /// to the coach survives a look at the moves.
 fn side(rv: Review) -> impl IntoView {
-    let language = rv.ctx.language;
+    let language = rv.ctx.settings.language;
     let pane = RwSignal::new("overview");
-    let has_ai = move || rv.ctx.chat_model_configured();
+    let has_ai = move || rv.ctx.settings.chat_model_configured();
     let tab = move |id: &'static str, key: &'static str| {
         view! {
             <button
@@ -396,7 +399,7 @@ fn side(rv: Review) -> impl IntoView {
 /// ← → Home End step through the game (your keybinds), Esc leaves your own
 /// line, the flip key turns the board. Keys typed into a field are text.
 fn keys(rv: Review) {
-    let keybinds = rv.ctx.keybinds;
+    let keybinds = rv.ctx.settings.keybinds;
     let handle = window_event_listener(leptos::ev::keydown, move |ev| {
         if ev.default_prevented() || ev.ctrl_key() || ev.meta_key() || ev.alt_key() {
             return;
@@ -431,7 +434,7 @@ fn keys(rv: Review) {
 
 /// The board with its players, eval bar and the buttons that step through.
 fn stage(rv: Review) -> impl IntoView {
-    let language = rv.ctx.language;
+    let language = rv.ctx.settings.language;
     let shown = Memo::new(move |_| {
         rv.line
             .with(|l| l.last().map(|(_, fen)| fen.clone()))
@@ -557,7 +560,7 @@ fn stage(rv: Review) -> impl IntoView {
 
 /// The coach: what happened, in a few sentences, and the moves to look at.
 fn coach(rv: Review) -> impl IntoView {
-    let language = rv.ctx.language;
+    let language = rv.ctx.settings.language;
     let tr = move |key: &'static str| move || i18n::t(&language.get(), key);
     view! {
         <details class="panel review-coach" open>
@@ -577,7 +580,7 @@ fn coach(rv: Review) -> impl IntoView {
                 }
                 Ok(None) => view! {
                     <p class="review-wait" role="status">
-                        {move || i18n::tf(&language.get(), "review.loading", &[("depth", rv.ctx.settings_depth.get().clamp(1, 20).to_string())])}
+                        {move || i18n::tf(&language.get(), "review.loading", &[("depth", rv.ctx.settings.settings_depth.get().clamp(1, 20).to_string())])}
                     </p>
                     <div class="review-busy" aria-hidden="true"></div>
                 }.into_any(),
@@ -660,7 +663,7 @@ fn explain_prompt(rv: Review, ply: usize) -> Option<(String, String, String)> {
 /// own, through the assistant's provider, in one assistant session per review.
 /// Shown only when a model is set up in Settings.
 fn ai(rv: Review) -> impl IntoView {
-    let language = rv.ctx.language;
+    let language = rv.ctx.settings.language;
     let tr = move |key: &'static str| move || i18n::t(&language.get(), key);
     let session = StoredValue::new(None::<String>);
     let turns = RwSignal::new(Vec::<(bool, String)>::new());
@@ -828,7 +831,7 @@ fn summary(report: &GameReport, game: &Game, lang: &str) -> Vec<String> {
 
 /// The move on the board: its badge, the engine's verdict and your own line.
 fn now(rv: Review) -> impl IntoView {
-    let language = rv.ctx.language;
+    let language = rv.ctx.settings.language;
     view! {
         <section class="panel review-now" aria-live="polite">
             {move || {
@@ -896,7 +899,7 @@ fn now(rv: Review) -> impl IntoView {
 /// The winning-chances graph, both accuracies and the count of each label.
 /// The win-chance graph under the board; a click jumps to that move.
 fn graph(rv: Review) -> impl IntoView {
-    let language = rv.ctx.language;
+    let language = rv.ctx.settings.language;
     let tr = move |key: &'static str| move || i18n::t(&language.get(), key);
     move || {
         let (report, _) = rv.verdict.get().ok().flatten()?;
@@ -951,7 +954,7 @@ fn graph(rv: Review) -> impl IntoView {
 }
 
 fn numbers(rv: Review) -> impl IntoView {
-    let language = rv.ctx.language;
+    let language = rv.ctx.settings.language;
     let tr = move |key: &'static str| move || i18n::t(&language.get(), key);
     move || {
         let (report, _) = rv.verdict.get().ok().flatten()?;

@@ -9,6 +9,7 @@ use crate::handlers::CloseChoice;
 use crate::i18n;
 use crate::model::{Workspace, WorkspaceKind};
 use crate::views::AppState;
+use crate::views::SettingsState;
 use crate::views::icons::icon;
 
 fn focus_tab(key: u32) {
@@ -28,11 +29,11 @@ pub fn workspaces_bar(state: AppState) -> impl IntoView {
         active_ws,
         renaming_ws,
         rename_text,
-        language,
         tab_menu,
         drag_ws,
         ..
     } = state;
+    let SettingsState { language, .. } = state.settings;
     let activate_workspace = crate::handlers::activate_workspace(state);
     let commit_rename = crate::handlers::commit_rename(state);
     let move_workspace = crate::handlers::move_workspace(state);
@@ -244,9 +245,9 @@ fn tab_menu_view(state: AppState) -> impl IntoView {
         workspaces,
         renaming_ws,
         rename_text,
-        language,
         ..
     } = state;
+    let SettingsState { language, .. } = state.settings;
     let duplicate = crate::handlers::duplicate_workspace(state);
     let request_close = crate::handlers::request_close(state);
     let close_others = crate::handlers::close_others(state);
@@ -295,9 +296,9 @@ fn close_prompt(state: AppState) -> impl IntoView {
     let AppState {
         confirm_close,
         workspaces,
-        language,
         ..
     } = state;
+    let SettingsState { language, .. } = state.settings;
     let resolve = crate::handlers::resolve_close(state);
     let tr = move |key: &'static str| i18n::t(&language.get(), key);
     move || {

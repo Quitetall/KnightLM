@@ -6,6 +6,7 @@ use leptos::prelude::*;
 use crate::i18n;
 use crate::model::Tab;
 use crate::views::AppState;
+use crate::views::SettingsState;
 
 /// One thing the command bar can do.
 #[derive(Clone, PartialEq)]
@@ -71,7 +72,7 @@ const PAGES: [Tab; 17] = [
 ];
 
 fn items(ctx: AppState, query: &str) -> Vec<Item> {
-    let lang = ctx.language.get_untracked();
+    let lang = ctx.settings.language.get_untracked();
     let t = |k: &str| i18n::t(&lang, k).to_string();
     let go = t("cmd.go");
     let mut all: Vec<Item> = PAGES
@@ -167,11 +168,8 @@ fn run(state: AppState, action: Action) {
 
 /// The command bar overlay.
 pub fn command_bar(ctx: AppState) -> impl IntoView {
-    let AppState {
-        palette_open,
-        language,
-        ..
-    } = ctx;
+    let AppState { palette_open, .. } = ctx;
+    let SettingsState { language, .. } = ctx.settings;
     let query = RwSignal::new(String::new());
     let selected = RwSignal::new(0usize);
     let input_ref = NodeRef::<leptos::html::Input>::new();
@@ -284,12 +282,10 @@ pub fn command_bar(ctx: AppState) -> impl IntoView {
 
 /// The `?` sheet: every shortcut, the board ones as the user bound them.
 pub fn shortcut_sheet(ctx: AppState) -> impl IntoView {
-    let AppState {
-        keys_open,
-        keybinds,
-        language,
-        ..
-    } = ctx;
+    let AppState { keys_open, .. } = ctx;
+    let SettingsState {
+        keybinds, language, ..
+    } = ctx.settings;
     let tr = move |key: &'static str| i18n::t(&language.get(), key);
     let close_ref = NodeRef::<leptos::html::Button>::new();
     Effect::new(move |_| {

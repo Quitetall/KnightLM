@@ -6,6 +6,7 @@ use crate::focus::focus_soon;
 use crate::i18n;
 use crate::latest::{Latest, Tasks, spawn_detached};
 use crate::views::AppState;
+use crate::views::SettingsState;
 use crate::views::number_input::{on_number_commit, on_number_input};
 use leptos::prelude::*;
 
@@ -22,7 +23,7 @@ const KEYBINDS: [(&str, KeyField); 5] = [
 ];
 
 pub fn settings(ctx: AppState) -> impl IntoView {
-    let AppState {
+    let SettingsState {
         animate_last_move,
         custom_sets,
         engine_dialog,
@@ -61,7 +62,7 @@ pub fn settings(ctx: AppState) -> impl IntoView {
         vision_busy,
         vision_msg,
         ..
-    } = ctx;
+    } = ctx.settings;
     let tasks = Tasks::new();
     let engine_dialog_ref = NodeRef::<leptos::html::Div>::new();
     Effect::new(move |_| {

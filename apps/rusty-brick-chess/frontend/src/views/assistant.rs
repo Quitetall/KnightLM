@@ -18,6 +18,7 @@ use crate::board::Board;
 use crate::i18n;
 use crate::model::{START_FEN, line_pgn};
 use crate::views::AppState;
+use crate::views::SettingsState;
 
 /// One tool call as a card: what ran, and what it answered.
 #[derive(Clone, Debug)]
@@ -131,7 +132,6 @@ fn newest_with_context(turns: &[ai_api::AiTurnInfo]) -> Option<&ai_api::AiTurnIn
 pub fn assistant(ctx: AppState) -> impl IntoView {
     let AppState {
         assistant_draft: draft,
-        language,
         fen,
         selected_pgn,
         // Published back to the shell so the board strip can mark the target.
@@ -139,9 +139,13 @@ pub fn assistant(ctx: AppState) -> impl IntoView {
         ai_target_board,
         workspaces,
         active_ws,
-        settings_loaded,
         ..
     } = ctx;
+    let SettingsState {
+        language,
+        settings_loaded,
+        ..
+    } = ctx.settings;
     let tasks = Tasks::new();
     let pin_session = crate::handlers::pin_session(ctx);
     // The conversation this tab is pinned to, when it is a pinned tab.
@@ -178,7 +182,7 @@ pub fn assistant(ctx: AppState) -> impl IntoView {
     // the Model URL. Without either, every send fails, so say so before it does.
     let no_model = move || {
         settings_loaded.get()
-            && !ctx.chat_model_configured()
+            && !ctx.settings.chat_model_configured()
             && model_override.get() != super::play::seats::LAMU_KNIGHTLM
     };
 

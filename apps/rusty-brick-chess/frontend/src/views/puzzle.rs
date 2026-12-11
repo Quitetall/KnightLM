@@ -4,6 +4,7 @@ use crate::i18n;
 use crate::latest::{Latest, Tasks, spawn_detached};
 use crate::model::*;
 use crate::views::AppState;
+use crate::views::SettingsState;
 use crate::views::mistakes::{Solver, fetch_you, played, read_solved, unsolved};
 use crate::views::number_input::{on_number_commit, on_number_input};
 use crate::views::you::side;
@@ -12,13 +13,11 @@ use leptos::prelude::*;
 pub fn puzzle(ctx: AppState) -> impl IntoView {
     let AppState {
         attempts,
-        language,
         puzzle,
         puzzle_csv,
         puzzle_delta,
         puzzle_orientation,
         puzzle_pgn,
-        puzzle_rating,
         puzzle_recorded,
         puzzle_san,
         puzzle_solution,
@@ -30,6 +29,11 @@ pub fn puzzle(ctx: AppState) -> impl IntoView {
         status,
         ..
     } = ctx;
+    let SettingsState {
+        language,
+        puzzle_rating,
+        ..
+    } = ctx.settings;
     let tasks = Tasks::new();
     // The board back at the puzzle's start, for a new try.
     let restart = move |fen: &str, sans: &[String], has_setup: bool| {
@@ -423,11 +427,11 @@ impl Mine {
     }
 
     fn tr(self, key: &'static str) -> &'static str {
-        i18n::t(&self.ctx.language.get(), key)
+        i18n::t(&self.ctx.settings.language.get(), key)
     }
 
     fn tf(self, key: &'static str, args: &[(&str, String)]) -> String {
-        i18n::tf(&self.ctx.language.get(), key, args)
+        i18n::tf(&self.ctx.settings.language.get(), key, args)
     }
 
     fn start(self, mistake: api::YourMistake) {
@@ -504,7 +508,7 @@ impl Mine {
                 view! {
                     <div class="puzzle-now mine-now" data-state=move || solver.state.get().as_str()>
                         <h2 class="puzzle-turn">{move || {
-                            let side = i18n::side(&self.ctx.language.get(), as_white);
+                            let side = i18n::side(&self.ctx.settings.language.get(), as_white);
                             self.tf("play.side_turn", &[("side", side.to_string())])
                         }}</h2>
                         <div class="muted">{move || self.tf("you.puzzle_from", &[("name", name.clone())])}</div>
@@ -527,7 +531,7 @@ impl Mine {
                             <button on:click={
                                 let (white, black) = (white.clone(), black.clone());
                                 move |_| {
-                                    let lang = self.ctx.language.get_untracked();
+                                    let lang = self.ctx.settings.language.get_untracked();
                                     crate::handlers::open_review(self.ctx)((id, crate::views::review::review_title(&lang, &white, &black)));
                                 }
                             }>{move || self.tr("review.open")}</button>

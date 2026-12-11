@@ -6,6 +6,7 @@ use leptos::prelude::*;
 
 use crate::model::*;
 use crate::views::AppState;
+use crate::views::SettingsState;
 use crate::{api, i18n};
 use leptos::ev::MouseEvent;
 
@@ -139,13 +140,13 @@ pub(crate) fn ask_engine(s: AppState) -> impl Fn(String) + Copy + 'static {
         play_as,
         play_uci,
         selected_game_id,
-        settings_depth,
         status,
         tab,
         thinking,
         vs_engine,
         ..
     } = s;
+    let SettingsState { settings_depth, .. } = s.settings;
     move |position: String| {
         let ticket = engine_reply.ticket();
         thinking.set(true);
@@ -391,12 +392,12 @@ pub(crate) fn reset_guess(s: AppState, game: &api::GameDetail) {
 
 pub(crate) fn start_guess(s: AppState) -> impl Fn(i64) + Copy + 'static {
     let AppState {
-        language,
         practice_feedback,
         practice_game,
         practice_sans,
         ..
     } = s;
+    let SettingsState { language, .. } = s.settings;
     // Only the game asked for last is shown, whichever answer comes first.
     let load = crate::latest::Latest::new();
     move |id: i64| {
@@ -435,7 +436,6 @@ pub(crate) fn start_guess(s: AppState) -> impl Fn(i64) + Copy + 'static {
 
 pub(crate) fn on_practice_move(s: AppState) -> impl Fn((String, String, String)) + Copy + 'static {
     let AppState {
-        language,
         practice_feedback,
         practice_goto,
         practice_hits,
@@ -444,6 +444,7 @@ pub(crate) fn on_practice_move(s: AppState) -> impl Fn((String, String, String))
         practice_step,
         ..
     } = s;
+    let SettingsState { language, .. } = s.settings;
     move |(_uci, san, _fen): (String, String, String)| {
         let sans = practice_sans.get_untracked();
         let step = practice_step.get_untracked();
@@ -484,8 +485,6 @@ pub(crate) fn on_practice_move(s: AppState) -> impl Fn((String, String, String))
 
 pub(crate) fn advance_spar(s: AppState) -> impl Fn(String) + Copy + 'static {
     let AppState {
-        language,
-        settings_depth,
         spar_epoch,
         spar_finished,
         spar_play,
@@ -494,6 +493,11 @@ pub(crate) fn advance_spar(s: AppState) -> impl Fn(String) + Copy + 'static {
         spar_thinking,
         ..
     } = s;
+    let SettingsState {
+        language,
+        settings_depth,
+        ..
+    } = s.settings;
     move |position: String| {
         let board = match brick_chess::Widget::from_fen(&position) {
             Ok(board) => board,
@@ -588,8 +592,6 @@ pub(crate) fn on_spar_move(s: AppState) -> impl Fn((String, String, String)) + C
 
 pub(crate) fn request_match_move(s: AppState) -> impl Fn(String, u32) + Copy + 'static {
     let AppState {
-        engines,
-        language,
         match_black,
         match_depth,
         match_epoch,
@@ -600,6 +602,9 @@ pub(crate) fn request_match_move(s: AppState) -> impl Fn(String, u32) + Copy + '
         match_white,
         ..
     } = s;
+    let SettingsState {
+        engines, language, ..
+    } = s.settings;
     move |board_fen: String, epoch: u32| {
         if !match_running.get_untracked() || match_epoch.get_untracked() != epoch {
             return;
@@ -675,13 +680,13 @@ pub(crate) fn request_match_move(s: AppState) -> impl Fn(String, u32) + Copy + '
 
 pub(crate) fn on_match_play(s: AppState) -> impl Fn((String, String, String)) + Copy + 'static {
     let AppState {
-        language,
         match_epoch,
         match_moves,
         match_running,
         match_status,
         ..
     } = s;
+    let SettingsState { language, .. } = s.settings;
     let request_match_move = crate::handlers::request_match_move(s);
     move |(_uci, san, fen_after): (String, String, String)| {
         match_moves.update(|list| list.push(san));
@@ -706,7 +711,6 @@ pub(crate) fn on_match_play(s: AppState) -> impl Fn((String, String, String)) + 
 pub(crate) fn start_match(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
     let AppState {
         fen,
-        language,
         match_epoch,
         match_moves,
         match_pgn,
@@ -717,6 +721,7 @@ pub(crate) fn start_match(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy
         match_status,
         ..
     } = s;
+    let SettingsState { language, .. } = s.settings;
     let request_match_move = crate::handlers::request_match_move(s);
     move |_: leptos::ev::MouseEvent| {
         let entered = match_start_fen.get_untracked();
@@ -760,13 +765,13 @@ pub(crate) fn start_match(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy
 
 pub(crate) fn pause_match(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
     let AppState {
-        language,
         match_epoch,
         match_result,
         match_running,
         match_status,
         ..
     } = s;
+    let SettingsState { language, .. } = s.settings;
     move |_: leptos::ev::MouseEvent| {
         match_epoch.update(|epoch| *epoch = epoch.wrapping_add(1));
         match_running.set(false);

@@ -27,8 +27,6 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
-use board::Keybinds;
-
 mod colors;
 mod focus;
 mod latest;
@@ -38,6 +36,7 @@ mod review;
 #[cfg(test)]
 mod source_rules;
 mod store;
+use crate::views::SettingsState;
 use model::*;
 use views::AppState;
 
@@ -45,12 +44,12 @@ use views::AppState;
 pub fn App() -> impl IntoView {
     let state = AppState::new();
     provide_context(board::BoardLook {
-        theme: state.settings_theme.into(),
-        pieces: state.settings_pieces.into(),
-        light: state.settings_light.into(),
-        dark: state.settings_dark.into(),
-        coords: state.settings_coords.into(),
-        lang: state.language.into(),
+        theme: state.settings.settings_theme.into(),
+        pieces: state.settings.settings_pieces.into(),
+        light: state.settings.settings_light.into(),
+        dark: state.settings.settings_dark.into(),
+        coords: state.settings.settings_coords.into(),
+        lang: state.settings.language.into(),
     });
     let AppState {
         analysis_position,
@@ -59,9 +58,6 @@ pub fn App() -> impl IntoView {
         active_ws,
         ws_seq,
         session_restored,
-        profile_name,
-        profile_player,
-        keybinds,
         home_recent,
         accounts,
         status,
@@ -70,25 +66,8 @@ pub fn App() -> impl IntoView {
         tree_current,
         ann_ply,
         shapes,
-        settings_theme,
-        settings_pieces,
-        settings_light,
-        settings_dark,
-        settings_coords,
-        language,
-        custom_sets,
         cloud,
-        settings_threads,
-        settings_hash,
-        settings_syzygy,
-        settings_variant_engine,
-        animate_last_move,
-        sound_enabled,
-        sound_theme,
-        sound_volume,
-        piece_animation_ms,
         puzzle_themes,
-        engines,
         tag_event,
         tag_site,
         tag_date,
@@ -110,17 +89,12 @@ pub fn App() -> impl IntoView {
         clock_inc_input,
         variant_only,
         board_variant,
-        vision,
         record_moves,
         engine_results,
         practice_mode,
         fen,
         analysis,
         selected_game_id,
-        puzzle_rating,
-        settings_engine,
-        settings_model,
-        settings_depth,
         selected_moves,
         selected_title,
         tree_ply,
@@ -134,6 +108,16 @@ pub fn App() -> impl IntoView {
         session_save,
         ..
     } = state;
+    let SettingsState {
+        language,
+        custom_sets,
+        sound_enabled,
+        sound_theme,
+        sound_volume,
+        vision,
+        settings_engine,
+        ..
+    } = state.settings;
 
     let reload = handlers::reload(state);
     // The startup load; every filter control reloads by itself.
@@ -149,34 +133,8 @@ pub fn App() -> impl IntoView {
                     i18n::t(&lang, "status.settings_unloaded")
                 ));
             }
-            if let Ok(s) = loaded {
-                settings_engine.set(s.engine_path.unwrap_or_default());
-                settings_model.set(s.model_url.unwrap_or_default());
-                settings_depth.set(s.depth);
-                settings_theme.set(s.theme);
-                state.ui_look.set(s.ui_look);
-                settings_pieces.set(s.pieces);
-                settings_light.set(s.board_light);
-                settings_dark.set(s.board_dark);
-                settings_coords.set(s.show_coords);
-                language.set(s.language);
-                settings_threads.set(s.threads);
-                settings_hash.set(s.hash_mb);
-                settings_syzygy.set(s.syzygy_path.unwrap_or_default());
-                settings_variant_engine.set(s.variant_engine_path.unwrap_or_default());
-                animate_last_move.set(s.animate_last_move);
-                sound_enabled.set(s.sound_enabled);
-                sound_theme.set(s.sound_theme);
-                sound_volume.set(s.sound_volume);
-                piece_animation_ms.set(s.piece_animation_ms);
-                puzzle_rating.set(s.puzzle_rating);
-                profile_name.set(s.profile_name);
-                profile_player.set(s.profile_player.unwrap_or_default());
-                if let Ok(binds) = serde_json::from_str::<Keybinds>(&s.keybinds) {
-                    keybinds.set(binds);
-                }
-                engines.set(s.engines);
-                state.settings_loaded.set(true);
+            if let Ok(saved) = loaded {
+                state.settings.load(saved);
             }
         });
     });
@@ -189,7 +147,7 @@ pub fn App() -> impl IntoView {
         });
     });
 
-    Effect::new(move |_| look::apply(&state.ui_look.get()));
+    Effect::new(move |_| look::apply(&state.settings.ui_look.get()));
     // Screen readers pronounce the page in its language, and a crash notice,
     // which can no longer read signals, words itself from it.
     Effect::new(move |_| {

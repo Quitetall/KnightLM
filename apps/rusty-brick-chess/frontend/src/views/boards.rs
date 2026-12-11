@@ -5,6 +5,7 @@ use crate::ai_api;
 use crate::i18n;
 use crate::model::BoardRef;
 use crate::views::AppState;
+use crate::views::SettingsState;
 
 /// The board strip above the board.
 ///
@@ -29,10 +30,10 @@ pub fn boards_bar(ctx: AppState) -> impl IntoView {
         board_move_target,
         boards_busy,
         boards_msg,
-        language,
         workspaces,
         ..
     } = ctx;
+    let SettingsState { language, .. } = ctx.settings;
 
     let current = move || {
         workspaces

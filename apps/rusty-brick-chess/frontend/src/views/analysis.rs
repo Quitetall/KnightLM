@@ -4,6 +4,7 @@ use crate::i18n;
 use crate::latest::{Latest, Tasks, spawn_detached};
 use crate::model::*;
 use crate::views::AppState;
+use crate::views::SettingsState;
 use crate::views::number_input::{on_number_commit, on_number_input};
 use brick_chess::scene::index_to_name;
 use leptos::prelude::*;
@@ -22,7 +23,6 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
         analysis,
         analysis_rep,
         analyzing,
-        animate_last_move,
         ann_nag,
         ann_text,
         annotating,
@@ -54,18 +54,14 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
         editor_turn,
         editor_variant,
         engine_results,
-        engines,
         eval_hover,
         evals,
         fen,
         game_detail,
         goto_sig,
-        keybinds,
-        language,
         lines,
         load_fen_sig,
         moves_text,
-        piece_animation_ms,
         play_as,
         play_uci,
         record_moves,
@@ -76,8 +72,6 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
         selected_moves,
         selected_pgn,
         selected_title,
-        settings_pieces,
-        settings_theme,
         shapes,
         show_tags,
         tag_black,
@@ -96,10 +90,20 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
         tree_current,
         tree_ply,
         variant_only,
-        vision_msg,
         vs_engine,
         ..
     } = ctx;
+    let SettingsState {
+        animate_last_move,
+        engines,
+        keybinds,
+        language,
+        piece_animation_ms,
+        settings_pieces,
+        settings_theme,
+        vision_msg,
+        ..
+    } = ctx.settings;
     let add_game_to_collection = crate::handlers::add_game_to_collection(ctx);
     let add_game_to_repertoire = crate::handlers::add_game_to_repertoire(ctx);
     let add_line_to_repertoire = crate::handlers::add_line_to_repertoire(ctx);
@@ -1449,7 +1453,6 @@ fn tree_nodes(s: AppState) -> impl Fn() -> AnyView + Copy + 'static {
         annotations,
         game_detail,
         goto_sig,
-        language,
         report,
         selected_moves,
         selected_pgn,
@@ -1458,6 +1461,7 @@ fn tree_nodes(s: AppState) -> impl Fn() -> AnyView + Copy + 'static {
         variant_only,
         ..
     } = s;
+    let SettingsState { language, .. } = s.settings;
     let select_node = crate::handlers::select_node(s);
     move || {
         let detail = game_detail.get();

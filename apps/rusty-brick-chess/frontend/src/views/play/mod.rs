@@ -552,7 +552,7 @@ impl Play {
             }
             Opponent::Ai => {
                 let key = self.setup.ai.get_untracked();
-                let default_model = self.ctx.settings_model.get_untracked();
+                let default_model = self.ctx.settings.settings_model.get_untracked();
                 let lang = self.language.get_untracked();
                 self.busy.set(true);
                 self.message.set(String::new());
@@ -577,7 +577,7 @@ impl Play {
             return;
         }
         let key = self.setup.ai.get_untracked();
-        let default_model = self.ctx.settings_model.get_untracked();
+        let default_model = self.ctx.settings.settings_model.get_untracked();
         let lang = self.language.get_untracked();
         self.busy.set(true);
         self.message.set(String::new());
@@ -894,7 +894,7 @@ impl Play {
 }
 
 pub fn play(ctx: AppState) -> impl IntoView {
-    let language = ctx.language;
+    let language = ctx.settings.language;
     let tasks = Tasks::new();
     let alive = crate::latest::alive();
     let play = Play {
@@ -1225,7 +1225,7 @@ fn premove_shown(fen: &str, uci: &str) -> Option<String> {
 /// ← → step through the game, Home and End jump to its ends (your keybinds),
 /// Esc drops a queued premove. Keys typed into a field are text.
 fn play_keys(play: Play) {
-    let keybinds = play.ctx.keybinds;
+    let keybinds = play.ctx.settings.keybinds;
     let handle = window_event_listener(leptos::ev::keydown, move |ev| {
         if ev.default_prevented() || ev.ctrl_key() || ev.meta_key() || ev.alt_key() {
             return;
@@ -1601,7 +1601,7 @@ fn ai_fields(play: Play) -> impl IntoView {
     let t = move |key: &'static str| move || i18n::t(&language.get(), key);
     let setup = play.setup;
     let models = play.models;
-    let default_model = play.ctx.settings_model;
+    let default_model = play.ctx.settings.settings_model;
     view! {
         <div class="field">
             <label class="lab" for="play-ai-model">{t("play.model")}</label>

@@ -4,15 +4,13 @@ use crate::i18n;
 use crate::latest::{Latest, Tasks};
 use crate::model::*;
 use crate::views::AppState;
+use crate::views::SettingsState;
 use crate::views::number_input::{on_number_commit, on_number_input};
 use leptos::prelude::*;
 
 pub fn practice(ctx: AppState) -> impl IntoView {
     let AppState {
-        engines,
         fen,
-        keybinds,
-        language,
         match_black,
         match_depth,
         match_epoch,
@@ -47,6 +45,12 @@ pub fn practice(ctx: AppState) -> impl IntoView {
         spar_thinking,
         ..
     } = ctx;
+    let SettingsState {
+        engines,
+        keybinds,
+        language,
+        ..
+    } = ctx.settings;
     let tasks = Tasks::new();
     let on_match_play = crate::handlers::on_match_play(ctx);
     let on_practice_move = crate::handlers::on_practice_move(ctx);

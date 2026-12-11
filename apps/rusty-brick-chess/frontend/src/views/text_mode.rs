@@ -210,7 +210,7 @@ fn move_between(before: &str, after: &str, variant: &str) -> Option<String> {
 /// The text panel shown on Analysis while text mode is on.
 pub fn panel(ctx: AppState) -> impl IntoView {
     let state = ctx;
-    let language = state.language;
+    let language = state.settings.language;
     let tr = move |key: &'static str| i18n::t(&language.get_untracked(), key).to_owned();
     let log = RwSignal::new(Vec::<(u32, String)>::new());
     let log_ref = NodeRef::<leptos::html::Ol>::new();

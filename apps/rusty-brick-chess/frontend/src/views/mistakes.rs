@@ -48,7 +48,7 @@ pub(crate) fn fetch_you(ctx: AppState, tasks: Tasks, you: RwSignal<Option<Result
     Effect::new(move |_| {
         ctx.home_refresh.track();
         ctx.accounts.track();
-        let player = ctx.profile_player.get();
+        let player = ctx.settings.profile_player.get();
         let ticket = asked.ticket();
         tasks.spawn(async move {
             let answer = api::you(player.trim()).await;
@@ -178,7 +178,7 @@ impl Solver {
     ) -> Self {
         Self {
             tasks,
-            language: ctx.language,
+            language: ctx.settings.language,
             solved,
             current,
             state: RwSignal::new(Try::Waiting),

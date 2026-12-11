@@ -3,6 +3,7 @@ use crate::board::Board;
 use crate::i18n;
 use crate::model::Tab;
 use crate::views::AppState;
+use crate::views::SettingsState;
 use crate::views::number_input::{on_number_commit, on_number_input};
 use leptos::prelude::*;
 
@@ -23,7 +24,6 @@ pub fn database(ctx: AppState) -> impl IntoView {
         games,
         import_busy,
         import_text,
-        language,
         manage_collection,
         new_collection,
         new_database,
@@ -40,6 +40,7 @@ pub fn database(ctx: AppState) -> impl IntoView {
         total,
         ..
     } = ctx;
+    let SettingsState { language, .. } = ctx.settings;
     let add_collection_clicked = crate::handlers::add_collection_clicked(ctx);
     let create_db = crate::handlers::create_db(ctx);
     let delete_collection = crate::handlers::delete_collection(ctx);

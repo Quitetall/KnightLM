@@ -2,6 +2,7 @@ use crate::i18n;
 use crate::latest::{Latest, Tasks};
 use crate::model::*;
 use crate::views::AppState;
+use crate::views::SettingsState;
 use crate::views::number_input::{on_number_commit, on_number_input};
 use leptos::prelude::*;
 
@@ -25,7 +26,7 @@ fn about(tab: Tab) -> (&'static str, &'static str) {
 }
 
 fn destinations(ctx: AppState, tabs: &'static [Tab]) -> impl IntoView {
-    let language = ctx.language;
+    let language = ctx.settings.language;
     view! {
         <div class="destination-grid hub-cards">
             {tabs.iter().map(|&tab| {
@@ -43,7 +44,7 @@ fn destinations(ctx: AppState, tabs: &'static [Tab]) -> impl IntoView {
 }
 
 pub fn hub(ctx: AppState, tab: Tab, tabs: &'static [Tab]) -> impl IntoView {
-    let language = ctx.language;
+    let language = ctx.settings.language;
     view! {
         <section class="panel destination-hub">
             <h1>{move || i18n::t(&language.get(), tab.label())}</h1>
@@ -57,13 +58,16 @@ pub fn home(ctx: AppState) -> impl IntoView {
         account_import_max,
         account_msg,
         home_recent,
-        language,
         players,
+        ..
+    } = ctx;
+    let SettingsState {
+        language,
         profile_name,
         profile_player,
         settings_status,
         ..
-    } = ctx;
+    } = ctx.settings;
     let tasks = Tasks::new();
     // The chosen player's record, fetched while Home is open. Only the newest
     // choice's answer applies, and a failed fetch is shown, not hidden.
@@ -302,9 +306,9 @@ fn account_card(
     let AppState {
         account_busy,
         accounts,
-        language,
         ..
     } = ctx;
+    let SettingsState { language, .. } = ctx.settings;
     let tr = move |key: &'static str| i18n::t(&language.get(), key);
     move || {
         let account =

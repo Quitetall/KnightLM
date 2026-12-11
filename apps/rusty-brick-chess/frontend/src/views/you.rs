@@ -46,11 +46,11 @@ struct Page {
 
 impl Page {
     fn tr(self, key: &'static str) -> &'static str {
-        i18n::t(&self.ctx.language.get(), key)
+        i18n::t(&self.ctx.settings.language.get(), key)
     }
 
     fn tf(self, key: &'static str, args: &[(&str, String)]) -> String {
-        i18n::tf(&self.ctx.language.get(), key, args)
+        i18n::tf(&self.ctx.settings.language.get(), key, args)
     }
 
     fn with_you<T>(self, f: impl FnOnce(&You) -> T) -> Option<T> {
@@ -61,7 +61,7 @@ impl Page {
     }
 
     fn review(self, id: i64, white: &str, black: &str) {
-        let lang = self.ctx.language.get_untracked();
+        let lang = self.ctx.settings.language.get_untracked();
         crate::handlers::open_review(self.ctx)((id, review_title(&lang, white, black)));
     }
 
@@ -281,7 +281,7 @@ fn result_of(game: &YourGame) -> (&'static str, String) {
 
 /// "3 best moves, 1 inaccuracy, 0 mistakes, 0 blunders" for your moves.
 fn counts_line(page: Page, counts: &LabelCounts) -> String {
-    let lang = page.ctx.language.get();
+    let lang = page.ctx.settings.language.get();
     [
         (counts.best, "you.n_best_1", "you.n_best"),
         (counts.inaccuracy, "you.n_inaccuracy_1", "you.n_inaccuracy"),
@@ -562,7 +562,7 @@ fn solver(page: Page, mistake: YourMistake, left: Memo<Vec<YourMistake>>) -> imp
                     <button class="btn" on:click={
                         let opponent = mistake.opponent.clone();
                         move |_| {
-                            let you = i18n::t(&page.ctx.language.get_untracked(), "you.you").to_owned();
+                            let you = i18n::t(&page.ctx.settings.language.get_untracked(), "you.you").to_owned();
                             let (white, black) = if mistake.as_white {
                                 (you, opponent.clone())
                             } else {
@@ -618,7 +618,7 @@ fn openings(page: Page) -> Option<impl IntoView> {
                             view! {
                                 <tr>
                                     <th scope="row">{o.name}</th>
-                                    <td>{move || i18n::side(&page.ctx.language.get(), o.as_white)}</td>
+                                    <td>{move || i18n::side(&page.ctx.settings.language.get(), o.as_white)}</td>
                                     <td class="r">{n}</td>
                                     <td class="r">{format!("{score:.0}%")}</td>
                                     <td>

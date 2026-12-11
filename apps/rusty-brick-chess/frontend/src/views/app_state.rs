@@ -32,9 +32,6 @@ pub struct AppState {
     pub renaming_ws: RwSignal<Option<u32>>,
     pub rename_text: RwSignal<String>,
     pub session_restored: RwSignal<bool>,
-    pub profile_name: RwSignal<String>,
-    pub profile_player: RwSignal<String>,
-    pub keybinds: RwSignal<Keybinds>,
     pub home_recent: RwSignal<Vec<GameSummary>>,
     pub accounts: RwSignal<Vec<AccountState>>,
     pub lichess_user_input: RwSignal<String>,
@@ -58,29 +55,8 @@ pub struct AppState {
     pub evals: RwSignal<Vec<EvalRow>>,
     pub eval_hover: RwSignal<Option<usize>>,
     pub shapes: RwSignal<Vec<Shape>>,
-    pub settings_theme: RwSignal<String>,
-    /// The app's look (`styles/tokens.css`); `crate::look` applies it to the page.
-    pub ui_look: RwSignal<String>,
-    pub settings_pieces: RwSignal<String>,
-    pub settings_light: RwSignal<String>,
-    pub settings_dark: RwSignal<String>,
-    pub settings_coords: RwSignal<bool>,
-    pub language: RwSignal<String>,
-    pub custom_sets: RwSignal<Vec<PieceSetInfo>>,
     pub cloud: RwSignal<Option<CloudEval>>,
     pub annotating: RwSignal<bool>,
-    pub piece_set_name: RwSignal<String>,
-    pub piece_set_msg: RwSignal<String>,
-    pub piece_upload_busy: RwSignal<bool>,
-    pub settings_threads: RwSignal<u32>,
-    pub settings_hash: RwSignal<u32>,
-    pub settings_syzygy: RwSignal<String>,
-    pub settings_variant_engine: RwSignal<String>,
-    pub animate_last_move: RwSignal<bool>,
-    pub sound_enabled: RwSignal<bool>,
-    pub sound_theme: RwSignal<String>,
-    pub sound_volume: RwSignal<u32>,
-    pub piece_animation_ms: RwSignal<u32>,
     pub puzzle_theme: RwSignal<String>,
     pub puzzle_themes: RwSignal<Vec<ThemeCount>>,
     pub puzzle_pgn: RwSignal<String>,
@@ -98,9 +74,6 @@ pub struct AppState {
     pub players: RwSignal<Vec<PlayerRow>>,
     pub events: RwSignal<Vec<EventRow>>,
     pub event_filter: RwSignal<Option<String>>,
-    pub engines: RwSignal<Vec<EngineEntry>>,
-    pub new_engine_name: RwSignal<String>,
-    pub new_engine_path: RwSignal<String>,
     pub show_tags: RwSignal<bool>,
     pub tag_event: RwSignal<String>,
     pub tag_site: RwSignal<String>,
@@ -135,10 +108,6 @@ pub struct AppState {
     pub variant_only: RwSignal<bool>,
     pub board_variant: RwSignal<String>,
     pub editor_variant: RwSignal<String>,
-    pub vision: RwSignal<Option<VisionStatus>>,
-    pub vision_busy: RwSignal<bool>,
-    pub vision_msg: RwSignal<String>,
-    pub sound_msg: RwSignal<String>,
     pub record_moves: RwSignal<bool>,
     pub db_list: RwSignal<Vec<DatabaseInfo>>,
     pub stats: RwSignal<Stats>,
@@ -217,12 +186,7 @@ pub struct AppState {
     pub opening: RwSignal<Option<Explorer>>,
     pub puzzle: RwSignal<Option<Puzzle>>,
     pub show_solution: RwSignal<bool>,
-    pub puzzle_rating: RwSignal<i32>,
     pub puzzle_csv: RwSignal<String>,
-    pub settings_engine: RwSignal<String>,
-    pub settings_model: RwSignal<String>,
-    pub settings_depth: RwSignal<u32>,
-    pub settings_status: RwSignal<String>,
     pub selected_moves: RwSignal<Vec<String>>,
     pub selected_title: RwSignal<String>,
     pub tree_ply: RwSignal<usize>,
@@ -244,12 +208,6 @@ pub struct AppState {
     pub console_cmd: RwSignal<String>,
     pub console_path: RwSignal<String>,
     pub console_busy: RwSignal<bool>,
-    pub engine_dialog: RwSignal<Option<usize>>,
-    pub engine_test: RwSignal<Option<EngineInfo>>,
-    pub engine_test_busy: RwSignal<bool>,
-    /// The open engine dialog's test: an answer applies only while the dialog
-    /// that asked is still open on that engine.
-    pub engine_test_load: crate::latest::Latest,
     /// Library list loads and position searches: only the newest answer is shown.
     pub library_load: crate::latest::Latest,
     pub home_refresh: RwSignal<u64>,
@@ -266,11 +224,6 @@ pub struct AppState {
     pub game_load: crate::latest::Latest,
     /// The server copy of the session: only the newest change is sent.
     pub session_save: crate::latest::Latest,
-    pub pending_settings: RwSignal<Option<api::Settings>>,
-    pub saving_settings: RwSignal<bool>,
-    /// Settings came from the server. Until they do, the signals hold
-    /// defaults, and saving them would overwrite the saved settings.
-    pub settings_loaded: RwSignal<bool>,
     /// The Analysis chat: only the reply to the newest message is shown.
     pub chat_reply: crate::latest::Latest,
     /// The engine's reply move in a game against it: a newer position or a
@@ -286,16 +239,10 @@ pub struct AppState {
     pub detailed_workspaces: RwSignal<std::collections::BTreeSet<u32>>,
     /// The board the assistant is writing to, when it is not the visible one.
     pub ai_target_board: RwSignal<Option<String>>,
+    pub settings: SettingsState,
 }
 
 impl AppState {
-    /// Whether a chat model is set: the saved Model URL, else the MODEL_URL
-    /// the server started with (/api/settings returns the one in effect). The
-    /// Assistant and Review's Ask answer only through it, or through LAMU.
-    pub fn chat_model_configured(&self) -> bool {
-        !self.settings_model.get().trim().is_empty()
-    }
-
     pub fn new() -> Self {
         let workspaces = RwSignal::new(Vec::<Workspace>::new());
         let active_ws = RwSignal::new(0u32);
@@ -334,9 +281,6 @@ impl AppState {
             renaming_ws: RwSignal::new(None::<u32>),
             rename_text: RwSignal::new(String::new()),
             session_restored: RwSignal::new(false),
-            profile_name: RwSignal::new("Player".to_string()),
-            profile_player: RwSignal::new(String::new()),
-            keybinds: RwSignal::new(Keybinds::default()),
             home_recent: RwSignal::new(Vec::<api::GameSummary>::new()),
             accounts: RwSignal::new(Vec::<api::AccountState>::new()),
             lichess_user_input: RwSignal::new(String::new()),
@@ -359,28 +303,8 @@ impl AppState {
             evals: RwSignal::new(Vec::<api::EvalRow>::new()),
             eval_hover: RwSignal::new(None::<usize>),
             shapes: RwSignal::new(Vec::<brick_chess::Shape>::new()),
-            settings_theme: RwSignal::new("look".to_string()),
-            ui_look: RwSignal::new(crate::look::current()),
-            settings_pieces: RwSignal::new("cburnett".to_string()),
-            settings_light: RwSignal::new("#eeeed2".to_string()),
-            settings_dark: RwSignal::new("#769656".to_string()),
-            settings_coords: RwSignal::new(true),
-            language: RwSignal::new("en".to_string()),
-            custom_sets: RwSignal::new(Vec::<api::PieceSetInfo>::new()),
             cloud: RwSignal::new(None::<api::CloudEval>),
             annotating: RwSignal::new(false),
-            piece_set_name: RwSignal::new(String::new()),
-            piece_set_msg: RwSignal::new(String::new()),
-            piece_upload_busy: RwSignal::new(false),
-            settings_threads: RwSignal::new(0u32),
-            settings_hash: RwSignal::new(0u32),
-            settings_syzygy: RwSignal::new(String::new()),
-            settings_variant_engine: RwSignal::new(String::new()),
-            animate_last_move: RwSignal::new(false),
-            sound_enabled: RwSignal::new(true),
-            sound_theme: RwSignal::new("sfx".to_string()),
-            sound_volume: RwSignal::new(70u32),
-            piece_animation_ms: RwSignal::new(0u32),
             puzzle_theme: RwSignal::new(String::new()),
             puzzle_themes: RwSignal::new(Vec::<api::ThemeCount>::new()),
             puzzle_pgn: RwSignal::new(String::new()),
@@ -398,9 +322,6 @@ impl AppState {
             players: RwSignal::new(Vec::<api::PlayerRow>::new()),
             events: RwSignal::new(Vec::<api::EventRow>::new()),
             event_filter: RwSignal::new(None::<String>),
-            engines: RwSignal::new(Vec::<api::EngineEntry>::new()),
-            new_engine_name: RwSignal::new(String::new()),
-            new_engine_path: RwSignal::new(String::new()),
             show_tags: RwSignal::new(false),
             tag_event: RwSignal::new(String::new()),
             tag_site: RwSignal::new(String::new()),
@@ -435,10 +356,6 @@ impl AppState {
             variant_only: RwSignal::new(false),
             board_variant,
             editor_variant: RwSignal::new("standard".to_string()),
-            vision: RwSignal::new(None::<api::VisionStatus>),
-            vision_busy: RwSignal::new(false),
-            vision_msg: RwSignal::new(String::new()),
-            sound_msg: RwSignal::new(String::new()),
             record_moves: RwSignal::new(false),
             db_list: RwSignal::new(Vec::<api::DatabaseInfo>::new()),
             stats: RwSignal::new(api::Stats::default()),
@@ -515,12 +432,7 @@ impl AppState {
             opening: RwSignal::new(None::<api::Explorer>),
             puzzle: RwSignal::new(None::<api::Puzzle>),
             show_solution: RwSignal::new(false),
-            puzzle_rating: RwSignal::new(1500i32),
             puzzle_csv: RwSignal::new(String::new()),
-            settings_engine: RwSignal::new(String::new()),
-            settings_model: RwSignal::new(String::new()),
-            settings_depth: RwSignal::new(15u32),
-            settings_status: RwSignal::new(String::new()),
             selected_moves: RwSignal::new(Vec::<String>::new()),
             selected_title: RwSignal::new(String::new()),
             tree_ply,
@@ -541,10 +453,6 @@ impl AppState {
             console_cmd: RwSignal::new(String::new()),
             console_path: RwSignal::new(String::new()),
             console_busy: RwSignal::new(false),
-            engine_dialog: RwSignal::new(None::<usize>),
-            engine_test: RwSignal::new(None::<api::EngineInfo>),
-            engine_test_busy: RwSignal::new(false),
-            engine_test_load: crate::latest::Latest::new(),
             library_load: crate::latest::Latest::new(),
             home_refresh: RwSignal::new(0_u64),
             boards_msg: RwSignal::new(String::new()),
@@ -553,9 +461,6 @@ impl AppState {
             reset_notice: RwSignal::new(None),
             game_load: crate::latest::Latest::new(),
             session_save: crate::latest::Latest::new(),
-            pending_settings: RwSignal::new(None::<api::Settings>),
-            saving_settings: RwSignal::new(false),
-            settings_loaded: RwSignal::new(false),
             chat_reply: crate::latest::Latest::new(),
             engine_reply: crate::latest::Latest::new(),
             ai_session_id: RwSignal::new(read_active_ai_session()),
@@ -563,6 +468,262 @@ impl AppState {
             opening_fen: RwSignal::new(START_FEN.to_string()),
             detailed_workspaces: RwSignal::new(std::collections::BTreeSet::new()),
             ai_target_board: RwSignal::new(None::<String>),
+            settings: SettingsState::new(crate::look::current()),
         }
+    }
+}
+
+/// The saved settings, one signal each so a view redraws only for the setting
+/// it shows, and the Settings page's working state.
+#[derive(Clone, Copy)]
+pub struct SettingsState {
+    pub settings_engine: RwSignal<String>,
+    pub settings_model: RwSignal<String>,
+    pub settings_depth: RwSignal<u32>,
+    pub settings_theme: RwSignal<String>,
+    /// The app's look (`styles/tokens.css`); `crate::look` applies it to the page.
+    pub ui_look: RwSignal<String>,
+    pub settings_pieces: RwSignal<String>,
+    pub settings_light: RwSignal<String>,
+    pub settings_dark: RwSignal<String>,
+    pub settings_coords: RwSignal<bool>,
+    pub language: RwSignal<String>,
+    pub settings_threads: RwSignal<u32>,
+    pub settings_hash: RwSignal<u32>,
+    pub settings_syzygy: RwSignal<String>,
+    pub settings_variant_engine: RwSignal<String>,
+    pub animate_last_move: RwSignal<bool>,
+    pub sound_enabled: RwSignal<bool>,
+    pub sound_theme: RwSignal<String>,
+    pub sound_volume: RwSignal<u32>,
+    pub piece_animation_ms: RwSignal<u32>,
+    pub puzzle_rating: RwSignal<i32>,
+    pub profile_name: RwSignal<String>,
+    pub profile_player: RwSignal<String>,
+    pub keybinds: RwSignal<Keybinds>,
+    pub engines: RwSignal<Vec<EngineEntry>>,
+    pub settings_status: RwSignal<String>,
+    pub pending_settings: RwSignal<Option<api::Settings>>,
+    pub saving_settings: RwSignal<bool>,
+    /// Settings came from the server. Until they do, the signals hold
+    /// defaults, and saving them would overwrite the saved settings.
+    pub settings_loaded: RwSignal<bool>,
+    pub custom_sets: RwSignal<Vec<PieceSetInfo>>,
+    pub piece_set_name: RwSignal<String>,
+    pub piece_set_msg: RwSignal<String>,
+    pub piece_upload_busy: RwSignal<bool>,
+    pub vision: RwSignal<Option<VisionStatus>>,
+    pub vision_busy: RwSignal<bool>,
+    pub vision_msg: RwSignal<String>,
+    pub sound_msg: RwSignal<String>,
+    pub new_engine_name: RwSignal<String>,
+    pub new_engine_path: RwSignal<String>,
+    pub engine_dialog: RwSignal<Option<usize>>,
+    pub engine_test: RwSignal<Option<EngineInfo>>,
+    pub engine_test_busy: RwSignal<bool>,
+    /// The open engine dialog's test: an answer applies only while the dialog
+    /// that asked is still open on that engine.
+    pub engine_test_load: crate::latest::Latest,
+}
+
+impl SettingsState {
+    /// `look` is the page's look until the saved one loads.
+    fn new(look: String) -> Self {
+        Self {
+            settings_engine: RwSignal::new(String::new()),
+            settings_model: RwSignal::new(String::new()),
+            settings_depth: RwSignal::new(15u32),
+            settings_theme: RwSignal::new("look".to_string()),
+            ui_look: RwSignal::new(look),
+            settings_pieces: RwSignal::new("cburnett".to_string()),
+            settings_light: RwSignal::new("#eeeed2".to_string()),
+            settings_dark: RwSignal::new("#769656".to_string()),
+            settings_coords: RwSignal::new(true),
+            language: RwSignal::new("en".to_string()),
+            settings_threads: RwSignal::new(0u32),
+            settings_hash: RwSignal::new(0u32),
+            settings_syzygy: RwSignal::new(String::new()),
+            settings_variant_engine: RwSignal::new(String::new()),
+            animate_last_move: RwSignal::new(false),
+            sound_enabled: RwSignal::new(true),
+            sound_theme: RwSignal::new("sfx".to_string()),
+            sound_volume: RwSignal::new(70u32),
+            piece_animation_ms: RwSignal::new(0u32),
+            puzzle_rating: RwSignal::new(1500i32),
+            profile_name: RwSignal::new("Player".to_string()),
+            profile_player: RwSignal::new(String::new()),
+            keybinds: RwSignal::new(Keybinds::default()),
+            engines: RwSignal::new(Vec::<api::EngineEntry>::new()),
+            settings_status: RwSignal::new(String::new()),
+            pending_settings: RwSignal::new(None::<api::Settings>),
+            saving_settings: RwSignal::new(false),
+            settings_loaded: RwSignal::new(false),
+            custom_sets: RwSignal::new(Vec::<api::PieceSetInfo>::new()),
+            piece_set_name: RwSignal::new(String::new()),
+            piece_set_msg: RwSignal::new(String::new()),
+            piece_upload_busy: RwSignal::new(false),
+            vision: RwSignal::new(None::<api::VisionStatus>),
+            vision_busy: RwSignal::new(false),
+            vision_msg: RwSignal::new(String::new()),
+            sound_msg: RwSignal::new(String::new()),
+            new_engine_name: RwSignal::new(String::new()),
+            new_engine_path: RwSignal::new(String::new()),
+            engine_dialog: RwSignal::new(None::<usize>),
+            engine_test: RwSignal::new(None::<api::EngineInfo>),
+            engine_test_busy: RwSignal::new(false),
+            engine_test_load: crate::latest::Latest::new(),
+        }
+    }
+
+    /// Show the settings the server holds. Every field is named, so a setting
+    /// added to `api::Settings` does not compile until it is shown here.
+    pub fn load(self, saved: api::Settings) {
+        let api::Settings {
+            engine_path,
+            model_url,
+            depth,
+            theme,
+            ui_look,
+            pieces,
+            board_light,
+            board_dark,
+            show_coords,
+            language,
+            threads,
+            hash_mb,
+            syzygy_path,
+            variant_engine_path,
+            animate_last_move,
+            sound_enabled,
+            sound_theme,
+            sound_volume,
+            piece_animation_ms,
+            puzzle_rating,
+            profile_name,
+            profile_player,
+            keybinds,
+            engines,
+        } = saved;
+        self.settings_engine.set(engine_path.unwrap_or_default());
+        self.settings_model.set(model_url.unwrap_or_default());
+        self.settings_depth.set(depth);
+        self.settings_theme.set(theme);
+        self.ui_look.set(ui_look);
+        self.settings_pieces.set(pieces);
+        self.settings_light.set(board_light);
+        self.settings_dark.set(board_dark);
+        self.settings_coords.set(show_coords);
+        self.language.set(language);
+        self.settings_threads.set(threads);
+        self.settings_hash.set(hash_mb);
+        self.settings_syzygy.set(syzygy_path.unwrap_or_default());
+        self.settings_variant_engine
+            .set(variant_engine_path.unwrap_or_default());
+        self.animate_last_move.set(animate_last_move);
+        self.sound_enabled.set(sound_enabled);
+        self.sound_theme.set(sound_theme);
+        self.sound_volume.set(sound_volume);
+        self.piece_animation_ms.set(piece_animation_ms);
+        self.puzzle_rating.set(puzzle_rating);
+        self.profile_name.set(profile_name);
+        self.profile_player.set(profile_player.unwrap_or_default());
+        if let Ok(binds) = serde_json::from_str::<Keybinds>(&keybinds) {
+            self.keybinds.set(binds);
+        }
+        self.engines.set(engines);
+        self.settings_loaded.set(true);
+    }
+
+    /// The settings as shown, to save: an empty text box unsets its setting.
+    pub fn snapshot(self) -> api::Settings {
+        let text = |v: RwSignal<String>| {
+            let v = v.get_untracked();
+            (!v.trim().is_empty()).then_some(v)
+        };
+        api::Settings {
+            engine_path: text(self.settings_engine),
+            model_url: text(self.settings_model),
+            depth: self.settings_depth.get_untracked(),
+            theme: self.settings_theme.get_untracked(),
+            ui_look: self.ui_look.get_untracked(),
+            pieces: self.settings_pieces.get_untracked(),
+            board_light: self.settings_light.get_untracked(),
+            board_dark: self.settings_dark.get_untracked(),
+            show_coords: self.settings_coords.get_untracked(),
+            language: self.language.get_untracked(),
+            threads: self.settings_threads.get_untracked(),
+            hash_mb: self.settings_hash.get_untracked(),
+            syzygy_path: text(self.settings_syzygy),
+            variant_engine_path: text(self.settings_variant_engine),
+            animate_last_move: self.animate_last_move.get_untracked(),
+            sound_enabled: self.sound_enabled.get_untracked(),
+            sound_theme: self.sound_theme.get_untracked(),
+            sound_volume: self.sound_volume.get_untracked(),
+            piece_animation_ms: self.piece_animation_ms.get_untracked(),
+            puzzle_rating: self.puzzle_rating.get_untracked(),
+            profile_name: self.profile_name.get_untracked(),
+            profile_player: text(self.profile_player),
+            keybinds: serde_json::to_string(&self.keybinds.get_untracked()).unwrap_or_default(),
+            engines: self.engines.get_untracked(),
+        }
+    }
+
+    /// Whether a chat model is set: the saved Model URL, else the MODEL_URL
+    /// the server started with (/api/settings returns the one in effect). The
+    /// Assistant and Review's Ask answer only through it, or through LAMU.
+    pub fn chat_model_configured(&self) -> bool {
+        !self.settings_model.get().trim().is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SettingsState;
+    use crate::board::Keybinds;
+    use leptos::prelude::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_settings_shown_are_the_settings_saved() {
+        Owner::new().with(|| {
+            let keybinds = Keybinds {
+                previous: "j".into(),
+                next: "k".into(),
+                start: "g".into(),
+                end: "G".into(),
+                flip: "f".into(),
+            };
+            // A different value in every field, so one loaded into another's
+            // signal comes back in the wrong place.
+            let saved: crate::api::Settings = serde_json::from_value(json!({
+                "engine_path": "/bin/sf", "model_url": "http://model", "depth": 21,
+                "theme": "custom", "ui_look": "hall", "pieces": "alpha",
+                "board_light": "#111111", "board_dark": "#222222", "show_coords": false,
+                "language": "es", "threads": 3, "hash_mb": 64, "syzygy_path": "/tb",
+                "variant_engine_path": "/bin/fsf", "animate_last_move": true,
+                "sound_enabled": false, "sound_theme": "wood", "sound_volume": 40,
+                "piece_animation_ms": 120, "puzzle_rating": 1720, "profile_name": "Ann",
+                "profile_player": "ann",
+                "keybinds": serde_json::to_string(&keybinds).expect("keybinds"),
+                "engines": [{"name": "sf", "path": "/bin/sf", "options": {"Threads": "2"}}],
+            }))
+            .expect("the server's settings");
+            let settings = SettingsState::new("deep".into());
+            settings.load(saved.clone());
+            assert!(settings.settings_loaded.get_untracked());
+            let shown = settings.snapshot();
+            assert_eq!(
+                serde_json::to_value(&shown).expect("shown"),
+                serde_json::to_value(&saved).expect("saved")
+            );
+            assert_eq!(shown.puzzle_rating, 1720);
+
+            settings.profile_player.set("  ".into());
+            assert_eq!(
+                settings.snapshot().profile_player,
+                None,
+                "a blank box unsets"
+            );
+        });
     }
 }

@@ -5,6 +5,7 @@ use leptos::prelude::*;
 
 use crate::model::*;
 use crate::views::AppState;
+use crate::views::SettingsState;
 use crate::{api, i18n};
 
 // --- workspaces: one persisted board per analysed game -----------------
@@ -658,7 +659,7 @@ pub(crate) fn create_analysis_workspace(
 }
 
 pub(crate) fn new_workspace(s: AppState) -> impl Fn() + Copy + 'static {
-    let AppState { language, .. } = s;
+    let SettingsState { language, .. } = s.settings;
     let create_analysis_workspace = crate::handlers::create_analysis_workspace(s);
     move || {
         create_analysis_workspace(
@@ -687,11 +688,11 @@ pub(crate) fn open_study_board(
 pub(crate) fn pin_session(s: AppState) -> impl Fn(String) + Copy + 'static {
     let AppState {
         active_ws,
-        language,
         tab,
         workspaces,
         ..
     } = s;
+    let SettingsState { language, .. } = s.settings;
     let save_workspace = crate::handlers::save_workspace(s);
     move |session_id: String| {
         save_workspace();
@@ -733,11 +734,11 @@ pub(crate) fn pin_session(s: AppState) -> impl Fn(String) + Copy + 'static {
 pub(crate) fn open_page_tab(s: AppState) -> impl Fn(WorkspaceKind) + Copy + 'static {
     let AppState {
         active_ws,
-        language,
         tab,
         workspaces,
         ..
     } = s;
+    let SettingsState { language, .. } = s.settings;
     let save_workspace = crate::handlers::save_workspace(s);
     move |kind: WorkspaceKind| {
         save_workspace();
@@ -929,7 +930,6 @@ pub(crate) fn open_game_at(s: AppState) -> impl Fn((api::GameSummary, usize)) + 
         board_variant,
         editor_variant,
         goto_sig,
-        language,
         selected_game_id,
         selected_moves,
         selected_pgn,
@@ -940,6 +940,7 @@ pub(crate) fn open_game_at(s: AppState) -> impl Fn((api::GameSummary, usize)) + 
         variant_only,
         ..
     } = s;
+    let SettingsState { language, .. } = s.settings;
     let remember_workspace = crate::handlers::remember_workspace(s);
     let save_workspace = crate::handlers::save_workspace(s);
     move |(g, ply): (api::GameSummary, usize)| {
@@ -1016,11 +1017,11 @@ pub(crate) fn has_unsaved_moves(ws: &Workspace) -> bool {
 pub(crate) fn new_blank_tab(s: AppState) -> impl Fn() + Copy + 'static {
     let AppState {
         active_ws,
-        language,
         tab,
         workspaces,
         ..
     } = s;
+    let SettingsState { language, .. } = s.settings;
     let save_workspace = crate::handlers::save_workspace(s);
     move || {
         save_workspace();

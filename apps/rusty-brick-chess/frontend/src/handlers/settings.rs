@@ -6,75 +6,27 @@ use wasm_bindgen::JsCast;
 
 use crate::model::*;
 use crate::views::AppState;
+use crate::views::SettingsState;
 use crate::{api, i18n};
 use leptos::ev::MouseEvent;
 
 pub(crate) fn persist_settings(s: AppState) -> impl Fn() + Copy + 'static {
-    let AppState {
-        animate_last_move,
-        engines,
-        keybinds,
+    let SettingsState {
         language,
         pending_settings,
-        piece_animation_ms,
-        profile_name,
-        profile_player,
         puzzle_rating,
         saving_settings,
         settings_loaded,
-        settings_coords,
-        settings_dark,
-        settings_depth,
-        settings_engine,
-        settings_hash,
-        settings_light,
-        settings_model,
-        settings_pieces,
         settings_status,
-        settings_syzygy,
-        settings_theme,
-        settings_threads,
-        settings_variant_engine,
-        sound_enabled,
-        sound_theme,
-        sound_volume,
-        ui_look,
         ..
-    } = s;
+    } = s.settings;
     move || {
         if !settings_loaded.get_untracked() {
             settings_status
                 .set(i18n::t(&language.get_untracked(), "status.settings_unloaded").into());
             return;
         }
-        let text = |v: String| (!v.trim().is_empty()).then_some(v);
-        let settings = api::Settings {
-            engine_path: text(settings_engine.get_untracked()),
-            model_url: text(settings_model.get_untracked()),
-            depth: settings_depth.get_untracked(),
-            theme: settings_theme.get_untracked(),
-            ui_look: ui_look.get_untracked(),
-            pieces: settings_pieces.get_untracked(),
-            board_light: settings_light.get_untracked(),
-            board_dark: settings_dark.get_untracked(),
-            show_coords: settings_coords.get_untracked(),
-            language: language.get_untracked(),
-            threads: settings_threads.get_untracked(),
-            hash_mb: settings_hash.get_untracked(),
-            syzygy_path: text(settings_syzygy.get_untracked()),
-            variant_engine_path: text(settings_variant_engine.get_untracked()),
-            animate_last_move: animate_last_move.get_untracked(),
-            sound_enabled: sound_enabled.get_untracked(),
-            sound_theme: sound_theme.get_untracked(),
-            sound_volume: sound_volume.get_untracked(),
-            piece_animation_ms: piece_animation_ms.get_untracked(),
-            puzzle_rating: puzzle_rating.get_untracked(),
-            profile_name: profile_name.get_untracked(),
-            profile_player: text(profile_player.get_untracked()),
-            keybinds: serde_json::to_string(&keybinds.get_untracked()).unwrap_or_default(),
-            engines: engines.get_untracked(),
-        };
-        pending_settings.set(Some(settings));
+        pending_settings.set(Some(s.settings.snapshot()));
         if saving_settings.get_untracked() {
             return;
         }
@@ -124,9 +76,9 @@ pub(crate) fn console_start(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Co
         console_name,
         console_path,
         console_running,
-        engines,
         ..
     } = s;
+    let SettingsState { engines, .. } = s.settings;
     move |_: leptos::ev::MouseEvent| {
         let path = {
             let selected = console_path.get_untracked();
@@ -222,7 +174,7 @@ pub(crate) fn console_send(s: AppState) -> impl Fn() + Copy + 'static {
 }
 
 pub(crate) fn upload_piece_set(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + 'static {
-    let AppState {
+    let SettingsState {
         custom_sets,
         language,
         piece_set_msg,
@@ -230,7 +182,7 @@ pub(crate) fn upload_piece_set(s: AppState) -> impl Fn(leptos::ev::Event) + Copy
         piece_upload_busy,
         settings_pieces,
         ..
-    } = s;
+    } = s.settings;
     let persist_settings = crate::handlers::persist_settings(s);
     move |ev: leptos::ev::Event| {
         let Some(input) = ev
@@ -355,7 +307,7 @@ pub(crate) fn upload_piece_set(s: AppState) -> impl Fn(leptos::ev::Event) + Copy
 pub(crate) fn set_engine_option(
     s: AppState,
 ) -> impl Fn(usize, &'static str, String) + Copy + 'static {
-    let AppState { engines, .. } = s;
+    let SettingsState { engines, .. } = s.settings;
     move |index: usize, key: &'static str, value: String| {
         engines.update(|list| {
             if let Some(entry) = list.get_mut(index) {
@@ -370,14 +322,14 @@ pub(crate) fn set_engine_option(
 }
 
 pub(crate) fn run_engine_test(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
-    let AppState {
+    let SettingsState {
         engine_dialog,
         engine_test,
         engine_test_busy,
         engine_test_load,
         engines,
         ..
-    } = s;
+    } = s.settings;
     move |_| {
         let Some(index) = engine_dialog.get_untracked() else {
             return;
@@ -414,12 +366,12 @@ pub(crate) fn run_engine_test(s: AppState) -> impl Fn(MouseEvent) + Copy + 'stat
 }
 
 pub(crate) fn add_engine(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
-    let AppState {
+    let SettingsState {
         engines,
         new_engine_name,
         new_engine_path,
         ..
-    } = s;
+    } = s.settings;
     let persist_settings = crate::handlers::persist_settings(s);
     move |_| {
         let name = new_engine_name.get();
@@ -444,13 +396,13 @@ pub(crate) fn add_engine(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
 }
 
 pub(crate) fn download_vision(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
-    let AppState {
+    let SettingsState {
         language,
         vision,
         vision_busy,
         vision_msg,
         ..
-    } = s;
+    } = s.settings;
     move |_| {
         vision_busy.set(true);
         vision_msg.set(i18n::t(&language.get(), "status.d32").into());
@@ -476,10 +428,13 @@ pub(crate) fn scan_image(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + 'st
         editor_pieces,
         editor_turn,
         editor_variant,
+        ..
+    } = s;
+    let SettingsState {
         language,
         vision_msg,
         ..
-    } = s;
+    } = s.settings;
     move |ev: leptos::ev::Event| {
         let Some(input) = ev
             .current_target()
@@ -528,12 +483,12 @@ pub(crate) fn scan_image(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + 'st
 }
 
 pub(crate) fn upload_sound(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + 'static {
-    let AppState {
+    let SettingsState {
         language,
         sound_msg,
         sound_theme,
         ..
-    } = s;
+    } = s.settings;
     move |ev: leptos::ev::Event| {
         let Some(input) = ev
             .current_target()
@@ -575,7 +530,7 @@ pub(crate) fn upload_sound(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + '
 
 /// Switches the app's look and saves it; a failed save is told in `report`.
 pub(crate) fn set_look(s: AppState, look: String, report: RwSignal<String>) {
-    s.ui_look.set(look.clone());
+    s.settings.ui_look.set(look.clone());
     spawn_detached(async move {
         if let Err(error) = api::save_ui_look(&look).await {
             report.set(error);

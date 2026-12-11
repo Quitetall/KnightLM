@@ -6,14 +6,12 @@ use leptos::prelude::*;
 use crate::i18n;
 use crate::model::{Tab, WorkspaceKind};
 use crate::views::AppState;
+use crate::views::SettingsState;
 use crate::views::icons::icon;
 
 pub fn new_tab(ctx: AppState) -> impl IntoView {
-    let AppState {
-        home_recent,
-        language,
-        ..
-    } = ctx;
+    let AppState { home_recent, .. } = ctx;
+    let SettingsState { language, .. } = ctx.settings;
     let tr = move |key: &'static str| i18n::t(&language.get(), key);
     let cards = [
         (
