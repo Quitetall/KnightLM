@@ -1,6 +1,5 @@
-use std::sync::PoisonError;
-
 use super::*;
+use crate::api::lock;
 
 /// A new session. Its scopes are granted through `PUT /permissions` and its
 /// board through `POST /target`, where they are checked.
@@ -219,9 +218,7 @@ pub async fn send_ai_turn(
     // away (a closed tab, a reload) is dropped by the server; run inline, the
     // model's answer was then never stored and the session showed a question
     // with no reply. Now the answer is stored and shown next time.
-    tokio::spawn(run_ai_turn(state, id, body))
-        .await
-        .map_err(|error| ApiError::Internal(anyhow::anyhow!(error)))?
+    tokio::spawn(run_ai_turn(state, id, body)).await?
 }
 
 /// The one running turn of a session, and the token `POST /cancel` stops it
@@ -243,7 +240,7 @@ impl TurnSlot {
         key: &str,
         cancel: rbc_ai::provider::Cancellation,
     ) -> Result<Self, ApiError> {
-        let mut map = registry.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut map = lock(registry);
         if map.contains_key(key) {
             return Err(ApiError::Conflict(
                 "A reply is already being written in this session. Wait for it, or stop it first."
@@ -262,10 +259,7 @@ impl Drop for TurnSlot {
     fn drop(&mut self) {
         // The map holds plain data, so a poisoned lock still frees the slot;
         // otherwise the session would refuse every later turn.
-        self.registry
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.key);
+        lock(&self.registry).remove(&self.key);
     }
 }
 
@@ -695,7 +689,7 @@ mod turn_slot_tests {
         let slot = TurnSlot::claim(&registry, "s", rbc_ai::provider::Cancellation::new())
             .expect("claimed despite the poison");
         drop(slot);
-        let map = registry.lock().unwrap_or_else(PoisonError::into_inner);
+        let map = lock(&registry);
         assert!(!map.contains_key("s"), "the slot was freed");
     }
 }

@@ -1,34 +1,14 @@
 //! `/api/you`: your record, openings and mistakes, from your own games only.
 
-use axum::body::Body;
-use axum::http::Request;
-use http_body_util::BodyExt;
-use serde_json::{Value, json};
-use tower::ServiceExt;
+mod common;
 
-fn state() -> rusty_brick_chess::api::AppState {
-    rusty_brick_chess::api::AppState {
-        tournament_actions: Default::default(),
-        db: rbc_db::Db::open_memory().expect("memory database"),
-        db_dir: std::env::temp_dir(),
-        data_dir: std::env::temp_dir(),
-        engine_path: None,
-        model_url: None,
-        default_depth: 8,
-        console: Default::default(),
-        turn_cancels: Default::default(),
-        lamu_child: Default::default(),
-    }
-}
+use common::state;
+use serde_json::{Value, json};
 
 async fn you(state: &rusty_brick_chess::api::AppState) -> Value {
-    let response = rusty_brick_chess::router(state.clone())
-        .oneshot(Request::get("/api/you").body(Body::empty()).unwrap())
-        .await
-        .unwrap();
-    assert!(response.status().is_success());
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    serde_json::from_slice(&bytes).unwrap()
+    let (status, body) = common::call(state, "GET", "/api/you", None).await;
+    assert!(status.is_success(), "{body}");
+    body
 }
 
 fn add(

@@ -14,10 +14,8 @@ use axum::{
     },
 };
 use serde_json::{Value, json};
-use std::sync::PoisonError;
 
-use crate::api::blocking;
-use crate::api::{ApiError, AppState};
+use crate::api::{ApiError, AppState, blocking, lock};
 
 /// The setting the token lives under. Generated on first use.
 const TOKEN_KEY: &str = "mcp_token";
@@ -101,7 +99,7 @@ impl RateLimiter {
     /// Whether this client may make another call now.
     pub fn allow(&self, client: &str) -> bool {
         let now = std::time::Instant::now();
-        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut seen = lock(&self.seen);
         // Forget clients that have been quiet for a window, so the map does
         // not grow with every client that ever connected.
         seen.retain(|_, (started, _)| now.duration_since(*started) < self.window);
@@ -118,10 +116,7 @@ impl RateLimiter {
 
     /// How many clients are inside the current window.
     pub fn connections(&self) -> usize {
-        self.seen
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len()
+        lock(&self.seen).len()
     }
 }
 
@@ -197,10 +192,7 @@ pub async fn mcp_config(
         .get(HOST)
         .and_then(|host| host.to_str().ok())
         .filter(|host| !host.is_empty())
-        .map_or_else(
-            || std::env::var("RBC_ADDR").unwrap_or_else(|_| "127.0.0.1:8090".into()),
-            str::to_owned,
-        );
+        .map_or_else(crate::addr_from_env, str::to_owned);
     Ok(Json(json!({
         "http": format!("http://{addr}/mcp"),
         "stdio": "rusty-brick-chess mcp",
@@ -548,18 +540,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_forwarded_for_header_or_a_new_port_buys_no_fresh_budget() {
-        let state = AppState {
-            db: db(),
-            db_dir: std::env::temp_dir(),
-            data_dir: std::env::temp_dir(),
-            engine_path: None,
-            model_url: None,
-            default_depth: 12,
-            console: Default::default(),
-            turn_cancels: Default::default(),
-            lamu_child: Default::default(),
-            tournament_actions: Default::default(),
-        };
+        let state = AppState::new(db(), std::env::temp_dir(), std::env::temp_dir());
         let token = ensure_token(&state.db).expect("token");
         let mut answers = Vec::new();
         for i in 0..=REQUESTS_PER_MINUTE {

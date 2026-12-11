@@ -481,22 +481,13 @@ pub fn state_from_env() -> anyhow::Result<(api::AppState, String)> {
     let db_dir = db_dir_from_env();
     let data_dir = data_dir_from_env();
     std::fs::create_dir_all(&data_dir)?;
-    let state = api::AppState {
-        db,
-        db_dir,
-        data_dir,
-        // STOCKFISH_PATH, else the Stockfish the installer ships, else none.
-        engine_path: engine_locate::resolve_here(None).map(|e| e.path.display().to_string()),
-        model_url: std::env::var("MODEL_URL").ok(),
-        default_depth: std::env::var("RBC_DEPTH")
-            .ok()
-            .and_then(|d| d.parse().ok())
-            .unwrap_or(15),
-        console: std::sync::Arc::new(std::sync::Mutex::new(None)),
-        turn_cancels: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
-        lamu_child: Default::default(),
-        tournament_actions: Default::default(),
-    };
+    let mut state = api::AppState::new(db, db_dir, data_dir);
+    // STOCKFISH_PATH, else the Stockfish the installer ships, else none.
+    state.engine_path = engine_locate::resolve_here(None).map(|e| e.path.display().to_string());
+    state.model_url = std::env::var("MODEL_URL").ok();
+    if let Some(depth) = std::env::var("RBC_DEPTH").ok().and_then(|d| d.parse().ok()) {
+        state.default_depth = depth;
+    }
     Ok((state, db_path))
 }
 

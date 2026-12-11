@@ -135,12 +135,7 @@ pub async fn cancel_ai_turn(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let cancel = state
-        .turn_cancels
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&id)
-        .cloned();
+    let cancel = crate::api::lock(&state.turn_cancels).get(&id).cloned();
     let cancelled = match cancel {
         Some(cancel) => {
             cancel.cancel();

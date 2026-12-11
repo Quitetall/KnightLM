@@ -8,13 +8,6 @@ pub struct StreamQuery {
     pub after: Option<u64>,
 }
 
-/// `GET /api/ai/sessions/{id}/stream?after=<event id>`
-///
-/// Server-sent events carrying the normalized turn stream. The `id:` of each
-/// event is its cursor, so a browser `EventSource` reconnects with
-/// `Last-Event-ID` and only receives what it missed. Events are read from the
-/// stored log rather than pushed from the running turn, which means a client
-/// that connects late, or reconnects after a drop, sees exactly the same stream.
 /// Where a stream starts: after the later of `?after=` and the browser's
 /// `Last-Event-ID`. An `EventSource` reconnects to the URL it was opened with,
 /// so `?after=` alone replayed everything since the first connect and the
@@ -30,6 +23,13 @@ fn resume_cursor(after: Option<u64>, headers: &axum::http::HeaderMap) -> Option<
     }
 }
 
+/// `GET /api/ai/sessions/{id}/stream?after=<event id>`
+///
+/// Server-sent events carrying the normalized turn stream. The `id:` of each
+/// event is its cursor, so a browser `EventSource` reconnects with
+/// `Last-Event-ID` and only receives what it missed. Events are read from the
+/// stored log rather than pushed from the running turn, which means a client
+/// that connects late, or reconnects after a drop, sees exactly the same stream.
 pub async fn stream_ai_session(
     State(state): State<AppState>,
     Path(id): Path<String>,

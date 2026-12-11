@@ -74,6 +74,23 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// A state over `db` with no engine, no model and nothing running, that
+    /// analyses to depth 15 unless asked otherwise.
+    pub fn new(db: Db, db_dir: std::path::PathBuf, data_dir: std::path::PathBuf) -> Self {
+        Self {
+            db,
+            db_dir,
+            data_dir,
+            engine_path: None,
+            model_url: None,
+            lamu_child: Default::default(),
+            tournament_actions: Default::default(),
+            default_depth: 15,
+            console: Default::default(),
+            turn_cancels: Default::default(),
+        }
+    }
+
     /// Database work, on the blocking pool: a call can wait on the one
     /// connection behind an import or a migration, and an async worker must not.
     pub(crate) async fn with_db<T: Send + 'static>(
@@ -94,9 +111,7 @@ impl AppState {
 pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, ApiError> {
-    tokio::task::spawn_blocking(work)
-        .await
-        .map_err(|error| ApiError::Internal(anyhow::Error::new(error).context("internal error")))
+    Ok(tokio::task::spawn_blocking(work).await?)
 }
 
 #[derive(Debug)]
@@ -200,8 +215,8 @@ impl From<std::io::Error> for ApiError {
     }
 }
 
-/// Work on the blocking pool that panicked, as [`panic_response`] answers a
-/// handler that did: the client reads a fixed message, the log the payload.
+/// A task that panicked, as [`panic_response`] answers a handler that did: the
+/// client reads a fixed message, the log the payload.
 impl From<tokio::task::JoinError> for ApiError {
     fn from(e: tokio::task::JoinError) -> Self {
         ApiError::Internal(anyhow::Error::new(e).context("internal error"))
@@ -472,18 +487,11 @@ mod tests {
     }
 
     fn test_state() -> AppState {
-        AppState {
-            db: Db::open_memory().unwrap(),
-            db_dir: std::env::temp_dir(),
-            data_dir: std::env::temp_dir(),
-            engine_path: None,
-            model_url: None,
-            lamu_child: Default::default(),
-            tournament_actions: Default::default(),
-            default_depth: 1,
-            console: Default::default(),
-            turn_cancels: Default::default(),
-        }
+        AppState::new(
+            Db::open_memory().unwrap(),
+            std::env::temp_dir(),
+            std::env::temp_dir(),
+        )
     }
 
     /// A panicking handler, or database work it started, answers 500 in the

@@ -2,52 +2,11 @@
 //! `{"error"}` for the caller's mistakes, never a 500 that carries internal
 //! text. None of these reach the network or an engine.
 
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use http_body_util::BodyExt;
+mod common;
+
+use axum::http::StatusCode;
+use common::{call, state};
 use serde_json::{Value, json};
-use tower::ServiceExt;
-
-fn state() -> rusty_brick_chess::api::AppState {
-    rusty_brick_chess::api::AppState {
-        tournament_actions: Default::default(),
-        db: rbc_db::Db::open_memory().expect("memory database"),
-        db_dir: std::env::temp_dir(),
-        data_dir: std::env::temp_dir(),
-        engine_path: None,
-        model_url: None,
-        default_depth: 12,
-        console: Default::default(),
-        turn_cancels: Default::default(),
-        lamu_child: Default::default(),
-    }
-}
-
-async fn call(
-    state: &rusty_brick_chess::api::AppState,
-    method: &str,
-    path: &str,
-    body: Option<Value>,
-) -> (StatusCode, Value) {
-    let request = Request::builder().method(method).uri(path);
-    let request = match body {
-        Some(json) => request
-            .header("content-type", "application/json")
-            .body(Body::from(json.to_string())),
-        None => request.body(Body::empty()),
-    };
-    let response = rusty_brick_chess::router(state.clone())
-        .oneshot(request.unwrap())
-        .await
-        .unwrap();
-    let status = response.status();
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let text = String::from_utf8_lossy(&bytes).to_string();
-    (
-        status,
-        serde_json::from_str(&text).unwrap_or(Value::String(text)),
-    )
-}
 
 #[tokio::test]
 async fn a_database_name_that_leaves_the_folder_is_refused() {
@@ -96,7 +55,7 @@ async fn a_refused_setting_saves_nothing() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{reply}");
     }
     let (_, settings) = call(&state, "GET", "/api/settings", None).await;
-    assert_eq!(settings["depth"], 12, "{settings}");
+    assert_eq!(settings["depth"], 15, "{settings}");
     assert_eq!(settings["engine_path"], Value::Null, "{settings}");
 
     let (status, saved) = call(
@@ -110,6 +69,44 @@ async fn a_refused_setting_saves_nothing() {
     assert_eq!(saved["depth"], 9);
     assert_eq!(saved["ui_look"], "hall");
     assert_eq!(saved["sound_volume"], 100);
+}
+
+/// The settings page sends null for a setting it leaves alone and "" for one
+/// the person cleared.
+#[tokio::test]
+async fn a_null_setting_is_kept_and_an_empty_one_is_unset() {
+    let state = state();
+    let names = [
+        "engine_path",
+        "model_url",
+        "syzygy_path",
+        "variant_engine_path",
+        "profile_player",
+    ];
+    let every = |value: fn(&str) -> Value| {
+        Value::Object(
+            names
+                .iter()
+                .map(|&name| (name.into(), value(name)))
+                .collect(),
+        )
+    };
+    let (status, saved) = call(
+        &state,
+        "PUT",
+        "/api/settings",
+        Some(every(|name| json!(name))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let (status, kept) = call(&state, "PUT", "/api/settings", Some(every(|_| Value::Null))).await;
+    assert_eq!(status, StatusCode::OK, "{kept}");
+    let (status, unset) = call(&state, "PUT", "/api/settings", Some(every(|_| json!("")))).await;
+    assert_eq!(status, StatusCode::OK, "{unset}");
+    for name in names {
+        assert_eq!(kept[name], name, "{kept}");
+        assert_eq!(unset[name], Value::Null, "{unset}");
+    }
 }
 
 #[tokio::test]

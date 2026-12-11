@@ -14,18 +14,11 @@ use tower::ServiceExt;
 
 /// A state over a new in-memory database, with no engine and no model.
 pub fn state() -> AppState {
-    AppState {
-        db: rbc_db::Db::open_memory().expect("memory database"),
-        db_dir: std::env::temp_dir(),
-        data_dir: std::env::temp_dir(),
-        engine_path: None,
-        model_url: None,
-        default_depth: 12,
-        console: Default::default(),
-        turn_cancels: Default::default(),
-        lamu_child: Default::default(),
-        tournament_actions: Default::default(),
-    }
+    AppState::new(
+        rbc_db::Db::open_memory().expect("memory database"),
+        std::env::temp_dir(),
+        std::env::temp_dir(),
+    )
 }
 
 /// One request through the router: the status, and the answer as JSON, or as
