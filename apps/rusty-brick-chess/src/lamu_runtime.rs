@@ -97,6 +97,12 @@ pub(crate) async fn ensure_runtime(child: &Mutex<Option<Child>>) -> Result<Strin
     Ok(format!("{origin}/v1"))
 }
 
+/// A LAMU failure as the client sees it: a separate service on this computer
+/// failed, and its message says what to do about it.
+pub(crate) fn upstream(error: anyhow::Error) -> ApiError {
+    ApiError::Upstream(error.to_string())
+}
+
 /// LAMU owns model residency, but its chat gateway does not forward grammar.
 pub(crate) async fn knightlm_move_endpoint(child: &Mutex<Option<Child>>) -> Result<String> {
     let base = ensure_runtime(child).await?;
@@ -157,14 +163,14 @@ pub(crate) async fn manage_model(
         ));
     }
     let base = if action == "load" {
-        ensure_runtime(&state.lamu_child).await?
+        ensure_runtime(&state.lamu_child).await.map_err(upstream)?
     } else {
         base_url()?
     };
     tokio::task::spawn_blocking(move || {
         model_action(&base, &action, &selection.model)
             .map(Json)
-            .map_err(|error| ApiError::BadRequest(error.to_string()))
+            .map_err(upstream)
     })
     .await
     .context("LAMU model management task failed")?
