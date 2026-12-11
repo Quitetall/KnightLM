@@ -59,7 +59,7 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
                     puzzle_solution.set(ucis);
                     puzzle_san.set(sans.clone());
                     puzzle_step.set(start_ply);
-                    puzzle_state.set(String::new());
+                    puzzle_state.set(PuzzleState::Waiting);
                     puzzle_recorded.set(false);
                     puzzle_delta.set(None);
                     show_solution.set(false);
@@ -81,7 +81,7 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
         let ucis = puzzle_solution.get_untracked();
         let has_setup = ucis.len() > 1;
         puzzle_step.set(usize::from(has_setup));
-        puzzle_state.set(String::new());
+        puzzle_state.set(PuzzleState::Waiting);
         puzzle_recorded.set(false);
         puzzle_delta.set(None);
         let upto = if has_setup { 1 } else { 0 };
@@ -108,7 +108,7 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
             }
             puzzle_step.set(next);
             if next >= solution.len() {
-                puzzle_state.set("solved".into());
+                puzzle_state.set(PuzzleState::Solved);
                 let id = p.id.clone();
                 let rating = p.rating;
                 if !puzzle_recorded.get_untracked() {
@@ -125,10 +125,10 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
                     });
                 }
             } else {
-                puzzle_state.set("correct".into());
+                puzzle_state.set(PuzzleState::Correct);
             }
         } else {
-            puzzle_state.set("wrong".into());
+            puzzle_state.set(PuzzleState::Wrong);
             let id = p.id.clone();
             let rating = p.rating;
             if !puzzle_recorded.get_untracked() {
@@ -147,14 +147,14 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
         }
     };
 
-    let feedback = move || match puzzle_state.get().as_str() {
-        "correct" => i18n::t(&language.get(), "puzzles.correct").to_owned(),
-        "wrong" => i18n::tf(
+    let feedback = move || match puzzle_state.get() {
+        PuzzleState::Correct => i18n::t(&language.get(), "puzzles.correct").to_owned(),
+        PuzzleState::Wrong => i18n::tf(
             &language.get(),
             "puzzles.wrong",
             &[("line", puzzle_san.get().join(" "))],
         ),
-        "solved" => match puzzle_delta.get() {
+        PuzzleState::Solved => match puzzle_delta.get() {
             Some((before, after)) => i18n::tf(
                 &language.get(),
                 "puzzles.solved_rating",
@@ -162,7 +162,7 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
             ),
             None => i18n::t(&language.get(), "puzzles.solved").to_owned(),
         },
-        _ => String::new(),
+        PuzzleState::Waiting => String::new(),
     };
     // A hint marks the piece that moves next in the solution.
     let hint = RwSignal::new(false);
@@ -276,12 +276,12 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
                                         (!msg.is_empty()).then(|| view! {
                                             <div role="status" class=format!(
                                                 "puzzle-feedback {}",
-                                                puzzle_state.get(),
+                                                puzzle_state.get().as_str(),
                                             )>{msg}</div>
                                         })
                                     }}
                                     <div class="row-btns">
-                                        <button class="hint" disabled=move || puzzle_state.get() == "solved"
+                                        <button class="hint" disabled=move || puzzle_state.get() == PuzzleState::Solved
                                             on:click=move |_| hint.set(true)>{move || tr("puzzles.hint")}</button>
                                         <button on:click=move |_| show_solution.update(|v| *v = !*v)>
                                             {move || {

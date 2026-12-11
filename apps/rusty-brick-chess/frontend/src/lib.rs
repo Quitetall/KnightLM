@@ -1052,7 +1052,7 @@ pub fn App() -> impl IntoView {
                                     {move || i18n::t(&language.get(), "settings.configure")}
                                 </button>
                                 <button on:click=move |_| {
-                                    practice_mode.set("engine".into());
+                                    practice_mode.set(PracticeMode::Engine);
                                     switch_tab(Tab::Practice);
                                 }>{move || i18n::t(&language.get(), "practice.match")}</button>
                                 <button on:click=move |_| switch_tab(Tab::Play)>

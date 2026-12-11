@@ -103,6 +103,52 @@ pub struct AnalysisPosition {
     pub node: String,
 }
 
+/// What the Practice page trains.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PracticeMode {
+    Guess,
+    Spar,
+    Engine,
+}
+
+/// What the Openings page shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum OpeningMode {
+    Explorer,
+    Repertoire,
+}
+
+impl OpeningMode {
+    /// The name the stylesheet knows it by.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Explorer => "explorer",
+            Self::Repertoire => "repertoire",
+        }
+    }
+}
+
+/// How the puzzle on the board is going.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PuzzleState {
+    Waiting,
+    Correct,
+    Wrong,
+    Solved,
+}
+
+impl PuzzleState {
+    /// The name the stylesheet knows it by.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Waiting => "",
+            Self::Correct => "correct",
+            Self::Wrong => "wrong",
+            Self::Solved => "solved",
+        }
+    }
+}
+
 /// What a workspace tab shows. Saved in the session, and sent to the server,
 /// as `as_str`; a name this version does not know is an analysis tab.
 #[derive(

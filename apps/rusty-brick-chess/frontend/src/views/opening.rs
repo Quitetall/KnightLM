@@ -345,8 +345,8 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
                         }
                     })
             }}
-            <div class="opening-layout" data-mode=move || opening_mode.get()>
-            <div class="opening-board" hidden=move || opening_mode.get() != "explorer" || rep_card.with(Option::is_some)>
+            <div class="opening-layout" data-mode=move || opening_mode.get().as_str()>
+            <div class="opening-board" hidden=move || opening_mode.get() != OpeningMode::Explorer || rep_card.with(Option::is_some)>
                 <Board
                     pgn=explore_pgn
                     title=Signal::derive(move || i18n::t(&language.get(), "openings.explorer").to_string())
@@ -367,21 +367,21 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
                     <h2>{move || i18n::t(&language.get(), "nav.openings")}</h2>
                     <div class="row-btns">
                         <button
-                            class=move || if opening_mode.get() == "explorer" { "chip active" } else { "chip" }
-                            on:click=move |_| opening_mode.set("explorer".into())
+                            class=move || if opening_mode.get() == OpeningMode::Explorer { "chip active" } else { "chip" }
+                            on:click=move |_| opening_mode.set(OpeningMode::Explorer)
                         >
                             {move || i18n::t(&language.get(), "openings.explorer")}
                         </button>
                         <button
-                            class=move || if opening_mode.get() == "repertoire" { "chip active" } else { "chip" }
-                            on:click=move |_| opening_mode.set("repertoire".into())
+                            class=move || if opening_mode.get() == OpeningMode::Repertoire { "chip active" } else { "chip" }
+                            on:click=move |_| opening_mode.set(OpeningMode::Repertoire)
                         >
                             {move || i18n::t(&language.get(), "openings.repertoires")}
                         </button>
                     </div>
                 </div>
                 {move || {
-                    if opening_mode.get() == "explorer" {
+                    if opening_mode.get() == OpeningMode::Explorer {
                         view! {
                             <div class="load">
                                 <select

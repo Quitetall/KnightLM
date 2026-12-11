@@ -787,7 +787,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                     </button>
                     <button on:click=move |_| {
                         ctx.spar_fen.set(fen.get_untracked());
-                        ctx.practice_mode.set("spar".into());
+                        ctx.practice_mode.set(PracticeMode::Spar);
                         ctx.switch_tab.run(Tab::Practice);
                     }>{move || i18n::t(&language.get(), "practice.spar_from_here")}</button>
                     <button on:click=fetch_lines disabled=move || variant_only.get()>
@@ -801,7 +801,7 @@ pub fn analysis(ctx: AppCtx) -> impl IntoView {
                     </button>
                     <button on:click=move |_| {
                         ctx.opening_fen.set(fen.get_untracked());
-                        ctx.opening_mode.set("explorer".into());
+                        ctx.opening_mode.set(OpeningMode::Explorer);
                         ctx.switch_tab.run(Tab::Openings);
                     }>{move || i18n::t(&language.get(), "analysis.open_openings")}</button>
                 </div>
