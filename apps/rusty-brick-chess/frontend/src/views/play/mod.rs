@@ -72,10 +72,7 @@ pub fn play(ctx: AppState) -> impl IntoView {
         }
     });
     play_keys(play);
-    // A game left on the board when the screen was last open comes back.
-    if let Some(id) = play.id() {
-        play.load_detail(id);
-    }
+    play.resume();
     // KnightLM is the default AI once it is on this computer.
     Effect::new(move |_| {
         if !play.setup.ai_chosen.get_untracked() && play.models.runtime.installed() {

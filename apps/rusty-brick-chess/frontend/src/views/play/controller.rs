@@ -16,9 +16,10 @@ use crate::ai_api::{self, MatchAction};
 use crate::api as db_api;
 use crate::views::AppState;
 
-/// The game on the board, and everything that changes it. The bookkeeping
-/// only these methods touch is private to this file, so a panel opens, saves
-/// or flags a game only through them.
+/// The game on the board, and everything that changes it. Which game is on
+/// the board and whether it is saved are read-only outside this file, and the
+/// bookkeeping only these methods touch is private to it, so a panel opens,
+/// saves or flags a game only through them.
 #[derive(Clone, Copy)]
 pub(super) struct Play {
     pub(super) ctx: AppState,
@@ -29,8 +30,10 @@ pub(super) struct Play {
     pub(super) language: RwSignal<String>,
     pub(super) setup: Setup,
     pub(super) models: Models,
-    pub(super) selected: RwSignal<Option<String>>,
-    pub(super) detail: RwSignal<Option<MatchView>>,
+    pub(super) selected: ReadSignal<Option<String>>,
+    set_selected: WriteSignal<Option<String>>,
+    pub(super) detail: ReadSignal<Option<MatchView>>,
+    set_detail: WriteSignal<Option<MatchView>>,
     pub(super) matches: RwSignal<Vec<AiMatch>>,
     pub(super) busy: RwSignal<bool>,
     pub(super) message: RwSignal<String>,
@@ -53,7 +56,8 @@ pub(super) struct Play {
     pub(super) sending: RwSignal<Option<String>>,
     /// Arrows and marked squares you drew on the board (right button).
     pub(super) marks: RwSignal<Vec<brick_chess::Shape>>,
-    pub(super) saved: RwSignal<bool>,
+    pub(super) saved: ReadSignal<bool>,
+    set_saved: WriteSignal<bool>,
     /// The Library game this one was saved as, so saving again adds no copy.
     saved_id: RwSignal<Option<i64>>,
     /// A save on its way: another waits for it instead of importing twice.
@@ -71,6 +75,9 @@ pub(super) struct Play {
 impl Play {
     /// The page's controller, made by the page with its own `tasks` and `alive`.
     pub(super) fn new(ctx: AppState, tasks: Tasks, alive: Ticket) -> Self {
+        let selected = ctx.shell.play_match_id;
+        let (detail, set_detail) = signal(None);
+        let (saved, set_saved) = signal(false);
         Self {
             ctx,
             tasks,
@@ -78,8 +85,10 @@ impl Play {
             language: ctx.settings.language,
             setup: Setup::load(),
             models: Models::new(tasks),
-            selected: ctx.shell.play_match_id,
-            detail: RwSignal::new(None),
+            selected: selected.read_only(),
+            set_selected: selected.write_only(),
+            detail,
+            set_detail,
             matches: RwSignal::new(Vec::new()),
             busy: RwSignal::new(false),
             message: RwSignal::new(String::new()),
@@ -95,7 +104,8 @@ impl Play {
             premove: RwSignal::new(Vec::new()),
             sending: RwSignal::new(None),
             marks: RwSignal::new(Vec::new()),
-            saved: RwSignal::new(false),
+            saved,
+            set_saved,
             saved_id: RwSignal::new(None),
             saving: RwSignal::new(false),
             live: RwSignal::new(None),
@@ -124,11 +134,18 @@ impl Play {
     /// Show a payload if it is still the game on the board.
     fn show(self, id: &str, payload: MatchView) {
         if self.on_board(id) {
-            self.detail.set(Some(payload));
+            self.set_detail.set(Some(payload));
         }
     }
 
-    pub(super) fn load_detail(self, id: String) {
+    /// Bring back the game left on the board when the page was last open.
+    pub(super) fn resume(self) {
+        if let Some(id) = self.id() {
+            self.load_detail(id);
+        }
+    }
+
+    fn load_detail(self, id: String) {
         self.tasks.spawn(async move {
             match ai_api::get_ai_match(&id).await {
                 Ok(value) => self.show(&id, value),
@@ -150,7 +167,7 @@ impl Play {
         self.chat_ctx.set(RolledChat::default());
         self.coach_marks.set(Vec::new());
         self.coach_ply.set(None);
-        self.saved.set(false);
+        self.set_saved.set(false);
         self.saved_id.set(None);
         self.message.set(String::new());
         self.offer_bot.set(false);
@@ -262,8 +279,8 @@ impl Play {
                 Ok(value) => {
                     let id = value.id.clone();
                     self.last_config.set(Some(config));
-                    self.selected.set(Some(id.clone()));
-                    self.detail.set(Some(value));
+                    self.set_selected.set(Some(id.clone()));
+                    self.set_detail.set(Some(value));
                     self.reload_list();
                     self.drive(id).await;
                 }
@@ -469,8 +486,8 @@ impl Play {
     }
 
     pub(super) fn new_game(self) {
-        self.selected.set(None);
-        self.detail.set(None);
+        self.set_selected.set(None);
+        self.set_detail.set(None);
         self.last_config.set(None);
         self.clear_game_state();
     }
@@ -480,7 +497,7 @@ impl Play {
     pub(super) fn open(self, id: String) {
         self.clear_game_state();
         self.last_config.set(None);
-        self.selected.set(Some(id.clone()));
+        self.set_selected.set(Some(id.clone()));
         self.load_detail(id);
     }
 
@@ -542,7 +559,7 @@ impl Play {
                     }
                 }
             };
-            self.saved.set(true);
+            self.set_saved.set(true);
             self.saved_id.set(Some(id));
             if then == Then::Stay {
                 return;
