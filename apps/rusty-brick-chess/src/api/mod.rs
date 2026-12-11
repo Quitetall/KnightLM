@@ -186,9 +186,11 @@ impl From<std::io::Error> for ApiError {
     }
 }
 
+/// Work on the blocking pool that panicked, as [`panic_response`] answers a
+/// handler that did: the client reads a fixed message, the log the payload.
 impl From<tokio::task::JoinError> for ApiError {
     fn from(e: tokio::task::JoinError) -> Self {
-        ApiError::Internal(e.into())
+        ApiError::Internal(anyhow::Error::new(e).context("internal error"))
     }
 }
 
@@ -455,8 +457,24 @@ mod tests {
         assert!(direct.is_empty(), "use with_db in {direct:?}");
     }
 
-    /// A panicking handler answers 500 in the API's shape without its
-    /// message, and the layer leaves every other answer alone.
+    fn test_state() -> AppState {
+        AppState {
+            db: Db::open_memory().unwrap(),
+            db_dir: std::env::temp_dir(),
+            data_dir: std::env::temp_dir(),
+            engine_path: None,
+            model_url: None,
+            lamu_child: Default::default(),
+            tournament_actions: Default::default(),
+            default_depth: 1,
+            console: Default::default(),
+            turn_cancels: Default::default(),
+        }
+    }
+
+    /// A panicking handler, or database work it started, answers 500 in the
+    /// API's shape without its message, and the layer leaves every other
+    /// answer alone.
     #[tokio::test]
     async fn a_panic_answers_500_without_its_message() {
         use http_body_util::BodyExt;
@@ -464,8 +482,15 @@ mod tests {
         async fn boom() -> &'static str {
             panic!("secret /home/x/db.sqlite")
         }
+        let state = test_state();
+        let in_the_database = move || async move {
+            state
+                .with_db(|_| -> anyhow::Result<()> { panic!("secret /home/x/db.sqlite") })
+                .await
+        };
         let app = axum::Router::new()
             .route("/boom", axum::routing::get(boom))
+            .route("/boom-in-the-database", axum::routing::get(in_the_database))
             .route("/ok", axum::routing::get(|| async { "ok" }))
             .layer(tower_http::catch_panic::CatchPanicLayer::custom(
                 panic_response,
@@ -482,13 +507,15 @@ mod tests {
                 (status, String::from_utf8_lossy(&body).to_string())
             }
         };
-        assert_eq!(
-            answer("/boom").await,
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                r#"{"error":"internal error"}"#.to_owned()
-            )
-        );
+        for path in ["/boom", "/boom-in-the-database"] {
+            assert_eq!(
+                answer(path).await,
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    r#"{"error":"internal error"}"#.to_owned()
+                )
+            );
+        }
         assert_eq!(answer("/ok").await, (StatusCode::OK, "ok".to_owned()));
     }
 }
