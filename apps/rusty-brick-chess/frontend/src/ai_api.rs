@@ -1,15 +1,18 @@
 //! Assistant API client: sessions, turns, sends and context compilation.
 //!
-//! Sessions and turns are the stored rows (`rbc_wire::AiSession`, `AiTurn`);
-//! the other types carry the fields the screens read from the routes in
+//! Sessions, turns, approvals and matches are rbc-wire's types; the others
+//! carry the fields the screens read from the routes in
 //! `apps/rusty-brick-chess/src/domain_api/`.
 
 use crate::api::{delete, encode, get, post, post_empty, put};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use rbc_wire::MatchConfig;
-pub use rbc_wire::{AiMatch, AiSession as AiSessionInfo, AiTurn as AiTurnInfo, MatchView};
+pub use rbc_wire::{
+    AiMatch, AiSession as AiSessionInfo, AiTurn as AiTurnInfo, ApprovalRequest as ApprovalInfo,
+    MatchView,
+};
+use rbc_wire::{ApprovalQueue, MatchConfig};
 
 /// A section of the compiled context (`rbc_context::Section`).
 #[derive(Debug, Clone, Deserialize)]
@@ -154,27 +157,9 @@ pub async fn replay_ai_turn(id: &str, seq: i64, fen: &str) -> Result<Value, Stri
     .await
 }
 
-/// One queued approval, as the queue API returns it.
-#[derive(Debug, Clone, Deserialize)]
-pub struct ApprovalInfo {
-    #[serde(default)]
-    pub id: String,
-    #[serde(default)]
-    pub tool: String,
-    #[serde(default)]
-    pub changeset_summary: String,
-    #[serde(default)]
-    pub changeset: Option<Value>,
-}
-
 /// Everything waiting for a person, oldest first.
 pub async fn list_approvals() -> Result<Vec<ApprovalInfo>, String> {
-    #[derive(Deserialize)]
-    struct Queue {
-        #[serde(default)]
-        pending: Vec<ApprovalInfo>,
-    }
-    let queue: Queue = get("/api/ai/approvals").json().await?;
+    let queue: ApprovalQueue = get("/api/ai/approvals").json().await?;
     Ok(queue.pending)
 }
 

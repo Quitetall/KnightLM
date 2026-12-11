@@ -16,7 +16,7 @@ mod settings;
 mod studies;
 mod training;
 
-pub use ai::{AiMatch, AiSession, AiTurn};
+pub use ai::{AiMatch, AiSession, AiTurn, ApprovalQueue, ApprovalRequest, ApprovalStatus, Origin};
 pub use analysis::{AnalyzeBody, AnalyzeReply, EngineAnalysis, EngineLine, Engines, GameOver};
 pub use boards::{Board, Workspace};
 pub use dock::{Arrow, Circle, ClientAction, DEFAULT_COLOR, DockReply};

@@ -1,6 +1,8 @@
-//! Assistant sessions, their turns, and matches against or between AI players.
+//! Assistant sessions, their turns, the approvals they wait on, and matches
+//! against or between AI players.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiSession {
@@ -68,4 +70,105 @@ pub struct AiMatch {
     pub termination: Option<String>,
     pub created: i64,
     pub ended: Option<i64>,
+}
+
+/// Where a tool call came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    /// The assistant running inside the RustyBrickChess UI.
+    InApp,
+    /// An external MCP client.
+    Mcp,
+}
+
+impl Origin {
+    /// Stable wire/database spelling.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::InApp => "in_app",
+            Self::Mcp => "mcp",
+        }
+    }
+
+    /// The origin a stored spelling names, if this build knows it.
+    pub fn parse(spelling: &str) -> Option<Self> {
+        [Self::InApp, Self::Mcp]
+            .into_iter()
+            .find(|origin| origin.as_str() == spelling)
+    }
+}
+
+impl std::fmt::Display for Origin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Lifecycle of an approval job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalStatus {
+    #[default]
+    Pending,
+    Approved,
+    Denied,
+    Expired,
+}
+
+impl ApprovalStatus {
+    /// Stable wire/database spelling.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Approved => "approved",
+            Self::Denied => "denied",
+            Self::Expired => "expired",
+        }
+    }
+
+    /// The status a stored spelling names, if this build knows it.
+    pub fn parse(spelling: &str) -> Option<Self> {
+        [Self::Pending, Self::Approved, Self::Denied, Self::Expired]
+            .into_iter()
+            .find(|status| status.as_str() == spelling)
+    }
+}
+
+/// A request that a person approve a tool's changeset.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ApprovalRequest {
+    pub id: String,
+    /// Whether the request came from the app UI or an MCP connection.
+    pub origin: Origin,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    /// The kind of object being changed, for example `board` or `study`.
+    #[serde(default)]
+    pub target_kind: Option<String>,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    /// The action or tool being approved.
+    pub action: String,
+    pub tool: String,
+    /// One-line description shown in the approval queue.
+    pub changeset_summary: String,
+    /// Structured diff. Its shape is owned by the approval service.
+    #[serde(default)]
+    pub changeset: Option<Value>,
+    #[serde(default)]
+    pub status: ApprovalStatus,
+    #[serde(default)]
+    pub created_at: i64,
+    #[serde(default)]
+    pub resolved_at: Option<i64>,
+    /// When an untouched request stops being actionable, in Unix milliseconds.
+    #[serde(default)]
+    pub expires_at: Option<i64>,
+}
+
+/// `GET /api/ai/approvals`: everything still actionable, oldest first.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApprovalQueue {
+    pub pending: Vec<ApprovalRequest>,
 }

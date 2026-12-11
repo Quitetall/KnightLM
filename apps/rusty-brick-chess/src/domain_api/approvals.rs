@@ -37,11 +37,11 @@ pub async fn set_ai_permissions(
 /// `GET /api/ai/approvals` — everything still actionable, oldest first.
 pub async fn list_approvals(
     State(state): State<AppState>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<rbc_wire::ApprovalQueue>, ApiError> {
     let pending = state
         .with_db(|db| rbc_ai::approval::ApprovalStore::new(db).pending(crate::ai_host::now_ms()))
         .await?;
-    Ok(Json(serde_json::json!({"pending": pending})))
+    Ok(Json(rbc_wire::ApprovalQueue { pending }))
 }
 
 /// `GET /api/ai/approvals/{id}` — one request's status. MCP clients poll the
@@ -49,14 +49,12 @@ pub async fn list_approvals(
 pub async fn get_approval(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    let request = state
+) -> Result<Json<rbc_wire::ApprovalRequest>, ApiError> {
+    state
         .with_db(move |db| rbc_ai::approval::ApprovalStore::new(db).get(&id))
-        .await?;
-    match request {
-        Some(request) => Ok(Json(serde_json::json!(request))),
-        None => Err(ApiError::NotFound),
-    }
+        .await?
+        .map(Json)
+        .ok_or(ApiError::NotFound)
 }
 
 /// `POST /api/ai/approvals/{id}/approve`
