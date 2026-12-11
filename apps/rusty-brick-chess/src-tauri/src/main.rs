@@ -560,18 +560,27 @@ fn open_pgn(app: &AppHandle) {
 /// on a longer one, so the file is refused here, where it can be explained.
 const PGN_IMPORT_LIMIT: u64 = 2 * 1024 * 1024;
 
-fn read_pgn(path: &Path) -> Result<String, String> {
+/// The import request for a PGN file. What counts against the limit is the
+/// request, where each quote and line break of the file takes two bytes.
+fn import_request(path: &Path) -> Result<serde_json::Value, String> {
     let unreadable = |error| format!("could not read {}: {error}", path.display());
-    let bytes = std::fs::metadata(path).map_err(unreadable)?.len();
-    if bytes > PGN_IMPORT_LIMIT {
-        return Err(format!(
-            "{} is too large to import here ({:.1} MB; the limit is {} MB)",
+    let within_limit = |bytes: u64| {
+        if bytes <= PGN_IMPORT_LIMIT {
+            return Ok(());
+        }
+        Err(format!(
+            "{} is too large to import here ({:.1} MB to send; the limit is {} MB)",
             path.display(),
             bytes as f64 / (1024.0 * 1024.0),
             PGN_IMPORT_LIMIT / (1024 * 1024)
-        ));
-    }
-    std::fs::read_to_string(path).map_err(unreadable)
+        ))
+    };
+    // A file over the limit by itself is not read into memory.
+    within_limit(std::fs::metadata(path).map_err(unreadable)?.len())?;
+    let pgn = std::fs::read_to_string(path).map_err(unreadable)?;
+    let request = serde_json::json!({ "pgn": pgn });
+    within_limit(request.to_string().len() as u64)?;
+    Ok(request)
 }
 
 /// Import PGN files into the open database, off the UI thread.
@@ -582,19 +591,14 @@ fn open_paths(app: &AppHandle, paths: Vec<PathBuf>) {
     let app = app.clone();
     std::thread::spawn(move || {
         for path in paths {
-            let pgn = match read_pgn(&path) {
-                Ok(pgn) => pgn,
+            let request = match import_request(&path) {
+                Ok(request) => request,
                 Err(reason) => {
                     notify(&app, &reason);
                     continue;
                 }
             };
-            match api_send(
-                &app,
-                "POST",
-                "/api/games",
-                serde_json::json!({ "pgn": pgn }),
-            ) {
+            match api_send(&app, "POST", "/api/games", request) {
                 Ok(value) => {
                     let imported = value
                         .get("imported")
@@ -813,6 +817,18 @@ mod tests {
         drop(slow);
         copying.join().unwrap().unwrap();
         assert!(target.exists() && !part.exists());
+    }
+
+    #[test]
+    fn a_pgn_that_outgrows_the_request_limit_is_refused_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("games.pgn");
+        std::fs::write(&path, "1. e4 e5 *").unwrap();
+        assert_eq!(import_request(&path).unwrap()["pgn"], "1. e4 e5 *");
+        // Under the limit as a file, over it once every line break is escaped.
+        std::fs::write(&path, "\n".repeat(PGN_IMPORT_LIMIT as usize - 100)).unwrap();
+        let refused = import_request(&path).unwrap_err();
+        assert!(refused.contains("games.pgn is too large"), "{refused}");
     }
 
     #[test]
