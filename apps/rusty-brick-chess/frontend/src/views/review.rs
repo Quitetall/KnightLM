@@ -16,7 +16,7 @@ use leptos::task::spawn_local;
 use crate::api::{self, EvalRow, GameReport, MoveLabel};
 use crate::board::Board;
 use crate::i18n;
-use crate::model::{Tab, WorkspaceKind, eval_bar};
+use crate::model::{Tab, WorkspaceKind, eval_bar, white_to_move};
 use crate::review::{self, Step};
 use crate::views::icons::icon;
 use crate::views::{AppCtx, AppState};
@@ -25,7 +25,8 @@ type Verdict = (GameReport, Vec<EvalRow>);
 
 thread_local! {
     /// Reviews already done this session, by game and depth: coming back to a
-    /// review tab does not run the engine over the game again.
+    /// review tab does not run the engine over the game again while its moves
+    /// are unchanged.
     static DONE: RefCell<HashMap<(i64, u32), Verdict>> = RefCell::new(HashMap::new());
 }
 
@@ -66,18 +67,33 @@ impl Game {
         }
     }
 
+    /// The SAN of the move at `ply` (0 = the first move); empty past the
+    /// replayed moves.
+    fn san(&self, ply: usize) -> String {
+        self.steps
+            .get(ply + 1)
+            .and_then(|step| step.played.as_ref())
+            .map_or_else(String::new, |played| played.san.clone())
+    }
+
     /// The move at `ply` (0 = the first move) as "12…Qxb2".
     fn named(&self, ply: usize) -> String {
-        let san = self.steps[ply + 1]
-            .played
-            .as_ref()
-            .map_or(String::new(), |p| p.san.clone());
-        format!("{}{san}", review::move_number(ply, &self.start_fen))
+        format!(
+            "{}{}",
+            review::move_number(ply, &self.start_fen),
+            self.san(ply)
+        )
     }
 }
 
-fn white_to_move(fen: &str) -> bool {
-    fen.split_whitespace().nth(1) != Some("b")
+/// Whether a verdict was made for these moves: Analysis edits a game in place
+/// (Edit moves, promoting a variation) under the same id.
+fn made_for(report: &GameReport, moves: &[String]) -> bool {
+    report
+        .moves
+        .iter()
+        .map(|m| m.san.as_str())
+        .eq(moves.iter().map(String::as_str))
 }
 
 /// The Review page: the open review tab's game, or a choice of games.
@@ -207,20 +223,20 @@ impl Review {
         let depth = self.ctx.state.settings_depth.get_untracked().clamp(1, 20);
         self.verdict.set(Ok(None));
         spawn_in_view(async move {
-            let game = match api::get_game(self.id).await {
+            let (game, sans) = match api::get_game(self.id).await {
                 Ok(d) => {
-                    let sans: Vec<String> = d.moves.split_whitespace().map(str::to_owned).collect();
-                    let variant = d.variant.clone().unwrap_or_else(|| "standard".into());
-                    Game {
+                    let sans = d.sans();
+                    let game = Game {
                         white: d.white.clone(),
                         black: d.black.clone(),
                         result: d.result.clone(),
                         event: d.event.clone().unwrap_or_default(),
-                        white_first: crate::model::white_to_move(&d.fen),
-                        steps: review::replay(&d.fen, &sans, &variant),
+                        white_first: white_to_move(&d.fen),
+                        steps: review::replay(&d.fen, &sans, d.variant_name()),
                         start_fen: d.fen.clone(),
-                        variant,
-                    }
+                        variant: d.variant_name().to_owned(),
+                    };
+                    (game, sans)
                 }
                 Err(error) => {
                     let _ = self.game.try_set(Some(Err(error)));
@@ -234,16 +250,25 @@ impl Review {
             }
             let key = (self.id, depth);
             let done = DONE.with(|d| d.borrow().get(&key).cloned());
-            if let Some(done) = done.filter(|(r, _)| r.moves.len() == plies) {
+            if let Some(done) = done.filter(|(report, _)| made_for(report, &sans[..plies])) {
                 let _ = self.verdict.try_set(Ok(Some(done)));
                 return;
             }
             let verdict = match api::game_report(self.id, depth).await {
-                Ok(report) => {
-                    let evals = api::evals(self.id, Some(depth)).await.unwrap_or_default();
-                    let verdict = (report, evals);
-                    DONE.with(|d| d.borrow_mut().insert(key, verdict.clone()));
-                    Ok(Some(verdict))
+                Ok(mut report) => {
+                    // The server replays the moves with its own parser: keep the
+                    // moves this board could replay, so each one has a position.
+                    report.moves.truncate(plies);
+                    match api::evals(self.id, Some(depth)).await {
+                        Ok(evals) => {
+                            let verdict = (report, evals);
+                            DONE.with(|d| d.borrow_mut().insert(key, verdict.clone()));
+                            Ok(Some(verdict))
+                        }
+                        // Shown without the eval bar but not kept, so the next
+                        // open tries again instead of keeping an empty bar.
+                        Err(_) => Ok(Some((report, Vec::new()))),
+                    }
                 }
                 Err(error) => Err(error),
             };
@@ -1061,10 +1086,7 @@ fn sheet(rv: Review) -> impl IntoView {
                                 let names: Vec<Option<(usize, String)>> = pair
                                     .iter()
                                     .map(|ply| {
-                                        ply.map(|ply| {
-                                            let san = g.steps[ply + 1].played.as_ref().map_or(String::new(), |p| p.san.clone());
-                                            (ply, san)
-                                        })
+                                        ply.map(|ply| (ply, g.san(ply)))
                                     })
                                     .collect();
                                 (number, names)
@@ -1113,5 +1135,68 @@ fn sheet(rv: Review) -> impl IntoView {
                 (!line.is_empty()).then(|| view! { <p class="muted review-result">{line}</p> })
             })}
         </section>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::{AnalyzedMove, LabelCounts};
+    use crate::model::START_FEN;
+
+    fn moves(sans: &[&str]) -> Vec<String> {
+        sans.iter().map(|san| san.to_string()).collect()
+    }
+
+    fn report(sans: &[&str]) -> GameReport {
+        GameReport {
+            moves: sans
+                .iter()
+                .enumerate()
+                .map(|(ply, san)| AnalyzedMove {
+                    ply,
+                    san: san.to_string(),
+                    uci: String::new(),
+                    lichess: MoveLabel::Best,
+                    win_before: 50.0,
+                    win_after: 50.0,
+                    accuracy: 100.0,
+                    best_move: None,
+                })
+                .collect(),
+            white_accuracy: None,
+            black_accuracy: None,
+            lichess_counts: LabelCounts::default(),
+            expected_points_counts: LabelCounts::default(),
+            white_counts: LabelCounts::default(),
+            black_counts: LabelCounts::default(),
+        }
+    }
+
+    #[test]
+    fn a_verdict_is_kept_only_for_the_moves_it_was_made_for() {
+        let done = report(&["f3", "e5", "g4", "Qh4#"]);
+        assert!(made_for(&done, &moves(&["f3", "e5", "g4", "Qh4#"])));
+        // Edited in Analysis to another game of the same length.
+        assert!(!made_for(&done, &moves(&["f4", "e5", "g4", "Qh4#"])));
+        assert!(!made_for(&done, &moves(&["f3", "e5", "g4"])));
+    }
+
+    #[test]
+    fn a_move_past_the_replayed_game_names_no_move() {
+        let sans = moves(&["e4", "e5"]);
+        let game = Game {
+            white: String::new(),
+            black: String::new(),
+            result: String::new(),
+            event: String::new(),
+            start_fen: START_FEN.into(),
+            variant: "standard".into(),
+            white_first: true,
+            steps: review::replay(START_FEN, &sans, "standard"),
+        };
+        assert_eq!(game.named(1), "1…e5");
+        assert_eq!(game.named(2), "2.");
+        assert_eq!(game.san(7), "");
     }
 }
