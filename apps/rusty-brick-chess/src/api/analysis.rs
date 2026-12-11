@@ -141,9 +141,7 @@ fn choose(
     })
 }
 
-/// `lines` lines from `engine` at `depth`, in an engine slot. One line is the
-/// engine's own `bestmove`: a strength-limited engine prints its best line and
-/// plays a weaker move.
+/// `lines` lines from `engine` at `depth`, in an engine slot.
 async fn search(
     engine: &Chosen,
     fen: String,
@@ -154,13 +152,7 @@ async fn search(
         engine.path.clone(),
         SEARCH_TIMEOUT_S,
         engine.options.clone(),
-        move |engine| {
-            if lines == 1 {
-                Ok(vec![engine.analyse(&fen, depth)?])
-            } else {
-                engine.analyse_lines(&fen, depth, lines)
-            }
-        },
+        move |engine| engine.analyse_lines(&fen, depth, lines),
     )
     .await
 }
