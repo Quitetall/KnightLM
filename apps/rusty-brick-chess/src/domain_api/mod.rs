@@ -37,6 +37,18 @@ pub(crate) async fn blocking<T: Send + 'static>(
         .map_err(|error| ApiError::Internal(anyhow::Error::new(error).context("internal error")))
 }
 
+impl AppState {
+    /// Database work, on the blocking pool: a call can wait on the one
+    /// connection behind an import or a migration, and an async worker must not.
+    pub(crate) async fn with_db<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&rbc_db::Db) -> anyhow::Result<T> + Send + 'static,
+    ) -> Result<T, ApiError> {
+        let db = self.db.clone();
+        Ok(blocking(move || work(&db)).await??)
+    }
+}
+
 mod ai_sessions;
 mod approvals;
 mod compare;
@@ -76,5 +88,28 @@ mod tests {
             String::from_utf8_lossy(&body),
             r#"{"error":"internal error"}"#
         );
+    }
+
+    /// A handler reaches the database through `AppState::with_db` or a clone
+    /// it moves to the blocking pool, so a lock held by an import never stalls
+    /// an async worker.
+    #[test]
+    fn domain_handlers_use_the_database_off_the_async_workers() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/domain_api");
+        // Built here so this file does not match itself.
+        let field = format!("{}.db", "state");
+        let mut direct = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            // Without whitespace, so a call split over lines is seen too.
+            let text: String = std::fs::read_to_string(&path)
+                .unwrap()
+                .split_whitespace()
+                .collect();
+            if text.matches(&field).count() > text.matches(&format!("{field}.clone()")).count() {
+                direct.push(path.display().to_string());
+            }
+        }
+        assert!(direct.is_empty(), "use with_db in {direct:?}");
     }
 }

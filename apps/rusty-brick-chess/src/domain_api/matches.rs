@@ -43,15 +43,29 @@ pub async fn create_match(
     let config_json = serde_json::to_string(&body.config)?;
     let white_json = serde_json::to_string(&body.config.white)?;
     let black_json = serde_json::to_string(&body.config.black)?;
-    let row = state.db.create_ai_match(
-        body.session_id.as_deref(),
-        &white_json,
-        &black_json,
-        &config_json,
-        &serde_json::to_string(&game.snapshot())?,
-        &game.pgn(),
-    )?;
+    let (state_json, pgn) = (serde_json::to_string(&game.snapshot())?, game.pgn());
+    let row = state
+        .with_db(move |db| {
+            db.create_ai_match(
+                body.session_id.as_deref(),
+                &white_json,
+                &black_json,
+                &config_json,
+                &state_json,
+                &pgn,
+            )
+        })
+        .await?;
     Ok(Json(match_payload(&row.id, &game)))
+}
+
+/// A match row, or 404.
+pub(super) async fn stored_match(state: &AppState, id: &str) -> Result<rbc_db::AiMatch, ApiError> {
+    let id = id.to_owned();
+    state
+        .with_db(move |db| db.ai_match(&id))
+        .await?
+        .ok_or(ApiError::NotFound)
 }
 
 /// The game a stored match row holds.
@@ -62,11 +76,11 @@ pub(super) fn stored_game(row: &rbc_db::AiMatch) -> Result<Match, ApiError> {
 
 /// A match a person may act on, with its game. A tournament's matches move
 /// only through the tournament.
-pub(super) fn interactive_match(
+pub(super) async fn interactive_match(
     state: &AppState,
     id: &str,
 ) -> Result<(rbc_db::AiMatch, Match), ApiError> {
-    let row = state.db.ai_match(id)?.ok_or(ApiError::NotFound)?;
+    let row = stored_match(state, id).await?;
     if id.starts_with("tour-") {
         return Err(ApiError::BadRequest(
             "use Tournament Step to advance this match".into(),
@@ -80,7 +94,7 @@ pub async fn get_match(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let row = state.db.ai_match(&id)?.ok_or(ApiError::NotFound)?;
+    let row = stored_match(&state, &id).await?;
     Ok(Json(match_payload(&row.id, &stored_game(&row)?)))
 }
 
@@ -94,12 +108,12 @@ pub async fn play_match_move(
     Path(id): Path<String>,
     Json(body): Json<MatchMoveBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let (row, mut game) = interactive_match(&state, &id)?;
+    let (row, mut game) = interactive_match(&state, &id).await?;
     // A timed match is charged against the wall clock; an untimed one ignores
     // the timestamp entirely.
     game.apply_at(&body.mv, now_ms())
         .map_err(|error| ApiError::BadRequest(error.to_string()))?;
-    save_match_after(&state, &id, &row.state_json, &game)?;
+    save_match_after(&state, &id, &row.state_json, &game).await?;
     Ok(Json(match_payload(&id, &game)))
 }
 
@@ -111,7 +125,7 @@ pub async fn engine_match_move(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let (row, mut game) = interactive_match(&state, &id)?;
+    let (row, mut game) = interactive_match(&state, &id).await?;
     if game.result().is_some() {
         return Err(ApiError::BadRequest("the game is over".into()));
     }
@@ -129,7 +143,7 @@ pub async fn engine_match_move(
     // The engine is a separate program; a move it should not have made is its failure.
     game.apply_at(&mv, now_ms())
         .map_err(|error| ApiError::Upstream(format!("engine move {mv}: {error}")))?;
-    save_match_after(&state, &id, &row.state_json, &game)?;
+    save_match_after(&state, &id, &row.state_json, &game).await?;
     Ok(Json(match_payload(&id, &game)))
 }
 
@@ -141,7 +155,7 @@ pub async fn draw_match(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let (row, mut game) = interactive_match(&state, &id)?;
+    let (row, mut game) = interactive_match(&state, &id).await?;
     let both_people = matches!(game.config().white, Player::Human { .. })
         && matches!(game.config().black, Player::Human { .. });
     if !both_people {
@@ -153,7 +167,7 @@ pub async fn draw_match(
     if !game.agree_draw() {
         return Err(ApiError::BadRequest("the game is over".into()));
     }
-    save_match_after(&state, &id, &row.state_json, &game)?;
+    save_match_after(&state, &id, &row.state_json, &game).await?;
     Ok(Json(match_payload(&id, &game)))
 }
 
@@ -165,10 +179,10 @@ pub async fn tick_match(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let (row, mut game) = interactive_match(&state, &id)?;
+    let (row, mut game) = interactive_match(&state, &id).await?;
     if game.clock().is_some() && game.result().is_none() {
         game.tick(now_ms());
-        save_match_after(&state, &id, &row.state_json, &game)?;
+        save_match_after(&state, &id, &row.state_json, &game).await?;
     }
     Ok(Json(match_payload(&id, &game)))
 }
@@ -183,7 +197,7 @@ pub async fn resign_match(
     Path(id): Path<String>,
     Json(body): Json<ResignBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let (row, mut game) = interactive_match(&state, &id)?;
+    let (row, mut game) = interactive_match(&state, &id).await?;
     let color = match body.color.as_str() {
         "white" => shakmaty::Color::White,
         "black" => shakmaty::Color::Black,
@@ -195,7 +209,7 @@ pub async fn resign_match(
     if !game.resign(color) {
         return Err(ApiError::BadRequest("the game is over".into()));
     }
-    save_match_after(&state, &id, &row.state_json, &game)?;
+    save_match_after(&state, &id, &row.state_json, &game).await?;
     Ok(Json(match_payload(&id, &game)))
 }
 
@@ -214,7 +228,7 @@ pub(super) fn play_policy(game: &Match) -> rbc_ai::play::PlayPolicy {
 /// Save `game`, computed from the stored state `read`, unless the match
 /// changed in the meantime: then nothing is written and the caller gets a 409
 /// instead of silently undoing the other change.
-pub(super) fn save_match_after(
+pub(super) async fn save_match_after(
     state: &AppState,
     id: &str,
     read: &str,
@@ -222,15 +236,22 @@ pub(super) fn save_match_after(
 ) -> Result<(), ApiError> {
     let result_json = game.result().map(serde_json::to_string).transpose()?;
     let termination = game.result().map(|result| result.termination.clone());
-    let saved = state.db.save_ai_match_if(
-        id,
-        read,
-        &serde_json::to_string(&game.snapshot())?,
-        &game.pgn(),
-        result_json.as_deref(),
-        termination.as_deref(),
-        game.result().is_some(),
-    )?;
+    let (id, read) = (id.to_owned(), read.to_owned());
+    let (state_json, pgn) = (serde_json::to_string(&game.snapshot())?, game.pgn());
+    let finished = game.result().is_some();
+    let saved = state
+        .with_db(move |db| {
+            db.save_ai_match_if(
+                &id,
+                &read,
+                &state_json,
+                &pgn,
+                result_json.as_deref(),
+                termination.as_deref(),
+                finished,
+            )
+        })
+        .await?;
     if saved {
         Ok(())
     } else {
@@ -259,5 +280,5 @@ pub struct MatchChatBody {
 pub async fn list_matches(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<rbc_db::AiMatch>>, ApiError> {
-    Ok(Json(state.db.ai_matches(50)?))
+    Ok(Json(state.with_db(|db| db.ai_matches(50)).await?))
 }

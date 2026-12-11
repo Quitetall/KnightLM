@@ -10,7 +10,7 @@ pub struct CreateStudy {
 }
 
 pub async fn list_studies(State(state): State<AppState>) -> Result<Json<Vec<Study>>, ApiError> {
-    Ok(Json(state.db.studies()?))
+    Ok(Json(state.with_db(|db| db.studies()).await?))
 }
 
 pub async fn create_study(
@@ -18,7 +18,9 @@ pub async fn create_study(
     Json(body): Json<CreateStudy>,
 ) -> Result<Json<Study>, ApiError> {
     Ok(Json(
-        state.db.create_study(&body.title, &body.description_md)?,
+        state
+            .with_db(move |db| db.create_study(&body.title, &body.description_md))
+            .await?,
     ))
 }
 
@@ -26,7 +28,7 @@ pub async fn list_chapters(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<Chapter>>, ApiError> {
-    Ok(Json(state.db.chapters(&id)?))
+    Ok(Json(state.with_db(move |db| db.chapters(&id)).await?))
 }
 
 #[derive(Deserialize)]
@@ -51,8 +53,8 @@ pub async fn create_chapter(
         .filter(|fen| !fen.trim().is_empty())
         .unwrap_or_else(|| START_FEN.to_string());
     let (chapter, board) = state
-        .db
-        .add_chapter(&id, &body.title, &start_fen, &body.notes_md)?;
+        .with_db(move |db| db.add_chapter(&id, &body.title, &start_fen, &body.notes_md))
+        .await?;
     Ok(Json(serde_json::json!({
         "chapter": chapter,
         "board": board,
@@ -69,14 +71,18 @@ pub async fn publish_study(
     Path(id): Path<String>,
     Json(body): Json<PublishStudy>,
 ) -> Result<Json<StudyVersion>, ApiError> {
-    Ok(Json(state.db.publish_study(&id, body.expected_version)?))
+    Ok(Json(
+        state
+            .with_db(move |db| db.publish_study(&id, body.expected_version))
+            .await?,
+    ))
 }
 
 pub async fn copy_study(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Study>, ApiError> {
-    Ok(Json(state.db.copy_study(&id)?))
+    Ok(Json(state.with_db(move |db| db.copy_study(&id)).await?))
 }
 
 #[derive(Deserialize)]
@@ -94,7 +100,11 @@ pub async fn get_progress(
     Path(id): Path<String>,
     Query(query): Query<ProgressQuery>,
 ) -> Result<Json<Vec<StudyProgress>>, ApiError> {
-    Ok(Json(state.db.study_progress(&id, &query.user)?))
+    Ok(Json(
+        state
+            .with_db(move |db| db.study_progress(&id, &query.user))
+            .await?,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -118,17 +128,21 @@ pub async fn put_progress(
     Path(id): Path<String>,
     Json(body): Json<ProgressBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    state.db.set_study_progress(
-        &id,
-        &body.chapter_id,
-        &body.board_id,
-        &body.user,
-        body.completed,
-        body.attempts,
-        body.score,
-        body.hints,
-        body.mastery,
-    )?;
+    state
+        .with_db(move |db| {
+            db.set_study_progress(
+                &id,
+                &body.chapter_id,
+                &body.board_id,
+                &body.user,
+                body.completed,
+                body.attempts,
+                body.score,
+                body.hints,
+                body.mastery,
+            )
+        })
+        .await?;
     Ok(Json(serde_json::json!({ "saved": true })))
 }
 
@@ -148,12 +162,18 @@ pub async fn update_study(
     Path(id): Path<String>,
     Json(body): Json<UpdateStudy>,
 ) -> Result<Json<rbc_db::Study>, ApiError> {
-    Ok(Json(state.db.update_study(
-        &id,
-        body.title.as_deref(),
-        body.description_md.as_deref(),
-        body.tags.as_deref(),
-    )?))
+    Ok(Json(
+        state
+            .with_db(move |db| {
+                db.update_study(
+                    &id,
+                    body.title.as_deref(),
+                    body.description_md.as_deref(),
+                    body.tags.as_deref(),
+                )
+            })
+            .await?,
+    ))
 }
 
 /// `DELETE /api/studies/{id}`.
@@ -161,7 +181,7 @@ pub async fn delete_study(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let removed = state.db.delete_study(&id)?;
+    let removed = state.with_db(move |db| db.delete_study(&id)).await?;
     Ok(Json(serde_json::json!({ "removed": removed })))
 }
 
@@ -178,12 +198,18 @@ pub async fn update_chapter(
     Path((id, chapter_id)): Path<(String, String)>,
     Json(body): Json<UpdateChapter>,
 ) -> Result<Json<rbc_db::Chapter>, ApiError> {
-    Ok(Json(state.db.update_chapter(
-        &id,
-        &chapter_id,
-        body.title.as_deref(),
-        body.notes_md.as_deref(),
-    )?))
+    Ok(Json(
+        state
+            .with_db(move |db| {
+                db.update_chapter(
+                    &id,
+                    &chapter_id,
+                    body.title.as_deref(),
+                    body.notes_md.as_deref(),
+                )
+            })
+            .await?,
+    ))
 }
 
 /// `DELETE /api/studies/{id}/chapters/{chapter_id}`.
@@ -191,7 +217,9 @@ pub async fn delete_chapter(
     State(state): State<AppState>,
     Path((id, chapter_id)): Path<(String, String)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let removed = state.db.delete_chapter(&id, &chapter_id)?;
+    let removed = state
+        .with_db(move |db| db.delete_chapter(&id, &chapter_id))
+        .await?;
     Ok(Json(serde_json::json!({ "removed": removed })))
 }
 
@@ -200,7 +228,11 @@ pub async fn duplicate_chapter(
     State(state): State<AppState>,
     Path((id, chapter_id)): Path<(String, String)>,
 ) -> Result<Json<rbc_db::Chapter>, ApiError> {
-    Ok(Json(state.db.duplicate_chapter(&id, &chapter_id)?))
+    Ok(Json(
+        state
+            .with_db(move |db| db.duplicate_chapter(&id, &chapter_id))
+            .await?,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -215,8 +247,13 @@ pub async fn reorder_chapters(
     Path(id): Path<String>,
     Json(body): Json<ReorderChapters>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    state.db.reorder_chapters(&id, &body.chapter_ids)?;
-    Ok(Json(serde_json::json!({ "chapter_ids": body.chapter_ids })))
+    let chapter_ids = state
+        .with_db(move |db| {
+            db.reorder_chapters(&id, &body.chapter_ids)?;
+            Ok(body.chapter_ids)
+        })
+        .await?;
+    Ok(Json(serde_json::json!({ "chapter_ids": chapter_ids })))
 }
 
 /// `POST /api/studies/{id}/chapters/{chapter_id}/boards` — a board in the strip.
@@ -238,13 +275,11 @@ pub async fn add_chapter_board(
     let title = body.title.unwrap_or_else(|| "Board".to_string());
     let fen = body.fen.unwrap_or_else(|| START_FEN.to_string());
     let content = body.content_json.unwrap_or_else(|| "{}".to_string());
-    Ok(Json(state.db.add_board_to_chapter(
-        &id,
-        &chapter_id,
-        &title,
-        &fen,
-        &content,
-    )?))
+    Ok(Json(
+        state
+            .with_db(move |db| db.add_board_to_chapter(&id, &chapter_id, &title, &fen, &content))
+            .await?,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -258,11 +293,11 @@ pub async fn set_chapter_primary(
     Path((id, chapter_id)): Path<(String, String)>,
     Json(body): Json<SetPrimary>,
 ) -> Result<Json<rbc_db::Chapter>, ApiError> {
-    Ok(Json(state.db.set_chapter_primary_board(
-        &id,
-        &chapter_id,
-        &body.board_id,
-    )?))
+    Ok(Json(
+        state
+            .with_db(move |db| db.set_chapter_primary_board(&id, &chapter_id, &body.board_id))
+            .await?,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -277,7 +312,11 @@ pub async fn lock_study(
     Path(id): Path<String>,
     Json(body): Json<LockStudy>,
 ) -> Result<Json<rbc_db::Study>, ApiError> {
-    Ok(Json(state.db.lock_study(&id, body.locked.unwrap_or(true))?))
+    Ok(Json(
+        state
+            .with_db(move |db| db.lock_study(&id, body.locked.unwrap_or(true)))
+            .await?,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -292,15 +331,20 @@ pub async fn branch_study(
     Path(id): Path<String>,
     Json(body): Json<BranchStudy>,
 ) -> Result<Json<rbc_db::Study>, ApiError> {
-    let version = match body.version.filter(|version| *version > 0) {
-        Some(version) => version,
-        None => state
-            .db
-            .study(&id)?
-            .map(|study| study.current_version)
-            .unwrap_or(0),
-    };
-    Ok(Json(state.db.branch_study_from_version(&id, version)?))
+    Ok(Json(
+        state
+            .with_db(move |db| {
+                let version = match body.version.filter(|version| *version > 0) {
+                    Some(version) => version,
+                    None => db
+                        .study(&id)?
+                        .map(|study| study.current_version)
+                        .unwrap_or(0),
+                };
+                db.branch_study_from_version(&id, version)
+            })
+            .await?,
+    ))
 }
 
 /// `GET /api/studies/{id}/versions` — the versions a study has.
@@ -308,7 +352,7 @@ pub async fn list_study_versions(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<serde_json::Value>>, ApiError> {
-    let versions = state.db.study_versions(&id)?;
+    let versions = state.with_db(move |db| db.study_versions(&id)).await?;
     Ok(Json(
         versions
             .into_iter()
@@ -328,8 +372,9 @@ pub async fn export_study_bundle(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<axum::response::Response, ApiError> {
-    let db = state.db.clone();
-    let bundle = blocking(move || rbc_ai::study_bundle::export(&db, &id)).await??;
+    let bundle = state
+        .with_db(move |db| rbc_ai::study_bundle::export(db, &id))
+        .await?;
     let body = serde_json::to_string_pretty(&bundle)?;
     let mut response = axum::response::IntoResponse::into_response(body);
     let headers = response.headers_mut();

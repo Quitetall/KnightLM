@@ -117,13 +117,13 @@ pub async fn watch_step(
     Path(id): Path<String>,
     body: Option<Json<WatchRunBody>>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let (row, game) = interactive_match(&state, &id)?;
+    let (row, game) = interactive_match(&state, &id).await?;
     let plies = body
         .and_then(|Json(body)| body.plies)
         .unwrap_or(1)
         .clamp(1, 20);
     let (game, steps) = watch_match_steps(&state, game, plies).await?;
-    save_match_after(&state, &id, &row.state_json, &game)?;
+    save_match_after(&state, &id, &row.state_json, &game).await?;
     Ok(Json(serde_json::json!({
         "match": match_payload(&id, &game),
         "steps": steps,
@@ -139,8 +139,8 @@ pub(super) async fn watch_match_steps(
     let seats = watch_seats_or_refuse(&game)?;
     let white_target = seat_target(state, settings.model_url.as_deref(), &seats.white).await?;
     let black_target = seat_target(state, settings.model_url.as_deref(), &seats.black).await?;
-    let white_served = is_knightlm_provider(state, &seats.white);
-    let black_served = is_knightlm_provider(state, &seats.black);
+    let white_served = is_knightlm_provider(state, &seats.white).await;
+    let black_served = is_knightlm_provider(state, &seats.black).await;
 
     blocking(move || {
         let cancel = rbc_ai::provider::Cancellation::new();
@@ -179,10 +179,10 @@ pub async fn watch_pause(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let (row, mut game) = interactive_match(&state, &id)?;
+    let (row, mut game) = interactive_match(&state, &id).await?;
     let changed = game.pause();
     if changed {
-        save_match_after(&state, &id, &row.state_json, &game)?;
+        save_match_after(&state, &id, &row.state_json, &game).await?;
     }
     Ok(Json(serde_json::json!({
         "paused": game.is_paused(),
@@ -194,10 +194,10 @@ pub async fn watch_resume(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let (row, mut game) = interactive_match(&state, &id)?;
+    let (row, mut game) = interactive_match(&state, &id).await?;
     let changed = game.resume();
     if changed {
-        save_match_after(&state, &id, &row.state_json, &game)?;
+        save_match_after(&state, &id, &row.state_json, &game).await?;
     }
     Ok(Json(serde_json::json!({
         "paused": game.is_paused(),
@@ -213,13 +213,13 @@ pub async fn watch_reset(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let (row, mut game) = interactive_match(&state, &id)?;
+    let (row, mut game) = interactive_match(&state, &id).await?;
     if !game.reset() {
         return Err(ApiError::BadRequest(
             "this match could not be reset".to_string(),
         ));
     }
-    save_match_after(&state, &id, &row.state_json, &game)?;
+    save_match_after(&state, &id, &row.state_json, &game).await?;
     Ok(Json(
         serde_json::json!({ "match": match_payload(&id, &game) }),
     ))

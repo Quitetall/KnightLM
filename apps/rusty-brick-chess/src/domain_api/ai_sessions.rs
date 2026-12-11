@@ -18,20 +18,26 @@ fn default_json_object() -> String {
 pub async fn list_ai_sessions(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<rbc_db::AiSession>>, ApiError> {
-    Ok(Json(state.db.ai_sessions()?))
+    Ok(Json(state.with_db(|db| db.ai_sessions()).await?))
 }
 
 pub async fn create_ai_session(
     State(state): State<AppState>,
     Json(body): Json<CreateAiSession>,
 ) -> Result<Json<rbc_db::AiSession>, ApiError> {
-    Ok(Json(state.db.create_ai_session(
-        &body.title,
-        body.mode.as_str(),
-        None,
-        None,
-        rbc_db::SessionProfile::default(),
-    )?))
+    Ok(Json(
+        state
+            .with_db(move |db| {
+                db.create_ai_session(
+                    &body.title,
+                    body.mode.as_str(),
+                    None,
+                    None,
+                    rbc_db::SessionProfile::default(),
+                )
+            })
+            .await?,
+    ))
 }
 
 pub async fn get_ai_session(
@@ -39,8 +45,8 @@ pub async fn get_ai_session(
     Path(id): Path<String>,
 ) -> Result<Json<rbc_db::AiSession>, ApiError> {
     state
-        .db
-        .ai_session(&id)?
+        .with_db(move |db| db.ai_session(&id))
+        .await?
         .map(Json)
         .ok_or(ApiError::NotFound)
 }
@@ -55,7 +61,11 @@ pub async fn rename_ai_session(
     Path(id): Path<String>,
     Json(body): Json<RenameAiSession>,
 ) -> Result<Json<rbc_db::AiSession>, ApiError> {
-    Ok(Json(state.db.rename_ai_session(&id, &body.title)?))
+    Ok(Json(
+        state
+            .with_db(move |db| db.rename_ai_session(&id, &body.title))
+            .await?,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -70,8 +80,8 @@ pub async fn set_ai_target(
 ) -> Result<Json<rbc_db::AiSession>, ApiError> {
     Ok(Json(
         state
-            .db
-            .set_ai_session_target(&id, body.board_id.as_deref())?,
+            .with_db(move |db| db.set_ai_session_target(&id, body.board_id.as_deref()))
+            .await?,
     ))
 }
 
@@ -79,7 +89,7 @@ pub async fn archive_ai_session(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    state.db.archive_ai_session(&id)?;
+    state.with_db(move |db| db.archive_ai_session(&id)).await?;
     Ok(Json(serde_json::json!({"archived": true})))
 }
 
@@ -87,7 +97,7 @@ pub async fn list_ai_turns(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<rbc_db::AiTurn>>, ApiError> {
-    Ok(Json(state.db.ai_turns(&id)?))
+    Ok(Json(state.with_db(move |db| db.ai_turns(&id)).await?))
 }
 
 #[derive(Deserialize)]
@@ -149,7 +159,11 @@ pub async fn append_ai_turn(
         latency_ms: body.latency_ms,
         error_json: body.error_json,
     };
-    Ok(Json(state.db.append_ai_turn(&id, &input)?))
+    Ok(Json(
+        state
+            .with_db(move |db| db.append_ai_turn(&id, &input))
+            .await?,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -269,7 +283,11 @@ async fn run_ai_turn(
     // right behind it sees this turn's tokens.
     let cancel = rbc_ai::provider::Cancellation::new();
     let _slot = TurnSlot::claim(&state.turn_cancels, &id, cancel.clone())?;
-    let session = state.db.ai_session(&id)?.ok_or(ApiError::NotFound)?;
+    let session = {
+        let id = id.clone();
+        state.with_db(move |db| db.ai_session(&id)).await?
+    }
+    .ok_or(ApiError::NotFound)?;
     // A session can carry its own ceiling. A spent budget refuses the turn with
     // a reason instead of half-running it.
     if !session.has_budget() {
@@ -306,7 +324,12 @@ async fn run_ai_turn(
             .ok_or(ApiError::Unavailable("model URL is not set"))?
     };
     let model_json = serde_json::to_string(&model)?;
-    let compiled = chat_context(&state.db, session_fen(&state.db, &session, body.fen)?)?;
+    let compiled = {
+        let (session, fen) = (session.clone(), body.fen);
+        state
+            .with_db(move |db| chat_context(db, session_fen(db, &session, fen)?))
+            .await?
+    };
     let mut stored_context = compiled.data.clone();
     stored_context["_rbc_packet"] = serde_json::to_value(&compiled)?;
     // The replay metadata every stored turn of this send carries.
@@ -320,14 +343,16 @@ async fn run_ai_turn(
         ..Default::default()
     };
 
-    let user_turn = state.db.append_ai_turn(
+    let user_turn = append_turn(
+        &state,
         &id,
-        &rbc_db::AiTurnInput {
+        rbc_db::AiTurnInput {
             role: "user".into(),
             content: body.message.clone(),
             ..stored.clone()
         },
-    )?;
+    )
+    .await?;
 
     let permissions: PermissionProfile =
         serde_json::from_str(&session.permissions_json).unwrap_or_default();
@@ -423,14 +448,16 @@ async fn run_ai_turn(
                 "retryable": true,
             })
             .to_string();
-            let assistant_turn = state.db.append_ai_turn(
+            let assistant_turn = append_turn(
+                &state,
                 &id,
-                &rbc_db::AiTurnInput {
+                rbc_db::AiTurnInput {
                     role: "assistant".into(),
                     error_json: Some(error_json),
                     ..stored
                 },
-            )?;
+            )
+            .await?;
             return Ok(Json(serde_json::json!({
                 "user_turn": user_turn,
                 "assistant_turn": assistant_turn,
@@ -449,9 +476,10 @@ async fn run_ai_turn(
     let reply = outcome.reply();
     let tokens_in = i64::from(outcome.usage.tokens_in);
     let tokens_out = i64::from(outcome.usage.tokens_out);
-    let assistant_turn = state.db.append_ai_turn(
+    let assistant_turn = append_turn(
+        &state,
         &id,
-        &rbc_db::AiTurnInput {
+        rbc_db::AiTurnInput {
             role: "assistant".into(),
             content: reply.clone(),
             reasoning: outcome
@@ -471,11 +499,12 @@ async fn run_ai_turn(
                 .map(|error| serde_json::to_string(error).unwrap_or_default()),
             ..stored
         },
-    )?;
+    )
+    .await?;
     // What the turn cost counts against the session's own ceiling.
     state
-        .db
-        .add_ai_session_tokens(&id, tokens_in + tokens_out)?;
+        .with_db(move |db| db.add_ai_session_tokens(&id, tokens_in + tokens_out))
+        .await?;
 
     if reply.trim().is_empty()
         && let Some(error) = &outcome.error
@@ -505,6 +534,17 @@ async fn run_ai_turn(
             "sections": compiled.sections,
         },
     })))
+}
+
+async fn append_turn(
+    state: &AppState,
+    session_id: &str,
+    input: rbc_db::AiTurnInput,
+) -> Result<rbc_db::AiTurn, ApiError> {
+    let session_id = session_id.to_owned();
+    state
+        .with_db(move |db| db.append_ai_turn(&session_id, &input))
+        .await
 }
 
 /// The conversation before a turn, as provider messages.
@@ -548,14 +588,19 @@ pub async fn replay_ai_turn(
     Path((id, seq)): Path<(String, i64)>,
     Query(position): Query<ReplayPosition>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let session = state.db.ai_session(&id)?.ok_or(ApiError::NotFound)?;
-    let turn = state
-        .db
-        .ai_turns(&id)?
-        .into_iter()
-        .find(|turn| turn.seq == seq)
+    let (turn, compiled) = state
+        .with_db(move |db| {
+            let Some(session) = db.ai_session(&id)? else {
+                return Ok(None);
+            };
+            let Some(turn) = db.ai_turns(&id)?.into_iter().find(|turn| turn.seq == seq) else {
+                return Ok(None);
+            };
+            let compiled = chat_context(db, session_fen(db, &session, position.fen)?)?;
+            Ok(Some((turn, compiled)))
+        })
+        .await?
         .ok_or(ApiError::NotFound)?;
-    let compiled = chat_context(&state.db, session_fen(&state.db, &session, position.fen)?)?;
     let mut stored_context: serde_json::Value =
         serde_json::from_str(&turn.context_json).unwrap_or(serde_json::Value::Null);
     if let Some(data) = stored_context.as_object_mut() {
@@ -581,7 +626,7 @@ fn session_fen(
     db: &rbc_db::Db,
     session: &rbc_db::AiSession,
     sent: Option<String>,
-) -> Result<String, ApiError> {
+) -> anyhow::Result<String> {
     if let Some(fen) = sent.filter(|fen| !fen.trim().is_empty()) {
         return Ok(fen);
     }
@@ -597,7 +642,7 @@ fn session_fen(
 }
 
 /// The context a turn is sent with; replay rebuilds it with the same call.
-fn chat_context(db: &rbc_db::Db, fen: String) -> Result<rbc_context::CompiledContext, ApiError> {
+fn chat_context(db: &rbc_db::Db, fen: String) -> anyhow::Result<rbc_context::CompiledContext> {
     let input = rbc_context::ContextInput {
         fen: Some(fen),
         evidence: rbc_context::Evidence {
@@ -606,10 +651,7 @@ fn chat_context(db: &rbc_db::Db, fen: String) -> Result<rbc_context::CompiledCon
         },
         ..Default::default()
     };
-    Ok(rbc_context::compile(
-        &rbc_context::ContextSpec::chat_v1(),
-        &input,
-    )?)
+    rbc_context::compile(&rbc_context::ContextSpec::chat_v1(), &input)
 }
 
 fn spec_label(compiled: &rbc_context::CompiledContext) -> String {

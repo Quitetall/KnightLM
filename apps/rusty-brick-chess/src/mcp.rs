@@ -55,23 +55,19 @@ fn rate_limit() -> &'static RateLimiter {
         .get_or_init(|| RateLimiter::new(REQUESTS_PER_MINUTE, std::time::Duration::from_secs(60)))
 }
 
-fn token_of(state: &AppState) -> Result<String, ApiError> {
-    Ok(state.db.setting(TOKEN_KEY)?.unwrap_or_default())
-}
-
 /// The token, generating one the first time it is asked for.
-fn ensure_token(state: &AppState) -> Result<String, ApiError> {
-    let existing = token_of(state)?;
+fn ensure_token(db: &rbc_db::Db) -> anyhow::Result<String> {
+    let existing = db.setting(TOKEN_KEY)?.unwrap_or_default();
     if !existing.trim().is_empty() {
         return Ok(existing);
     }
     let token = new_token()?;
-    state.db.set_setting(TOKEN_KEY, &token)?;
+    db.set_setting(TOKEN_KEY, &token)?;
     Ok(token)
 }
 
 /// A fresh token: "mcp-" and the launch guard's 256 random bits.
-fn new_token() -> Result<String, ApiError> {
+fn new_token() -> std::io::Result<String> {
     Ok(format!("mcp-{}", crate::launch_guard::new_token()?))
 }
 
@@ -153,7 +149,7 @@ pub async fn mcp_http(
     // A tool call reads and writes the database, so the whole message is
     // answered off the async workers.
     blocking(move || {
-        let expected = ensure_token(&state)?;
+        let expected = ensure_token(&state.db)?;
         if !token_matches(presented.as_deref(), &expected) {
             // Not 401 with a body: a caller without the token learns nothing else.
             return Err(ApiError::Unauthorized);
@@ -194,7 +190,7 @@ pub async fn mcp_config(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let token = ensure_token(&state)?;
+    let token = state.with_db(ensure_token).await?;
     // Where this request arrived is where a client can connect: in the desktop
     // app that is its own port, not RBC_ADDR.
     let addr = headers
@@ -219,7 +215,10 @@ pub async fn mcp_config(
 /// `POST /api/mcp/rotate` — a new token, invalidating the old one.
 pub async fn mcp_rotate(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let token = new_token()?;
-    state.db.set_setting(TOKEN_KEY, &token)?;
+    let stored = token.clone();
+    state
+        .with_db(move |db| db.set_setting(TOKEN_KEY, &stored))
+        .await?;
     Ok(Json(json!({ "token": token })))
 }
 
@@ -561,7 +560,7 @@ mod tests {
             lamu_child: Default::default(),
             tournament_actions: Default::default(),
         };
-        let token = ensure_token(&state).expect("token");
+        let token = ensure_token(&state.db).expect("token");
         let mut answers = Vec::new();
         for i in 0..=REQUESTS_PER_MINUTE {
             let mut headers = HeaderMap::new();

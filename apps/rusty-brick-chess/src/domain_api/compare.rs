@@ -54,10 +54,14 @@ pub(super) fn compare_directory(db: &rbc_db::Db) -> Vec<rbc_context::BoardSummar
 pub async fn get_compare_scope(
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    Ok(Json(match compare_scope(&state.db) {
-        Some((left, right)) => serde_json::json!({"left": left, "right": right, "active": true}),
-        None => serde_json::json!({"active": false}),
-    }))
+    Ok(Json(
+        match state.with_db(|db| Ok(compare_scope(db))).await? {
+            Some((left, right)) => {
+                serde_json::json!({"left": left, "right": right, "active": true})
+            }
+            None => serde_json::json!({"active": false}),
+        },
+    ))
 }
 
 /// `PUT /api/compare/scope` — compare these two studies.
@@ -70,15 +74,23 @@ pub async fn set_compare_scope(
             "a study cannot be compared with itself".into(),
         ));
     }
-    // Both must exist, so a scope cannot name a study that was deleted.
-    for id in [&scope.left, &scope.right] {
-        if state.db.study(id)?.is_none() {
-            return Err(ApiError::NotFound);
-        }
+    let stored = serde_json::to_string(&scope)?;
+    let (left, right) = (scope.left.clone(), scope.right.clone());
+    let saved = state
+        .with_db(move |db| {
+            // Both must exist, so a scope cannot name a study that was deleted.
+            for id in [&left, &right] {
+                if db.study(id)?.is_none() {
+                    return Ok(false);
+                }
+            }
+            db.set_setting(COMPARE_SCOPE, &stored)?;
+            Ok(true)
+        })
+        .await?;
+    if !saved {
+        return Err(ApiError::NotFound);
     }
-    state
-        .db
-        .set_setting(COMPARE_SCOPE, &serde_json::to_string(&scope)?)?;
     Ok(Json(
         serde_json::json!({"left": scope.left, "right": scope.right, "active": true}),
     ))
@@ -88,7 +100,9 @@ pub async fn set_compare_scope(
 pub async fn clear_compare_scope(
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    state.db.set_setting(COMPARE_SCOPE, "")?;
+    state
+        .with_db(|db| db.set_setting(COMPARE_SCOPE, ""))
+        .await?;
     Ok(Json(serde_json::json!({"active": false})))
 }
 
@@ -116,9 +130,9 @@ pub async fn compare_studies(
         user,
         format,
     } = query;
-    let db = state.db.clone();
-    let report =
-        blocking(move || rbc_ai::diff::diff_studies(&db, &left, &right, user.as_deref())).await??;
+    let report = state
+        .with_db(move |db| rbc_ai::diff::diff_studies(db, &left, &right, user.as_deref()))
+        .await?;
     if format.as_deref() == Some("markdown") {
         return Ok(Json(serde_json::json!({
             "markdown": rbc_ai::diff::to_markdown(&report),

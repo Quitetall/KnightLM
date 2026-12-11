@@ -83,8 +83,9 @@ async fn one_provider_json(row: rbc_db::ProviderRow) -> Result<Json<Value>, ApiE
 }
 
 pub async fn list_providers(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
-    let rows = state.db.list_providers()?;
-    let providers: Vec<Value> = blocking(move || rows.iter().map(provider_json).collect()).await?;
+    let providers: Vec<Value> = state
+        .with_db(|db| Ok(db.list_providers()?.iter().map(provider_json).collect()))
+        .await?;
     Ok(Json(json!({ "providers": providers })))
 }
 
@@ -120,28 +121,30 @@ pub async fn add_provider(
     if let Some(reference) = body.key_ref.as_deref() {
         validate_key_ref(reference).map_err(ApiError::BadRequest)?;
     }
+    let label = label.to_owned();
+    let base_url = body.base_url.trim().to_owned();
+    let key_ref = body
+        .key_ref
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+        .map(str::to_owned);
     let row = state
-        .db
-        .add_provider(
-            label,
-            kind,
-            body.base_url.trim(),
-            body.key_ref
-                .as_deref()
-                .map(str::trim)
-                .filter(|r| !r.is_empty()),
-        )
-        .map_err(ApiError::from)?;
-    // A key reference is configuration; the fact that one was set is worth
-    // recording, the reference itself is not a secret but the habit is.
-    let _ = state.db.append_audit(
-        "person",
-        "provider.add",
-        "provider",
-        &row.id,
-        &json!({ "label": row.label, "base_url": row.base_url, "has_key_ref": row.key_ref.is_some() })
-            .to_string(),
-    );
+        .with_db(move |db| {
+            let row = db.add_provider(&label, kind, &base_url, key_ref.as_deref())?;
+            // A key reference is configuration; the fact that one was set is worth
+            // recording, the reference itself is not a secret but the habit is.
+            let _ = db.append_audit(
+                "person",
+                "provider.add",
+                "provider",
+                &row.id,
+                &json!({ "label": row.label, "base_url": row.base_url, "has_key_ref": row.key_ref.is_some() })
+                    .to_string(),
+            );
+            Ok(row)
+        })
+        .await?;
     one_provider_json(row).await
 }
 
@@ -160,18 +163,25 @@ pub async fn edit_provider(
     if let Some(Some(reference)) = body.key_ref.as_ref() {
         validate_key_ref(reference).map_err(ApiError::BadRequest)?;
     }
-    let label = body.label.as_deref().map(str::trim);
-    if label == Some("") {
+    let label = body.label.as_deref().map(str::trim).map(str::to_owned);
+    if label.as_deref() == Some("") {
         return Err(ApiError::BadRequest("a provider needs a label".into()));
     }
     let key_ref = body
         .key_ref
         .map(|inner| inner.map(|value| value.trim().to_string()))
         .map(|inner| inner.filter(|value| !value.is_empty()));
-    let key_ref = key_ref.as_ref().map(|inner| inner.as_deref());
+    let base_url = body.base_url;
     let updated = state
-        .db
-        .update_provider(&id, label, body.base_url.as_deref(), key_ref)?;
+        .with_db(move |db| {
+            db.update_provider(
+                &id,
+                label.as_deref(),
+                base_url.as_deref(),
+                key_ref.as_ref().map(|inner| inner.as_deref()),
+            )
+        })
+        .await?;
     match updated {
         Some(row) => one_provider_json(row).await,
         None => Err(ApiError::NotFound),
@@ -182,27 +192,33 @@ pub async fn delete_provider(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let removed = state.db.delete_provider(&id)?;
+    let deleted = id.clone();
+    let removed = state
+        .with_db(move |db| {
+            if !db.delete_provider(&id)? {
+                return Ok(false);
+            }
+            // A stored seat naming the deleted provider would fail every later coach
+            // turn and every seat save; it falls back to its default instead.
+            let reference = format!("{REGISTERED_PREFIX}{id}");
+            let mut seats = load_seats(db);
+            let before = seats.clone();
+            for seat in [&mut seats.white, &mut seats.black, &mut seats.coach] {
+                if seat.as_ref().is_some_and(|seat| seat.provider == reference) {
+                    *seat = None;
+                }
+            }
+            if seats != before {
+                store_seats(db, &seats)?;
+            }
+            let _ = db.append_audit("person", "provider.delete", "provider", &id, "{}");
+            Ok(true)
+        })
+        .await?;
     if !removed {
         return Err(ApiError::NotFound);
     }
-    // A stored seat naming the deleted provider would fail every later coach
-    // turn and every seat save; it falls back to its default instead.
-    let reference = format!("{REGISTERED_PREFIX}{id}");
-    let mut seats = load_seats(&state.db);
-    let before = seats.clone();
-    for seat in [&mut seats.white, &mut seats.black, &mut seats.coach] {
-        if seat.as_ref().is_some_and(|seat| seat.provider == reference) {
-            *seat = None;
-        }
-    }
-    if seats != before {
-        store_seats(&state.db, &seats)?;
-    }
-    let _ = state
-        .db
-        .append_audit("person", "provider.delete", "provider", &id, "{}");
-    Ok(Json(json!({ "deleted": id })))
+    Ok(Json(json!({ "deleted": deleted })))
 }
 
 /// Ask the endpoint what models it has, and keep the answer.
@@ -210,17 +226,16 @@ pub async fn refresh_models(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let Some(row) = state.db.provider(&id)? else {
-        return Err(ApiError::NotFound);
-    };
+    let row = registered(&state, &id).await?;
     let (outcome, latency) = probe(row.base_url.clone(), row.key_ref.clone(), None).await;
     // A failed probe says nothing about which models exist: the stored list stays.
     let probed = outcome.map_err(|error| ApiError::Upstream(error.message))?;
-    remember_knightlm(&state, &row, probed.knightlm);
+    remember_knightlm(&state, &row, probed.knightlm).await;
     let caps: Vec<ModelCard> = probed.ids.iter().map(|id| capabilities_of(id)).collect();
+    let models = serde_json::to_string(&caps)?;
     state
-        .db
-        .set_provider_models(&id, &serde_json::to_string(&caps)?)?;
+        .with_db(move |db| db.set_provider_models(&id, &models))
+        .await?;
     Ok(Json(json!({
         "ok": true,
         "models": caps,
@@ -282,12 +297,10 @@ pub async fn test_provider(
     Path(id): Path<String>,
     body: Option<Json<ProbeBody>>,
 ) -> Result<Json<Value>, ApiError> {
-    let Some(row) = state.db.provider(&id)? else {
-        return Err(ApiError::NotFound);
-    };
+    let row = registered(&state, &id).await?;
     let model = body.and_then(|Json(body)| body.model);
     let answer = run_probe(row.base_url.clone(), row.key_ref.clone(), model).await;
-    remember_knightlm(&state, &row, answer["knightlm"] == json!(true));
+    remember_knightlm(&state, &row, answer["knightlm"] == json!(true)).await;
     Ok(Json(answer))
 }
 
@@ -338,12 +351,22 @@ pub async fn scan_local() -> Json<Value> {
 
 /// A connection test that finds a KnightLM server (`owned_by: "knightlm"`) stores the kind,
 /// so a server added without the preset is still answered through the seam contract.
-fn remember_knightlm(state: &AppState, row: &rbc_db::ProviderRow, knightlm: bool) {
+async fn remember_knightlm(state: &AppState, row: &rbc_db::ProviderRow, knightlm: bool) {
     if knightlm && row.kind != crate::providers::KNIGHTLM_KIND {
+        let id = row.id.clone();
         let _ = state
-            .db
-            .set_provider_kind(&row.id, crate::providers::KNIGHTLM_KIND);
+            .with_db(move |db| db.set_provider_kind(&id, crate::providers::KNIGHTLM_KIND))
+            .await;
     }
+}
+
+/// A registered provider, or 404.
+async fn registered(state: &AppState, id: &str) -> Result<rbc_db::ProviderRow, ApiError> {
+    let id = id.to_owned();
+    state
+        .with_db(move |db| db.provider(&id))
+        .await?
+        .ok_or(ApiError::NotFound)
 }
 
 // --- seats -----------------------------------------------------------------
@@ -379,11 +402,16 @@ pub struct ModelSeats {
 
 const SEATS_KEY: &str = "model_seats";
 
-fn store_seats(db: &rbc_db::Db, seats: &ModelSeats) -> Result<(), ApiError> {
-    Ok(db.set_setting(SEATS_KEY, &serde_json::to_string(seats)?)?)
+fn store_seats(db: &rbc_db::Db, seats: &ModelSeats) -> anyhow::Result<()> {
+    db.set_setting(SEATS_KEY, &serde_json::to_string(seats)?)
 }
 
-pub fn load_seats(db: &rbc_db::Db) -> ModelSeats {
+/// The stored seats, read off the async workers.
+pub async fn stored_seats(state: &AppState) -> Result<ModelSeats, ApiError> {
+    state.with_db(|db| Ok(load_seats(db))).await
+}
+
+fn load_seats(db: &rbc_db::Db) -> ModelSeats {
     db.settings()
         .ok()
         .and_then(|settings| settings.get(SEATS_KEY).cloned())
@@ -422,23 +450,27 @@ fn check_seat(db: &rbc_db::Db, name: &str, seat: &SeatRef) -> Result<(), ApiErro
     Ok(())
 }
 
-pub async fn get_seats(State(state): State<AppState>) -> Json<Value> {
-    Json(json!(load_seats(&state.db)))
+pub async fn get_seats(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    Ok(Json(json!(stored_seats(&state).await?)))
 }
 
 pub async fn put_seats(
     State(state): State<AppState>,
     Json(seats): Json<ModelSeats>,
 ) -> Result<Json<Value>, ApiError> {
-    for (name, seat) in [
-        ("white", &seats.white),
-        ("black", &seats.black),
-        ("coach", &seats.coach),
-    ] {
-        if let Some(seat) = seat {
-            check_seat(&state.db, name, seat)?;
+    let db = state.db.clone();
+    blocking(move || {
+        for (name, seat) in [
+            ("white", &seats.white),
+            ("black", &seats.black),
+            ("coach", &seats.coach),
+        ] {
+            if let Some(seat) = seat {
+                check_seat(&db, name, seat)?;
+            }
         }
-    }
-    store_seats(&state.db, &seats)?;
-    Ok(Json(json!(seats)))
+        store_seats(&db, &seats)?;
+        Ok(Json(json!(seats)))
+    })
+    .await?
 }

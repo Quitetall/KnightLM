@@ -25,7 +25,11 @@ pub async fn set_ai_permissions(
         ..Default::default()
     };
     let json = serde_json::to_string(&profile)?;
-    Ok(Json(state.db.set_ai_session_permissions(&id, &json)?))
+    Ok(Json(
+        state
+            .with_db(move |db| db.set_ai_session_permissions(&id, &json))
+            .await?,
+    ))
 }
 
 // --- approval queue --------------------------------------------------------
@@ -34,8 +38,9 @@ pub async fn set_ai_permissions(
 pub async fn list_approvals(
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let store = rbc_ai::approval::ApprovalStore::new(&state.db);
-    let pending = store.pending(crate::ai_host::now_ms())?;
+    let pending = state
+        .with_db(|db| rbc_ai::approval::ApprovalStore::new(db).pending(crate::ai_host::now_ms()))
+        .await?;
     Ok(Json(serde_json::json!({"pending": pending})))
 }
 
@@ -45,8 +50,10 @@ pub async fn get_approval(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let store = rbc_ai::approval::ApprovalStore::new(&state.db);
-    match store.get(&id)? {
+    let request = state
+        .with_db(move |db| rbc_ai::approval::ApprovalStore::new(db).get(&id))
+        .await?;
+    match request {
         Some(request) => Ok(Json(serde_json::json!(request))),
         None => Err(ApiError::NotFound),
     }
@@ -57,7 +64,7 @@ pub async fn approve_approval(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    resolve_approval(&state, &id, true)
+    resolve_approval(&state, id, true).await
 }
 
 /// `POST /api/ai/approvals/{id}/deny`
@@ -65,35 +72,39 @@ pub async fn deny_approval(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    resolve_approval(&state, &id, false)
+    resolve_approval(&state, id, false).await
 }
 
 /// Answer a pending request, reporting a lost race by name.
-fn resolve_approval(
+async fn resolve_approval(
     state: &AppState,
-    id: &str,
+    id: String,
     approve: bool,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let store = rbc_ai::approval::ApprovalStore::new(&state.db);
-    let now = crate::ai_host::now_ms();
-    let request = if approve {
-        store.approve(id, now)?
-    } else {
-        store.deny(id, now)?
-    };
-    // Approving means "do it": the reviewed call is replayed here, with the
-    // arguments the person saw. A refused write leaves the approval approved
-    // (the decision stands) and reports why nothing was written, so the answer
-    // is never a silent no-op.
-    let result = if approve {
-        execute_approved(&state.db, &request)
-    } else {
-        None
-    };
-    Ok(Json(serde_json::json!({
-        "approval": request,
-        "result": result,
-    })))
+    state
+        .with_db(move |db| {
+            let store = rbc_ai::approval::ApprovalStore::new(db);
+            let now = crate::ai_host::now_ms();
+            let request = if approve {
+                store.approve(&id, now)?
+            } else {
+                store.deny(&id, now)?
+            };
+            // Approving means "do it": the reviewed call is replayed here, with the
+            // arguments the person saw. A refused write leaves the approval approved
+            // (the decision stands) and reports why nothing was written, so the answer
+            // is never a silent no-op.
+            let result = if approve {
+                execute_approved(db, &request)
+            } else {
+                None
+            };
+            Ok(Json(serde_json::json!({
+                "approval": request,
+                "result": result,
+            })))
+        })
+        .await
 }
 
 /// Replay the call an approval was granted for.
