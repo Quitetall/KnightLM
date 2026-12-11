@@ -401,3 +401,53 @@ pub struct Cancelled {
     pub session_id: String,
     pub cancelled: bool,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The browser suites read the replay's hashes by name, and the send
+    /// answer carries only the half that applies: a reply with its context, or
+    /// an error.
+    #[test]
+    fn assistant_answers_keep_their_keys() {
+        let diff = ContextDiff {
+            identical: true,
+            added: Vec::new(),
+            removed: Vec::new(),
+            changed: Vec::new(),
+        };
+        let replayed = serde_json::to_value(AiTurnReplayed {
+            seq: 3,
+            stored_sha256: "aa".into(),
+            stored_spec: "chat-v1@1".into(),
+            diff,
+            rebuilt_sha256: "aa".into(),
+            rebuilt_spec: "chat-v1@1".into(),
+            matches: true,
+            tokens: 9,
+            sections: Vec::new(),
+        })
+        .unwrap();
+        assert_eq!(replayed["match"], true);
+        assert_eq!(replayed["stored_sha256"], "aa");
+        assert_eq!(replayed["rebuilt_sha256"], "aa");
+        assert_eq!(replayed["diff"]["identical"], true);
+
+        let failed = serde_json::to_value(AiTurnSent {
+            user_turn: AiTurn::default(),
+            assistant_turn: AiTurn::default(),
+            reply: None,
+            tools: Vec::new(),
+            context: None,
+            error: Some("provider down".into()),
+        })
+        .unwrap();
+        let mut keys: Vec<_> = failed.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(keys, ["assistant_turn", "error", "tools", "user_turn"]);
+        let read: AiTurnSent = serde_json::from_value(failed).unwrap();
+        assert_eq!(read.error.as_deref(), Some("provider down"));
+        assert!(read.reply.is_none() && read.context.is_none());
+    }
+}
