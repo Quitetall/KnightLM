@@ -2,17 +2,10 @@
 
 use leptos::prelude::*;
 
-use crate::api;
 use crate::i18n;
+use crate::views::AppCtx;
 
-#[derive(Clone, Copy)]
-pub struct StatsCtx {
-    pub language: RwSignal<String>,
-    pub stats: RwSignal<api::Stats>,
-    pub db_list: RwSignal<Vec<api::DatabaseInfo>>,
-}
-
-pub fn stats_view(ctx: StatsCtx) -> impl IntoView {
+pub fn stats_view(ctx: AppCtx) -> impl IntoView {
     let card = |label: &'static str, value: i64| {
         view! {
             <div class="stat-card">

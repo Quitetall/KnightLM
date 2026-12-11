@@ -929,6 +929,11 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("common.rename", "Rename", "Renombrar"),
     ("common.dismiss", "Dismiss", "Descartar"),
     (
+        "notice.crashed",
+        "The app stopped after an error. Reload the page to go on.",
+        "La aplicación se detuvo por un error. Recarga la página para continuar.",
+    ),
+    (
         "notice.upgraded",
         "Database upgraded",
         "Base de datos actualizada",

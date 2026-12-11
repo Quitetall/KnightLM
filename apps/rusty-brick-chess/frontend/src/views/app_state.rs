@@ -161,7 +161,6 @@ pub struct AppState {
     pub rep_card: RwSignal<Option<RepertoireCard>>,
     pub rep_board: RwSignal<String>,
     pub rep_feedback: RwSignal<String>,
-    pub rep_correct: RwSignal<bool>,
     pub analysis_rep: RwSignal<i64>,
     pub manage_collection: RwSignal<i64>,
     pub collection_name: RwSignal<String>,
@@ -255,7 +254,9 @@ pub struct AppState {
     /// Library list loads and position searches: only the newest answer is shown.
     pub library_load: crate::latest::Latest,
     pub home_refresh: RwSignal<u64>,
-    pub profile_request: RwSignal<u64>,
+    /// Home's profile card: leaving Home or choosing another player makes an
+    /// answer in flight stale.
+    pub profile_load: crate::latest::Latest,
     /// The last board error, shown in the strip.
     pub boards_msg: RwSignal<String>,
     /// Whether a board request is in flight.
@@ -266,7 +267,8 @@ pub struct AppState {
     /// Loads of the open game's annotations, details and evals: only the
     /// newest game's answers are applied.
     pub game_load: crate::latest::Latest,
-    pub session_write: RwSignal<u64>,
+    /// The server copy of the session: only the newest change is sent.
+    pub session_save: crate::latest::Latest,
     pub pending_settings: RwSignal<Option<api::Settings>>,
     pub saving_settings: RwSignal<bool>,
     /// Settings came from the server. Until they do, the signals hold
@@ -426,7 +428,6 @@ impl AppState {
             rep_card: RwSignal::new(None::<api::RepertoireCard>),
             rep_board: RwSignal::new(String::new()),
             rep_feedback: RwSignal::new(String::new()),
-            rep_correct: RwSignal::new(false),
             analysis_rep: RwSignal::new(0i64),
             manage_collection: RwSignal::new(0i64),
             collection_name: RwSignal::new(String::new()),
@@ -514,13 +515,13 @@ impl AppState {
             engine_test_load: crate::latest::Latest::new(),
             library_load: crate::latest::Latest::new(),
             home_refresh: RwSignal::new(0_u64),
-            profile_request: RwSignal::new(0_u64),
+            profile_load: crate::latest::Latest::new(),
             boards_msg: RwSignal::new(String::new()),
             boards_busy: RwSignal::new(false),
             board_move_target: RwSignal::new(String::new()),
             reset_notice: RwSignal::new(String::new()),
             game_load: crate::latest::Latest::new(),
-            session_write: RwSignal::new(0_u64),
+            session_save: crate::latest::Latest::new(),
             pending_settings: RwSignal::new(None::<api::Settings>),
             saving_settings: RwSignal::new(false),
             settings_loaded: RwSignal::new(false),
