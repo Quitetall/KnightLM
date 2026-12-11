@@ -27,10 +27,10 @@ pub use accounts::{
     AccountImport, AccountImported, AccountProfile, AccountView, LinkAccount, UnlinkAccount,
 };
 pub use ai::{
-    AiMatch, AiSession, AiTurn, AiTurnReplayed, AiTurnSent, ApprovalQueue, ApprovalRequest,
-    ApprovalResolved, ApprovalStatus, Cancelled, CompileContext, CreateAiSession, ErrorInfo,
-    Origin, PermissionScope, RenameAiSession, SendAiTurn, SessionMode, SetAiTarget, SetPermissions,
-    ToolResult,
+    AiEvent, AiEventPayload, AiMatch, AiSession, AiTurn, AiTurnReplayed, AiTurnSent, ApprovalQueue,
+    ApprovalRequest, ApprovalResolved, ApprovalStatus, Cancelled, CompileContext, CreateAiSession,
+    ErrorInfo, Origin, PermissionScope, RenameAiSession, SendAiTurn, SessionMode, SetAiTarget,
+    SetPermissions, StopReason, ToolResult, Usage,
 };
 pub use analysis::{
     AnalyzeBody, AnalyzeReply, ConsoleCommand, ConsoleOutput, ConsoleStart, ConsoleStarted,

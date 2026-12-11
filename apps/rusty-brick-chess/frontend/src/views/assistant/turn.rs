@@ -2,6 +2,7 @@
 //! while the model answers, and where the stored answer lands.
 
 use leptos::prelude::*;
+use rbc_wire::{AiEvent, AiEventPayload};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
@@ -102,12 +103,11 @@ impl Turn {
                     let Some(data) = event.data().as_string() else {
                         return;
                     };
-                    let Ok(value) = serde_json::from_str::<serde_json::Value>(&data) else {
+                    let Ok(event) = serde_json::from_str::<AiEvent>(&data) else {
                         return;
                     };
-                    match value.get("type").and_then(|kind| kind.as_str()) {
-                        Some("turn_started") => {
-                            let seq = value.get("seq").and_then(|seq| seq.as_u64()).unwrap_or(0);
+                    match event.payload {
+                        AiEventPayload::TurnStarted { seq, .. } => {
                             live = seq > known_seq;
                             if live {
                                 live_text.set(String::new());
@@ -115,22 +115,16 @@ impl Turn {
                                 live_tools.set(Vec::new());
                             }
                         }
-                        Some("content_delta") if live => {
-                            if let Some(text) = value.get("text").and_then(|t| t.as_str()) {
-                                live_text.update(|current| current.push_str(text));
-                            }
+                        AiEventPayload::ContentDelta { text } if live => {
+                            live_text.update(|current| current.push_str(&text));
                         }
-                        Some("reasoning_delta") if live => {
-                            if let Some(text) = value.get("text").and_then(|t| t.as_str()) {
-                                live_reasoning.update(|current| current.push_str(text));
-                            }
+                        AiEventPayload::ReasoningDelta { text } if live => {
+                            live_reasoning.update(|current| current.push_str(&text));
                         }
-                        Some("tool_call") if live => {
-                            if let Some(name) = value.get("name").and_then(|n| n.as_str()) {
-                                live_tools.update(|list| list.push(name.to_string()));
-                            }
+                        AiEventPayload::ToolCall { name, .. } if live => {
+                            live_tools.update(|list| list.push(name));
                         }
-                        Some("turn_done") if live => {
+                        AiEventPayload::TurnDone { .. } if live => {
                             live = false;
                             source.with_value(|held| {
                                 if let Some(stream) = held {
