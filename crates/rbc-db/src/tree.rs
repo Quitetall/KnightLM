@@ -141,6 +141,7 @@ impl Db {
         let out = edit(&mut nodes, &start).map_err(invalid)?;
         check_variation_depth(&nodes)?;
         let (sans, ucis) = validate_tree(&mut nodes, &start, mode).map_err(invalid)?;
+        adjust_opening_index(&tx, id, -1)?;
         tx.execute(
             "UPDATE games SET moves = ?2, movetext = ?3, ply_count = ?4 WHERE id = ?1",
             params![
@@ -169,6 +170,7 @@ impl Db {
             &ucis,
             game.variant.as_deref().unwrap_or("standard"),
         )?;
+        adjust_opening_index(&tx, id, 1)?;
         tx.commit()?;
         Ok(Some(out))
     }

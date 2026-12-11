@@ -28,6 +28,49 @@ pub struct Explorer {
     pub continuations: Vec<Continuation>,
 }
 
+/// How many plies of every game `opening_moves` covers.
+const OPENING_INDEX_PLIES: i64 = 12;
+
+/// Count every game's openings into `opening_moves`, from nothing.
+pub(crate) fn build_opening_index(conn: &Connection) -> Result<()> {
+    conn.execute("DELETE FROM opening_moves", [])?;
+    count_openings(conn, 1, "")
+}
+
+/// Keep `opening_moves`, where it has been built, in step with one game: 1 once
+/// the game's rows are written, -1 before they change or go.
+pub(crate) fn adjust_opening_index(conn: &Connection, game_id: i64, sign: i64) -> Result<()> {
+    let built: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM opening_moves)", [], |row| {
+        row.get(0)
+    })?;
+    if built {
+        count_openings(conn, sign, &format!("AND p1.game_id = {game_id}"))?;
+    }
+    Ok(())
+}
+
+fn count_openings(conn: &Connection, sign: i64, which_games: &str) -> Result<()> {
+    conn.execute(
+        &format!(
+            "INSERT INTO opening_moves (key, uci, games, white, draw, black)
+             SELECT p1.key, p2.uci, SUM(?1), SUM(?1 * (g.result = '1-0')),
+                    SUM(?1 * (g.result = '1/2-1/2')), SUM(?1 * (g.result = '0-1'))
+             FROM positions p1
+             JOIN positions p2 ON p2.game_id = p1.game_id AND p2.ply = p1.ply + 1
+             JOIN games g ON g.id = p1.game_id
+             WHERE p1.ply < {OPENING_INDEX_PLIES} AND p2.uci IS NOT NULL {which_games}
+             GROUP BY p1.key, p2.uci
+             ON CONFLICT (key, uci) DO UPDATE SET
+                 games = games + excluded.games,
+                 white = white + excluded.white,
+                 draw = draw + excluded.draw,
+                 black = black + excluded.black"
+        ),
+        params![sign],
+    )?;
+    Ok(())
+}
+
 static OPENINGS: OnceLock<BTreeMap<String, Opening>> = OnceLock::new();
 
 pub(crate) fn opening_book() -> &'static BTreeMap<String, Opening> {
@@ -92,11 +135,16 @@ impl Db {
             parse_chess(&full)?.0
         };
         let conn = self.conn();
-        let aggregated: i64 =
-            conn.query_row("SELECT COUNT(*) FROM opening_moves", [], |row| row.get(0))?;
-        let sql = if aggregated > 0 {
+        // The index stops at its last ply, so a position it does not hold may
+        // still have been played: count those from the games that reach it.
+        let indexed: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM opening_moves WHERE key = ?1 AND games > 0)",
+            params![key],
+            |row| row.get(0),
+        )?;
+        let sql = if indexed {
             "SELECT uci, games, white, draw, black FROM opening_moves
-             WHERE key = ?1 ORDER BY games DESC LIMIT 12"
+             WHERE key = ?1 AND games > 0 ORDER BY games DESC LIMIT 12"
         } else {
             "SELECT p2.uci,
                     COUNT(*),

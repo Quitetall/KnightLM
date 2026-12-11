@@ -159,7 +159,7 @@ pub fn import(db_path: &str, file: &Path, index_positions: bool) -> Result<usize
     db.commit_bulk()?;
     db.build_catalogs()?;
     if index_positions {
-        db.build_opening_index(12)?;
+        db.build_opening_index()?;
     }
     Ok(imported)
 }

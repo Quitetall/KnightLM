@@ -3,7 +3,7 @@ use super::*;
 
 /// Current schema version. Bump this and add a `migrate_vN` step for changes
 /// that `CREATE ... IF NOT EXISTS` cannot express.
-pub const SCHEMA_VERSION: i64 = 13;
+pub const SCHEMA_VERSION: i64 = 14;
 
 /// One schema step: brings the database from the version before it to its own.
 type MigrationStep = fn(&Connection) -> Result<()>;
@@ -32,7 +32,7 @@ pub(crate) fn migrate(conn: &Connection) -> Result<()> {
     // fails leaves the database at the last finished step, and the next start
     // runs only what is left. (Recording the version once at the end re-ran
     // every step after a failure: v4 then cleared saved sessions again.)
-    let steps: [(i64, MigrationStep); 13] = [
+    let steps: [(i64, MigrationStep); 14] = [
         (1, migrate_v1),
         (2, migrate_v2),
         (3, migrate_v3),
@@ -46,6 +46,7 @@ pub(crate) fn migrate(conn: &Connection) -> Result<()> {
         (11, migrate_v11),
         (12, migrate_v12),
         (13, migrate_v13),
+        (14, migrate_v14),
     ];
     debug_assert_eq!(steps.last().map(|(v, _)| *v), Some(SCHEMA_VERSION));
     for (target, step) in steps {
@@ -290,37 +291,6 @@ pub(crate) fn migrate_v4(conn: &Connection) -> Result<()> {
          );
          CREATE INDEX IF NOT EXISTS idx_ai_matches_session ON ai_matches(session_id);
 
-         CREATE TABLE IF NOT EXISTS ai_tournaments (
-             id TEXT PRIMARY KEY,
-             name TEXT NOT NULL,
-             format TEXT NOT NULL,
-             config_json TEXT NOT NULL DEFAULT '{}',
-             state_json TEXT NOT NULL DEFAULT '{}',
-             created INTEGER NOT NULL,
-             ended INTEGER
-         );
-
-         CREATE TABLE IF NOT EXISTS ai_ratings (
-             model_id TEXT PRIMARY KEY,
-             rating REAL NOT NULL,
-             rd REAL NOT NULL,
-             volatility REAL NOT NULL,
-             games INTEGER NOT NULL,
-             updated INTEGER NOT NULL,
-             algorithm TEXT NOT NULL,
-             pool TEXT NOT NULL
-         ) WITHOUT ROWID;
-
-         CREATE TABLE IF NOT EXISTS ai_rating_history (
-             id INTEGER PRIMARY KEY AUTOINCREMENT,
-             model_id TEXT NOT NULL,
-             match_id TEXT,
-             before_json TEXT NOT NULL,
-             after_json TEXT NOT NULL,
-             created INTEGER NOT NULL
-         );
-         CREATE INDEX IF NOT EXISTS idx_ai_rating_history_model ON ai_rating_history(model_id, created);
-
          CREATE TABLE IF NOT EXISTS ai_approvals (
              id TEXT PRIMARY KEY,
              origin TEXT NOT NULL,
@@ -334,17 +304,6 @@ pub(crate) fn migrate_v4(conn: &Connection) -> Result<()> {
              resolved INTEGER
          );
          CREATE INDEX IF NOT EXISTS idx_ai_approvals_status ON ai_approvals(status, created);
-
-         CREATE TABLE IF NOT EXISTS ai_providers (
-             id TEXT PRIMARY KEY,
-             name TEXT NOT NULL,
-             kind TEXT NOT NULL,
-             base_url TEXT NOT NULL DEFAULT '',
-             key_ref TEXT,
-             models_json TEXT NOT NULL DEFAULT '[]',
-             created INTEGER NOT NULL,
-             updated INTEGER NOT NULL
-         );
 
          INSERT OR IGNORE INTO legacy_sessions (client, payload, updated)
              SELECT client, payload, updated FROM sessions;
@@ -371,6 +330,45 @@ pub(crate) fn migrate_v5(conn: &Connection) -> Result<()> {
          CREATE INDEX IF NOT EXISTS idx_ai_events_stream
              ON ai_events(stream_kind, stream_id, event_id);",
     )?;
+    Ok(())
+}
+
+/// v14: the player and event catalogs and the opening index are now kept in step
+/// with every write, so make them right once: an older build left both stale.
+/// The catalogs are rebuilt by the next read.
+///
+/// Also drops the v4 tables that v7 (ratings), v8 (tournaments) and v12
+/// (providers) replaced. Nothing ever wrote to them; one that holds rows stays.
+pub(crate) fn migrate_v14(conn: &Connection) -> Result<()> {
+    conn.execute_batch("DELETE FROM player_stats; DELETE FROM event_stats;")?;
+    let indexed: bool =
+        conn.query_row("SELECT EXISTS(SELECT 1 FROM opening_moves)", [], |row| {
+            row.get(0)
+        })?;
+    if indexed {
+        build_opening_index(conn)?;
+    }
+    for table in [
+        "ai_tournaments",
+        "ai_ratings",
+        "ai_rating_history",
+        "ai_providers",
+    ] {
+        let exists: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+            params![table],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            continue;
+        }
+        let rows: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+            row.get(0)
+        })?;
+        if rows == 0 {
+            conn.execute_batch(&format!("DROP TABLE {table}"))?;
+        }
+    }
     Ok(())
 }
 
@@ -583,11 +581,7 @@ mod tests {
             "ai_sessions",
             "ai_turns",
             "ai_matches",
-            "ai_tournaments",
-            "ai_ratings",
-            "ai_rating_history",
             "ai_approvals",
-            "ai_providers",
         ] {
             let count: i64 = conn
                 .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
@@ -617,5 +611,42 @@ mod tests {
         conn.execute_batch("CREATE TABLE schema_meta (key TEXT, other TEXT)")
             .unwrap();
         assert!(stored_version(&conn).is_err());
+    }
+
+    #[test]
+    fn v14_drops_only_empty_replaced_tables_and_corrects_the_counts() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        migrate(&conn).unwrap();
+        conn.execute_batch(
+            "UPDATE schema_meta SET value = '13' WHERE key = 'version';
+             CREATE TABLE ai_ratings (model_id TEXT);
+             CREATE TABLE ai_providers (id TEXT);
+             INSERT INTO ai_providers VALUES ('kept');
+             INSERT INTO player_stats VALUES ('Deleted long ago', NULL, 3);
+             INSERT INTO games (white, black, result, fen, moves, ply_count)
+                 VALUES ('A', 'B', '1-0', 'f', 'e4', 1);
+             INSERT INTO positions VALUES (1, 0, 'k', NULL), (1, 1, 'k2', 'e2e4');
+             INSERT INTO opening_moves VALUES ('stale', 'a2a3', 9, 9, 0, 0);",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        let text = |sql: &str| -> Option<String> {
+            conn.query_row(sql, [], |row| row.get(0))
+                .optional()
+                .unwrap()
+        };
+        let table = |name: &str| {
+            text(&format!(
+                "SELECT name FROM sqlite_master WHERE name = '{name}'"
+            ))
+        };
+        assert_eq!(table("ai_ratings"), None);
+        assert_eq!(text("SELECT id FROM ai_providers").as_deref(), Some("kept"));
+        assert_eq!(text("SELECT name FROM player_stats"), None);
+        assert_eq!(
+            text("SELECT group_concat(key || uci || games || white) FROM opening_moves").as_deref(),
+            Some("ke2e411")
+        );
     }
 }

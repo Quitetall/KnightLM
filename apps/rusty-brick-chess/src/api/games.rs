@@ -35,7 +35,7 @@ pub async fn profile(
         limit: Some(q.limit.unwrap_or(12).clamp(1, 100)),
         ..Default::default()
     };
-    let record = state.db.player_record(&name)?;
+    let record = state.db.player_record(std::slice::from_ref(&name))?;
     let mut out = Profile {
         name,
         games: record.games as _,

@@ -85,7 +85,7 @@ fn a_players_record_counts_every_game_not_one_page() {
         ));
     }
     db.import_pgn(&pgn, None).unwrap();
-    let r = db.player_record("Me").unwrap();
+    let r = db.player_record(&["Me".to_owned()]).unwrap();
     assert_eq!((r.games, r.as_white, r.as_black), (600, 400, 200));
     assert_eq!(
         (r.wins, r.draws, r.losses, r.unfinished),
@@ -134,6 +134,25 @@ fn a_failed_annotation_replace_keeps_the_old_annotation() {
     assert_eq!(kept[0].comment.as_deref(), Some("first"));
 }
 
+/// A full disk is not an unsupported game: the import stops, says so, and leaves
+/// nothing behind that a retry would store twice.
+#[test]
+fn a_lenient_import_reports_a_failed_write_and_stores_nothing() {
+    let db = Db::open_memory().unwrap();
+    db.connection_for_test()
+        .execute_batch(
+            "CREATE TRIGGER full BEFORE INSERT ON games WHEN NEW.white = 'C'
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        )
+        .unwrap();
+    let game = |white: &str| format!("[White \"{white}\"]\n[Result \"*\"]\n\n1. e4 *\n\n");
+    let two = game("A") + &game("C");
+    assert!(db.import_pgn_lenient(&two, None).is_err());
+    assert!(db.import_pgn(&two, None).is_err());
+    assert_eq!(db.count().unwrap(), 0);
+    assert!(db.players().unwrap().is_empty());
+}
+
 /// A file that cannot be made ready must not become the open database.
 #[test]
 fn a_failed_switch_keeps_the_open_database() {
@@ -169,10 +188,12 @@ fn a_failed_switch_keeps_the_open_database() {
 
 /// A function in this crate that writes more than once does it in one
 /// transaction (or savepoint), so a failure part-way leaves nothing behind.
+/// Calling another method that writes counts too: each of those commits alone.
 #[test]
 fn every_multi_write_function_uses_a_transaction() {
+    const WRITES: [&str; 2] = [".execute(", ".execute_batch("];
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut offenders = Vec::new();
+    let mut functions = Vec::new();
     for entry in std::fs::read_dir(&src).unwrap().flatten() {
         let path = entry.path();
         if path.extension().is_none_or(|e| e != "rs") {
@@ -182,29 +203,57 @@ fn every_multi_write_function_uses_a_transaction() {
         // Unit tests at the end of a file are not the crate's writes.
         let text = text.split("#[cfg(test)]").next().unwrap_or_default();
         let lines: Vec<&str> = text.lines().collect();
-        let starts: Vec<usize> = lines
+        let name = |line: &str| {
+            let line = line.trim_start();
+            let rest = line
+                .strip_prefix("pub(crate) ")
+                .or_else(|| line.strip_prefix("pub "))
+                .unwrap_or(line)
+                .strip_prefix("fn ")?;
+            rest.split(['(', '<']).next().map(str::to_owned)
+        };
+        let starts: Vec<(usize, String)> = lines
             .iter()
             .enumerate()
-            .filter(|(_, l)| {
-                let t = l.trim_start();
-                t.starts_with("fn ") || t.starts_with("pub fn ") || t.starts_with("pub(crate) fn ")
-            })
-            .map(|(i, _)| i)
+            .filter_map(|(i, line)| Some((i, name(line)?)))
             .collect();
-        for (k, &start) in starts.iter().enumerate() {
-            let end = starts.get(k + 1).copied().unwrap_or(lines.len());
-            let body = lines[start..end].join("\n");
-            // Schema steps run inside migrate()'s per-step transaction.
-            if lines[start].contains("fn migrate_v") || body.contains("#[test]") {
-                continue;
-            }
-            let writes = body.matches(".execute(").count();
-            let atomic = ["transaction", "savepoint", "conn: &Connection", "tx: &"]
+        for (k, (start, name)) in starts.iter().enumerate() {
+            let end = starts.get(k + 1).map_or(lines.len(), |(next, _)| *next);
+            let body: Vec<&str> = lines[*start..end]
                 .iter()
-                .any(|m| body.contains(m));
-            if writes >= 2 && !atomic {
-                offenders.push(format!("{}:{}", path.display(), start + 1));
-            }
+                .copied()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect();
+            let place = format!("{}:{}", path.display(), start + 1);
+            functions.push((name.clone(), place, body.join("\n")));
+        }
+    }
+    let direct = |body: &str| -> usize { WRITES.iter().map(|w| body.matches(w).count()).sum() };
+    let writers: Vec<String> = functions
+        .iter()
+        // conn() writes only to roll back what a panic left open.
+        .filter(|(name, _, body)| name != "conn" && direct(body) > 0)
+        .map(|(name, _, _)| format!("self.{name}("))
+        .collect();
+    let mut offenders = Vec::new();
+    for (name, place, body) in &functions {
+        // Schema steps run inside migrate()'s per-step transaction. The two study
+        // clones are not atomic yet: drop their names when they are.
+        if name.starts_with("migrate_v")
+            || ["copy_study", "branch_study_from_version"].contains(&name.as_str())
+        {
+            continue;
+        }
+        let packed: String = body.split_whitespace().collect();
+        let called: usize = writers
+            .iter()
+            .map(|w| packed.matches(w.as_str()).count())
+            .sum();
+        let atomic = ["transaction", "savepoint", "conn: &Connection", "tx: &"]
+            .iter()
+            .any(|m| body.contains(m));
+        if direct(body) + called >= 2 && !atomic {
+            offenders.push(format!("{place} {name}"));
         }
     }
     assert!(

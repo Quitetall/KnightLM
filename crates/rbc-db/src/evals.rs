@@ -164,7 +164,15 @@ impl Db {
         }
         args.push(Value::Integer(id));
         let sql = format!("UPDATE games SET {} WHERE id = ?", sets.join(", "));
-        let conn = self.conn();
-        Ok(conn.execute(&sql, params_from_iter(args))? > 0)
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let before = game_names(&tx, id)?;
+        adjust_opening_index(&tx, id, -1)?;
+        let changed = tx.execute(&sql, params_from_iter(args))?;
+        adjust_opening_index(&tx, id, 1)?;
+        let after = game_names(&tx, id)?;
+        refresh_catalogs(&tx, before.into_iter().chain(after))?;
+        tx.commit()?;
+        Ok(changed > 0)
     }
 }

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use shakmaty::{
     CastlingMode, Chess, EnPassantMode, Position, fen::Fen, san::SanPlus, uci::UciMove,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod domain;
 pub use domain::*;
@@ -33,24 +33,14 @@ mod tree;
 pub use evals::{EvalRow, GameTags};
 pub use explorer::{Continuation, Explorer, Opening, classify_opening};
 pub use migrate::SCHEMA_VERSION;
-
-/// A player's results over all their stored games.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct PlayerRecord {
-    pub games: i64,
-    pub as_white: i64,
-    pub as_black: i64,
-    pub wins: i64,
-    pub draws: i64,
-    pub losses: i64,
-    pub unfinished: i64,
-}
 pub use puzzles::{Puzzle, PuzzleAttempt};
 pub use refusal::Refusal;
 pub use repertoire::{Repertoire, RepertoireCard};
 
+use explorer::{adjust_opening_index, build_opening_index};
 use migrate::*;
 use positions::*;
+use refusal::invalid;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use tree::*;
 
@@ -313,6 +303,19 @@ pub struct PlayerRow {
     pub games: i64,
 }
 
+/// A player's results over all their stored games.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct PlayerRecord {
+    pub games: i64,
+    pub as_white: i64,
+    pub as_black: i64,
+    pub wins: i64,
+    pub draws: i64,
+    pub losses: i64,
+    /// Games with neither a winner nor a draw: `*`, or any other result text.
+    pub unfinished: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EventRow {
     pub name: String,
@@ -404,157 +407,149 @@ impl Db {
     }
 
     /// Import one or more PGN games. Every game is validated by the canonical
-    /// reader (illegal moves are refused) before it is stored.
+    /// reader (illegal moves are refused) before any is written, and they are
+    /// stored together, so one illegal game leaves the database as it was.
     pub fn import_pgn(&self, pgn: &str, collection: Option<i64>) -> Result<Vec<i64>> {
-        let games = knightlm_notation::pgn::parse_all(pgn.as_bytes())?;
+        let games = knightlm_notation::pgn::parse_all(pgn.as_bytes()).map_err(invalid)?;
         if games.is_empty() {
-            anyhow::bail!("no games in PGN");
+            anyhow::bail!(Refusal::Invalid("no games in PGN".into()));
         }
-        // Strict: every game is checked before any is written, and they are
-        // stored together, so one illegal game leaves the database as it was.
         let prepared = games
             .into_iter()
-            .map(prepare_import)
+            .map(|game| prepare_import(game).map_err(invalid))
             .collect::<Result<Vec<_>>>()?;
-        let ids = {
-            let mut conn = self.conn();
-            let tx = conn.savepoint()?;
-            let ids = prepared
-                .iter()
-                .map(|game| store_import(&tx, game, collection, true))
-                .collect::<Result<Vec<_>>>()?;
-            tx.commit()?;
-            ids
-        };
-        self.build_catalogs()?;
+        let mut conn = self.conn();
+        let tx = conn.savepoint()?;
+        let ids = prepared
+            .iter()
+            .map(|game| store_import(&tx, game, collection, true))
+            .collect::<Result<Vec<_>>>()?;
+        refresh_catalogs(&tx, prepared.iter().map(PreparedImport::names))?;
+        tx.commit()?;
         Ok(ids)
     }
 
-    /// Import as many games as possible, skipping unsupported ones (a mixed
-    /// Chess.com/Lichess export may contain variants such as Chess960).
+    /// Import as many games as possible, skipping the ones that cannot be
+    /// replayed. A failed write is not such a game: it stores nothing and is an
+    /// error.
     pub fn import_pgn_lenient(
         &self,
         pgn: &str,
         collection: Option<i64>,
     ) -> Result<(Vec<i64>, usize)> {
-        self.import_pgn_lenient_opts(pgn, collection, true)
+        self.import_lenient(pgn, collection, true, true)
     }
 
-    /// Like [`Self::import_pgn_lenient`], optionally skipping the per-ply
-    /// position index (bulk imports of large archives can turn it off).
+    /// [`Self::import_pgn_lenient`] as one step of a bulk load: the per-ply
+    /// position index is optional, and the catalogs wait for the load's end.
     pub fn import_pgn_lenient_opts(
         &self,
         pgn: &str,
         collection: Option<i64>,
         index_positions: bool,
     ) -> Result<(Vec<i64>, usize)> {
-        let games = knightlm_notation::pgn::parse_all(pgn.as_bytes())?;
+        self.import_lenient(pgn, collection, index_positions, false)
+    }
+
+    fn import_lenient(
+        &self,
+        pgn: &str,
+        collection: Option<i64>,
+        index_positions: bool,
+        catalogs: bool,
+    ) -> Result<(Vec<i64>, usize)> {
+        let games = knightlm_notation::pgn::parse_all(pgn.as_bytes()).map_err(invalid)?;
+        let offered = games.len();
+        let prepared: Vec<PreparedImport> = games
+            .into_iter()
+            .filter_map(|game| prepare_import(game).ok())
+            .collect();
         let mut ids = Vec::new();
-        let mut skipped = 0usize;
-        for game in games {
-            match self.import_one(game, collection, index_positions) {
-                Ok(id) => ids.push(id),
-                Err(_) => skipped += 1,
+        let mut conn = self.conn();
+        let mut tx = conn.savepoint()?;
+        for game in &prepared {
+            let one = tx.savepoint()?;
+            match store_import(&one, game, collection, index_positions) {
+                Ok(id) => {
+                    one.commit()?;
+                    ids.push(id);
+                }
+                Err(e) if e.is::<rusqlite::Error>() => return Err(e),
+                Err(_) => {}
             }
         }
-        self.build_catalogs()?;
+        if catalogs {
+            refresh_catalogs(&tx, prepared.iter().map(PreparedImport::names))?;
+        }
+        tx.commit()?;
+        let skipped = offered - ids.len();
         Ok((ids, skipped))
     }
 
-    /// Open a transaction around many imports (bulk loading).
-    /// Indexes that make filtering and statistics cheap on large archives.
-    /// Imports of millions of games create these after loading, so the bulk
-    /// insert does not pay for index maintenance per row.
-    pub fn ensure_indexes(&self) -> Result<()> {
-        let conn = self.conn();
-        conn.execute_batch(
-            "CREATE INDEX IF NOT EXISTS idx_games_white ON games(white);
-             CREATE INDEX IF NOT EXISTS idx_games_black ON games(black);
-             CREATE INDEX IF NOT EXISTS idx_games_result ON games(result);
-             CREATE INDEX IF NOT EXISTS idx_games_date ON games(date);
-             CREATE INDEX IF NOT EXISTS idx_games_event ON games(event);
-             CREATE INDEX IF NOT EXISTS idx_games_white_elo ON games(white_elo);
-             CREATE INDEX IF NOT EXISTS idx_games_black_elo ON games(black_elo);",
-        )?;
-        build_catalogs_locked(&conn)?;
-        conn.execute_batch("ANALYZE")?;
-        Ok(())
-    }
-
-    pub fn build_catalogs(&self) -> Result<()> {
-        let conn = self.conn();
-        build_catalogs_locked(&conn)
-    }
-
-    /// Aggregate the first plies into `opening_moves` so the explorer answers
-    /// from a small table instead of scanning positions on every request.
-    pub fn build_opening_index(&self, plies: usize) -> Result<usize> {
-        let conn = self.conn();
-        conn.execute_batch("DELETE FROM opening_moves")?;
-        conn.execute(
-            "INSERT INTO opening_moves (key, uci, games, white, draw, black)
-             SELECT p1.key, p2.uci, COUNT(*),
-                    SUM(CASE WHEN g.result = '1-0' THEN 1 ELSE 0 END),
-                    SUM(CASE WHEN g.result = '1/2-1/2' THEN 1 ELSE 0 END),
-                    SUM(CASE WHEN g.result = '0-1' THEN 1 ELSE 0 END)
-             FROM positions p1
-             JOIN positions p2 ON p2.game_id = p1.game_id AND p2.ply = p1.ply + 1
-             JOIN games g ON g.id = p1.game_id
-             WHERE p1.ply < ?1 AND p2.uci IS NOT NULL
-             GROUP BY p1.key, p2.uci",
-            params![plies as i64],
-        )?;
-        let count: i64 =
-            conn.query_row("SELECT COUNT(*) FROM opening_moves", [], |row| row.get(0))?;
-        Ok(count as usize)
-    }
-
-    /// Insert a game from an archive export (Parquet). Stores SAN moves; the
-    /// per-ply position index is optional because archive imports are usually
-    /// browse-only.
+    /// Insert a game from an archive export (Parquet) as one step of a bulk
+    /// load. Stores SAN moves; the per-ply position index is optional because
+    /// archive imports are usually browse-only.
     pub fn insert_archive_game(
         &self,
         game: &ArchiveGame,
         index_positions_wanted: bool,
     ) -> Result<i64> {
-        let variant = normalize_variant(game.variant.as_deref());
-        let variant_value = (variant != "standard").then(|| variant.clone());
-        let ply_count = game.moves.split_whitespace().count() as i64;
-        let conn = self.conn();
-        conn.execute(
-            "INSERT INTO games
-             (event, site, date, round, white, white_elo, black, black_elo,
-              result, fen, moves, movetext, ply_count, time_control, other, variant)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,NULL,?12,?13,NULL,?14)",
-            params![
-                game.event,
-                game.site,
-                game.date,
-                game.round,
-                game.white,
-                game.white_elo,
-                game.black,
-                game.black_elo,
-                game.result,
-                game.fen,
-                game.moves,
-                ply_count,
-                game.time_control,
-                variant_value,
-            ],
-        )?;
-        let id = conn.last_insert_rowid();
-        if index_positions_wanted {
-            let (mut pos, mode) = variant_start(&game.fen, Some(&variant))?;
-            let mut ucis = Vec::new();
-            for san in game.moves.split_whitespace() {
-                let mv = SanPlus::from_ascii(san.as_bytes())?.san.to_move(&pos)?;
-                ucis.push(UciMove::from_move(mv, mode).to_string());
-                pos = pos.play(mv)?;
-            }
-            index_positions(&conn, id, &game.fen, &ucis, &variant)?;
-        }
+        let prepared = prepare_archive(game, index_positions_wanted)?;
+        let mut conn = self.conn();
+        let tx = conn.savepoint()?;
+        let id = store_import(&tx, &prepared, None, index_positions_wanted)?;
+        tx.commit()?;
         Ok(id)
+    }
+
+    /// Open a transaction around many imports (bulk loading).
+    ///
+    /// The catalogs are emptied with the first batch, so a load that never
+    /// reaches [`Self::finish_bulk`] has them rebuilt by the next read.
+    pub fn begin_bulk(&self) -> Result<()> {
+        self.conn().execute_batch(
+            "BEGIN;
+             DELETE FROM player_stats;
+             DELETE FROM event_stats;",
+        )?;
+        Ok(())
+    }
+
+    pub fn commit_bulk(&self) -> Result<()> {
+        self.conn().execute_batch("COMMIT")?;
+        Ok(())
+    }
+
+    /// After the last batch: rebuild the catalogs and refresh the query
+    /// planner's statistics.
+    pub fn finish_bulk(&self) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.savepoint()?;
+        build_catalogs(&tx)?;
+        tx.execute_batch("ANALYZE")?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn build_catalogs(&self) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.savepoint()?;
+        build_catalogs(&tx)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Aggregate the first plies into `opening_moves` so the explorer answers
+    /// from a small table instead of scanning positions on every request.
+    /// Later writes keep it in step. Returns the number of continuations.
+    pub fn build_opening_index(&self) -> Result<usize> {
+        let mut conn = self.conn();
+        let tx = conn.savepoint()?;
+        build_opening_index(&tx)?;
+        let count: i64 =
+            tx.query_row("SELECT COUNT(*) FROM opening_moves", [], |row| row.get(0))?;
+        tx.commit()?;
+        Ok(count as usize)
     }
 
     pub fn schema_version(&self) -> Result<i64> {
@@ -583,47 +578,21 @@ impl Db {
 
     pub fn load_session(&self, client: &str) -> Result<Option<String>> {
         let conn = self.conn();
-        let payload = conn
+        Ok(conn
             .query_row(
                 "SELECT payload FROM sessions WHERE client = ?1",
                 params![client],
-                |row| row.get::<_, String>(0),
+                |row| row.get(0),
             )
-            .ok();
-        Ok(payload)
-    }
-
-    pub fn begin_bulk(&self) -> Result<()> {
-        self.conn().execute_batch("BEGIN")?;
-        Ok(())
-    }
-
-    pub fn commit_bulk(&self) -> Result<()> {
-        self.conn().execute_batch("COMMIT")?;
-        Ok(())
-    }
-
-    /// Store one game, all or nothing: the game row, its position index and
-    /// its collection link are written together or not at all.
-    fn import_one(
-        &self,
-        game: knightlm_notation::pgn::PgnGame,
-        collection: Option<i64>,
-        index_positions_wanted: bool,
-    ) -> Result<i64> {
-        let prepared = prepare_import(game)?;
-        let mut conn = self.conn();
-        let tx = conn.savepoint()?;
-        let id = store_import(&tx, &prepared, collection, index_positions_wanted)?;
-        tx.commit()?;
-        Ok(id)
+            .optional()?)
     }
 }
 
-/// A parsed game checked and turned into the values one `games` row needs.
-/// Nothing is written yet, so a strict import can check every game first.
+/// A game checked and turned into the values one `games` row needs. Nothing is
+/// written yet, so a strict import can check every game first.
 struct PreparedImport {
-    record: Option<knightlm_core::state::GameRecord>,
+    /// The main line as UCI, when it can be replayed.
+    ucis: Option<Vec<String>>,
     variant: String,
     event: Option<String>,
     site: Option<String>,
@@ -636,11 +605,20 @@ struct PreparedImport {
     result: String,
     initial_fen: String,
     moves: String,
-    movetext_json: String,
+    movetext_json: Option<String>,
     ply_count: i64,
     time_control: Option<String>,
     other_json: Option<String>,
-    variant_value: Option<String>,
+}
+
+impl PreparedImport {
+    fn names(&self) -> GameNames {
+        GameNames {
+            white: self.white.clone(),
+            black: self.black.clone(),
+            event: self.event.clone(),
+        }
+    }
 }
 
 fn prepare_import(game: knightlm_notation::pgn::PgnGame) -> Result<PreparedImport> {
@@ -670,7 +648,6 @@ fn prepare_import(game: knightlm_notation::pgn::PgnGame) -> Result<PreparedImpor
     let tag = |k: &str| tags.get(k).cloned();
     let elo = |k: &str| tags.get(k).and_then(|v| v.trim().parse::<i32>().ok());
     let san: Vec<String> = game.movetext.iter().map(|n| n.san.clone()).collect();
-    let movetext_json = serde_json::to_string(&game.movetext)?;
     let initial_fen = record
         .as_ref()
         .map(|r| r.initial_fen.clone())
@@ -686,7 +663,6 @@ fn prepare_import(game: knightlm_notation::pgn::PgnGame) -> Result<PreparedImpor
                 })
                 .unwrap_or_else(|| START_FEN.to_owned())
         });
-    let variant_value = (variant != "standard").then(|| variant.clone());
     let result = game.result.clone().unwrap_or_else(|| "*".into());
     let other: BTreeMap<String, String> = tags
         .iter()
@@ -710,13 +686,43 @@ fn prepare_import(game: knightlm_notation::pgn::PgnGame) -> Result<PreparedImpor
         result,
         initial_fen,
         moves: san.join(" "),
-        movetext_json,
+        movetext_json: Some(serde_json::to_string(&game.movetext)?),
         ply_count: san.len() as i64,
         time_control: tag("TimeControl"),
         other_json,
-        variant_value,
-        record,
+        ucis: record.map(|r| r.moves),
         variant,
+    })
+}
+
+/// An archive row as it is: its moves are replayed only when they are wanted
+/// for the position index.
+fn prepare_archive(game: &ArchiveGame, replay: bool) -> Result<PreparedImport> {
+    let variant = normalize_variant(game.variant.as_deref());
+    let ucis = if replay {
+        let (start, mode) = variant_start(&game.fen, Some(&variant))?;
+        Some(validate_tree(&mut mainline_nodes(&game.moves), &start, mode)?.1)
+    } else {
+        None
+    };
+    Ok(PreparedImport {
+        ucis,
+        variant,
+        event: game.event.clone(),
+        site: game.site.clone(),
+        date: game.date.clone(),
+        round: game.round.clone(),
+        white: game.white.clone(),
+        white_elo: game.white_elo,
+        black: game.black.clone(),
+        black_elo: game.black_elo,
+        result: game.result.clone(),
+        initial_fen: game.fen.clone(),
+        moves: game.moves.clone(),
+        movetext_json: None,
+        ply_count: game.moves.split_whitespace().count() as i64,
+        time_control: game.time_control.clone(),
+        other_json: None,
     })
 }
 
@@ -747,13 +753,14 @@ fn store_import(
             p.ply_count,
             p.time_control,
             p.other_json,
-            p.variant_value,
+            (p.variant != "standard").then_some(&p.variant),
         ],
     )
     .context("insert game")?;
     let id = conn.last_insert_rowid();
-    if let Some(record) = p.record.as_ref().filter(|_| index_positions_wanted) {
-        index_positions(conn, id, &record.initial_fen, &record.moves, &p.variant)?;
+    if let Some(ucis) = p.ucis.as_ref().filter(|_| index_positions_wanted) {
+        index_positions(conn, id, &p.initial_fen, ucis, &p.variant)?;
+        adjust_opening_index(conn, id, 1)?;
     }
     if let Some(cid) = collection {
         conn.execute(
@@ -867,32 +874,43 @@ impl Db {
         get_game(&conn, id)
     }
 
-    /// One player's record over every game they played, counted in SQL (a
-    /// listing is capped, a record must not be).
-    pub fn player_record(&self, name: &str) -> Result<PlayerRecord> {
+    /// The record over every game played under any of `names`, counted in SQL (a
+    /// listing is capped, a record must not be). A game between two of the names
+    /// is nobody's win or loss and is left out; that comparison ignores case.
+    pub fn player_record(&self, names: &[String]) -> Result<PlayerRecord> {
+        if names.is_empty() {
+            return Ok(PlayerRecord::default());
+        }
+        let marks = vec!["?"; names.len()].join(",");
         let conn = self.conn();
         Ok(conn.query_row(
-            "SELECT COUNT(*),
-                    COALESCE(SUM(white = ?1), 0),
-                    COALESCE(SUM(white <> ?1), 0),
-                    COALESCE(SUM((white = ?1 AND result = '1-0') OR (white <> ?1 AND result = '0-1')), 0),
-                    COALESCE(SUM(result = '1/2-1/2'), 0),
-                    COALESCE(SUM(result = '*'), 0)
-             FROM games WHERE white = ?1 OR black = ?1",
-            params![name],
+            &format!(
+                "SELECT COUNT(*),
+                        COALESCE(SUM(as_white), 0),
+                        COALESCE(SUM((as_white AND result = '1-0') OR (as_black AND result = '0-1')), 0),
+                        COALESCE(SUM(result = '1/2-1/2'), 0),
+                        COALESCE(SUM((as_white AND result = '0-1') OR (as_black AND result = '1-0')), 0)
+                 FROM (SELECT result,
+                              white COLLATE NOCASE IN ({marks}) AS as_white,
+                              black COLLATE NOCASE IN ({marks}) AS as_black
+                       FROM games WHERE white IN ({marks}) OR black IN ({marks}))
+                 WHERE as_white <> as_black"
+            ),
+            params_from_iter(std::iter::repeat_n(names, 4).flatten()),
             |row| {
                 let games: i64 = row.get(0)?;
-                let wins: i64 = row.get(3)?;
-                let draws: i64 = row.get(4)?;
-                let unfinished: i64 = row.get(5)?;
+                let as_white: i64 = row.get(1)?;
+                let wins: i64 = row.get(2)?;
+                let draws: i64 = row.get(3)?;
+                let losses: i64 = row.get(4)?;
                 Ok(PlayerRecord {
                     games,
-                    as_white: row.get(1)?,
-                    as_black: row.get(2)?,
+                    as_white,
+                    as_black: games - as_white,
                     wins,
                     draws,
-                    losses: games - wins - draws - unfinished,
-                    unfinished,
+                    losses,
+                    unfinished: games - wins - draws - losses,
                 })
             },
         )?)
@@ -968,41 +986,15 @@ impl Db {
     }
 
     pub fn players(&self) -> Result<Vec<PlayerRow>> {
-        let conn = self.conn();
-        let cached: i64 =
-            conn.query_row("SELECT COUNT(*) FROM player_stats", [], |row| row.get(0))?;
-        if cached == 0 {
-            build_catalogs_locked(&conn)?;
-        }
-        let mut stmt = conn.prepare(
-            "SELECT name, elo, games FROM player_stats ORDER BY games DESC, name LIMIT 500",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            Ok(PlayerRow {
-                name: row.get(0)?,
-                elo: row.get(1)?,
-                games: row.get(2)?,
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        let mut conn = self.conn();
+        ensure_catalogs(&mut conn)?;
+        top_players(&conn, 500)
     }
 
     pub fn events(&self) -> Result<Vec<EventRow>> {
-        let conn = self.conn();
-        let cached: i64 =
-            conn.query_row("SELECT COUNT(*) FROM event_stats", [], |row| row.get(0))?;
-        if cached == 0 {
-            build_catalogs_locked(&conn)?;
-        }
-        let mut stmt = conn
-            .prepare("SELECT name, games FROM event_stats ORDER BY games DESC, name LIMIT 300")?;
-        let rows = stmt.query_map([], |row| {
-            Ok(EventRow {
-                name: row.get(0)?,
-                games: row.get(1)?,
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        let mut conn = self.conn();
+        ensure_catalogs(&mut conn)?;
+        top_events(&conn, 300)
     }
 
     /// Append an audit row and return its id.
@@ -1136,7 +1128,8 @@ impl Db {
 
 impl Db {
     pub fn stats(&self) -> Result<Stats> {
-        let conn = self.conn();
+        let mut conn = self.conn();
+        ensure_catalogs(&mut conn)?;
         let count = |sql: &str| -> Result<i64> { Ok(conn.query_row(sql, [], |row| row.get(0))?) };
         let mut games = 0i64;
         let mut white_wins = 0i64;
@@ -1158,38 +1151,12 @@ impl Db {
                 }
             }
         }
-        let mut catalogs = conn.query_row("SELECT COUNT(*) FROM player_stats", [], |row| {
-            row.get::<_, i64>(0)
-        })?;
-        if catalogs == 0 {
-            build_catalogs_locked(&conn)?;
-            catalogs = conn.query_row("SELECT COUNT(*) FROM player_stats", [], |row| row.get(0))?;
-        }
-        let players = catalogs;
-        let events = count("SELECT COUNT(DISTINCT event) FROM games WHERE event IS NOT NULL")?;
+        let players = count("SELECT COUNT(*) FROM player_stats")?;
+        let events = count("SELECT COUNT(*) FROM event_stats")?;
         let collections = count("SELECT COUNT(*) FROM collections")?;
         let puzzles = count("SELECT COUNT(*) FROM puzzles")?;
-        let mut stmt =
-            conn.prepare("SELECT name, elo, games FROM player_stats ORDER BY games DESC LIMIT 8")?;
-        let top_players = stmt
-            .query_map([], |row| {
-                Ok(PlayerRow {
-                    name: row.get(0)?,
-                    elo: row.get(1)?,
-                    games: row.get(2)?,
-                })
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut stmt =
-            conn.prepare("SELECT name, games FROM event_stats ORDER BY games DESC LIMIT 8")?;
-        let top_events = stmt
-            .query_map([], |row| {
-                Ok(EventRow {
-                    name: row.get(0)?,
-                    games: row.get(1)?,
-                })
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let top_players = top_players(&conn, 8)?;
+        let top_events = top_events(&conn, 8)?;
         Ok(Stats {
             games,
             white_wins,
@@ -1208,6 +1175,8 @@ impl Db {
     pub fn delete_game(&self, id: i64) -> Result<bool> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
+        let names = game_names(&tx, id)?;
+        adjust_opening_index(&tx, id, -1)?;
         for table in [
             "positions",
             "annotations",
@@ -1221,6 +1190,7 @@ impl Db {
             )?;
         }
         let removed = tx.execute("DELETE FROM games WHERE id = ?1", params![id])?;
+        refresh_catalogs(&tx, names)?;
         tx.commit()?;
         Ok(removed > 0)
     }
@@ -1297,19 +1267,114 @@ fn get_game(conn: &Connection, id: i64) -> Result<Option<Game>> {
     Ok(rows.next().transpose()?)
 }
 
-fn build_catalogs_locked(conn: &Connection) -> Result<()> {
-    conn.execute_batch(
+/// The names one game puts in the player and event catalogs.
+struct GameNames {
+    white: String,
+    black: String,
+    event: Option<String>,
+}
+
+fn game_names(conn: &Connection, id: i64) -> Result<Option<GameNames>> {
+    Ok(conn
+        .query_row(
+            "SELECT white, black, event FROM games WHERE id = ?1",
+            params![id],
+            |row| {
+                Ok(GameNames {
+                    white: row.get(0)?,
+                    black: row.get(1)?,
+                    event: row.get(2)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+const COUNT_PLAYERS: &str = "INSERT INTO player_stats (name, elo, games)
+     SELECT name, MAX(elo), COUNT(*) FROM (
+         SELECT white AS name, white_elo AS elo FROM games
+         UNION ALL
+         SELECT black AS name, black_elo AS elo FROM games)";
+const COUNT_EVENTS: &str = "INSERT INTO event_stats (name, games)
+     SELECT event, COUNT(*) FROM games";
+
+fn build_catalogs(conn: &Connection) -> Result<()> {
+    conn.execute_batch(&format!(
         "DELETE FROM player_stats;
-         INSERT INTO player_stats (name, elo, games)
-         SELECT name, MAX(elo), COUNT(*) FROM (
-             SELECT white AS name, white_elo AS elo FROM games
-             UNION ALL
-             SELECT black AS name, black_elo AS elo FROM games
-         ) WHERE name IS NOT NULL
-         GROUP BY name;
+         {COUNT_PLAYERS} GROUP BY name;
          DELETE FROM event_stats;
-         INSERT INTO event_stats (name, games)
-         SELECT event, COUNT(*) FROM games WHERE event IS NOT NULL GROUP BY event;",
-    )?;
+         {COUNT_EVENTS} WHERE event IS NOT NULL GROUP BY event;"
+    ))?;
     Ok(())
+}
+
+/// Every game names two players, so games with no player counted mean that the
+/// catalogs were never built, or that a bulk load emptied them and stopped.
+fn catalogs_built(conn: &Connection) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM player_stats) OR NOT EXISTS(SELECT 1 FROM games)",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+fn ensure_catalogs(conn: &mut Connection) -> Result<()> {
+    if !catalogs_built(conn)? {
+        let tx = conn.savepoint()?;
+        build_catalogs(&tx)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+/// Count again just the players and events of the games a write touched. Give
+/// the names from before the write as well as after it.
+fn refresh_catalogs(conn: &Connection, games: impl IntoIterator<Item = GameNames>) -> Result<()> {
+    if !catalogs_built(conn)? {
+        return build_catalogs(conn);
+    }
+    let mut players = BTreeSet::new();
+    let mut events = BTreeSet::new();
+    for game in games {
+        players.extend([game.white, game.black]);
+        events.extend(game.event);
+    }
+    let mut forget = conn.prepare("DELETE FROM player_stats WHERE name = ?1")?;
+    let mut count = conn.prepare(&format!("{COUNT_PLAYERS} WHERE name = ?1 GROUP BY name"))?;
+    for name in players {
+        forget.execute([&name])?;
+        count.execute([&name])?;
+    }
+    let mut forget = conn.prepare("DELETE FROM event_stats WHERE name = ?1")?;
+    let mut count = conn.prepare(&format!("{COUNT_EVENTS} WHERE event = ?1 GROUP BY event"))?;
+    for name in events {
+        forget.execute([&name])?;
+        count.execute([&name])?;
+    }
+    Ok(())
+}
+
+fn top_players(conn: &Connection, limit: i64) -> Result<Vec<PlayerRow>> {
+    let mut stmt = conn
+        .prepare("SELECT name, elo, games FROM player_stats ORDER BY games DESC, name LIMIT ?1")?;
+    let rows = stmt.query_map([limit], |row| {
+        Ok(PlayerRow {
+            name: row.get(0)?,
+            elo: row.get(1)?,
+            games: row.get(2)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+fn top_events(conn: &Connection, limit: i64) -> Result<Vec<EventRow>> {
+    let mut stmt =
+        conn.prepare("SELECT name, games FROM event_stats ORDER BY games DESC, name LIMIT ?1")?;
+    let rows = stmt.query_map([limit], |row| {
+        Ok(EventRow {
+            name: row.get(0)?,
+            games: row.get(1)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
