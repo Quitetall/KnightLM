@@ -316,7 +316,7 @@ fn review_game(ctx: AppCtx, id: i64) -> impl IntoView {
 fn side(rv: Review) -> impl IntoView {
     let language = rv.ctx.state.language;
     let pane = RwSignal::new("overview");
-    let has_ai = move || !rv.ctx.state.settings_model.get().trim().is_empty();
+    let has_ai = move || rv.ctx.state.chat_model_configured();
     let tab = move |id: &'static str, key: &'static str| {
         view! {
             <button

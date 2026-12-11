@@ -112,12 +112,8 @@ pub fn App() -> impl IntoView {
         board_variant,
         vision,
         record_moves,
-        db_list,
-        stats,
         engine_results,
         practice_mode,
-        practice_query,
-        practice_games,
         fen,
         analysis,
         selected_game_id,
@@ -134,17 +130,16 @@ pub fn App() -> impl IntoView {
         ann_nag,
         lines,
         home_refresh,
-        profile_request,
+        profile_load,
         reset_notice,
-        session_write,
+        session_save,
         ..
     } = state;
-    let opening_fen =
-        RwSignal::new("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string());
+    let opening_fen = RwSignal::new(START_FEN.to_string());
 
     let reload = handlers::reload(state);
-
-    Effect::new(move |_| reload());
+    // The startup load; every filter control reloads by itself.
+    reload();
 
     let add_collection_clicked = handlers::add_collection_clicked(state);
 
@@ -211,6 +206,17 @@ pub fn App() -> impl IntoView {
     });
 
     Effect::new(move |_| look::apply(&state.ui_look.get()));
+    // Screen readers pronounce the page in its language, and a crash notice,
+    // which can no longer read signals, words itself from it.
+    Effect::new(move |_| {
+        let lang = language.get();
+        if let Some(root) = web_sys::window()
+            .and_then(|window| window.document())
+            .and_then(|document| document.document_element())
+        {
+            let _ = root.set_attribute("lang", &lang);
+        }
+    });
     colors::apply_saved();
     // Text mode's signal lives as long as the app: create it here, under the root.
     let _ = views::text_mode::on();
@@ -246,31 +252,20 @@ pub fn App() -> impl IntoView {
         }
     });
 
+    // Only Home shows the profile: switching between other tabs asks nothing.
+    let on_home = Memo::new(move |_| tab.get() == Tab::Home);
     Effect::new(move |_| {
-        let query = practice_query.get();
-        spawn_local(async move {
-            let filters = api::Filters {
-                player: query,
-                ..api::Filters::default()
-            };
-            if let Ok((list, _)) = api::list_games(&filters).await {
-                practice_games.set(list);
-            }
-        });
-    });
-
-    Effect::new(move |_| {
-        let current_tab = tab.get();
+        let home = on_home.get();
+        // Tracked directly: choosing the same player again refreshes the card.
         let player = profile_player.get();
-        let request = profile_request.get_untracked() + 1;
-        profile_request.set(request);
+        let ticket = profile_load.ticket();
         profile.set(None);
-        if current_tab != Tab::Home || player.trim().is_empty() {
+        if !home || player.trim().is_empty() {
             return;
         }
         spawn_local(async move {
             let result = api::profile(player.trim()).await;
-            if profile_request.get_untracked() == request {
+            if ticket.current() {
                 profile.set(result.ok());
             }
         });
@@ -305,11 +300,7 @@ pub fn App() -> impl IntoView {
     Effect::new(move |_| {
         spawn_local(async move {
             const SEEN: &str = "rbc.resetNotice.seen";
-            let seen = web_sys::window()
-                .and_then(|window| window.local_storage().ok().flatten())
-                .and_then(|storage| storage.get_item(SEEN).ok().flatten())
-                .is_some();
-            if seen {
+            if store::get(SEEN).is_some() {
                 return;
             }
             if let Ok((reset, legacy)) = api::session_notice().await {
@@ -317,11 +308,7 @@ pub fn App() -> impl IntoView {
                     // Holds the count; the banner words it in the current language.
                     reset_notice.set(legacy.to_string());
                 }
-                if let Some(storage) =
-                    web_sys::window().and_then(|window| window.local_storage().ok().flatten())
-                {
-                    let _ = storage.set_item(SEEN, "1");
-                }
+                store::set(SEEN, "1");
             }
         });
     });
@@ -363,12 +350,11 @@ pub fn App() -> impl IntoView {
         };
         let raw = serde_json::to_string(&session).unwrap_or_default();
         let client = client.clone();
-        let write = session_write.get_untracked() + 1;
-        session_write.set(write);
+        let write = session_save.ticket();
         write_session(&session);
         spawn_local(async move {
             TimeoutFuture::new(350).await;
-            if session_write.get_untracked() == write {
+            if write.current() {
                 // Kept in this browser either way; say when the server copy
                 // (what another window or the desktop app opens) is behind.
                 if let Err(error) = api::save_session(&client, &raw).await {
@@ -491,6 +477,26 @@ pub fn App() -> impl IntoView {
             );
         }
         on_import.forget();
+        // ...and this after choosing an engine in its menu, which the server
+        // already saved: the form shows it, the next save keeps it, and a save
+        // with the field cleared unsets it.
+        let on_engine = Closure::<dyn FnMut(web_sys::Event)>::new(move |event: web_sys::Event| {
+            let path = event
+                .dyn_ref::<web_sys::CustomEvent>()
+                .and_then(|custom| custom.detail().as_string())
+                .unwrap_or_default();
+            if !path.is_empty() {
+                settings_engine.set(path);
+                api::note_engine_held();
+            }
+        });
+        if let Some(window) = web_sys::window() {
+            let _ = window.add_event_listener_with_callback(
+                "rbc-engine-chosen",
+                on_engine.as_ref().unchecked_ref(),
+            );
+        }
+        on_engine.forget();
     }
 
     let open_game_at = handlers::open_game_at(state);
@@ -660,14 +666,6 @@ pub fn App() -> impl IntoView {
 
     let add_engine = handlers::add_engine(state);
 
-    let stats_view = move || {
-        views::stats::stats_view(views::stats::StatsCtx {
-            language,
-            stats,
-            db_list,
-        })
-    };
-
     let download_vision = handlers::download_vision(state);
 
     let scan_image = handlers::scan_image(state);
@@ -690,8 +688,7 @@ pub fn App() -> impl IntoView {
                 if clock_epoch.get_untracked() != epoch || !clock_active.get_untracked() {
                     break;
                 }
-                let position = fen.get_untracked();
-                let black = position.split_whitespace().nth(1) == Some("b");
+                let black = !white_to_move(&fen.get_untracked());
                 let mut flagged = false;
                 clock.update(|c| {
                     if let Some((white, black_clock)) = c {
@@ -950,7 +947,9 @@ pub fn App() -> impl IntoView {
                                     <li class=if ws_active { "tree-ws active" } else { "tree-ws" }>
                                         <button
                                             class="tree-ws-name"
-                                            on:click=move |_| active_ws.set(ws_key)
+                                            on:click=move |_| if ws_key != active_ws.get_untracked() {
+                                                activate_workspace(ws_key);
+                                            }
                                         >
                                             {title}
                                         </button>
@@ -964,7 +963,10 @@ pub fn App() -> impl IntoView {
                                                         <button
                                                             class=if is_active { "tree-board active" } else { "tree-board" }
                                                             on:click=move |_| {
-                                                                active_ws.set(ws_key);
+                                                                // Through the tab switch, so the old tab's line is saved first.
+                                                                if ws_key != active_ws.get_untracked() {
+                                                                    activate_workspace(ws_key);
+                                                                }
                                                                 select(index);
                                                             }
                                                         >
@@ -1075,7 +1077,7 @@ pub fn App() -> impl IntoView {
                     Tab::Practice => practice_view().into_any(),
                     Tab::Openings => opening_view().into_any(),
                     Tab::Puzzles => puzzle_view().into_any(),
-                    Tab::Stats => stats_view().into_any(),
+                    Tab::Stats => views::stats::stats_view(app_ctx).into_any(),
                     Tab::Settings => settings_view().into_any(),
                     Tab::Blank => views::newtab::new_tab(app_ctx).into_any(),
                 }}
@@ -1160,8 +1162,42 @@ fn global_keys(state: AppState) {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
-    console_error_panic_hook::set_once();
+    std::panic::set_hook(Box::new(|info| {
+        console_error_panic_hook::hook(info);
+        crash_notice();
+    }));
     mount_to_body(|| view! { <App/> });
+}
+
+/// After a panic the app no longer answers clicks: say so, once, on top of
+/// the page. Signals cannot be read any more, so the language comes from the
+/// page, which the app keeps in step with the setting.
+#[cfg(target_arch = "wasm32")]
+fn crash_notice() {
+    let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+        return;
+    };
+    if document.get_element_by_id("crash-notice").is_some() {
+        return;
+    }
+    let lang = document
+        .document_element()
+        .and_then(|root| root.get_attribute("lang"))
+        .unwrap_or_default();
+    let (Some(body), Ok(notice), Ok(text)) = (
+        document.body(),
+        document.create_element("div"),
+        document.create_element("p"),
+    ) else {
+        return;
+    };
+    notice.set_id("crash-notice");
+    notice.set_class_name("app-notice crash-notice");
+    let _ = notice.set_attribute("role", "alert");
+    text.set_class_name("app-notice-text");
+    text.set_text_content(Some(i18n::t(&lang, "notice.crashed")));
+    let _ = notice.append_child(&text);
+    let _ = body.append_child(&notice);
 }
 
 /// The pages a hub lists under it in the sidebar while it is open.

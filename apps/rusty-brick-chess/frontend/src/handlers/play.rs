@@ -79,7 +79,7 @@ pub(crate) fn send_chat(
 ) -> impl Fn() + Copy + 'static {
     let AppState {
         chat_messages,
-        chat_request,
+        chat_reply,
         chat_text,
         chat_tools,
         tab,
@@ -92,15 +92,14 @@ pub(crate) fn send_chat(
             return;
         }
         let position = analysis_position.get_untracked();
-        let request = chat_request.get_untracked() + 1;
-        chat_request.set(request);
+        let ticket = chat_reply.ticket();
         chat_messages.update(|list| list.push(("user".into(), message.clone())));
         chat_text.set(String::new());
         spawn_local(async move {
             let result = api::chat(&position.fen, &message).await;
             if tab.get_untracked() != Tab::Analysis
                 || analysis_position.get_untracked() != position
-                || chat_request.get_untracked() != request
+                || !ticket.current()
             {
                 return;
             }
@@ -123,12 +122,12 @@ pub(crate) fn send_chat(
 
 pub(crate) fn cancel_engine_reply(s: AppState) -> impl Fn() + Copy + 'static {
     let AppState {
-        engine_reply_seq,
+        engine_reply,
         thinking,
         ..
     } = s;
     move || {
-        engine_reply_seq.update(|seq| *seq += 1);
+        engine_reply.cancel();
         thinking.set(false);
     }
 }
@@ -137,7 +136,7 @@ pub(crate) fn ask_engine(s: AppState) -> impl Fn(String) + Copy + 'static {
     let AppState {
         active_ws,
         board_variant,
-        engine_reply_seq,
+        engine_reply,
         fen,
         play_as,
         play_uci,
@@ -150,8 +149,7 @@ pub(crate) fn ask_engine(s: AppState) -> impl Fn(String) + Copy + 'static {
         ..
     } = s;
     move |position: String| {
-        let request = engine_reply_seq.get_untracked() + 1;
-        engine_reply_seq.set(request);
+        let ticket = engine_reply.ticket();
         thinking.set(true);
         let depth = settings_depth.get_untracked();
         let workspace = active_ws.get_untracked();
@@ -160,7 +158,7 @@ pub(crate) fn ask_engine(s: AppState) -> impl Fn(String) + Copy + 'static {
         let side = play_as.get_untracked();
         spawn_local(async move {
             let reply = api::analyze(&position, depth, &variant).await;
-            if engine_reply_seq.get_untracked() != request {
+            if !ticket.current() {
                 return;
             }
             thinking.set(false);
@@ -184,14 +182,29 @@ pub(crate) fn ask_engine(s: AppState) -> impl Fn(String) + Copy + 'static {
     }
 }
 
+/// A move played on the board, waiting to be stored in its game's tree.
+struct Recorded {
+    game: i64,
+    san: String,
+    clock: Option<String>,
+}
+
+thread_local! {
+    /// Moves not stored yet, oldest first, and whether a task is storing them.
+    /// The player's and the engine's moves share it: each must hang off the
+    /// node the move before it created.
+    static RECORDING: std::cell::RefCell<(bool, std::collections::VecDeque<Recorded>)> =
+        const { std::cell::RefCell::new((false, std::collections::VecDeque::new())) };
+}
+
 pub(crate) fn record_played_move(s: AppState) -> impl Fn(&str, bool) + Copy + 'static {
     let AppState {
         clock,
+        edit_moves_for,
         game_detail,
         record_moves,
         selected_game_id,
         selected_moves,
-        selected_title,
         status,
         tree_current,
         ..
@@ -203,29 +216,71 @@ pub(crate) fn record_played_move(s: AppState) -> impl Fn(&str, bool) + Copy + 's
         if !record_moves.get_untracked() {
             return;
         }
-        let clock_text = clock.get_untracked().map(|(white, black)| {
+        let clock = clock.get_untracked().map(|(white, black)| {
             let mover_clock = if now_black { white } else { black };
             clock_pgn(mover_clock)
         });
-        let parent = tree_current.get_untracked();
-        let san = san.to_owned();
+        let start = RECORDING.with(|recording| {
+            let mut recording = recording.borrow_mut();
+            recording.1.push_back(Recorded {
+                game,
+                san: san.to_owned(),
+                clock,
+            });
+            !std::mem::replace(&mut recording.0, true)
+        });
+        if !start {
+            return;
+        }
         spawn_local(async move {
-            match api::add_tree_move(game, &parent, &san, clock_text.as_deref()).await {
-                Ok((detail, path)) => {
-                    let sans: Vec<String> =
-                        detail.moves.split_whitespace().map(str::to_owned).collect();
-                    selected_moves.set(sans);
-                    selected_title.set(format!(
-                        "{} vs {} · {}",
-                        detail.white, detail.black, detail.result
-                    ));
-                    game_detail.set(Some(detail));
-                    tree_current.set(path);
+            while let Some(next) = RECORDING.with(|recording| recording.borrow_mut().1.pop_front())
+            {
+                // Moves of a game you have since left stay unrecorded.
+                if selected_game_id.get_untracked() != Some(next.game) {
+                    continue;
                 }
-                Err(e) => status.set(e),
+                // The answer for the move before this one put the cursor on its node.
+                let parent = tree_current.get_untracked();
+                match api::add_tree_move(next.game, &parent, &next.san, next.clock.as_deref()).await
+                {
+                    Ok((detail, path)) => {
+                        if selected_game_id.get_untracked() != Some(next.game) {
+                            continue;
+                        }
+                        selected_moves.set(detail.sans());
+                        game_detail.set(Some(detail));
+                        if tree_current.get_untracked() == parent {
+                            tree_current.set(path);
+                        }
+                        // The box's text lacks this move: saving it would erase it.
+                        edit_moves_for.set(None);
+                    }
+                    Err(e) => {
+                        status.set(e);
+                        // The moves after it were played after this one.
+                        RECORDING.with(|recording| recording.borrow_mut().1.clear());
+                    }
+                }
             }
+            RECORDING.with(|recording| recording.borrow_mut().0 = false);
         });
     }
+}
+
+/// Adds the increment to the side that just moved: White when Black is now to
+/// move. An imported time control can be any number, so the sum saturates.
+fn add_increment(clock: &mut Option<(i64, i64)>, inc: i64, now_black: bool) {
+    if let Some((white, black)) = clock
+        && inc > 0
+    {
+        let mover = if now_black { white } else { black };
+        *mover = mover.saturating_add(inc);
+    }
+}
+
+/// Whether the engine, playing against `play_as`, is to move at `fen`.
+fn engine_to_move(fen: &str, play_as: &str) -> bool {
+    white_to_move(fen) != (play_as == "white")
 }
 
 pub(crate) fn on_board_move(s: AppState) -> impl Fn((String, String, String)) + Copy + 'static {
@@ -241,32 +296,17 @@ pub(crate) fn on_board_move(s: AppState) -> impl Fn((String, String, String)) + 
     let ask_engine = crate::handlers::ask_engine(s);
     let record_played_move = crate::handlers::record_played_move(s);
     move |(_uci, san, fen_after): (String, String, String)| {
+        let now_black = !white_to_move(&fen_after);
         if clock.get_untracked().is_some() {
             let inc = clock_inc.get_untracked();
-            let now_black = fen_after.split_whitespace().nth(1) == Some("b");
-            clock.update(|c| {
-                if let Some((white, black)) = c
-                    && inc > 0
-                {
-                    if now_black {
-                        *white += inc;
-                    } else {
-                        *black += inc;
-                    }
-                }
-            });
+            clock.update(|c| add_increment(c, inc, now_black));
             if !clock_active.get_untracked() {
                 clock_epoch.update(|e| *e += 1);
                 clock_active.set(true);
             }
         }
-        record_played_move(&san, fen_after.split_whitespace().nth(1) == Some("b"));
-        if !vs_engine.get_untracked() {
-            return;
-        }
-        let engine_black = play_as.get_untracked() == "white";
-        let turn_black = fen_after.split_whitespace().nth(1) == Some("b");
-        if turn_black == engine_black {
+        record_played_move(&san, now_black);
+        if vs_engine.get_untracked() && engine_to_move(&fen_after, &play_as.get_untracked()) {
             ask_engine(fen_after);
         }
     }
@@ -286,18 +326,10 @@ pub(crate) fn on_engine_play(s: AppState) -> impl Fn((String, String, String)) +
         }
         play_uci.set(None);
         let inc = clock_inc.get_untracked();
-        record_played_move(&san, fen_after.split_whitespace().nth(1) == Some("b"));
+        let now_black = !white_to_move(&fen_after);
+        record_played_move(&san, now_black);
         if inc > 0 && clock.get_untracked().is_some() {
-            let now_black = fen_after.split_whitespace().nth(1) == Some("b");
-            clock.update(|c| {
-                if let Some((white, black)) = c {
-                    if now_black {
-                        *white += inc;
-                    } else {
-                        *black += inc;
-                    }
-                }
-            });
+            clock.update(|c| add_increment(c, inc, now_black));
         }
     }
 }
@@ -315,13 +347,9 @@ pub(crate) fn toggle_vs_engine(s: AppState) -> impl Fn(leptos::ev::Event) + Copy
         let on = event_target_checked(&ev);
         cancel_engine_reply();
         vs_engine.set(on);
-        if on {
-            let engine_black = play_as.get_untracked() == "white";
-            let position = fen.get_untracked();
-            let turn_black = position.split_whitespace().nth(1) == Some("b");
-            if turn_black == engine_black {
-                ask_engine(position);
-            }
+        let position = fen.get_untracked();
+        if on && engine_to_move(&position, &play_as.get_untracked()) {
+            ask_engine(position);
         }
     }
 }
@@ -339,25 +367,28 @@ pub(crate) fn choose_side(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + 's
         let side = event_target_value(&ev);
         cancel_engine_reply();
         play_as.set(side.clone());
-        if vs_engine.get_untracked() {
-            let engine_black = side == "white";
-            let position = fen.get_untracked();
-            let turn_black = position.split_whitespace().nth(1) == Some("b");
-            if turn_black == engine_black {
-                ask_engine(position);
-            }
+        let position = fen.get_untracked();
+        if vs_engine.get_untracked() && engine_to_move(&position, &side) {
+            ask_engine(position);
         }
     }
 }
 
-pub(crate) fn normalize_san(s: AppState) -> impl Fn(&str) -> String + Copy + 'static {
-    let _ = s;
-    |san: &str| -> String {
-        san.chars()
-            .filter(|c| !matches!(c, '+' | '#' | '!' | '?'))
-            .collect::<String>()
-            .to_lowercase()
-    }
+fn normalize_san(san: &str) -> String {
+    san.chars()
+        .filter(|c| !matches!(c, '+' | '#' | '!' | '?'))
+        .collect::<String>()
+        .to_lowercase()
+}
+
+/// Guessing `game`'s moves starts again from its first move.
+pub(crate) fn reset_guess(s: AppState, game: &api::GameDetail) {
+    s.practice_step.set(0);
+    s.practice_hits.set(0);
+    s.practice_misses.set(0);
+    s.practice_pgn
+        .set(line_pgn(&game.fen, &[], game.variant_name()));
+    s.practice_goto.set(Some(0));
 }
 
 pub(crate) fn start_guess(s: AppState) -> impl Fn(i64) + Copy + 'static {
@@ -365,40 +396,37 @@ pub(crate) fn start_guess(s: AppState) -> impl Fn(i64) + Copy + 'static {
         language,
         practice_feedback,
         practice_game,
-        practice_goto,
-        practice_hits,
-        practice_misses,
-        practice_pgn,
         practice_sans,
-        practice_step,
         ..
     } = s;
+    // Only the game asked for last is shown, whichever answer comes first.
+    let load = crate::latest::Latest::new();
     move |id: i64| {
         if id <= 0 {
+            load.cancel();
             practice_feedback.set(i18n::t(&language.get(), "practice.choose_game_first").into());
             return;
         }
+        let ticket = load.ticket();
         spawn_local(async move {
-            match api::get_game(id).await {
+            let answer = api::get_game(id).await;
+            if !ticket.current() {
+                return;
+            }
+            match answer {
                 Ok(detail) => {
                     if detail.moves.trim().is_empty() {
                         practice_feedback.set(i18n::t(&language.get(), "practice.no_moves").into());
                         return;
                     }
-                    let sans: Vec<String> =
-                        detail.moves.split_whitespace().map(str::to_owned).collect();
-                    let variant = detail.variant.clone().unwrap_or_else(|| "standard".into());
-                    practice_sans.set(sans.clone());
-                    practice_step.set(0);
-                    practice_hits.set(0);
-                    practice_misses.set(0);
+                    let sans = detail.sans();
                     practice_feedback.set(i18n::tf(
                         &language.get(),
                         "status.d40",
                         &[("n", sans.len().to_string())],
                     ));
-                    practice_pgn.set(line_pgn(&detail.fen, &[], &variant));
-                    practice_goto.set(Some(0));
+                    practice_sans.set(sans);
+                    reset_guess(s, &detail);
                     practice_game.set(Some(detail));
                 }
                 Err(e) => practice_feedback.set(e),
@@ -418,7 +446,6 @@ pub(crate) fn on_practice_move(s: AppState) -> impl Fn((String, String, String))
         practice_step,
         ..
     } = s;
-    let normalize_san = crate::handlers::normalize_san(s);
     move |(_uci, san, _fen): (String, String, String)| {
         let sans = practice_sans.get_untracked();
         let step = practice_step.get_untracked();
@@ -488,13 +515,7 @@ pub(crate) fn advance_spar(s: AppState) -> impl Fn(String) + Copy + 'static {
             ));
             return;
         }
-        let player_turn = position.split_whitespace().nth(1)
-            == Some(if spar_player.get_untracked() == "black" {
-                "b"
-            } else {
-                "w"
-            });
-        if player_turn {
+        if white_to_move(&position) == (spar_player.get_untracked() != "black") {
             spar_thinking.set(false);
             spar_status.set(i18n::t(&language.get_untracked(), "practice.your_move").into());
             return;
@@ -543,7 +564,7 @@ pub(crate) fn start_spar(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
     move |_| {
         let entered = spar_fen.get_untracked();
         let position = if entered.trim().is_empty() {
-            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_owned()
+            START_FEN.to_owned()
         } else {
             entered
         };
@@ -561,7 +582,6 @@ pub(crate) fn start_spar(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
 }
 
 pub(crate) fn on_spar_move(s: AppState) -> impl Fn((String, String, String)) + Copy + 'static {
-    let _ = s;
     let advance_spar = crate::handlers::advance_spar(s);
     move |(_uci, _san, position): (String, String, String)| {
         advance_spar(position);
@@ -586,12 +606,12 @@ pub(crate) fn request_match_move(s: AppState) -> impl Fn(String, u32) + Copy + '
         if !match_running.get_untracked() || match_epoch.get_untracked() != epoch {
             return;
         }
-        let turn_black = board_fen.split_whitespace().nth(1) == Some("b");
+        let white_moves = white_to_move(&board_fen);
         let list = engines.get_untracked();
-        let index = if turn_black {
-            match_black.get_untracked()
-        } else {
+        let index = if white_moves {
             match_white.get_untracked()
+        } else {
+            match_black.get_untracked()
         };
         let Some(entry) = list.get(index).cloned() else {
             match_status.set(i18n::t(&language.get(), "status.m04").into());
@@ -613,9 +633,8 @@ pub(crate) fn request_match_move(s: AppState) -> impl Fn(String, u32) + Copy + '
             match reply {
                 Ok(mv) => {
                     if let Some(over) = mv.game_over {
-                        let white_to_move = board_fen.split_whitespace().nth(1) != Some("b");
                         let result = if over == "checkmate" {
-                            if white_to_move { "0-1" } else { "1-0" }
+                            if white_moves { "0-1" } else { "1-0" }
                         } else {
                             "1/2-1/2"
                         };
@@ -660,10 +679,10 @@ pub(crate) fn on_match_play(s: AppState) -> impl Fn((String, String, String)) + 
         if !match_running.get_untracked() {
             return;
         }
-        let turn = if fen_after.split_whitespace().nth(1) == Some("b") {
-            i18n::t(&language.get(), "common.black")
-        } else {
+        let turn = if white_to_move(&fen_after) {
             i18n::t(&language.get(), "common.white")
+        } else {
+            i18n::t(&language.get(), "common.black")
         };
         match_status.set(i18n::tf(
             &language.get(),
@@ -696,7 +715,7 @@ pub(crate) fn start_match(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy
     move |_: leptos::ev::MouseEvent| {
         let entered = match_start_fen.get_untracked();
         let start = if entered.trim().is_empty() {
-            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_owned()
+            START_FEN.to_owned()
         } else {
             entered
         };
@@ -770,11 +789,43 @@ pub(crate) fn reset_match(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy
         match_moves.set(Vec::new());
         match_result.set(String::new());
         match_status.set(String::new());
-        let start = if match_start_fen.get_untracked().trim().is_empty() {
-            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_owned()
+        let start = match_start_fen.get_untracked();
+        let start = if start.trim().is_empty() {
+            START_FEN.to_owned()
         } else {
-            match_start_fen.get_untracked()
+            start
         };
         match_pgn.set(line_pgn(&start, &[], "standard"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_increment_goes_to_the_side_that_moved_and_saturates() {
+        let mut clock = Some((60, 60));
+        add_increment(&mut clock, 5, true);
+        assert_eq!(clock, Some((65, 60)));
+        add_increment(&mut clock, 5, false);
+        assert_eq!(clock, Some((65, 65)));
+        add_increment(&mut clock, 0, true);
+        assert_eq!(clock, Some((65, 65)));
+        add_increment(&mut clock, i64::MAX, true);
+        assert_eq!(clock, Some((i64::MAX, 65)));
+        let mut none = None;
+        add_increment(&mut none, 5, true);
+        assert_eq!(none, None);
+    }
+
+    #[test]
+    fn the_engine_moves_for_the_side_the_player_left() {
+        let white = START_FEN;
+        let black = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
+        assert!(!engine_to_move(white, "white"));
+        assert!(engine_to_move(black, "white"));
+        assert!(engine_to_move(white, "black"));
+        assert!(!engine_to_move(black, "black"));
     }
 }

@@ -23,7 +23,6 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
         rep_board,
         rep_card,
         rep_color,
-        rep_correct,
         rep_feedback,
         rep_id,
         rep_name,
@@ -276,7 +275,6 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
         spawn_local(async move {
             match api::review_repertoire_card(card.id, correct).await {
                 Ok(updated) => {
-                    rep_correct.set(correct);
                     rep_feedback.set(if correct {
                         format!(
                             "Correct — next review in {} day(s)",

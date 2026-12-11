@@ -766,3 +766,5 @@ kbd {
 .app-notice-close:hover { background: var(--surface); color: var(--ink); }
 .app-notice-close svg { width: 16px; height: 16px; }
 @keyframes app-notice-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+/* Shown by the panic hook: the app no longer answers, so it sits above everything. */
+.crash-notice { position: fixed; inset: 0 0 auto 0; z-index: 1000; }

@@ -3,10 +3,9 @@
 //! right-click opens Rename / Duplicate / Close / Close others, and a tab with
 //! unsaved moves asks before it closes.
 
-use gloo_timers::callback::Timeout;
 use leptos::prelude::*;
-use wasm_bindgen::JsCast;
 
+use crate::handlers::CloseChoice;
 use crate::i18n;
 use crate::model::{Workspace, WorkspaceKind};
 use crate::views::AppCtx;
@@ -14,16 +13,13 @@ use crate::views::AppState;
 use crate::views::icons::icon;
 
 fn focus_tab(key: u32) {
-    Timeout::new(0, move || {
-        if let Some(document) = web_sys::window().and_then(|window| window.document())
-            && let Ok(Some(button)) =
-                document.query_selector(&format!("[data-workspace-key='{key}'] .ws-name"))
-            && let Ok(button) = button.dyn_into::<web_sys::HtmlElement>()
-        {
-            let _ = button.focus();
-        }
-    })
-    .forget();
+    crate::focus::focus_soon(move || {
+        web_sys::window()?
+            .document()?
+            .query_selector(&format!("[data-workspace-key='{key}'] .ws-name"))
+            .ok()
+            .flatten()
+    });
 }
 
 /// The tab strip above the page.
@@ -34,7 +30,6 @@ pub fn workspaces_bar(ctx: AppCtx) -> impl IntoView {
         active_ws,
         renaming_ws,
         rename_text,
-        new_tab_kind,
         language,
         tab_menu,
         drag_ws,
@@ -70,11 +65,9 @@ pub fn workspaces_bar(ctx: AppCtx) -> impl IntoView {
                     let rename_ref = NodeRef::<leptos::html::Input>::new();
                     Effect::new(move |_| {
                         if renaming_ws.get() == Some(key) {
-                            Timeout::new(0, move || {
-                                if let Some(input) = rename_ref.try_get_untracked().flatten() {
-                                    let _ = input.focus();
-                                }
-                            }).forget();
+                            crate::focus::focus_soon(move || {
+                                rename_ref.try_get_untracked().flatten().map(Into::into)
+                            });
                         }
                     });
                     let kind = ws.kind.as_str();
@@ -178,7 +171,7 @@ pub fn workspaces_bar(ctx: AppCtx) -> impl IntoView {
                                 <button
                                     class="ws-icon"
                                     title=move || tr("common.rename")
-                                    aria-label="Rename workspace"
+                                    aria-label=move || tr("ws.rename")
                                     on:click=move |_| start_rename(key)
                                 >
                                     "✎"
@@ -223,10 +216,10 @@ pub fn workspaces_bar(ctx: AppCtx) -> impl IntoView {
             <select
                 class="ws-new"
                 aria-label=move || tr("ws.open_as")
-                prop:value=move || new_tab_kind.get()
                 on:change=move |ev| {
                     let kind = WorkspaceKind::parse(&event_target_value(&ev));
-                    new_tab_kind.set(String::new());
+                    // Back to the placeholder, so the same kind can be chosen again.
+                    event_target::<web_sys::HtmlSelectElement>(&ev).set_value("");
                     match kind {
                         Some(WorkspaceKind::Analysis) => new_workspace(),
                         Some(kind) => open_page_tab(kind),
@@ -325,21 +318,21 @@ fn close_prompt(ctx: AppCtx) -> impl IntoView {
             &[("title", title)],
         );
         Some(view! {
-            <div class="scrim" on:click=move |_| resolve("cancel")>
+            <div class="scrim" on:click=move |_| resolve(CloseChoice::Cancel)>
                 <div
                     class="dialog"
                     role="alertdialog"
                     aria-modal="true"
                     aria-labelledby="close-prompt-h"
                     on:click=move |ev| ev.stop_propagation()
-                    on:keydown=move |ev| if ev.key() == "Escape" { resolve("cancel"); }
+                    on:keydown=move |ev| if ev.key() == "Escape" { resolve(CloseChoice::Cancel); }
                 >
                     <h2 id="close-prompt-h">{move || tr("ws.close_q")}</h2>
                     <p>{body}</p>
                     <div class="dialog-actions">
-                        <button class="btn primary" autofocus on:click=move |_| resolve("save")>{move || tr("ws.save_close")}</button>
-                        <button class="btn" on:click=move |_| resolve("discard")>{move || tr("ws.discard_close")}</button>
-                        <button class="btn ghost" on:click=move |_| resolve("cancel")>{move || tr("common.cancel")}</button>
+                        <button class="btn primary" autofocus on:click=move |_| resolve(CloseChoice::Save)>{move || tr("ws.save_close")}</button>
+                        <button class="btn" on:click=move |_| resolve(CloseChoice::Discard)>{move || tr("ws.discard_close")}</button>
+                        <button class="btn ghost" on:click=move |_| resolve(CloseChoice::Cancel)>{move || tr("common.cancel")}</button>
                     </div>
                 </div>
             </div>

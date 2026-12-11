@@ -3,7 +3,6 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
-use wasm_bindgen::closure::Closure;
 
 use crate::model::*;
 use crate::views::AppState;
@@ -48,15 +47,10 @@ pub(crate) fn persist_settings(s: AppState) -> impl Fn() + Copy + 'static {
                 .set(i18n::t(&language.get_untracked(), "status.settings_unloaded").into());
             return;
         }
+        let text = |v: String| (!v.trim().is_empty()).then_some(v);
         let settings = api::Settings {
-            engine_path: {
-                let v = settings_engine.get_untracked();
-                if v.trim().is_empty() { None } else { Some(v) }
-            },
-            model_url: {
-                let v = settings_model.get_untracked();
-                if v.trim().is_empty() { None } else { Some(v) }
-            },
+            engine_path: text(settings_engine.get_untracked()),
+            model_url: text(settings_model.get_untracked()),
             depth: settings_depth.get_untracked(),
             theme: settings_theme.get_untracked(),
             ui_look: ui_look.get_untracked(),
@@ -67,14 +61,8 @@ pub(crate) fn persist_settings(s: AppState) -> impl Fn() + Copy + 'static {
             language: language.get_untracked(),
             threads: settings_threads.get_untracked(),
             hash_mb: settings_hash.get_untracked(),
-            syzygy_path: {
-                let v = settings_syzygy.get_untracked();
-                if v.trim().is_empty() { None } else { Some(v) }
-            },
-            variant_engine_path: {
-                let v = settings_variant_engine.get_untracked();
-                if v.trim().is_empty() { None } else { Some(v) }
-            },
+            syzygy_path: text(settings_syzygy.get_untracked()),
+            variant_engine_path: text(settings_variant_engine.get_untracked()),
             animate_last_move: animate_last_move.get_untracked(),
             sound_enabled: sound_enabled.get_untracked(),
             sound_theme: sound_theme.get_untracked(),
@@ -82,10 +70,7 @@ pub(crate) fn persist_settings(s: AppState) -> impl Fn() + Copy + 'static {
             piece_animation_ms: piece_animation_ms.get_untracked(),
             puzzle_rating: puzzle_rating.get_untracked(),
             profile_name: profile_name.get_untracked(),
-            profile_player: {
-                let v = profile_player.get_untracked();
-                if v.trim().is_empty() { None } else { Some(v) }
-            },
+            profile_player: text(profile_player.get_untracked()),
             keybinds: serde_json::to_string(&keybinds.get_untracked()).unwrap_or_default(),
             engines: engines.get_untracked(),
         };
@@ -119,6 +104,19 @@ pub(crate) fn persist_settings(s: AppState) -> impl Fn() + Copy + 'static {
     }
 }
 
+/// Console transcript lines kept; older ones drop off the top.
+const CONSOLE_LOG_LINES: usize = 2000;
+
+fn keep_last(log: &mut Vec<String>, lines: impl IntoIterator<Item = String>) {
+    log.extend(lines);
+    let excess = log.len().saturating_sub(CONSOLE_LOG_LINES);
+    log.drain(..excess);
+}
+
+fn console_push(log: RwSignal<Vec<String>>, lines: impl IntoIterator<Item = String>) {
+    log.update(|log| keep_last(log, lines));
+}
+
 pub(crate) fn console_start(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Copy + 'static {
     let AppState {
         console_busy,
@@ -143,20 +141,21 @@ pub(crate) fn console_start(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Co
             }
         };
         console_busy.set(true);
-        console_log.update(|log| {
-            log.push(format!(
+        console_push(
+            console_log,
+            [format!(
                 "> starting {}",
                 if path.is_empty() { "engine" } else { &path }
-            ))
-        });
+            )],
+        );
         spawn_local(async move {
             match api::console_start((!path.is_empty()).then_some(path.as_str())).await {
                 Ok(status) => {
                     console_running.set(true);
-                    console_name.set(status.name.clone());
-                    console_log.update(|log| log.push(format!("< {}", status.name)));
+                    console_push(console_log, [format!("< {}", status.name)]);
+                    console_name.set(status.name);
                 }
-                Err(error) => console_log.update(|log| log.push(format!("< {error}"))),
+                Err(error) => console_push(console_log, [format!("< {error}")]),
             }
             console_busy.set(false);
         });
@@ -174,10 +173,15 @@ pub(crate) fn console_stop(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Cop
     move |_: leptos::ev::MouseEvent| {
         console_busy.set(true);
         spawn_local(async move {
-            let _ = api::console_stop().await;
-            console_running.set(false);
-            console_name.set(String::new());
-            console_log.update(|log| log.push("< stopped".into()));
+            match api::console_stop().await {
+                Ok(()) => {
+                    console_running.set(false);
+                    console_name.set(String::new());
+                    console_push(console_log, ["< stopped".into()]);
+                }
+                // Still running as far as anyone knows, so Stop stays for a retry.
+                Err(error) => console_push(console_log, [format!("< {error}")]),
+            }
             console_busy.set(false);
         });
     }
@@ -191,12 +195,16 @@ pub(crate) fn console_send(s: AppState) -> impl Fn() + Copy + 'static {
         ..
     } = s;
     move || {
+        // Enter reaches here too, not only the button the busy flag disables.
+        if console_busy.get_untracked() {
+            return;
+        }
         let command = console_cmd.get_untracked();
         if command.trim().is_empty() {
             return;
         }
         console_cmd.set(String::new());
-        console_log.update(|log| log.push(format!("> {}", command.trim())));
+        console_push(console_log, [format!("> {}", command.trim())]);
         console_busy.set(true);
         let wait = if command.trim().starts_with("go") {
             8000
@@ -205,14 +213,8 @@ pub(crate) fn console_send(s: AppState) -> impl Fn() + Copy + 'static {
         };
         spawn_local(async move {
             match api::console_command(command.trim(), wait).await {
-                Ok(lines) => {
-                    console_log.update(|log| {
-                        for line in lines {
-                            log.push(line);
-                        }
-                    });
-                }
-                Err(error) => console_log.update(|log| log.push(format!("< {error}"))),
+                Ok(lines) => console_push(console_log, lines),
+                Err(error) => console_push(console_log, [format!("< {error}")]),
             }
             console_busy.set(false);
         });
@@ -372,6 +374,7 @@ pub(crate) fn run_engine_test(s: AppState) -> impl Fn(MouseEvent) + Copy + 'stat
         engine_dialog,
         engine_test,
         engine_test_busy,
+        engine_test_load,
         engines,
         ..
     } = s;
@@ -380,24 +383,32 @@ pub(crate) fn run_engine_test(s: AppState) -> impl Fn(MouseEvent) + Copy + 'stat
             return;
         };
         let path = engines
-            .get_untracked()
-            .get(index)
-            .map(|entry| entry.path.clone())
+            .with_untracked(|list| list.get(index).map(|entry| entry.path.clone()))
             .unwrap_or_default();
+        let ticket = engine_test_load.ticket();
         engine_test_busy.set(true);
         engine_test.set(None);
         spawn_local(async move {
-            match api::test_engine(&path).await {
-                Ok(info) => engine_test.set(Some(info)),
-                Err(error) => engine_test.set(Some(api::EngineInfo {
+            let info = api::test_engine(&path)
+                .await
+                .unwrap_or_else(|error| api::EngineInfo {
                     ok: false,
                     name: String::new(),
                     author: String::new(),
                     options: Vec::new(),
                     error: Some(error),
-                })),
+                });
+            // A newer test, or the dialog's closing, owns the result now.
+            if !ticket.current() {
+                return;
             }
             engine_test_busy.set(false);
+            // Only into the dialog still open on the engine that was tested.
+            if engine_dialog.get_untracked() == Some(index)
+                && engines.with_untracked(|list| list.get(index).is_some_and(|e| e.path == path))
+            {
+                engine_test.set(Some(info));
+            }
         });
     }
 }
@@ -479,15 +490,14 @@ pub(crate) fn scan_image(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + 'st
         let Some(file) = input.files().and_then(|files| files.get(0)) else {
             return;
         };
-        let Ok(reader) = web_sys::FileReader::new() else {
-            return;
-        };
-        let reader_for_load = reader.clone();
-        let onload = Closure::<dyn FnMut()>::new(move || {
-            let Ok(result) = reader_for_load.result() else {
-                return;
-            };
-            let Some(url) = result.as_string() else {
+        let name = file.name();
+        read_file_as(&file, ReadAs::DataUrl, move |url| {
+            let Some(url) = url else {
+                vision_msg.set(i18n::tf(
+                    &language.get_untracked(),
+                    "status.file_unreadable",
+                    &[("name", name)],
+                ));
                 return;
             };
             vision_msg.set(i18n::t(&language.get(), "status.d34").into());
@@ -514,9 +524,6 @@ pub(crate) fn scan_image(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + 'st
                 }
             });
         });
-        reader.set_onload(Some(onload.as_ref().unchecked_ref()));
-        let _ = reader.read_as_data_url(&file);
-        onload.forget();
     }
 }
 
@@ -541,6 +548,11 @@ pub(crate) fn upload_sound(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + '
         let stem = name.split('.').next().unwrap_or("unknown").to_owned();
         read_file_as(&file, ReadAs::DataUrl, move |url| {
             let Some(url) = url else {
+                sound_msg.set(i18n::tf(
+                    &language.get_untracked(),
+                    "status.file_unreadable",
+                    &[("name", name)],
+                ));
                 return;
             };
             spawn_local(async move {
@@ -558,5 +570,31 @@ pub(crate) fn upload_sound(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + '
                 }
             });
         });
+    }
+}
+
+/// Switches the app's look and saves it; a failed save is told in `report`.
+pub(crate) fn set_look(s: AppState, look: String, report: RwSignal<String>) {
+    s.ui_look.set(look.clone());
+    spawn_local(async move {
+        if let Err(error) = api::save_ui_look(&look).await {
+            report.set(error);
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_console_keeps_only_its_last_lines() {
+        let mut log = Vec::new();
+        keep_last(&mut log, (0..CONSOLE_LOG_LINES).map(|n| n.to_string()));
+        assert_eq!(log.len(), CONSOLE_LOG_LINES);
+        keep_last(&mut log, ["new".to_string()]);
+        assert_eq!(log.len(), CONSOLE_LOG_LINES);
+        assert_eq!(log.first().map(String::as_str), Some("1"));
+        assert_eq!(log.last().map(String::as_str), Some("new"));
     }
 }

@@ -1,5 +1,7 @@
+use crate::api;
 use crate::board::Board;
 use crate::i18n;
+use crate::latest::{Latest, spawn_in_view};
 use crate::model::*;
 use crate::views::AppCtx;
 use crate::views::AppState;
@@ -57,6 +59,25 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
     let start_guess = move |a| ctx.start_guess.run(a);
     let start_match = move |a| ctx.start_match.run(a);
     let start_spar = move |a| ctx.start_spar.run(a);
+    let search = Latest::new();
+    Effect::new(move |_| {
+        let query = practice_query.get();
+        let ticket = search.ticket();
+        spawn_in_view(async move {
+            let result = api::list_games(&api::Filters {
+                player: query,
+                ..api::Filters::default()
+            })
+            .await;
+            if !ticket.current() {
+                return;
+            }
+            match result {
+                Ok((list, _)) => practice_games.set(list),
+                Err(error) => practice_feedback.set(error),
+            }
+        });
+    });
     view! {
         <section class="practice">
             <div class="panel practice-controls">
