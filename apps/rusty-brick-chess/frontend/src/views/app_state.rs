@@ -702,6 +702,8 @@ pub struct PracticeState {
     pub spar_finished: RwSignal<bool>,
     pub spar_thinking: RwSignal<bool>,
     pub spar_status: RwSignal<String>,
+    /// The game Guess the move loads: only the one asked for last is shown.
+    pub practice_load: crate::latest::Latest,
 }
 
 impl PracticeState {
@@ -739,6 +741,7 @@ impl PracticeState {
             spar_finished: RwSignal::new(false),
             spar_thinking: RwSignal::new(false),
             spar_status: RwSignal::new(String::new()),
+            practice_load: crate::latest::Latest::new(),
         }
     }
 }

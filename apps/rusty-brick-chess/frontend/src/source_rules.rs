@@ -161,6 +161,43 @@ fn tasks_are_spawned_through_latest() {
     );
 }
 
+/// A view builds each handler it calls (`handlers::x(ctx)`), so a handler is
+/// built once per view, and again each time that view is drawn. State made in
+/// a handler would be one copy per view and go with it: an answer for a page
+/// you left would be dropped, and two views would not share a newest request.
+/// A handler's state lives in `AppState`.
+#[test]
+fn handlers_keep_their_state_in_app_state() {
+    let mut files = Vec::new();
+    rust_sources(&root().join("src/handlers"), &mut files);
+    let mut offenders = Vec::new();
+    for path in files {
+        let text = std::fs::read_to_string(&path).expect("read source");
+        for (n, line) in text.lines().enumerate() {
+            if [
+                "RwSignal::new",
+                "signal(",
+                "Memo::new",
+                "Effect::new",
+                "StoredValue::new",
+                "Latest::new",
+                "Tasks::new",
+                "alive()",
+            ]
+            .iter()
+            .any(|made| line.contains(made))
+            {
+                offenders.push(format!("{}:{}: {}", path.display(), n + 1, line.trim()));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "keep these in AppState and read them from there:\n{}",
+        offenders.join("\n")
+    );
+}
+
 /// Where a view takes its lifetime (`Tasks::new()`, `alive()`): a page, which
 /// lib.rs's tab match draws, or a part whose tasks touch only its own signals.
 /// A part drawn inside a block of its page (a `move ||`, a <Show>, a <For> row)

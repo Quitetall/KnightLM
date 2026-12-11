@@ -405,11 +405,10 @@ pub(crate) fn start_guess(s: AppState) -> impl Fn(i64) + Copy + 'static {
         practice_feedback,
         practice_game,
         practice_sans,
+        practice_load: load,
         ..
     } = s.practice;
     let SettingsState { language, .. } = s.settings;
-    // Only the game asked for last is shown, whichever answer comes first.
-    let load = crate::latest::Latest::new();
     move |id: i64| {
         if id <= 0 {
             load.cancel();
