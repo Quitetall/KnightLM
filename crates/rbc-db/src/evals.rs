@@ -1,7 +1,6 @@
 //! Per-game evals and editable PGN tags.
 
 use super::*;
-use rusqlite::OptionalExtension;
 
 /// Editable PGN tags. Only the fields present are written.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -68,69 +67,69 @@ impl Db {
     ) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
-        tx.execute(
-            "DELETE FROM evals WHERE game_id = ?1 AND depth = ?2",
-            params![game_id, depth],
-        )?;
-        {
-            let mut stmt = tx.prepare(
-                "INSERT OR REPLACE INTO evals (game_id, ply, depth, cp, mate)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-            )?;
-            for (ply, cp, mate) in evals {
-                stmt.execute(params![game_id, ply, depth, cp, mate])?;
-            }
-        }
+        write_evals(&tx, game_id, depth, evals)?;
         tx.commit()?;
         Ok(())
     }
 
-    pub fn evals(&self, game_id: i64, depth: u32) -> Result<Vec<EvalRow>> {
-        let conn = self.conn();
-        let mut stmt = conn.prepare(
-            "SELECT ply, depth, cp, mate FROM evals
-             WHERE game_id = ?1 AND depth = ?2 ORDER BY ply",
+    /// Keep a game's evals and review, if the game still is what they were worked
+    /// out from: an engine run takes seconds, and the moves (or the open database)
+    /// may have changed meanwhile. Returns false, writing nothing, when it is not.
+    pub fn save_report_if(
+        &self,
+        read: &Game,
+        depth: u32,
+        evals: &[(i64, Option<i32>, Option<i32>)],
+        report_json: &str,
+    ) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let unchanged: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM games
+                           WHERE id = ?1 AND fen = ?2 AND moves = ?3 AND variant IS ?4)",
+            params![read.id, read.fen, read.moves, read.variant],
+            |row| row.get(0),
         )?;
-        let rows = stmt.query_map(params![game_id, depth], |row| {
-            Ok(EvalRow {
-                ply: row.get(0)?,
-                depth: row.get(1)?,
-                cp: row.get(2)?,
-                mate: row.get(3)?,
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        if !unchanged {
+            return Ok(false);
+        }
+        write_evals(&tx, read.id, depth, evals)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO game_reviews (game_id, depth, report_json)
+             VALUES (?1, ?2, ?3)",
+            params![read.id, depth, report_json],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    pub fn evals(&self, game_id: i64, depth: u32) -> Result<Vec<EvalRow>> {
+        read_evals(&self.conn(), game_id, depth)
     }
 
     /// Evals from the most recently written depth for this game.
     pub fn evals_latest(&self, game_id: i64) -> Result<Vec<EvalRow>> {
         let conn = self.conn();
-        let depth: Option<u32> = conn
+        let depth = conn
             .query_row(
                 "SELECT depth FROM evals WHERE game_id = ?1 ORDER BY rowid DESC LIMIT 1",
                 params![game_id],
                 |row| row.get(0),
             )
-            .ok();
-        let Some(depth) = depth else {
-            return Ok(Vec::new());
-        };
-        let mut stmt = conn.prepare(
-            "SELECT ply, depth, cp, mate FROM evals
-             WHERE game_id = ?1 AND depth = ?2 ORDER BY ply",
-        )?;
-        let rows = stmt.query_map(params![game_id, depth], |row| {
-            Ok(EvalRow {
-                ply: row.get(0)?,
-                depth: row.get(1)?,
-                cp: row.get(2)?,
-                mate: row.get(3)?,
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+            .optional()?;
+        match depth {
+            Some(depth) => read_evals(&conn, game_id, depth),
+            None => Ok(Vec::new()),
+        }
     }
 
     pub fn update_tags(&self, id: i64, tags: &GameTags) -> Result<bool> {
+        if let Some(result) = &tags.result {
+            anyhow::ensure!(
+                matches!(result.as_str(), "1-0" | "0-1" | "1/2-1/2" | "*"),
+                Refusal::Invalid("the result must be 1-0, 0-1, 1/2-1/2 or *".into())
+            );
+        }
         let mut sets: Vec<&str> = Vec::new();
         let mut args: Vec<Value> = Vec::new();
         macro_rules! text {
@@ -175,4 +174,40 @@ impl Db {
         tx.commit()?;
         Ok(changed > 0)
     }
+}
+
+fn write_evals(
+    tx: &Connection,
+    game_id: i64,
+    depth: u32,
+    evals: &[(i64, Option<i32>, Option<i32>)],
+) -> Result<()> {
+    tx.execute(
+        "DELETE FROM evals WHERE game_id = ?1 AND depth = ?2",
+        params![game_id, depth],
+    )?;
+    let mut stmt = tx.prepare(
+        "INSERT OR REPLACE INTO evals (game_id, ply, depth, cp, mate)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+    for (ply, cp, mate) in evals {
+        stmt.execute(params![game_id, ply, depth, cp, mate])?;
+    }
+    Ok(())
+}
+
+fn read_evals(conn: &Connection, game_id: i64, depth: u32) -> Result<Vec<EvalRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT ply, depth, cp, mate FROM evals
+         WHERE game_id = ?1 AND depth = ?2 ORDER BY ply",
+    )?;
+    let rows = stmt.query_map(params![game_id, depth], |row| {
+        Ok(EvalRow {
+            ply: row.get(0)?,
+            depth: row.get(1)?,
+            cp: row.get(2)?,
+            mate: row.get(3)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }

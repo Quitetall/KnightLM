@@ -33,6 +33,7 @@ mod tree;
 pub use evals::{EvalRow, GameTags};
 pub use explorer::{Continuation, Explorer, Opening, classify_opening};
 pub use migrate::SCHEMA_VERSION;
+pub use positions::normalize_variant;
 pub use puzzles::{Puzzle, PuzzleAttempt};
 pub use refusal::Refusal;
 pub use repertoire::{Repertoire, RepertoireCard};
@@ -276,7 +277,7 @@ pub struct GameQuery {
     pub elo_max: Option<i32>,
     /// Variant name; `standard` also matches games with no variant tag.
     pub variant: Option<String>,
-    /// `newest` (default), `oldest`, `date`, `white`, `black`.
+    /// `newest` (default), `oldest`, `date`, `white`, `black`, `length` (longest first).
     pub sort: Option<String>,
     pub limit: Option<u32>,
     pub offset: Option<u32>,
@@ -653,15 +654,7 @@ fn prepare_import(game: knightlm_notation::pgn::PgnGame) -> Result<PreparedImpor
         .map(|r| r.initial_fen.clone())
         .unwrap_or_else(|| {
             tags.get("FEN")
-                .cloned()
-                .map(|fen| {
-                    if fen.split_whitespace().count() == 4 {
-                        format!("{fen} 0 1")
-                    } else {
-                        fen
-                    }
-                })
-                .unwrap_or_else(|| START_FEN.to_owned())
+                .map_or_else(|| START_FEN.to_owned(), |fen| complete_fen(fen))
         });
     let result = game.result.clone().unwrap_or_else(|| "*".into());
     let other: BTreeMap<String, String> = tags
@@ -854,9 +847,7 @@ impl Db {
         let limit = q.limit.unwrap_or(50).min(500) as i64;
         let offset = q.offset.unwrap_or(0) as i64;
         let sql = format!(
-            "SELECT id, event, site, date, round, white, white_elo, black, black_elo,
-                    result, fen, moves, ply_count, time_control, other, variant, added_at,
-                    NULL AS movetext
+            "SELECT {GAME_COLUMNS}, NULL
              FROM games {where_sql} ORDER BY {order} LIMIT ? OFFSET ?"
         );
         let mut stmt = conn.prepare(&sql)?;
@@ -942,11 +933,15 @@ impl Db {
     }
 
     pub fn rename_collection(&self, id: i64, name: &str) -> Result<bool> {
+        let name = collection_name(name)?;
         let conn = self.conn();
-        Ok(conn.execute(
-            "UPDATE collections SET name = ?2 WHERE id = ?1",
-            params![id, name.trim()],
-        )? > 0)
+        let renamed = conn
+            .execute(
+                "UPDATE collections SET name = ?2 WHERE id = ?1",
+                params![id, name],
+            )
+            .map_err(|e| collection_name_taken(e, name))?;
+        Ok(renamed > 0)
     }
 
     pub fn delete_collection(&self, id: i64) -> Result<bool> {
@@ -962,11 +957,13 @@ impl Db {
     }
 
     pub fn create_collection(&self, name: &str, description: Option<&str>) -> Result<Collection> {
+        let name = collection_name(name)?;
         let conn = self.conn();
         conn.execute(
             "INSERT INTO collections (name, description) VALUES (?1, ?2)",
             params![name, description],
-        )?;
+        )
+        .map_err(|e| collection_name_taken(e, name))?;
         let id = conn.last_insert_rowid();
         Ok(Collection {
             id,
@@ -978,6 +975,16 @@ impl Db {
 
     pub fn add_to_collection(&self, collection_id: i64, game_id: i64) -> Result<()> {
         let conn = self.conn();
+        let both_exist: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM collections WHERE id = ?1)
+                AND EXISTS(SELECT 1 FROM games WHERE id = ?2)",
+            params![collection_id, game_id],
+            |row| row.get(0),
+        )?;
+        anyhow::ensure!(
+            both_exist,
+            Refusal::NotFound("no such collection or game".into())
+        );
         conn.execute(
             "INSERT OR IGNORE INTO collection_games (collection_id, game_id) VALUES (?1, ?2)",
             params![collection_id, game_id],
@@ -1047,7 +1054,7 @@ impl Db {
     /// A connection for tests that need to ask SQLite a question directly -
     /// `EXPLAIN QUERY PLAN`, mostly. Not part of the domain surface.
     #[doc(hidden)]
-    pub fn connection_for_test(&self) -> std::sync::MutexGuard<'_, rusqlite::Connection> {
+    pub fn connection_for_test(&self) -> MutexGuard<'_, Connection> {
         self.conn()
     }
 
@@ -1060,7 +1067,7 @@ impl Db {
                 params![key],
                 |row| row.get(0),
             )
-            .ok())
+            .optional()?)
     }
 
     pub fn settings(&self) -> Result<BTreeMap<String, String>> {
@@ -1071,18 +1078,29 @@ impl Db {
     }
 
     pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
-        let conn = self.conn();
-        conn.execute(
-            "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
-            params![key, value],
-        )?;
-        Ok(())
+        self.set_settings(&[(key, Some(value))])
     }
 
     /// Remove a setting row entirely (no empty-string tombstone).
     pub fn delete_setting(&self, key: &str) -> Result<()> {
-        let conn = self.conn();
-        conn.execute("DELETE FROM settings WHERE key = ?1", params![key])?;
+        self.set_settings(&[(key, None)])
+    }
+
+    /// Write several settings together, all or none: a value stores its key,
+    /// `None` removes the row.
+    pub fn set_settings(&self, changes: &[(&str, Option<&str>)]) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for (key, value) in changes {
+            match value {
+                Some(value) => tx.execute(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
+                    params![key, value],
+                )?,
+                None => tx.execute("DELETE FROM settings WHERE key = ?1", params![key])?,
+            };
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -1211,6 +1229,11 @@ pub struct Stats {
     pub top_events: Vec<EventRow>,
 }
 
+/// What [`row_to_game`] reads, in its order. The query that feeds it lists these
+/// and then the movetext, or NULL where a listing leaves it out.
+const GAME_COLUMNS: &str = "id, event, site, date, round, white, white_elo, black, black_elo, \
+     result, fen, moves, ply_count, time_control, other, variant, added_at";
+
 fn row_to_game(row: &rusqlite::Row<'_>) -> rusqlite::Result<Game> {
     let other_json: Option<String> = row.get(14)?;
     let other = other_json
@@ -1258,13 +1281,32 @@ fn game_annotations(conn: &Connection, game_id: i64) -> Result<Vec<Annotation>> 
 }
 
 fn get_game(conn: &Connection, id: i64) -> Result<Option<Game>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, event, site, date, round, white, white_elo, black, black_elo,
-                result, fen, moves, ply_count, time_control, other, variant, added_at, movetext
-         FROM games WHERE id = ?1",
-    )?;
-    let mut rows = stmt.query_map(params![id], row_to_game)?;
-    Ok(rows.next().transpose()?)
+    Ok(conn
+        .query_row(
+            &format!("SELECT {GAME_COLUMNS}, movetext FROM games WHERE id = ?1"),
+            params![id],
+            row_to_game,
+        )
+        .optional()?)
+}
+
+/// A collection's name as it is stored.
+fn collection_name(name: &str) -> Result<&str> {
+    let name = name.trim();
+    anyhow::ensure!(
+        !name.is_empty(),
+        Refusal::Invalid("a collection needs a name".into())
+    );
+    Ok(name)
+}
+
+/// The name is the only constraint a write to `collections` can break.
+fn collection_name_taken(error: rusqlite::Error, name: &str) -> anyhow::Error {
+    if error.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) {
+        Refusal::Conflict(format!("a collection named \"{name}\" already exists")).into()
+    } else {
+        error.into()
+    }
 }
 
 /// The names one game puts in the player and event catalogs.

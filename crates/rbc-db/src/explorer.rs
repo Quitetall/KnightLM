@@ -104,7 +104,7 @@ pub(crate) fn opening_book() -> &'static BTreeMap<String, Opening> {
 
 pub(crate) fn key_for_pgn(pgn: &str) -> Result<String> {
     let game = knightlm_notation::pgn::parse(pgn)?;
-    let (mut pos, _) = parse_chess("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")?;
+    let (mut pos, _) = parse_chess(START_FEN)?;
     for node in &game.movetext {
         let mv = SanPlus::from_ascii(node.san.as_bytes())?
             .san
@@ -123,17 +123,9 @@ pub fn classify_opening(fen: &str) -> Option<Opening> {
 impl Db {
     /// Opening name plus the most common continuations in this database.
     pub fn explore(&self, fen: &str) -> Result<Explorer> {
-        let key = normalize_key(fen)?;
+        let pos = parse_position(fen)?;
+        let key = position_key(&pos);
         let opening = opening_book().get(&key).cloned();
-        let pos: Chess = {
-            let fields: Vec<&str> = fen.split_whitespace().collect();
-            let full = if fields.len() == 4 {
-                format!("{} 0 1", fen.trim())
-            } else {
-                fen.trim().to_owned()
-            };
-            parse_chess(&full)?.0
-        };
         let conn = self.conn();
         // The index stops at its last ply, so a position it does not hold may
         // still have been played: count those from the games that reach it.
@@ -203,6 +195,6 @@ impl Db {
                 params![source, fen],
                 |row| row.get(0),
             )
-            .ok())
+            .optional()?)
     }
 }

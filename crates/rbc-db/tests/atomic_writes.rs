@@ -134,6 +134,31 @@ fn a_failed_annotation_replace_keeps_the_old_annotation() {
     assert_eq!(kept[0].comment.as_deref(), Some("first"));
 }
 
+/// A setting is refused part-way through the list: the ones before it must not
+/// be saved without it.
+#[test]
+fn several_settings_are_saved_together_or_not_at_all() {
+    let db = Db::open_memory().unwrap();
+    db.set_settings(&[("kept", Some("old")), ("gone", Some("x"))])
+        .unwrap();
+    db.set_settings(&[("gone", None)]).unwrap();
+    assert_eq!(db.setting("gone").unwrap(), None);
+    db.connection_for_test()
+        .execute_batch(
+            "CREATE TRIGGER refuse BEFORE INSERT ON settings WHEN NEW.key = 'bad'
+             BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        )
+        .unwrap();
+    let changes = [
+        ("kept", Some("new")),
+        ("added", Some("y")),
+        ("bad", Some("z")),
+    ];
+    assert!(db.set_settings(&changes).is_err());
+    assert_eq!(db.setting("kept").unwrap().as_deref(), Some("old"));
+    assert_eq!(db.setting("added").unwrap(), None);
+}
+
 /// A full disk is not an unsupported game: the import stops, says so, and leaves
 /// nothing behind that a retry would store twice.
 #[test]
