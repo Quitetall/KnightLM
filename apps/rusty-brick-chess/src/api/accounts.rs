@@ -69,19 +69,13 @@ pub async fn link_account(
 ) -> Result<Json<Vec<AccountView>>, ApiError> {
     let provider = body.provider.to_lowercase();
     let username = body.username.trim().to_owned();
-    let token_ref = match body.token_ref.filter(|value| !value.trim().is_empty()) {
+    let linked = match body.token_ref.filter(|value| !value.trim().is_empty()) {
         Some(reference) if provider == "lichess" => {
             Some(crate::accounts::validate_token_ref(&reference).map_err(ApiError::BadRequest)?)
         }
         _ => None,
     };
-    let token = match token_ref.as_deref() {
-        Some(reference) => crate::providers::resolve_secret(reference)
-            .ok()
-            .flatten()
-            .map(|(value, _)| value),
-        None => None,
-    };
+    let (token_ref, token) = linked.unzip();
     let has_token = token.is_some();
     let is_lichess = provider == "lichess";
     let profile = tokio::task::spawn_blocking({
@@ -208,7 +202,7 @@ pub async fn import_account_games(
         move || -> anyhow::Result<String> {
             match provider.as_str() {
                 "lichess" => crate::accounts::lichess_games(&username, token.as_deref(), max),
-                "chesscom" => crate::accounts::chesscom_latest_pgn(&username)
+                "chesscom" => crate::accounts::chesscom_pgn(&username, 1)
                     .map(|pgn| crate::accounts::trim_games(&pgn, max)),
                 _ => anyhow::bail!("unknown provider"),
             }

@@ -7,7 +7,8 @@
 //! `key_ref`). A database written by an older build may still hold a plaintext
 //! `lichess_token`; `migrate_plaintext_token` moves it into the keyring.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
+use rbc_db::Refusal;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
 pub struct Profile {
@@ -19,51 +20,54 @@ pub struct Profile {
     pub status: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct Account {
-    pub provider: String,
-    pub linked: bool,
-    pub username: Option<String>,
-    pub has_token: bool,
-    pub profile: Option<Profile>,
-}
+/// The most game text one import holds in memory.
+const PGN_LIMIT: usize = 128 << 20;
 
-fn agent() -> ureq::Agent {
-    crate::net::agent(crate::net::ARCHIVE)
-}
-
-fn get_json(url: &str, token: Option<&str>) -> Result<serde_json::Value> {
-    let mut request = agent().get(url).header("Accept", "application/json");
-    if let Some(token) = token.filter(|t| !t.trim().is_empty()) {
-        request = request.header("Authorization", &format!("Bearer {}", token.trim()));
+fn get(url: &str, accept: &str, token: Option<&str>, limit: usize) -> Result<String> {
+    let mut request = crate::net::agent(crate::net::ARCHIVE)
+        .get(url)
+        .header("Accept", accept);
+    if let Some(token) = token.map(str::trim).filter(|t| !t.is_empty()) {
+        request = request.header("Authorization", &format!("Bearer {token}"));
     }
-    let mut response = request.call().with_context(|| format!("GET {url}"))?;
-    let body = response
-        .body_mut()
-        .with_config()
-        .limit(2 << 20)
-        .read_to_string()?;
-    Ok(serde_json::from_str(&body)?)
-}
-
-fn get_text(url: &str, token: Option<&str>) -> Result<String> {
-    let mut request = agent().get(url).header("Accept", "application/x-chess-pgn");
-    if let Some(token) = token.filter(|t| !t.trim().is_empty()) {
-        request = request.header("Authorization", &format!("Bearer {}", token.trim()));
-    }
-    let mut response = request.call().with_context(|| format!("GET {url}"))?;
+    let mut response = match request.call() {
+        Err(ureq::Error::StatusCode(404)) => {
+            bail!(Refusal::NotFound(
+                "there is no player with that username".into()
+            ))
+        }
+        answer => answer.with_context(|| format!("GET {url}"))?,
+    };
     Ok(response
         .body_mut()
         .with_config()
-        .limit(64 << 20)
+        .limit(limit as u64)
         .read_to_string()?)
 }
 
+fn get_json(url: &str, token: Option<&str>) -> Result<serde_json::Value> {
+    let body = get(url, "application/json", token, 2 << 20)?;
+    Ok(serde_json::from_str(&body)?)
+}
+
+fn get_pgn(url: &str, token: Option<&str>) -> Result<String> {
+    get(url, "application/x-chess-pgn", token, PGN_LIMIT)
+}
+
+/// A name either site could have given out. It goes into a URL path, so
+/// anything else could make that a different request.
+fn checked_username(name: &str) -> Result<&str> {
+    let name = name.trim();
+    let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
+    ensure!(
+        !name.is_empty() && name.chars().all(allowed),
+        Refusal::Invalid("invalid username".into())
+    );
+    Ok(name)
+}
+
 pub fn lichess_profile(username: &str, token: Option<&str>) -> Result<Profile> {
-    let username = username.trim();
-    if username.is_empty() {
-        bail!("username is required");
-    }
+    let username = checked_username(username)?;
     let value = if token.filter(|t| !t.trim().is_empty()).is_some() {
         get_json("https://lichess.org/api/account", token)?
     } else {
@@ -103,11 +107,8 @@ pub fn lichess_profile(username: &str, token: Option<&str>) -> Result<Profile> {
 }
 
 pub fn lichess_games(username: &str, token: Option<&str>, max: u32) -> Result<String> {
-    let username = username.trim();
-    if username.is_empty() {
-        bail!("username is required");
-    }
-    get_text(
+    let username = checked_username(username)?;
+    get_pgn(
         &format!(
             "https://lichess.org/api/games/user/{username}?max={}&clocks=false&evals=false&opening=false",
             max.clamp(1, 500)
@@ -117,10 +118,7 @@ pub fn lichess_games(username: &str, token: Option<&str>, max: u32) -> Result<St
 }
 
 pub fn chesscom_profile(username: &str) -> Result<Profile> {
-    let username = username.trim();
-    if username.is_empty() {
-        bail!("username is required");
-    }
+    let username = checked_username(username)?;
     let player = get_json(
         &format!("https://api.chess.com/pub/player/{username}"),
         None,
@@ -187,20 +185,36 @@ pub fn trim_games(pgn: &str, max: u32) -> String {
     out
 }
 
-/// PGN of the most recent monthly archive (Chess.com publishes one per month).
-pub fn chesscom_latest_pgn(username: &str) -> Result<String> {
-    let username = username.trim();
+/// The PGN of the newest `months` monthly archives, newest month first, or
+/// nothing for a player who has not played.
+pub fn chesscom_pgn(username: &str, months: u32) -> Result<String> {
+    let username = checked_username(username)?;
     let archives = get_json(
         &format!("https://api.chess.com/pub/player/{username}/games/archives"),
         None,
     )?;
-    let latest = archives
+    let urls = archives
         .get("archives")
         .and_then(|v| v.as_array())
-        .and_then(|list| list.last())
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow::anyhow!("no archives for {username}"))?;
-    get_text(&format!("{latest}/pgn"), None)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mut out = String::new();
+    for url in urls
+        .iter()
+        .rev()
+        .filter_map(|url| url.as_str())
+        .take(months.clamp(1, 12) as usize)
+    {
+        out.push_str(&get_pgn(&format!("{url}/pgn"), None)?);
+        out.push_str("\n\n");
+        ensure!(
+            out.len() <= PGN_LIMIT,
+            Refusal::Invalid(
+                "those games are too large to import at once; ask for fewer months".into()
+            )
+        );
+    }
+    Ok(out)
 }
 
 /// Settings key holding the token REFERENCE (never the token).
@@ -210,28 +224,22 @@ pub const LEGACY_TOKEN_SETTING: &str = "lichess_token";
 const KEYRING_SERVICE: &str = "rusty-brick-chess";
 const KEYRING_ACCOUNT: &str = "lichess-token";
 
-fn is_env_name(text: &str) -> bool {
-    !text.is_empty()
-        && !text.starts_with(|c: char| c.is_ascii_digit())
-        && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
 /// Check that `input` is a reference this app accepts and that it resolves.
-/// The error never repeats the input, since a person may have pasted the token.
-pub fn validate_token_ref(input: &str) -> Result<String, String> {
+/// Returns the reference and the token it names. The error never repeats the
+/// input, since a person may have pasted the token.
+pub fn validate_token_ref(input: &str) -> Result<(String, String), String> {
     let reference = input.trim();
     const SHAPE: &str = "enter the NAME of an environment variable holding the token, \
         or keyring:<service>/<account>; the token itself is never stored";
-    if let Some(rest) = reference.strip_prefix("keyring:") {
-        match rest.split_once('/') {
-            Some((service, account)) if !service.is_empty() && !account.is_empty() => {}
-            _ => return Err(format!("not a valid keyring reference: {SHAPE}")),
-        }
-    } else if !is_env_name(reference) || reference.starts_with("lip_") {
-        return Err(format!("that is not a token reference: {SHAPE}"));
+    if reference.is_empty() || crate::providers::validate_key_ref(reference).is_err() {
+        return Err(if reference.starts_with("keyring:") {
+            format!("not a valid keyring reference: {SHAPE}")
+        } else {
+            format!("that is not a token reference: {SHAPE}")
+        });
     }
     match crate::providers::resolve_secret(reference)? {
-        Some(_) => Ok(reference.to_owned()),
+        Some((token, _)) => Ok((reference.to_owned(), token)),
         None => Err(
             "the token reference does not resolve to a value in this process \
             (is the environment variable set, or the keyring entry present?)"
@@ -360,16 +368,28 @@ mod token_tests {
     const SECRET: &str = "lip_not-a-real-token-for-tests";
 
     #[test]
+    fn a_username_that_would_change_the_request_is_refused() {
+        for name in ["", "a?b", "x/..", "a b", "bad#user"] {
+            let error = lichess_games(name, None, 1).expect_err(name);
+            assert_eq!(
+                error.downcast_ref(),
+                Some(&Refusal::Invalid("invalid username".into()))
+            );
+        }
+        assert_eq!(checked_username(" Hikaru_99-x ").unwrap(), "Hikaru_99-x");
+    }
+
+    #[test]
     fn a_reference_validates_when_it_resolves_and_never_echoes_input() {
         // SAFETY: unique name, only read by the resolver in this test.
         unsafe { std::env::set_var("RBC_TEST_LICHESS_REF", SECRET) };
         assert_eq!(
             validate_token_ref(" RBC_TEST_LICHESS_REF ").expect("ok"),
-            "RBC_TEST_LICHESS_REF"
+            ("RBC_TEST_LICHESS_REF".to_owned(), SECRET.to_owned())
         );
         let unset = validate_token_ref("RBC_TEST_LICHESS_REF_UNSET").expect_err("unset");
         assert!(unset.contains("does not resolve"), "{unset}");
-        for pasted in [SECRET, "lip_abc", "has space", "a.b", ""] {
+        for pasted in [SECRET, "lip_abc", "has space", "a.b", "keyring:a b/c", ""] {
             let error = validate_token_ref(pasted).expect_err("refused");
             assert!(!error.contains(pasted) || pasted.is_empty(), "{error}");
         }
