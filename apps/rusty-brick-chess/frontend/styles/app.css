@@ -80,11 +80,6 @@ body {
 .coord.file { bottom: 3px; right: 5px; }
 .board.brown .coord, .board.blue .coord { color: rgba(255,255,255,.55); }
 
-.ghost {
-  position: fixed; width: 60px; height: 60px; pointer-events: none;
-  z-index: 60; opacity: .96; filter: drop-shadow(0 8px 14px rgba(0,0,0,.55));
-}
-
 .promo-overlay {
   position: absolute; inset: 0; z-index: 70;
   background: rgba(8,8,12,.55); backdrop-filter: blur(2px);
