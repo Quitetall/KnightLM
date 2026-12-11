@@ -332,7 +332,7 @@ impl Db {
     pub fn create_workspace(&self, title: &str, kind: &str) -> Result<Workspace> {
         let id = Uuid::new_v4().to_string();
         {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn();
             let position: i64 = conn.query_row(
                 "SELECT COALESCE(MAX(position), -1) + 1 FROM workspaces",
                 [],
@@ -351,7 +351,7 @@ impl Db {
     }
 
     pub fn workspace(&self, id: &str) -> Result<Option<Workspace>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         Ok(conn
             .query_row(
                 "SELECT id, title, kind, position, active_board_id, created, updated, archived
@@ -363,7 +363,7 @@ impl Db {
     }
 
     pub fn workspaces(&self, include_archived: bool) -> Result<Vec<Workspace>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let sql = if include_archived {
             "SELECT id, title, kind, position, active_board_id, created, updated, archived
              FROM workspaces ORDER BY position, created"
@@ -385,7 +385,7 @@ impl Db {
         active_board_id: Option<Option<&str>>,
     ) -> Result<Workspace> {
         {
-            let guard = self.conn.lock().expect("db lock");
+            let guard = self.conn();
             // One transaction: these writes land together or not at all.
             let conn = guard.unchecked_transaction()?;
             if let Some(title) = title {
@@ -409,7 +409,7 @@ impl Db {
     }
 
     pub fn archive_workspace(&self, id: &str) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         conn.execute(
             "UPDATE workspaces SET archived = 1,
              updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?1",
@@ -431,7 +431,7 @@ impl Db {
         start_fen: &str,
         content_json: &str,
     ) -> Result<Board> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         anyhow::ensure!(
             !published_chapter(&conn, parent_kind, parent_id)?,
             "published study is read-only"
@@ -448,7 +448,7 @@ impl Db {
     }
 
     pub fn board(&self, id: &str) -> Result<Option<Board>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         Ok(conn
             .query_row(
                 &format!("SELECT {BOARD_COLUMNS} FROM boards WHERE id = ?1"),
@@ -459,7 +459,7 @@ impl Db {
     }
 
     pub fn boards(&self, parent_kind: &str, parent_id: &str) -> Result<Vec<Board>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         read_boards(&conn, parent_kind, parent_id)
     }
 
@@ -472,7 +472,7 @@ impl Db {
     ) -> std::result::Result<Board, BoardWriteError> {
         let next;
         {
-            let guard = self.conn.lock().expect("db lock");
+            let guard = self.conn();
             // One transaction: these writes land together or not at all.
             let conn = guard.unchecked_transaction()?;
             let board = conn
@@ -533,7 +533,7 @@ impl Db {
         let parent_id = parent_id.unwrap_or(&board.parent_id);
         let title = title.unwrap_or(&board.title);
         {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn();
             anyhow::ensure!(
                 !published_chapter(&conn, parent_kind, parent_id)?,
                 "published study is read-only; copy to a draft workspace"
@@ -568,7 +568,7 @@ impl Db {
             anyhow::bail!("mutability must be mutable or locked");
         }
         {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn();
             ensure_board_parent_editable(&conn, id)?;
             conn.execute(
                 "UPDATE boards SET mutability = ?1,
@@ -585,7 +585,7 @@ impl Db {
             anyhow::bail!("lifecycle must be draft, published or archived");
         }
         {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn();
             ensure_board_parent_editable(&conn, id)?;
             conn.execute(
                 "UPDATE boards SET lifecycle = ?1,
@@ -598,7 +598,7 @@ impl Db {
     }
 
     pub fn archive_board(&self, id: &str) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         ensure_board_parent_editable(&conn, id)?;
         conn.execute(
             "UPDATE boards SET lifecycle = 'archived',
@@ -611,7 +611,7 @@ impl Db {
     /// Delete a board and its revisions. A chapter's primary board is refused;
     /// the chapter must be removed or repointed first.
     pub fn delete_board(&self, id: &str) -> Result<()> {
-        let guard = self.conn.lock().expect("db lock");
+        let guard = self.conn();
         // One transaction: these writes land together or not at all.
         let conn = guard.unchecked_transaction()?;
         ensure_board_parent_editable(&conn, id)?;
@@ -640,7 +640,7 @@ impl Db {
         expected_revision: i64,
     ) -> std::result::Result<Board, BoardWriteError> {
         {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn();
             let board = conn
                 .query_row(
                     &format!("SELECT {BOARD_COLUMNS} FROM boards WHERE id = ?1"),
@@ -679,7 +679,7 @@ impl Db {
     pub fn create_study(&self, title: &str, description_md: &str) -> Result<Study> {
         let id = Uuid::new_v4().to_string();
         {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn();
             conn.execute(
                 &format!(
                     "INSERT INTO studies
@@ -694,12 +694,12 @@ impl Db {
     }
 
     pub fn study(&self, id: &str) -> Result<Option<Study>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         read_study(&conn, id)
     }
 
     pub fn studies(&self) -> Result<Vec<Study>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut stmt = conn.prepare(&format!(
             "SELECT {STUDY_COLUMNS} FROM studies ORDER BY updated DESC, created DESC"
         ))?;
@@ -709,7 +709,7 @@ impl Db {
     }
 
     pub fn chapters(&self, study_id: &str) -> Result<Vec<Chapter>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         read_chapters(&conn, study_id)
     }
 
@@ -720,7 +720,7 @@ impl Db {
         start_fen: &str,
         notes_md: &str,
     ) -> Result<(Chapter, Board)> {
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn();
         let tx = conn.transaction()?;
         editable_study(&tx, study_id)?;
         let chapter_id = Uuid::new_v4().to_string();
@@ -769,7 +769,7 @@ impl Db {
         start_fen: &str,
         content_json: &str,
     ) -> Result<Board> {
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn();
         let tx = conn.transaction()?;
         editable_study(&tx, study_id)?;
         let chapter = read_chapters(&tx, study_id)?
@@ -797,7 +797,7 @@ impl Db {
     }
 
     pub fn reorder_chapters(&self, study_id: &str, chapter_ids: &[String]) -> Result<()> {
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn();
         editable_study(&conn, study_id)?;
         let tx = conn.transaction()?;
         for (index, id) in chapter_ids.iter().enumerate() {
@@ -825,7 +825,7 @@ impl Db {
         tags: Option<&[String]>,
         lifecycle: Option<&str>,
     ) -> Result<Study> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut study = editable_study(&conn, id)?;
         if let Some(title) = title {
             study.title = title.to_string();
@@ -859,7 +859,7 @@ impl Db {
     /// edits, and a draft can be locked while it is still a draft.
     pub fn lock_study(&self, id: &str, locked: bool) -> Result<Study> {
         {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn();
             conn.execute(
                 "UPDATE studies SET locked = ?1,
                  updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?2",
@@ -882,7 +882,7 @@ impl Db {
             .study(study_id)?
             .with_context(|| format!("study {study_id} not found"))?;
         let bundle_json: String = {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn();
             conn.query_row(
                 "SELECT bundle_json FROM study_versions WHERE study_id = ?1 AND version = ?2",
                 params![study_id, version],
@@ -898,7 +898,7 @@ impl Db {
         let draft =
             self.create_study(&format!("{} (draft)", parent.title), &parent.description_md)?;
         {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn();
             conn.execute(
                 "UPDATE studies SET metadata_json = ?1 WHERE id = ?2",
                 params![metadata, draft.id],
@@ -942,7 +942,7 @@ impl Db {
     /// elsewhere, and deleting chess positions because a document went away is
     /// the kind of surprise a person does not forgive.
     pub fn delete_study(&self, id: &str) -> Result<bool> {
-        let guard = self.conn.lock().expect("db lock");
+        let guard = self.conn();
         // One transaction: these writes land together or not at all.
         let conn = guard.unchecked_transaction()?;
         let changed = conn.execute("DELETE FROM studies WHERE id = ?1", params![id])?;
@@ -972,7 +972,7 @@ impl Db {
         title: Option<&str>,
         notes_md: Option<&str>,
     ) -> Result<Chapter> {
-        let guard = self.conn.lock().expect("db lock");
+        let guard = self.conn();
         // One transaction: these writes land together or not at all.
         let conn = guard.unchecked_transaction()?;
         editable_study(&conn, study_id)?;
@@ -998,7 +998,7 @@ impl Db {
 
     /// Remove a chapter; its boards stay in the database.
     pub fn delete_chapter(&self, study_id: &str, chapter_id: &str) -> Result<bool> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         editable_study(&conn, study_id)?;
         Ok(conn.execute(
             "DELETE FROM study_chapters WHERE id = ?1 AND study_id = ?2",
@@ -1012,7 +1012,7 @@ impl Db {
     /// "show me this again", and two chapters pointing at one board is how a
     /// person would expect an edit to either to be visible in both.
     pub fn duplicate_chapter(&self, study_id: &str, chapter_id: &str) -> Result<Chapter> {
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn();
         let tx = conn.transaction()?;
         editable_study(&tx, study_id)?;
         let chapters = read_chapters(&tx, study_id)?;
@@ -1071,7 +1071,7 @@ impl Db {
             anyhow::bail!("board {board_id} is not in chapter {chapter_id}");
         }
         {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn();
             editable_study(&conn, study_id)?;
             conn.execute(
                 "UPDATE study_chapters SET primary_board_id = ?1 WHERE id = ?2 AND study_id = ?3",
@@ -1095,7 +1095,7 @@ impl Db {
         chapter_id: Option<&str>,
         markdown: &str,
     ) -> Result<()> {
-        let guard = self.conn.lock().expect("db lock");
+        let guard = self.conn();
         // One transaction: the editability check and the write go together.
         let conn = guard.unchecked_transaction()?;
         editable_study(&conn, study_id)?;
@@ -1122,7 +1122,7 @@ impl Db {
     }
 
     pub fn publish_study(&self, study_id: &str, expected_version: i64) -> Result<StudyVersion> {
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn();
         let tx = conn.transaction()?;
         let study = editable_study(&tx, study_id)?;
         if study.current_version != expected_version {
@@ -1175,7 +1175,7 @@ impl Db {
     }
 
     pub fn study_versions(&self, study_id: &str) -> Result<Vec<StudyVersion>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT id, study_id, version, bundle_json, provenance, created, published
              FROM study_versions WHERE study_id = ?1 ORDER BY version",
@@ -1239,7 +1239,7 @@ impl Db {
             object.insert("copied_version".into(), json!(study.current_version));
         }
         {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn();
             conn.execute(
                 "UPDATE studies SET metadata_json = ?1 WHERE id = ?2",
                 params![metadata.to_string(), copy.id],
@@ -1261,7 +1261,7 @@ impl Db {
         hints: i64,
         mastery: Option<f64>,
     ) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         conn.execute(
             &format!(
                 "INSERT INTO study_progress
@@ -1292,7 +1292,7 @@ impl Db {
     }
 
     pub fn study_progress(&self, study_id: &str, user: &str) -> Result<Vec<StudyProgress>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT study_id, chapter_id, board_id, user, completed, attempts, score, hints,
                     mastery, last_seen
@@ -1521,7 +1521,7 @@ impl Db {
         } = profile;
         let id = Uuid::new_v4().to_string();
         {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn();
             conn.execute(
                 &format!(
                     "INSERT INTO ai_sessions
@@ -1545,7 +1545,7 @@ impl Db {
     }
 
     pub fn ai_session(&self, id: &str) -> Result<Option<AiSession>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         Ok(conn
             .query_row(
                 &format!("SELECT {AI_SESSION_COLUMNS} FROM ai_sessions WHERE id = ?1"),
@@ -1556,7 +1556,7 @@ impl Db {
     }
 
     pub fn ai_sessions(&self) -> Result<Vec<AiSession>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut stmt = conn.prepare(&format!(
             "SELECT {AI_SESSION_COLUMNS} FROM ai_sessions WHERE archived = 0
              ORDER BY updated DESC, created DESC"
@@ -1568,7 +1568,7 @@ impl Db {
 
     pub fn rename_ai_session(&self, id: &str, title: &str) -> Result<AiSession> {
         {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn();
             conn.execute(
                 "UPDATE ai_sessions SET title = ?1,
                  updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?2",
@@ -1580,7 +1580,7 @@ impl Db {
     }
 
     pub fn archive_ai_session(&self, id: &str) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         conn.execute(
             "UPDATE ai_sessions SET archived = 1,
              updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?1",
@@ -1592,7 +1592,7 @@ impl Db {
     /// Set a session's own spend ceiling, or clear it.
     pub fn set_ai_session_budget(&self, id: &str, tokens: Option<i64>) -> Result<AiSession> {
         {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn();
             conn.execute(
                 "UPDATE ai_sessions SET token_budget = ?1,
                  updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?2",
@@ -1605,7 +1605,7 @@ impl Db {
 
     /// Add what a turn spent to the session's running total.
     pub fn add_ai_session_tokens(&self, id: &str, tokens: i64) -> Result<i64> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         conn.execute(
             "UPDATE ai_sessions SET tokens_used = tokens_used + ?1,
              updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?2",
@@ -1642,7 +1642,7 @@ impl Db {
         permissions_json: &str,
     ) -> Result<AiSession> {
         {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn();
             conn.execute(
                 "UPDATE ai_sessions SET permissions_json = ?1,
                  updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?2",
@@ -1655,7 +1655,7 @@ impl Db {
 
     pub fn set_ai_session_target(&self, id: &str, board_id: Option<&str>) -> Result<AiSession> {
         {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn();
             conn.execute(
                 "UPDATE ai_sessions SET target_board_id = ?1,
                  updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?2",
@@ -1669,7 +1669,7 @@ impl Db {
     pub fn append_ai_turn(&self, session_id: &str, input: &AiTurnInput) -> Result<AiTurn> {
         let id = Uuid::new_v4().to_string();
         {
-            let guard = self.conn.lock().expect("db lock");
+            let guard = self.conn();
             // One transaction: these writes land together or not at all.
             let conn = guard.unchecked_transaction()?;
             let seq: i64 = conn.query_row(
@@ -1716,7 +1716,7 @@ impl Db {
             )?;
             conn.commit()?;
         }
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         Ok(conn.query_row(
             &format!("SELECT {AI_TURN_COLUMNS} FROM ai_turns WHERE id = ?1"),
             params![id],
@@ -1725,7 +1725,7 @@ impl Db {
     }
 
     pub fn ai_turns(&self, session_id: &str) -> Result<Vec<AiTurn>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut stmt = conn.prepare(&format!(
             "SELECT {AI_TURN_COLUMNS} FROM ai_turns WHERE session_id = ?1 ORDER BY seq"
         ))?;
@@ -1740,7 +1740,7 @@ impl Db {
     pub fn create_ai_approval(&self, input: &AiApprovalInput) -> Result<AiApproval> {
         let id = Uuid::new_v4().to_string();
         {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn();
             conn.execute(
                 "INSERT INTO ai_approvals
                  (id, origin, session_id, target_kind, target_id, action,
@@ -1765,7 +1765,7 @@ impl Db {
     }
 
     pub fn ai_approval(&self, id: &str) -> Result<Option<AiApproval>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         Ok(conn
             .query_row(
                 &format!("SELECT {AI_APPROVAL_COLUMNS} FROM ai_approvals WHERE id = ?1"),
@@ -1777,7 +1777,7 @@ impl Db {
 
     /// Approvals in one status, oldest first.
     pub fn ai_approvals(&self, status: &str) -> Result<Vec<AiApproval>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut stmt = conn.prepare(&format!(
             "SELECT {AI_APPROVAL_COLUMNS} FROM ai_approvals
              WHERE status = ?1 ORDER BY created, rowid"
@@ -1798,7 +1798,7 @@ impl Db {
         resolved: i64,
     ) -> Result<Option<AiApproval>> {
         {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn();
             let changed = conn.execute(
                 "UPDATE ai_approvals SET status = ?1, resolved = ?2
                  WHERE id = ?3 AND status = 'pending'",
@@ -1815,7 +1815,7 @@ impl Db {
     ///
     /// Returns how many were expired, so a scheduler can report it.
     pub fn expire_ai_approvals(&self, now: i64) -> Result<usize> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let expired = conn.execute(
             "UPDATE ai_approvals SET status = 'expired', resolved = ?1
              WHERE status = 'pending' AND expires IS NOT NULL AND expires <= ?1",
@@ -1833,7 +1833,7 @@ impl Db {
         stream_id: &str,
         payload_json: &str,
     ) -> Result<AiEventRow> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let event_id: i64 = conn.query_row(
             "SELECT COALESCE(MAX(event_id), 0) + 1 FROM ai_events
              WHERE stream_kind = ?1 AND stream_id = ?2",
@@ -1867,7 +1867,7 @@ impl Db {
         stream_id: &str,
         after: i64,
     ) -> Result<Vec<AiEventRow>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut stmt = conn.prepare(&format!(
             "SELECT {AI_EVENT_COLUMNS} FROM ai_events
              WHERE stream_kind = ?1 AND stream_id = ?2 AND event_id > ?3
@@ -1880,7 +1880,7 @@ impl Db {
 
     /// The highest event id on a stream, or 0 when nothing was written.
     pub fn latest_ai_event_id(&self, stream_kind: &str, stream_id: &str) -> Result<i64> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         Ok(conn.query_row(
             "SELECT COALESCE(MAX(event_id), 0) FROM ai_events
              WHERE stream_kind = ?1 AND stream_id = ?2",
@@ -1935,7 +1935,7 @@ impl Db {
     ) -> Result<AiMatch> {
         let id = Uuid::new_v4().to_string();
         {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn();
             conn.execute(
                 &format!(
                     "INSERT INTO ai_matches
@@ -1960,7 +1960,7 @@ impl Db {
         state_json: &str,
         pgn: &str,
     ) -> Result<bool> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let inserted = conn.execute(
             &format!(
                 "INSERT INTO ai_matches
@@ -1976,7 +1976,7 @@ impl Db {
     /// so it comes from the database rather than from whatever this browser
     /// happens to remember.
     pub fn ai_matches(&self, limit: i64) -> Result<Vec<AiMatch>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut statement = conn.prepare(&format!(
             "SELECT {AI_MATCH_COLUMNS} FROM ai_matches ORDER BY created DESC LIMIT ?1"
         ))?;
@@ -1987,7 +1987,7 @@ impl Db {
     }
 
     pub fn ai_match(&self, id: &str) -> Result<Option<AiMatch>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         Ok(conn
             .query_row(
                 &format!("SELECT {AI_MATCH_COLUMNS} FROM ai_matches WHERE id = ?1"),
@@ -2007,7 +2007,7 @@ impl Db {
         ended: bool,
     ) -> Result<AiMatch> {
         {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn();
             conn.execute(
                 &format!(
                     "UPDATE ai_matches SET state_json = ?1, pgn = ?2, result_json = ?3,
@@ -2038,7 +2038,7 @@ impl Db {
         termination: Option<&str>,
         ended: bool,
     ) -> Result<bool> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let changed = conn.execute(
             &format!(
                 "UPDATE ai_matches SET state_json = ?1, pgn = ?2, result_json = ?3,
@@ -2084,7 +2084,7 @@ pub struct ProviderRow {
 
 impl Db {
     pub fn list_providers(&self) -> Result<Vec<ProviderRow>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT id, label, kind, base_url, key_ref, models_json, caps_json, created, updated
              FROM providers ORDER BY label COLLATE NOCASE",
@@ -2120,7 +2120,7 @@ impl Db {
     ) -> Result<ProviderRow> {
         let id = uuid::Uuid::new_v4().to_string();
         {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn();
             conn.execute(
                 "INSERT INTO providers (id, label, kind, base_url, key_ref, created, updated)
                  VALUES (?1, ?2, ?3, ?4, ?5, CAST(strftime('%s','now') AS INTEGER),
@@ -2150,7 +2150,7 @@ impl Db {
             None => current.key_ref.clone(),
         };
         {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn();
             conn.execute(
                 "UPDATE providers SET label = ?2, base_url = ?3, key_ref = ?4,
                         updated = CAST(strftime('%s','now') AS INTEGER)
@@ -2163,7 +2163,7 @@ impl Db {
 
     /// Store the models an endpoint reported, and the capabilities read off them.
     pub fn set_provider_models(&self, id: &str, models_json: &str, caps_json: &str) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         conn.execute(
             "UPDATE providers SET models_json = ?2, caps_json = ?3,
                     updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?1",
@@ -2175,7 +2175,7 @@ impl Db {
     /// Record what kind of server a provider is (`openai_compatible`, `knightlm`).
     /// `kind` is free text in the table, so a new kind needs no migration.
     pub fn set_provider_kind(&self, id: &str, kind: &str) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         conn.execute(
             "UPDATE providers SET kind = ?2,
                     updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?1",
@@ -2185,7 +2185,7 @@ impl Db {
     }
 
     pub fn delete_provider(&self, id: &str) -> Result<bool> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         Ok(conn.execute("DELETE FROM providers WHERE id = ?1", [id])? > 0)
     }
 }

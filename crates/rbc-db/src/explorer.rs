@@ -91,7 +91,7 @@ impl Db {
             };
             parse_chess(&full)?.0
         };
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let aggregated: i64 =
             conn.query_row("SELECT COUNT(*) FROM opening_moves", [], |row| row.get(0))?;
         let sql = if aggregated > 0 {
@@ -138,7 +138,7 @@ impl Db {
 
 impl Db {
     pub fn cache_explorer(&self, source: &str, fen: &str, body: &str) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         conn.execute(
             "INSERT OR REPLACE INTO explorer_cache (source, fen, body, fetched_at)
              VALUES (?1, ?2, ?3, datetime('now'))",
@@ -148,7 +148,7 @@ impl Db {
     }
 
     pub fn cached_explorer(&self, source: &str, fen: &str) -> Result<Option<String>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         Ok(conn
             .query_row(
                 "SELECT body FROM explorer_cache WHERE source = ?1 AND fen = ?2",

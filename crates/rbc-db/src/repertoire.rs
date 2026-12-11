@@ -33,7 +33,7 @@ impl Db {
             "white"
         };
         let id = {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn();
             conn.execute(
                 "INSERT INTO repertoires (name, color) VALUES (?1, ?2)",
                 params![name.trim(), color],
@@ -44,7 +44,7 @@ impl Db {
     }
 
     pub fn repertoires(&self) -> Result<Vec<Repertoire>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT r.id, r.name, r.color, r.created_at,
                     COUNT(c.id),
@@ -70,7 +70,7 @@ impl Db {
     }
 
     pub fn delete_repertoire(&self, id: i64) -> Result<bool> {
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn();
         let tx = conn.transaction()?;
         tx.execute(
             "DELETE FROM repertoire_cards WHERE repertoire_id = ?1",
@@ -85,7 +85,7 @@ impl Db {
     /// colour, across the mainline and every variation.
     pub fn import_repertoire_pgn(&self, id: i64, pgn: &str) -> Result<usize> {
         let color = {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn();
             conn.query_row(
                 "SELECT color FROM repertoires WHERE id = ?1",
                 params![id],
@@ -107,7 +107,7 @@ impl Db {
             };
             collect_repertoire_cards(&game.movetext, &start, mode, want, &mut cards)?;
         }
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn();
         let tx = conn.transaction()?;
         let mut added = 0usize;
         {
@@ -124,7 +124,7 @@ impl Db {
     }
 
     pub fn next_repertoire_card(&self, id: i64) -> Result<Option<RepertoireCard>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let card = conn
             .query_row(
                 "SELECT id, repertoire_id, fen, uci, san, due_at, interval_days, ease, reviews, lapses
@@ -141,7 +141,7 @@ impl Db {
     /// SM-2 style scheduling. A correct answer grows the interval, a wrong one
     /// resets it and slightly lowers the ease factor.
     pub fn review_repertoire_card(&self, card_id: i64, correct: bool) -> Result<RepertoireCard> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let (interval, ease, reviews, lapses) = conn.query_row(
             "SELECT interval_days, ease, reviews, lapses FROM repertoire_cards WHERE id = ?1",
             params![card_id],

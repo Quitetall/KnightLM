@@ -10,7 +10,7 @@ impl Db {
     pub fn search_position_variant(&self, fen: &str, variant: &str) -> Result<Vec<Game>> {
         let (pos, _) = variant_start(fen, Some(variant))?;
         let key = position_key_variant(&pos, variant);
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT g.id, g.event, g.site, g.date, g.round, g.white, g.white_elo,
                     g.black, g.black_elo, g.result, g.fen, g.moves, g.ply_count,
@@ -52,7 +52,7 @@ impl Db {
         if required.is_empty() {
             anyhow::bail!("partial search needs at least one piece");
         }
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let positions: i64 =
             conn.query_row("SELECT COALESCE(MAX(rowid), 0) FROM positions", [], |row| {
                 row.get(0)
@@ -90,7 +90,7 @@ impl Db {
 
     pub fn search_position(&self, fen: &str) -> Result<Vec<Game>> {
         let key = normalize_key(fen)?;
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT g.id, g.event, g.site, g.date, g.round, g.white, g.white_elo,
                     g.black, g.black_elo, g.result, g.fen, g.moves, g.ply_count,

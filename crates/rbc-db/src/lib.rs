@@ -26,6 +26,7 @@ mod explorer;
 mod migrate;
 mod positions;
 mod puzzles;
+mod refusal;
 mod repertoire;
 mod tree;
 
@@ -45,11 +46,12 @@ pub struct PlayerRecord {
     pub unfinished: i64,
 }
 pub use puzzles::{Puzzle, PuzzleAttempt};
+pub use refusal::Refusal;
 pub use repertoire::{Repertoire, RepertoireCard};
 
 use migrate::*;
 use positions::*;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use tree::*;
 
 const SCHEMA: &str = r#"
@@ -343,7 +345,7 @@ pub struct AnnotationInput {
 
 #[derive(Clone)]
 pub struct Db {
-    pub(crate) conn: Arc<Mutex<Connection>>,
+    conn: Arc<Mutex<Connection>>,
     path: Arc<Mutex<std::path::PathBuf>>,
 }
 
@@ -372,12 +374,33 @@ impl Db {
         Ok(db)
     }
 
+    /// The connection, and the only place that locks it.
+    ///
+    /// A panic while another caller held the lock poisons it. The connection is
+    /// still sound, because rusqlite's transactions and savepoints roll back as
+    /// they unwind, so take it back instead of panicking on every later call.
+    pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(|poisoned| {
+            let conn = poisoned.into_inner();
+            // Only after a panic: a bulk load keeps its BEGIN open between calls
+            // on purpose, and that must not be rolled back here.
+            if !conn.is_autocommit()
+                && let Err(e) = conn.execute_batch("ROLLBACK")
+            {
+                eprintln!("rbc-db: rollback after a panic failed: {e}");
+            }
+            self.conn.clear_poison();
+            conn
+        })
+    }
+
     /// The database file this handle currently points at.
     pub fn path(&self) -> String {
         self.path
             .lock()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default()
+            .unwrap_or_else(PoisonError::into_inner)
+            .display()
+            .to_string()
     }
 
     /// Switch this handle (and every clone of it) to another SQLite file,
@@ -386,13 +409,8 @@ impl Db {
         let conn = Connection::open(path).with_context(|| format!("open {}", path.display()))?;
         conn.execute_batch(SCHEMA).context("create schema")?;
         migrate(&conn)?;
-        {
-            let mut guard = self.conn.lock().expect("db lock");
-            *guard = conn;
-        }
-        if let Ok(mut guard) = self.path.lock() {
-            *guard = path.to_path_buf();
-        }
+        *self.conn() = conn;
+        *self.path.lock().unwrap_or_else(PoisonError::into_inner) = path.to_path_buf();
         self.seed_puzzles()?;
         Ok(())
     }
@@ -411,7 +429,7 @@ impl Db {
             .map(prepare_import)
             .collect::<Result<Vec<_>>>()?;
         let ids = {
-            let mut conn = self.conn.lock().expect("db lock");
+            let mut conn = self.conn();
             let tx = conn.savepoint()?;
             let ids = prepared
                 .iter()
@@ -460,7 +478,7 @@ impl Db {
     /// Imports of millions of games create these after loading, so the bulk
     /// insert does not pay for index maintenance per row.
     pub fn ensure_indexes(&self) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         conn.execute_batch(
             "CREATE INDEX IF NOT EXISTS idx_games_white ON games(white);
              CREATE INDEX IF NOT EXISTS idx_games_black ON games(black);
@@ -476,14 +494,14 @@ impl Db {
     }
 
     pub fn build_catalogs(&self) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         build_catalogs_locked(&conn)
     }
 
     /// Aggregate the first plies into `opening_moves` so the explorer answers
     /// from a small table instead of scanning positions on every request.
     pub fn build_opening_index(&self, plies: usize) -> Result<usize> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         conn.execute_batch("DELETE FROM opening_moves")?;
         conn.execute(
             "INSERT INTO opening_moves (key, uci, games, white, draw, black)
@@ -514,7 +532,7 @@ impl Db {
         let variant = normalize_variant(game.variant.as_deref());
         let variant_value = (variant != "standard").then(|| variant.clone());
         let ply_count = game.moves.split_whitespace().count() as i64;
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         conn.execute(
             "INSERT INTO games
              (event, site, date, round, white, white_elo, black, black_elo,
@@ -552,7 +570,7 @@ impl Db {
     }
 
     pub fn schema_version(&self) -> Result<i64> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         Ok(conn
             .query_row(
                 "SELECT CAST(value AS INTEGER) FROM schema_meta WHERE key = 'version'",
@@ -564,7 +582,7 @@ impl Db {
 
     /// Store a UI session (tabs, active workspace) for one client.
     pub fn save_session(&self, client: &str, payload: &str) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         conn.execute(
             "INSERT OR REPLACE INTO sessions (client, payload, updated)
              VALUES (?1, ?2, unixepoch())",
@@ -578,12 +596,12 @@ impl Db {
     /// The table is kept for one release: it is what the reset notice counts,
     /// and what a person can still recover their old tabs from.
     pub fn legacy_session_count(&self) -> Result<i64> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         Ok(conn.query_row("SELECT COUNT(*) FROM legacy_sessions", [], |row| row.get(0))?)
     }
 
     pub fn load_session(&self, client: &str) -> Result<Option<String>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let payload = conn
             .query_row(
                 "SELECT payload FROM sessions WHERE client = ?1",
@@ -595,20 +613,12 @@ impl Db {
     }
 
     pub fn begin_bulk(&self) -> Result<()> {
-        self.conn.lock().expect("db lock").execute_batch("BEGIN")?;
+        self.conn().execute_batch("BEGIN")?;
         Ok(())
     }
 
     pub fn commit_bulk(&self) -> Result<()> {
-        self.conn.lock().expect("db lock").execute_batch("COMMIT")?;
-        Ok(())
-    }
-
-    pub fn rollback_bulk(&self) -> Result<()> {
-        self.conn
-            .lock()
-            .expect("db lock")
-            .execute_batch("ROLLBACK")?;
+        self.conn().execute_batch("COMMIT")?;
         Ok(())
     }
 
@@ -621,7 +631,7 @@ impl Db {
         index_positions_wanted: bool,
     ) -> Result<i64> {
         let prepared = prepare_import(game)?;
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn();
         let tx = conn.savepoint()?;
         let id = store_import(&tx, &prepared, collection, index_positions_wanted)?;
         tx.commit()?;
@@ -838,7 +848,7 @@ impl Db {
         } else {
             format!("WHERE {}", filters.join(" AND "))
         };
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let total: i64 = conn.query_row(
             &format!("SELECT COUNT(*) FROM games {where_sql}"),
             params_from_iter(args.clone()),
@@ -871,14 +881,14 @@ impl Db {
     }
 
     pub fn get(&self, id: i64) -> Result<Option<Game>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         get_game(&conn, id)
     }
 
     /// One player's record over every game they played, counted in SQL (a
     /// listing is capped, a record must not be).
     pub fn player_record(&self, name: &str) -> Result<PlayerRecord> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         Ok(conn.query_row(
             "SELECT COUNT(*),
                     COALESCE(SUM(white = ?1), 0),
@@ -907,12 +917,12 @@ impl Db {
     }
 
     pub fn count(&self) -> Result<i64> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         Ok(conn.query_row("SELECT COUNT(*) FROM games", [], |row| row.get(0))?)
     }
 
     pub fn collections(&self) -> Result<Vec<Collection>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT c.id, c.name, c.description, COUNT(cg.game_id)
              FROM collections c
@@ -932,7 +942,7 @@ impl Db {
     }
 
     pub fn rename_collection(&self, id: i64, name: &str) -> Result<bool> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         Ok(conn.execute(
             "UPDATE collections SET name = ?2 WHERE id = ?1",
             params![id, name.trim()],
@@ -940,7 +950,7 @@ impl Db {
     }
 
     pub fn delete_collection(&self, id: i64) -> Result<bool> {
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn();
         let tx = conn.transaction()?;
         tx.execute(
             "DELETE FROM collection_games WHERE collection_id = ?1",
@@ -952,7 +962,7 @@ impl Db {
     }
 
     pub fn create_collection(&self, name: &str, description: Option<&str>) -> Result<Collection> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         conn.execute(
             "INSERT INTO collections (name, description) VALUES (?1, ?2)",
             params![name, description],
@@ -967,7 +977,7 @@ impl Db {
     }
 
     pub fn add_to_collection(&self, collection_id: i64, game_id: i64) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         conn.execute(
             "INSERT OR IGNORE INTO collection_games (collection_id, game_id) VALUES (?1, ?2)",
             params![collection_id, game_id],
@@ -976,7 +986,7 @@ impl Db {
     }
 
     pub fn players(&self) -> Result<Vec<PlayerRow>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let cached: i64 =
             conn.query_row("SELECT COUNT(*) FROM player_stats", [], |row| row.get(0))?;
         if cached == 0 {
@@ -996,7 +1006,7 @@ impl Db {
     }
 
     pub fn events(&self) -> Result<Vec<EventRow>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let cached: i64 =
             conn.query_row("SELECT COUNT(*) FROM event_stats", [], |row| row.get(0))?;
         if cached == 0 {
@@ -1026,7 +1036,7 @@ impl Db {
         detail_json: &str,
     ) -> Result<String> {
         let id = uuid::Uuid::new_v4().to_string();
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         conn.execute(
             "INSERT INTO ai_audit (id, at, actor, action, target_kind, target_id, detail_json)
              VALUES (?1, unixepoch(), ?2, ?3, ?4, ?5, ?6)",
@@ -1037,7 +1047,7 @@ impl Db {
 
     /// The audit log, newest first.
     pub fn audit_log(&self, limit: i64) -> Result<Vec<serde_json::Value>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut statement = conn.prepare(
             "SELECT id, at, actor, action, target_kind, target_id, detail_json
              FROM ai_audit ORDER BY at DESC LIMIT ?1",
@@ -1060,16 +1070,16 @@ impl Db {
         Ok(rows)
     }
 
-    /// One setting, if it has been written.
     /// A connection for tests that need to ask SQLite a question directly -
     /// `EXPLAIN QUERY PLAN`, mostly. Not part of the domain surface.
     #[doc(hidden)]
     pub fn connection_for_test(&self) -> std::sync::MutexGuard<'_, rusqlite::Connection> {
-        self.conn.lock().expect("db lock")
+        self.conn()
     }
 
+    /// One setting, if it has been written.
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         Ok(conn
             .query_row(
                 "SELECT value FROM settings WHERE key = ?1",
@@ -1080,14 +1090,14 @@ impl Db {
     }
 
     pub fn settings(&self) -> Result<BTreeMap<String, String>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let mut stmt = conn.prepare("SELECT key, value FROM settings")?;
         let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<BTreeMap<_, _>>>()?)
     }
 
     pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         conn.execute(
             "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
             params![key, value],
@@ -1097,7 +1107,7 @@ impl Db {
 
     /// Remove a setting row entirely (no empty-string tombstone).
     pub fn delete_setting(&self, key: &str) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         conn.execute("DELETE FROM settings WHERE key = ?1", params![key])?;
         Ok(())
     }
@@ -1105,7 +1115,7 @@ impl Db {
     /// One annotation per node: saving again replaces the previous one.
     /// A node is identified by its tree path when given, otherwise by ply.
     pub fn add_annotation(&self, input: &AnnotationInput) -> Result<i64> {
-        let guard = self.conn.lock().expect("db lock");
+        let guard = self.conn();
         // One transaction: these writes land together or not at all.
         let conn = guard.unchecked_transaction()?;
         match input.path.as_deref().filter(|p| !p.is_empty()) {
@@ -1137,14 +1147,14 @@ impl Db {
     }
 
     pub fn annotations(&self, game_id: i64) -> Result<Vec<Annotation>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         game_annotations(&conn, game_id)
     }
 }
 
 impl Db {
     pub fn stats(&self) -> Result<Stats> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn();
         let count = |sql: &str| -> Result<i64> { Ok(conn.query_row(sql, [], |row| row.get(0))?) };
         let mut games = 0i64;
         let mut white_wins = 0i64;
@@ -1214,7 +1224,7 @@ impl Db {
     }
 
     pub fn delete_game(&self, id: i64) -> Result<bool> {
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn();
         let tx = conn.transaction()?;
         for table in [
             "positions",
@@ -1270,7 +1280,7 @@ impl Db {
             pos = pos.play(mv)?;
         }
         let movetext = serde_json::to_string(&nodes)?;
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn();
         let tx = conn.transaction()?;
         tx.execute(
             "UPDATE games SET moves = ?2, movetext = ?3, ply_count = ?4 WHERE id = ?1",
