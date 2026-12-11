@@ -11,7 +11,7 @@ pub mod tournament;
 use anyhow::{Context, Result};
 use knightlm_core::state::{START_FEN, parse_chess, parse_variant_fen, variant_for_name};
 use rusqlite::types::Value;
-use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 use shakmaty::{
     CastlingMode, Chess, EnPassantMode, Position, fen::Fen, san::SanPlus, uci::UciMove,
@@ -358,7 +358,12 @@ impl Db {
     }
 
     fn open_file(path: &std::path::Path) -> Result<Self> {
-        let conn = Connection::open(path).with_context(|| format!("open {}", path.display()))?;
+        let mut conn =
+            Connection::open(path).with_context(|| format!("open {}", path.display()))?;
+        // Another process may be writing the same file. SQLite waits for it when a
+        // transaction starts by writing, but not when one that has read goes on to
+        // write: that fails at once. So every transaction takes the write lock first.
+        conn.set_transaction_behavior(TransactionBehavior::Immediate);
         conn.execute_batch(SCHEMA).context("create schema")?;
         migrate(&conn)?;
         let db = Self {

@@ -196,6 +196,49 @@ fn opening_one_new_file_from_several_places_at_once_works() {
     }
 }
 
+/// A command line import or an MCP server may be writing the same file. A write
+/// that first reads what it changes waits for it, like any other write.
+#[test]
+fn a_write_waits_for_another_process_to_finish_its_own() {
+    let scratch = Scratch::new("busy");
+    let path = scratch.0.join("shared.db");
+    let path = path.to_str().unwrap();
+    let app = Db::open(path).unwrap();
+    let id = app
+        .import_pgn("[Result \"*\"]\n\n1. e4 e5 *\n", None)
+        .unwrap()[0];
+    let other = Db::open(path).unwrap();
+    let while_the_other_writes = |write: &dyn Fn()| {
+        let (begun, ready) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let conn = other.connection_for_test();
+                conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+                begun.send(()).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                conn.execute_batch("COMMIT").unwrap();
+            });
+            ready.recv().unwrap();
+            write();
+        });
+    };
+    while_the_other_writes(&|| {
+        app.add_tree_move(id, "1", "Nf3", None).unwrap();
+    });
+    while_the_other_writes(&|| {
+        let tags = rbc_db::GameTags {
+            white: Some("Ann".into()),
+            ..Default::default()
+        };
+        assert!(app.update_tags(id, &tags).unwrap());
+    });
+    while_the_other_writes(&|| {
+        let read = app.get(id).unwrap().unwrap();
+        assert!(app.save_report_if(&read, 1, &[], "{}").unwrap());
+    });
+    while_the_other_writes(&|| assert!(app.delete_game(id).unwrap()));
+}
+
 /// A file that cannot be made ready must not become the open database.
 #[test]
 fn a_failed_switch_keeps_the_open_database() {
