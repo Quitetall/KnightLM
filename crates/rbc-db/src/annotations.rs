@@ -33,8 +33,17 @@ pub struct AnnotationInput {
 impl Db {
     /// One annotation per node: saving again replaces the previous one.
     /// A node is identified by its tree path when given, otherwise by ply.
-    pub fn add_annotation(&self, input: &AnnotationInput) -> Result<i64> {
+    /// `None` when there is no such game.
+    pub fn add_annotation(&self, input: &AnnotationInput) -> Result<Option<i64>> {
         self.write(|tx| {
+            let game: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM games WHERE id = ?1)",
+                [input.game_id],
+                |row| row.get(0),
+            )?;
+            if !game {
+                return Ok(None);
+            }
             match input.path.as_deref().filter(|p| !p.is_empty()) {
                 Some(path) => tx.execute(
                     "DELETE FROM annotations WHERE game_id = ?1 AND path = ?2",
@@ -58,7 +67,7 @@ impl Db {
                     input.shapes
                 ],
             )?;
-            Ok(tx.last_insert_rowid())
+            Ok(Some(tx.last_insert_rowid()))
         })
     }
 

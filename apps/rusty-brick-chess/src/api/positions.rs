@@ -63,12 +63,7 @@ pub async fn add_annotation(
         nag: body.nag,
         shapes: body.shapes,
     };
-    let added = state
-        .with_db(move |db| match db.get(id)? {
-            Some(_) => db.add_annotation(&input).map(Some),
-            None => Ok(None),
-        })
-        .await?;
+    let added = state.with_db(move |db| db.add_annotation(&input)).await?;
     let id = added.ok_or(ApiError::NotFound)?;
     Ok((StatusCode::CREATED, Json(serde_json::json!({ "id": id }))))
 }
