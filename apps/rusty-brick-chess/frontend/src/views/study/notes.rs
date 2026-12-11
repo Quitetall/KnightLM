@@ -4,7 +4,7 @@
 use crate::latest::spawn_detached;
 use leptos::prelude::*;
 
-use super::{Page, open_in};
+use super::{Page, notes_for, open_in, take_saved_notes};
 use crate::api;
 
 pub(super) fn column(page: Page) -> impl IntoView {
@@ -12,6 +12,7 @@ pub(super) fn column(page: Page) -> impl IntoView {
         studies,
         study_id: open_id,
         shown,
+        chapters,
         active_chapter,
         typed_notes,
         preview,
@@ -42,13 +43,14 @@ pub(super) fn column(page: Page) -> impl IntoView {
                                     let study_id = study_id.clone();
                                     let chapter_save = chapter_save.clone();
                                     move |_| {
-                                        let text = untrack(|| page.notes_of(&chapter_save));
+                                        let text = untrack(|| notes_for(typed_notes, chapters, &chapter_save));
                                         let study_id = study_id.clone();
                                         let chapter_save = chapter_save.clone();
                                         // Outlives the view: a write is finished even if the view closes.
                                         spawn_detached(async move {
                                             let result = api::update_chapter(&study_id, &chapter_save, None, Some(&text)).await;
                                             if result.is_ok() {
+                                                take_saved_notes(chapters, typed_notes, &chapter_save, text);
                                                 message.set("saved".to_string());
                                             }
                                             page.reload_after(study_id, result);
@@ -64,7 +66,7 @@ pub(super) fn column(page: Page) -> impl IntoView {
                             view! {
                                 <div
                                     class="notes-preview"
-                                    inner_html=crate::markdown::render(&page.notes_of(&chapter_id))
+                                    inner_html=crate::markdown::render(&notes_for(typed_notes, chapters, &chapter_id))
                                 ></div>
                             }.into_any()
                         } else {
@@ -74,7 +76,7 @@ pub(super) fn column(page: Page) -> impl IntoView {
                                 <textarea
                                     class="notes-editor"
                                     prop:disabled=published
-                                    prop:value=move || page.notes_of(&shown)
+                                    prop:value=move || notes_for(typed_notes, chapters, &shown)
                                     on:input=move |event| typed_notes.set(Some((typed.clone(), event_target_value(&event))))
                                 ></textarea>
                             }.into_any()
