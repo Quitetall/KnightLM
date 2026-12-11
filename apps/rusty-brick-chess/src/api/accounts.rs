@@ -9,8 +9,8 @@ pub struct AccountView {
     pub profile: Option<crate::accounts::Profile>,
 }
 
-fn accounts_view(state: &AppState) -> Vec<AccountView> {
-    let stored = state.db.settings().unwrap_or_default();
+fn accounts_view(db: &Db) -> anyhow::Result<Vec<AccountView>> {
+    let stored = db.settings()?;
     let view = |provider: &str, user_key: &str, token_keys: &[&str], profile_key: &str| {
         let username = stored
             .get(user_key)
@@ -35,7 +35,7 @@ fn accounts_view(state: &AppState) -> Vec<AccountView> {
             profile,
         }
     };
-    vec![
+    Ok(vec![
         view(
             "lichess",
             "lichess_user",
@@ -46,11 +46,11 @@ fn accounts_view(state: &AppState) -> Vec<AccountView> {
             "lichess_profile",
         ),
         view("chesscom", "chesscom_user", &[], "chesscom_profile"),
-    ]
+    ])
 }
 
 pub async fn accounts(State(state): State<AppState>) -> Result<Json<Vec<AccountView>>, ApiError> {
-    Ok(Json(accounts_view(&state)))
+    Ok(Json(state.with_db(accounts_view).await?))
 }
 
 #[derive(Deserialize)]
@@ -63,68 +63,61 @@ pub struct LinkBody {
     pub token_ref: Option<String>,
 }
 
+/// Whether `provider` is Lichess (or else Chess.com); anything else is refused.
+fn is_lichess(provider: &str) -> Result<bool, ApiError> {
+    match provider.to_lowercase().as_str() {
+        "lichess" => Ok(true),
+        "chesscom" => Ok(false),
+        other => Err(ApiError::BadRequest(format!("unknown provider: {other}"))),
+    }
+}
+
 pub async fn link_account(
     State(state): State<AppState>,
     Json(body): Json<LinkBody>,
 ) -> Result<Json<Vec<AccountView>>, ApiError> {
-    let provider = body.provider.to_lowercase();
-    let username = body.username.trim().to_owned();
-    let linked = match body.token_ref.filter(|value| !value.trim().is_empty()) {
-        Some(reference) if provider == "lichess" => {
-            Some(crate::accounts::validate_token_ref(&reference).map_err(ApiError::BadRequest)?)
-        }
-        _ => None,
-    };
-    let (token_ref, token) = linked.unzip();
-    let has_token = token.is_some();
-    let is_lichess = provider == "lichess";
-    let profile = tokio::task::spawn_blocking({
-        let provider = provider.clone();
-        let username = username.clone();
-        let token = token.clone();
-        move || -> anyhow::Result<crate::accounts::Profile> {
-            match provider.as_str() {
-                "lichess" => crate::accounts::lichess_profile(&username, token.as_deref()),
-                "chesscom" => crate::accounts::chesscom_profile(&username),
-                other => anyhow::bail!("unknown provider: {other}"),
-            }
-        }
+    let lichess = is_lichess(&body.provider)?;
+    let reference = body
+        .token_ref
+        .filter(|value| lichess && !value.trim().is_empty());
+    // A keyring reference runs secret-tool, which can wait on an unlock prompt,
+    // and the profile is a network call: both stay off the async workers.
+    let (token_ref, profile) = tokio::task::spawn_blocking(move || {
+        let (token_ref, token) = reference
+            .map(|reference| crate::accounts::validate_token_ref(&reference))
+            .transpose()
+            .map_err(ApiError::BadRequest)?
+            .unzip();
+        let profile = if lichess {
+            crate::accounts::lichess_profile(&body.username, token.as_deref())
+                .map_err(|e| lichess_error(e, "linking this account", token.is_some()))?
+        } else {
+            crate::accounts::chesscom_profile(&body.username)?
+        };
+        Ok::<_, ApiError>((token_ref, profile))
     })
-    .await
-    .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
-    .map_err(|e| {
-        match is_lichess
-            .then(|| lichess_auth_hint(&e, "linking this account", has_token))
-            .flatten()
-        {
-            Some(message) => ApiError::Upstream(message),
-            None => ApiError::Internal(e),
-        }
-    })?;
-    match provider.as_str() {
-        "lichess" => {
-            state.db.set_setting("lichess_user", &profile.username)?;
-            if let Some(reference) = token_ref {
-                state
-                    .db
-                    .set_setting(crate::accounts::TOKEN_REF_SETTING, &reference)?;
-                state
-                    .db
-                    .delete_setting(crate::accounts::LEGACY_TOKEN_SETTING)?;
-            }
-            state
-                .db
-                .set_setting("lichess_profile", &serde_json::to_string(&profile)?)?;
-        }
-        "chesscom" => {
-            state.db.set_setting("chesscom_user", &profile.username)?;
-            state
-                .db
-                .set_setting("chesscom_profile", &serde_json::to_string(&profile)?)?;
-        }
-        _ => {}
+    .await??;
+    let (user_key, profile_key) = if lichess {
+        ("lichess_user", "lichess_profile")
+    } else {
+        ("chesscom_user", "chesscom_profile")
+    };
+    let mut changes = vec![
+        (user_key, Some(profile.username.clone())),
+        (profile_key, Some(serde_json::to_string(&profile)?)),
+    ];
+    if let Some(reference) = token_ref {
+        changes.push((crate::accounts::TOKEN_REF_SETTING, Some(reference)));
+        changes.push((crate::accounts::LEGACY_TOKEN_SETTING, None));
     }
-    Ok(Json(accounts_view(&state)))
+    let view = state
+        .with_db(move |db| {
+            let changes: Vec<_> = changes.iter().map(|(k, v)| (*k, v.as_deref())).collect();
+            db.set_settings(&changes)?;
+            accounts_view(db)
+        })
+        .await?;
+    Ok(Json(view))
 }
 
 #[derive(Deserialize)]
@@ -136,24 +129,23 @@ pub async fn unlink_account(
     State(state): State<AppState>,
     Json(body): Json<ProviderBody>,
 ) -> Result<Json<Vec<AccountView>>, ApiError> {
-    match body.provider.to_lowercase().as_str() {
-        "lichess" => {
-            state.db.set_setting("lichess_user", "")?;
-            state
-                .db
-                .delete_setting(crate::accounts::TOKEN_REF_SETTING)?;
-            state
-                .db
-                .delete_setting(crate::accounts::LEGACY_TOKEN_SETTING)?;
-            state.db.set_setting("lichess_profile", "")?;
-        }
-        "chesscom" => {
-            state.db.set_setting("chesscom_user", "")?;
-            state.db.set_setting("chesscom_profile", "")?;
-        }
-        _ => {}
-    }
-    Ok(Json(accounts_view(&state)))
+    let changes: &[(&str, Option<&str>)] = match body.provider.to_lowercase().as_str() {
+        "lichess" => &[
+            ("lichess_user", Some("")),
+            (crate::accounts::TOKEN_REF_SETTING, None),
+            (crate::accounts::LEGACY_TOKEN_SETTING, None),
+            ("lichess_profile", Some("")),
+        ],
+        "chesscom" => &[("chesscom_user", Some("")), ("chesscom_profile", Some(""))],
+        _ => &[],
+    };
+    let view = state
+        .with_db(move |db| {
+            db.set_settings(changes)?;
+            accounts_view(db)
+        })
+        .await?;
+    Ok(Json(view))
 }
 
 #[derive(Deserialize)]
@@ -167,67 +159,40 @@ pub async fn import_account_games(
     State(state): State<AppState>,
     Json(body): Json<AccountImportBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let stored = state.db.settings()?;
-    let provider = body.provider.to_lowercase();
+    let lichess = is_lichess(&body.provider)?;
     let max = body.max.unwrap_or(50).clamp(1, 500);
-    let (username, token) = match provider.as_str() {
-        "lichess" => (
-            stored
-                .get("lichess_user")
-                .cloned()
-                .unwrap_or_default()
-                .trim()
-                .to_owned(),
-            crate::accounts::resolve_lichess_token(&stored),
-        ),
-        "chesscom" => (
-            stored
-                .get("chesscom_user")
-                .cloned()
-                .unwrap_or_default()
-                .trim()
-                .to_owned(),
-            None,
-        ),
-        other => return Err(ApiError::BadRequest(format!("unknown provider: {other}"))),
-    };
+    let (username, token) = state
+        .with_db(move |db| {
+            let stored = db.settings()?;
+            let user_key = if lichess { "lichess_user" } else { "chesscom_user" };
+            let username = stored.get(user_key).map(|u| u.trim().to_owned());
+            let token = lichess
+                .then(|| crate::accounts::resolve_lichess_token(&stored))
+                .flatten();
+            Ok((username.unwrap_or_default(), token))
+        })
+        .await?;
     if username.is_empty() {
         return Err(ApiError::BadRequest("link an account first".into()));
     }
     let has_token = token.as_deref().is_some_and(|t| !t.trim().is_empty());
-    let is_lichess = provider == "lichess";
-    let pgn = tokio::task::spawn_blocking({
-        let provider = provider.clone();
-        let username = username.clone();
-        move || -> anyhow::Result<String> {
-            match provider.as_str() {
-                "lichess" => crate::accounts::lichess_games(&username, token.as_deref(), max),
-                "chesscom" => crate::accounts::chesscom_pgn(&username, 1)
-                    .map(|pgn| crate::accounts::trim_games(&pgn, max)),
-                _ => anyhow::bail!("unknown provider"),
+    let (imported, skipped) = fetch_and_import(
+        &state,
+        move || {
+            if lichess {
+                crate::accounts::lichess_games(&username, token.as_deref(), max)
+            } else {
+                crate::accounts::chesscom_pgn(&username, 1)
+                    .map(|pgn| crate::accounts::trim_games(&pgn, max))
             }
-        }
-    })
-    .await
-    .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
-    .map_err(|e| {
-        match is_lichess
-            .then(|| lichess_auth_hint(&e, "game import", has_token))
-            .flatten()
-        {
-            Some(message) => ApiError::Upstream(message),
-            None => ApiError::Internal(e),
-        }
-    })?;
-    let db = state.db.clone();
-    let (imported, skipped) =
-        tokio::task::spawn_blocking(move || db.import_pgn_lenient(&pgn, None))
-            .await
-            .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))??;
+        },
+        lichess.then_some(has_token),
+    )
+    .await?;
     Ok(Json(serde_json::json!({
-        "imported": imported.len(),
+        "imported": imported,
         "skipped": skipped,
-        "provider": provider,
+        "provider": body.provider.to_lowercase(),
     })))
 }
 
@@ -256,7 +221,7 @@ pub async fn get_session(
     if !valid_client(&q.client) {
         return Err(ApiError::BadRequest("invalid client id".into()));
     }
-    let payload = state.db.load_session(&q.client)?;
+    let payload = state.with_db(move |db| db.load_session(&q.client)).await?;
     Ok(Json(serde_json::json!({ "payload": payload })))
 }
 
@@ -268,12 +233,18 @@ pub async fn get_session(
 pub async fn session_notice(
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let legacy = state.db.legacy_session_count()?;
+    let legacy = state.with_db(|db| db.legacy_session_count()).await?;
     Ok(Json(serde_json::json!({
         "reset": legacy > 0,
         "legacy_sessions": legacy,
     })))
 }
+
+/// The largest saved session (the open boards and tabs, as JSON).
+pub const MAX_SESSION_PAYLOAD: usize = 2_000_000;
+/// The request body limit of `PUT /api/session`. The payload travels as a JSON
+/// string, and escaping JSON text in a string at most doubles it.
+pub const SESSION_BODY_LIMIT: usize = 2 * MAX_SESSION_PAYLOAD + 64 * 1024;
 
 pub async fn put_session(
     State(state): State<AppState>,
@@ -282,9 +253,11 @@ pub async fn put_session(
     if !valid_client(&body.client) {
         return Err(ApiError::BadRequest("invalid client id".into()));
     }
-    if body.payload.len() > 2_000_000 {
+    if body.payload.len() > MAX_SESSION_PAYLOAD {
         return Err(ApiError::BadRequest("session payload is too large".into()));
     }
-    state.db.save_session(&body.client, &body.payload)?;
+    state
+        .with_db(move |db| db.save_session(&body.client, &body.payload))
+        .await?;
     Ok(Json(serde_json::json!({ "saved": true })))
 }

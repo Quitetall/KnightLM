@@ -69,6 +69,23 @@ async fn a_database_name_that_leaves_the_folder_is_refused() {
 }
 
 #[tokio::test]
+async fn an_unknown_provider_or_username_is_the_callers_mistake() {
+    let state = state();
+    for (path, body) in [
+        (
+            "/api/accounts/link",
+            json!({"provider": "fide", "username": "someone"}),
+        ),
+        ("/api/accounts/import", json!({"provider": "fide"})),
+        ("/api/import/lichess", json!({"username": "bad user!"})),
+        ("/api/import/chesscom", json!({"username": "../x"})),
+    ] {
+        let (status, reply) = call(&state, "POST", path, Some(body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {reply}");
+    }
+}
+
+#[tokio::test]
 async fn a_refused_setting_saves_nothing() {
     let state = state();
     for body in [

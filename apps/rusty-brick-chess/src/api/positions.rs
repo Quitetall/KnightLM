@@ -13,14 +13,18 @@ pub async fn positions(
     State(state): State<AppState>,
     Query(q): Query<PositionQuery>,
 ) -> Result<Json<Vec<Game>>, ApiError> {
-    let variant = canonical_variant(q.variant.as_deref().unwrap_or("standard"));
-    let games = if q.partial {
-        state.db.search_position_partial(&q.fen)?
-    } else if variant == "standard" || variant == "chess960" {
-        state.db.search_position(&q.fen)?
-    } else {
-        state.db.search_position_variant(&q.fen, &variant)?
-    };
+    let variant = rbc_db::normalize_variant(q.variant.as_deref());
+    let games = state
+        .with_db(move |db| {
+            if q.partial {
+                db.search_position_partial(&q.fen)
+            } else if variant == "standard" || variant == "chess960" {
+                db.search_position(&q.fen)
+            } else {
+                db.search_position_variant(&q.fen, &variant)
+            }
+        })
+        .await?;
     Ok(Json(games))
 }
 
@@ -28,7 +32,7 @@ pub async fn annotations(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<Json<Vec<Annotation>>, ApiError> {
-    Ok(Json(state.db.annotations(id)?))
+    Ok(Json(state.with_db(move |db| db.annotations(id)).await?))
 }
 
 pub async fn add_annotation(
@@ -114,18 +118,18 @@ pub async fn openings(
         .as_deref()
         .filter(|s| *s == "lichess" || *s == "masters")
     {
-        if let Some(e) = state
-            .db
-            .cached_explorer(source, &q.fen)?
-            .as_deref()
-            .and_then(parse_lichess_explorer)
-        {
-            return Ok(Json(e));
-        }
         let fen = q.fen.clone();
         let source = source.to_owned();
+        let key = (source.clone(), fen.clone());
+        // A cache that cannot be read is a miss: fetch instead.
+        let cached = state
+            .with_db(move |db| Ok(db.cached_explorer(&key.0, &key.1).ok().flatten()))
+            .await?;
+        if let Some(e) = cached.as_deref().and_then(parse_lichess_explorer) {
+            return Ok(Json(e));
+        }
         let db = state.db.clone();
-        let token = stored_lichess_token(&state);
+        let token = stored_lichess_token(&state).await?;
         let has_token = token.is_some();
         let fetched = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
             let body = fetch_lichess_explorer(&fen, &source, token.as_deref())?;
@@ -146,5 +150,5 @@ pub async fn openings(
             return Err(ApiError::Upstream(message));
         }
     }
-    Ok(Json(state.db.explore(&q.fen)?))
+    Ok(Json(state.with_db(move |db| db.explore(&q.fen)).await?))
 }
