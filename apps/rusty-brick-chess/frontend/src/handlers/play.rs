@@ -517,12 +517,12 @@ pub(crate) fn advance_spar(s: AppState) -> impl Fn(String) + Copy + 'static {
         }
         if white_to_move(&position) == (spar_player.get_untracked() != "black") {
             spar_thinking.set(false);
-            spar_status.set(i18n::t(&language.get_untracked(), "practice.your_move").into());
+            spar_status.set(i18n::t(&language.get_untracked(), "play.your_turn").into());
             return;
         }
 
         spar_thinking.set(true);
-        spar_status.set(i18n::t(&language.get_untracked(), "analysis.engine_thinking_caps").into());
+        spar_status.set(i18n::t(&language.get_untracked(), "analysis.engine_thinking").into());
         let epoch = spar_epoch.get_untracked();
         let depth = settings_depth.get_untracked();
         spawn_local(async move {
@@ -622,7 +622,7 @@ pub(crate) fn request_match_move(s: AppState) -> impl Fn(String, u32) + Copy + '
 
         match_status.set(i18n::tf(
             &language.get(),
-            "status.d24",
+            "play.is_thinking",
             &[("name", entry.name.clone())],
         ));
         spawn_local(async move {

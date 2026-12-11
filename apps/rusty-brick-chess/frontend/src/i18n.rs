@@ -766,11 +766,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     ("practice.restart", "Restart", "Reiniciar"),
     ("practice.stop", "Stop", "Detener"),
-    (
-        "practice.engine_thinking",
-        "engine is thinking…",
-        "el motor está pensando…",
-    ),
     ("home.accounts", "Accounts", "Cuentas"),
     ("home.link", "Link", "Vincular"),
     ("home.unlink", "Unlink", "Desvincular"),
@@ -1001,8 +996,8 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("analysis.you_black", "You are Black", "Juegas con negras"),
     (
         "analysis.engine_thinking",
-        "engine thinking…",
-        "el motor está pensando…",
+        "Engine thinking…",
+        "El motor está pensando…",
     ),
     (
         "analysis.no_analysis",
@@ -1678,11 +1673,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Explain the plan and draw the key idea with arrows.",
         "Explica el plan y dibuja la idea clave con flechas.",
     ),
-    (
-        "analysis.engine_thinking_caps",
-        "Engine thinking…",
-        "El motor está pensando…",
-    ),
     ("openings.lichess", "Lichess (online)", "Lichess (en línea)"),
     ("openings.masters", "Masters (online)", "Masters (en línea)"),
     ("openings.local", "Local games", "Partidas locales"),
@@ -1713,7 +1703,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "The engine returned an illegal move.",
         "El motor devolvió una jugada ilegal.",
     ),
-    ("practice.your_move", "Your move.", "Tu turno."),
     (
         "practice.new_analysis_tab",
         "New analysis",
@@ -1955,11 +1944,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "{n} partida(s) importada(s)",
     ),
     ("status.d06", "{name} is empty", "{name} está vacío"),
-    (
-        "status.d07",
-        "imported {n} game(s) from {name}",
-        "{n} partida(s) importada(s) desde {name}",
-    ),
     ("status.d08", "{name}: {error}", "{name}: {error}"),
     (
         "status.file_unreadable",
@@ -1973,8 +1957,8 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     (
         "status.d10",
-        "imported {n} game(s) from {provider}",
-        "{n} partida(s) importada(s) desde {provider}",
+        "imported {n} game(s) from {source}",
+        "{n} partida(s) importada(s) desde {source}",
     ),
     (
         "status.d11",
@@ -2032,12 +2016,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "importing from {provider}…",
         "importando desde {provider}…",
     ),
-    (
-        "status.d23",
-        "imported {count} game(s) from {provider}",
-        "{count} partida(s) importada(s) desde {provider}",
-    ),
-    ("status.d24", "{name} thinking…", "{name} pensando…"),
     (
         "status.d25",
         "finished — {result} ({over})",

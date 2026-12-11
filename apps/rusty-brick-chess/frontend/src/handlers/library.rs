@@ -389,8 +389,8 @@ pub(crate) fn import_file(s: AppState) -> impl Fn(String, String) + Copy + 'stat
                 Ok(n) => {
                     status.set(i18n::tf(
                         &language.get(),
-                        "status.d07",
-                        &[("n", n.to_string()), ("name", name.clone())],
+                        "status.d10",
+                        &[("n", n.to_string()), ("source", name.clone())],
                     ));
                     recent_files.update(|list| {
                         list.retain(|(existing, _)| existing != &name);
@@ -485,7 +485,7 @@ pub(crate) fn import_online(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + Co
                         i18n::tf(
                             &language.get(),
                             "status.d10",
-                            &[("n", n.to_string()), ("provider", provider.clone())],
+                            &[("n", n.to_string()), ("source", provider.clone())],
                         )
                     });
                     reload();
@@ -748,11 +748,8 @@ pub(crate) fn import_account(s: AppState) -> impl Fn(&'static str) + Copy + 'sta
                 Ok(count) => {
                     account_msg.set(i18n::tf(
                         &language.get(),
-                        "status.d23",
-                        &[
-                            ("count", count.to_string()),
-                            ("provider", provider.to_string()),
-                        ],
+                        "status.d10",
+                        &[("n", count.to_string()), ("source", provider.to_string())],
                     ));
                     reload();
                 }
