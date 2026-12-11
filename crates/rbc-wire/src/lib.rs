@@ -10,6 +10,7 @@ mod ai;
 mod analysis;
 mod assets;
 mod boards;
+mod context;
 mod dock;
 mod games;
 mod play;
@@ -39,6 +40,7 @@ pub use assets::{PieceSet, PieceSetUpload, Recognition, SoundUpload, VisionImage
 pub use boards::{
     Board, CopyBoard, CreateBoard, CreateWorkspace, ReparentBoard, UpdateBoard, Workspace,
 };
+pub use context::{ContextDiff, ContextSection, ContextSummary, SectionChange};
 pub use dock::{Arrow, Circle, ClientAction, DEFAULT_COLOR, DockChat, DockReply};
 pub use games::{
     AddTreeMove, Annotation, Collection, Continuation, DatabaseInfo, EvalRow, EventRow, Explorer,

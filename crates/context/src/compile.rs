@@ -10,8 +10,8 @@ use crate::input::{ContextInput, Mode, Turn};
 use crate::output::CompiledContext;
 use crate::position::{self, PreparedPosition};
 use crate::render::{self, Rendered};
-use crate::section::Section;
 use crate::spec::{ContextSpec, SectionId, TOKENIZER_ESTIMATE_V1};
+use rbc_wire::ContextSection;
 
 struct Candidate {
     id: SectionId,
@@ -253,7 +253,7 @@ fn window_turns(turns: &[Turn], window: usize) -> Vec<Turn> {
     turns[turns.len() - window..].to_vec()
 }
 
-fn section_from(candidate: &Candidate, included: bool, truncated: bool) -> Section {
+fn section_from(candidate: &Candidate, included: bool, truncated: bool) -> ContextSection {
     section_parts(
         candidate,
         candidate.rendered.content.clone(),
@@ -269,8 +269,8 @@ fn section_parts(
     data: Value,
     included: bool,
     truncated: bool,
-) -> Section {
-    Section {
+) -> ContextSection {
+    ContextSection {
         id: candidate.id.as_str().to_owned(),
         version: 1,
         priority: candidate.priority,
@@ -289,7 +289,7 @@ fn truncate_turns(
     turns: &[Turn],
     window_truncated: bool,
     remaining: u32,
-) -> Result<Section> {
+) -> Result<ContextSection> {
     if candidate.tokens <= remaining {
         return Ok(section_from(candidate, true, window_truncated));
     }
@@ -311,7 +311,7 @@ fn truncate_turns(
 }
 
 /// Truncate long notes at paragraph boundaries with an explicit marker.
-fn truncate_notes(candidate: &Candidate, remaining: u32) -> Result<Section> {
+fn truncate_notes(candidate: &Candidate, remaining: u32) -> Result<ContextSection> {
     if candidate.tokens <= remaining {
         return Ok(section_from(candidate, true, false));
     }
@@ -350,7 +350,7 @@ fn truncate_notes(candidate: &Candidate, remaining: u32) -> Result<Section> {
 }
 
 fn compiled_data(
-    sections: &[Section],
+    sections: &[ContextSection],
     enabled: &[SectionId],
     evidence: &crate::evidence::Evidence,
 ) -> Result<Value> {
