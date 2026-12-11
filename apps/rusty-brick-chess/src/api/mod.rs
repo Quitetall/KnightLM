@@ -340,18 +340,18 @@ fn engine_for(
 
 /// Engines that may run at once. Each takes the configured threads and hash,
 /// and repeated clicks or several matches would otherwise start one apiece.
+/// Slots go first come, first served, so nothing waits for more than one at a
+/// time: a request queued for several would hold up every request behind it.
 const ENGINE_SLOTS: usize = 4;
 static ENGINES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(ENGINE_SLOTS);
 
-/// Engine work on the blocking pool, holding `slots` of the engine permits
-/// until the work ends, which is not when the client leaves.
+/// Engine work on the blocking pool, in an engine slot held until the work
+/// ends, which is not when the client leaves.
 async fn engine_task<T: Send + 'static>(
-    slots: usize,
     work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
 ) -> Result<T, ApiError> {
-    let slots = slots.clamp(1, ENGINE_SLOTS) as u32;
     let permit = ENGINES
-        .acquire_many(slots)
+        .acquire()
         .await
         .map_err(|e| ApiError::Internal(e.into()))?;
     Ok(tokio::task::spawn_blocking(move || {
@@ -368,7 +368,7 @@ async fn run_engine<T: Send + 'static>(
     options: knightlm_engine::EngineOptions,
     work: impl FnOnce(&mut knightlm_engine::Engine) -> anyhow::Result<T> + Send + 'static,
 ) -> Result<T, ApiError> {
-    engine_task(1, move || {
+    engine_task(move || {
         work(&mut knightlm_engine::Engine::spawn_with(
             &path, timeout_s, options,
         )?)
@@ -517,5 +517,110 @@ mod tests {
             );
         }
         assert_eq!(answer("/ok").await, (StatusCode::OK, "ok".to_owned()));
+    }
+
+    /// Engine tests share the process's engine slots, so they take turns.
+    #[cfg(unix)]
+    static ENGINE_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// A state whose engine is a script that answers every search with e2e4.
+    #[cfg(unix)]
+    fn state_with_engine(dir: &std::path::Path) -> AppState {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("engine.sh");
+        std::fs::write(
+            &path,
+            "#!/bin/sh\nwhile read -r line; do case \"$line\" in\n\
+             uci) echo uciok;;\n\
+             isready) echo readyok;;\n\
+             quit) exit 0;;\n\
+             go*) echo 'info depth 1 multipv 1 score cp 20 pv e2e4'; echo 'bestmove e2e4';;\n\
+             esac; done\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        AppState {
+            engine_path: Some(path.display().to_string()),
+            ..test_state()
+        }
+    }
+
+    /// All engines run in turn through the one slot that is free. Waiting for
+    /// four at once would wait for the long jobs, and so would every engine
+    /// request queued behind it.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn all_engines_take_their_slots_one_at_a_time() {
+        let _turn = ENGINE_TESTS.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let state = state_with_engine(dir.path());
+        let engine = state.engine_path.clone().unwrap();
+        let entries: Vec<_> = (1..=4)
+            .map(|n| serde_json::json!({"name": format!("Engine {n}"), "path": engine}))
+            .collect();
+        let entries = serde_json::to_string(&entries).unwrap();
+        state
+            .with_db(move |db| db.set_setting("engines", &entries))
+            .await
+            .unwrap();
+        let _long_jobs = ENGINES.acquire_many(ENGINE_SLOTS as u32 - 1).await.unwrap();
+        let query = LinesQuery {
+            fen: knightlm_core::state::START_FEN.into(),
+            variant: None,
+            depth: Some(1),
+            lines: Some(1),
+        };
+        let Json(answers) = tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            analyze_engines(State(state), Query(query)),
+        )
+        .await
+        .expect("all engines waited for every slot at once")
+        .unwrap();
+        assert_eq!(answers.len(), 4);
+        for answer in answers {
+            assert_eq!(answer.error, None, "{}", answer.name);
+            assert_eq!(answer.lines[0].best_move, "e2e4");
+        }
+    }
+
+    /// A chat gives its engine slot back once a round's tool calls are
+    /// answered, not when the model has written its next reply.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_chat_frees_its_engine_slot_while_the_model_writes() {
+        let _turn = ENGINE_TESTS.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = state_with_engine(dir.path());
+        // What the model server sees on each request: the free slots, and
+        // whether the engine's answer is in it.
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let model = {
+            let seen = seen.clone();
+            move |body: String| {
+                let mut seen = lock(&seen);
+                seen.push((ENGINES.available_permits(), body.contains("best e2e4")));
+                let answer = if seen.len() == 1 {
+                    serde_json::json!({"choices": [{"message": {"tool_calls": [
+                        {"id": "1", "function": {"name": "analyze", "arguments": "{}"}}
+                    ]}}]})
+                } else {
+                    serde_json::json!({"reply": "done"})
+                };
+                async move { Json(answer) }
+            }
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        state.model_url = Some(format!("http://{}/", listener.local_addr().unwrap()));
+        let app = axum::Router::new().route("/", axum::routing::post(model));
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let body = ChatBody {
+            message: "what is best here?".into(),
+            fen: None,
+            depth: Some(1),
+        };
+        let Json(reply) = chat(State(state), Json(body)).await.unwrap();
+        assert_eq!(reply.tools, ["analyze"]);
+        assert_eq!(*lock(&seen), [(ENGINE_SLOTS, false), (ENGINE_SLOTS, true)]);
     }
 }

@@ -80,11 +80,13 @@ fn legal_moves_san(fen: &str) -> anyhow::Result<Vec<(String, String)>> {
     Ok(out)
 }
 
-/// The engine a chat request analyses with: started on first use, in an engine
-/// slot held until the request ends.
+/// The engine a model round analyses with: started on its first `analyze`, in
+/// an engine slot that goes back when the round's tool calls are answered, not
+/// held while the model writes its next reply. The engine is first in the
+/// pair so that it has quit before its slot is free.
 type ChatEngine = Option<(
-    tokio::sync::SemaphorePermit<'static>,
     knightlm_engine::Engine,
+    tokio::sync::SemaphorePermit<'static>,
 )>;
 
 fn chat_engine<'a>(
@@ -92,7 +94,7 @@ fn chat_engine<'a>(
     settings: &SettingsResponse,
     fen: &str,
 ) -> Result<&'a mut knightlm_engine::Engine, String> {
-    let (_, engine) = match slot {
+    let (engine, _) = match slot {
         Some(started) => started,
         None => {
             let (path, options) =
@@ -107,7 +109,7 @@ fn chat_engine<'a>(
                 .map_err(|e| e.to_string())?;
             let engine = knightlm_engine::Engine::spawn_with(&path, 30, options)
                 .map_err(|e| e.to_string())?;
-            slot.insert((permit, engine))
+            slot.insert((engine, permit))
         }
     };
     Ok(engine)
@@ -263,7 +265,6 @@ fn chat_with_tools(
     let mut actions = Vec::new();
     let mut used = Vec::new();
     let mut reply = String::new();
-    let mut engine: ChatEngine = None;
     for _ in 0..3 {
         let payload = serde_json::json!({
             "model": "knightlm",
@@ -314,6 +315,7 @@ fn chat_with_tools(
             "content": msg.get("content").cloned().unwrap_or(serde_json::Value::Null),
             "tool_calls": calls,
         }));
+        let mut engine: ChatEngine = None;
         for call in calls {
             let name = call["function"]["name"].as_str().unwrap_or_default();
             let raw_args = call["function"]["arguments"].as_str().unwrap_or("{}");

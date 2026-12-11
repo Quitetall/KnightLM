@@ -64,13 +64,16 @@ pub async fn analyze_engines(
     if engines.is_empty() {
         return Err(ApiError::Unavailable(crate::engine_locate::NO_ENGINE));
     }
-    let out = engine_task(engines.len(), move || {
-        Ok(std::thread::scope(|scope| {
+    let runtime = tokio::runtime::Handle::current();
+    let out = tokio::task::spawn_blocking(move || {
+        std::thread::scope(|scope| {
             let handles: Vec<_> = engines
                 .iter()
                 .map(|(_, path, options)| {
-                    let fen = &fen;
+                    let (fen, runtime) = (&fen, &runtime);
                     scope.spawn(move || {
+                        // One slot per engine, taken in turn, never all at once.
+                        let _slot = runtime.block_on(ENGINES.acquire())?;
                         knightlm_engine::Engine::spawn_with(path, 30, options.clone())
                             .and_then(|mut e| e.analyse_lines(fen, depth, lines))
                     })
@@ -97,7 +100,7 @@ pub async fn analyze_engines(
                     }
                 })
                 .collect::<Vec<_>>()
-        }))
+        })
     })
     .await?;
     Ok(Json(out))
@@ -125,7 +128,7 @@ pub async fn game_report(
     let depth = q.depth.unwrap_or(settings.depth).clamp(1, 20);
     let (path, options) = engine_for(&settings, &game.fen, &variant, None)?;
     let (start, moves) = (game.fen.clone(), game.moves.clone());
-    let (report, eval_rows) = engine_task(1, move || {
+    let (report, eval_rows) = engine_task(move || {
         let variant_type = knightlm_core::state::variant_for_name(&variant);
         let mode = if variant_type == shakmaty::variant::Variant::Chess {
             if variant == "chess960" {
