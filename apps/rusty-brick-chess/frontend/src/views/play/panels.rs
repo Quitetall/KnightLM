@@ -70,7 +70,7 @@ pub(super) fn game_panel(play: Play, payload: MatchView) -> impl IntoView {
     let local = is_local(&payload);
     let watching = !is_person(&payload.white) && !is_person(&payload.black);
     let tournament = payload.tournament;
-    let opponent_name = your_side(&payload).map(|you| seat_name(payload.seat(other(you))));
+    let opponent_name = your_side(&payload).map(|you| seat_name(payload.seat(you.other())));
     let has_model = [&payload.white, &payload.black]
         .into_iter()
         .any(|seat| matches!(seat, Player::Model { .. }));
