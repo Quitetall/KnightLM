@@ -167,7 +167,7 @@ impl DockHost<'_> {
             "play_move" => {
                 let PlayMove { text } = args(call)?;
                 let (position, mode) = self.position(call)?;
-                let mv = resolve_move(position, *mode, &text).ok_or_else(|| {
+                let mv = resolve_move(position, &text).ok_or_else(|| {
                     refused(
                         call,
                         result_code::ILLEGAL,

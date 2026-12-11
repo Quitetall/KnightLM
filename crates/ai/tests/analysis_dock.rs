@@ -335,3 +335,29 @@ fn a_turn_the_loop_stops_keeps_what_the_model_already_drew() {
         assert!(matches!(answer.actions[0], ClientAction::Arrow(_)));
     }
 }
+
+#[test]
+fn a_move_is_played_however_the_model_writes_it() {
+    const CASTLING: &str = "r3k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R w KQkq - 0 1";
+    for (fen, text, uci, san) in [
+        (START, "Nf3", "g1f3", "Nf3"),
+        (START, "g1f3", "g1f3", "Nf3"),
+        (START, "Ngf3", "g1f3", "Nf3"),
+        (START, "Ng1f3", "g1f3", "Nf3"),
+        (START, "Nf3!?", "g1f3", "Nf3"),
+        (CASTLING, "O-O", "e1g1", "O-O"),
+        (CASTLING, "e1g1", "e1g1", "O-O"),
+        (CASTLING, "e1h1", "e1g1", "O-O"),
+        (CASTLING, "e1a1", "e1c1", "O-O-O"),
+    ] {
+        let (answer, _, _) = dock(fen, vec![call("play_move", json!({"move": text}))]);
+        assert_eq!(
+            answer.expect("a reply").actions,
+            [ClientAction::Move {
+                uci: uci.into(),
+                san: san.into()
+            }],
+            "{text}"
+        );
+    }
+}
