@@ -57,12 +57,6 @@ pub struct AppState {
     pub play_as: RwSignal<String>,
     pub play_uci: RwSignal<Option<String>>,
     pub thinking: RwSignal<bool>,
-    pub editor_open: RwSignal<bool>,
-    pub editor_pieces: RwSignal<[Option<char>; 64]>,
-    pub editor_palette: RwSignal<Option<char>>,
-    pub editor_turn: RwSignal<String>,
-    pub editor_castling: RwSignal<String>,
-    pub editor_ep: RwSignal<String>,
     pub load_fen_sig: RwSignal<Option<(String, String)>>,
     pub tb_result: RwSignal<Option<Tablebase>>,
     pub tb_status: RwSignal<String>,
@@ -75,7 +69,6 @@ pub struct AppState {
     pub clock_inc_input: RwSignal<u32>,
     pub variant_only: RwSignal<bool>,
     pub board_variant: RwSignal<String>,
-    pub editor_variant: RwSignal<String>,
     pub record_moves: RwSignal<bool>,
     pub engine_results: RwSignal<Vec<EngineAnalysis>>,
     pub analysis_rep: RwSignal<i64>,
@@ -126,6 +119,7 @@ pub struct AppState {
     pub openings: OpeningState,
     pub assistant: AssistantState,
     pub dock: DockState,
+    pub editor: EditorState,
 }
 
 impl AppState {
@@ -192,12 +186,6 @@ impl AppState {
             play_as: RwSignal::new("white".to_string()),
             play_uci: RwSignal::new(None::<String>),
             thinking: RwSignal::new(false),
-            editor_open: RwSignal::new(false),
-            editor_pieces: RwSignal::new([None::<char>; 64]),
-            editor_palette: RwSignal::new(Some('P')),
-            editor_turn: RwSignal::new("w".to_string()),
-            editor_castling: RwSignal::new("KQkq".to_string()),
-            editor_ep: RwSignal::new("-".to_string()),
             load_fen_sig: RwSignal::new(None::<(String, String)>),
             tb_result: RwSignal::new(None::<api::Tablebase>),
             tb_status: RwSignal::new(String::new()),
@@ -210,7 +198,6 @@ impl AppState {
             clock_inc_input: RwSignal::new(0u32),
             variant_only: RwSignal::new(false),
             board_variant,
-            editor_variant: RwSignal::new("standard".to_string()),
             record_moves: RwSignal::new(false),
             engine_results: RwSignal::new(Vec::<api::EngineAnalysis>::new()),
             analysis_rep: RwSignal::new(0i64),
@@ -247,6 +234,7 @@ impl AppState {
             openings: OpeningState::new(),
             assistant: AssistantState::new(),
             dock: DockState::new(),
+            editor: EditorState::new(),
         }
     }
 }
@@ -824,6 +812,32 @@ impl DockState {
             console_path: RwSignal::new(String::new()),
             console_busy: RwSignal::new(false),
             chat_reply: crate::latest::Latest::new(),
+        }
+    }
+}
+
+/// The Analysis board's position editor.
+#[derive(Clone, Copy)]
+pub struct EditorState {
+    pub editor_open: RwSignal<bool>,
+    pub editor_pieces: RwSignal<[Option<char>; 64]>,
+    pub editor_palette: RwSignal<Option<char>>,
+    pub editor_turn: RwSignal<String>,
+    pub editor_castling: RwSignal<String>,
+    pub editor_ep: RwSignal<String>,
+    pub editor_variant: RwSignal<String>,
+}
+
+impl EditorState {
+    fn new() -> Self {
+        Self {
+            editor_open: RwSignal::new(false),
+            editor_pieces: RwSignal::new([None::<char>; 64]),
+            editor_palette: RwSignal::new(Some('P')),
+            editor_turn: RwSignal::new("w".to_string()),
+            editor_castling: RwSignal::new("KQkq".to_string()),
+            editor_ep: RwSignal::new("-".to_string()),
+            editor_variant: RwSignal::new("standard".to_string()),
         }
     }
 }

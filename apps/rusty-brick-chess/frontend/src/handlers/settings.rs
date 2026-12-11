@@ -7,6 +7,7 @@ use wasm_bindgen::JsCast;
 use crate::model::*;
 use crate::views::AppState;
 use crate::views::DockState;
+use crate::views::EditorState;
 use crate::views::SettingsState;
 use crate::{api, i18n};
 use leptos::ev::MouseEvent;
@@ -421,8 +422,8 @@ pub(crate) fn download_vision(s: AppState) -> impl Fn(MouseEvent) + Copy + 'stat
 }
 
 pub(crate) fn scan_image(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + 'static {
-    let AppState {
-        board_variant,
+    let AppState { board_variant, .. } = s;
+    let EditorState {
         editor_castling,
         editor_ep,
         editor_open,
@@ -430,7 +431,7 @@ pub(crate) fn scan_image(s: AppState) -> impl Fn(leptos::ev::Event) + Copy + 'st
         editor_turn,
         editor_variant,
         ..
-    } = s;
+    } = s.editor;
     let SettingsState {
         language,
         vision_msg,

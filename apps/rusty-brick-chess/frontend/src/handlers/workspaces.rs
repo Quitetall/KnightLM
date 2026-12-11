@@ -5,6 +5,7 @@ use leptos::prelude::*;
 
 use crate::model::*;
 use crate::views::AppState;
+use crate::views::EditorState;
 use crate::views::SettingsState;
 use crate::{api, i18n};
 
@@ -508,7 +509,6 @@ pub(crate) fn activate_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
     let AppState {
         active_ws,
         board_variant,
-        editor_variant,
         goto_sig,
         selected_game_id,
         selected_moves,
@@ -520,6 +520,7 @@ pub(crate) fn activate_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
         workspaces,
         ..
     } = s;
+    let EditorState { editor_variant, .. } = s.editor;
     let ensure_workspace = crate::handlers::ensure_workspace(s);
     let save_workspace = crate::handlers::save_workspace(s);
     move |key: u32| {
@@ -603,7 +604,6 @@ pub(crate) fn create_analysis_workspace(
         active_ws,
         board_variant,
         boards_msg,
-        editor_variant,
         goto_sig,
         selected_game_id,
         selected_moves,
@@ -615,6 +615,7 @@ pub(crate) fn create_analysis_workspace(
         workspaces,
         ..
     } = s;
+    let EditorState { editor_variant, .. } = s.editor;
     let save_workspace = crate::handlers::save_workspace(s);
     move |title: String, pgn: String, moves: Vec<String>, variant: String, ply: usize| {
         save_workspace();
@@ -928,7 +929,6 @@ pub(crate) fn open_game_at(s: AppState) -> impl Fn((api::GameSummary, usize)) + 
     let AppState {
         ann_ply,
         board_variant,
-        editor_variant,
         goto_sig,
         selected_game_id,
         selected_moves,
@@ -940,6 +940,7 @@ pub(crate) fn open_game_at(s: AppState) -> impl Fn((api::GameSummary, usize)) + 
         variant_only,
         ..
     } = s;
+    let EditorState { editor_variant, .. } = s.editor;
     let SettingsState { language, .. } = s.settings;
     let remember_workspace = crate::handlers::remember_workspace(s);
     let save_workspace = crate::handlers::save_workspace(s);

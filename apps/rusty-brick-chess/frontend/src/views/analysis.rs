@@ -5,6 +5,7 @@ use crate::latest::{Latest, Tasks, spawn_detached};
 use crate::model::*;
 use crate::views::AppState;
 use crate::views::DockState;
+use crate::views::EditorState;
 use crate::views::LibraryState;
 use crate::views::OpeningState;
 use crate::views::SettingsState;
@@ -36,13 +37,6 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
         cloud,
         board_variant,
         edit_moves_for,
-        editor_castling,
-        editor_ep,
-        editor_open,
-        editor_palette,
-        editor_pieces,
-        editor_turn,
-        editor_variant,
         engine_results,
         eval_hover,
         evals,
@@ -82,6 +76,16 @@ pub fn analysis(ctx: AppState) -> impl IntoView {
         vs_engine,
         ..
     } = ctx;
+    let EditorState {
+        editor_castling,
+        editor_ep,
+        editor_open,
+        editor_palette,
+        editor_pieces,
+        editor_turn,
+        editor_variant,
+        ..
+    } = ctx.editor;
     let DockState {
         ai_shapes,
         chat_messages,

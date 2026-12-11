@@ -5,6 +5,7 @@ use leptos::prelude::*;
 
 use crate::model::*;
 use crate::views::AppState;
+use crate::views::EditorState;
 use crate::views::OpeningState;
 use crate::views::SettingsState;
 use crate::{api, i18n};
@@ -477,16 +478,17 @@ pub(crate) fn select_node(s: AppState) -> impl Fn(TreeItem) + Copy + 'static {
 
 pub(crate) fn open_editor(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
     let AppState {
-        board_variant,
+        board_variant, fen, ..
+    } = s;
+    let EditorState {
         editor_castling,
         editor_ep,
         editor_open,
         editor_pieces,
         editor_turn,
         editor_variant,
-        fen,
         ..
-    } = s;
+    } = s.editor;
     move |_| {
         if editor_open.get_untracked() {
             editor_open.set(false);
@@ -505,18 +507,21 @@ pub(crate) fn open_editor(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
 
 pub(crate) fn apply_editor(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
     let AppState {
-        editor_castling,
-        editor_ep,
-        editor_open,
-        editor_pieces,
-        editor_turn,
-        editor_variant,
         load_fen_sig,
         play_uci,
         thinking,
         vs_engine,
         ..
     } = s;
+    let EditorState {
+        editor_castling,
+        editor_ep,
+        editor_open,
+        editor_pieces,
+        editor_turn,
+        editor_variant,
+        ..
+    } = s.editor;
     let SettingsState { vision_msg, .. } = s.settings;
     move |_| {
         let position = fen_from_editor(
