@@ -65,22 +65,6 @@ pub fn StudyView(
             }
         });
     };
-    // A study the server returned replaces the rail's copy and, while it is
-    // still the one open, the open copy.
-    let adopt_study = move |updated: StudyInfo| {
-        studies.update(|list| {
-            if let Some(row) = list.iter_mut().find(|s| s.id == updated.id) {
-                *row = updated.clone();
-            }
-        });
-        open_study.maybe_update(|open| match open {
-            Some(study) if study.id == updated.id => {
-                *study = updated;
-                true
-            }
-            _ => false,
-        });
-    };
 
     // Only the newest chapter load applies its answer, and none once the view
     // is gone.
@@ -343,7 +327,7 @@ pub fn StudyView(
                                         // Outlives the view: a write is finished even if the view closes.
                                         spawn_local(async move {
                                             match api::update_study(&id, Some(&title), None).await {
-                                                Ok(updated) => adopt_study(updated),
+                                                Ok(updated) => adopt_study(studies, open_study, updated),
                                                 Err(error) => message.set(error),
                                             }
                                         });
@@ -873,7 +857,7 @@ pub fn StudyView(
                                             spawn_local(async move {
                                                 if let Some(id) = id {
                                                     match api::update_study(&id, None, Some(&description)).await {
-                                                        Ok(updated) => adopt_study(updated),
+                                                        Ok(updated) => adopt_study(studies, open_study, updated),
                                                         Err(error) => message.set(error),
                                                     }
                                                 }
@@ -905,7 +889,7 @@ pub fn StudyView(
                                                 // Outlives the view: a write is finished even if the view closes.
                                                 spawn_local(async move {
                                                     match api::update_study_tags(&id, &tags).await {
-                                                        Ok(updated) => adopt_study(updated),
+                                                        Ok(updated) => adopt_study(studies, open_study, updated),
                                                         Err(error) => message.set(error),
                                                     }
                                                 });
@@ -931,7 +915,7 @@ pub fn StudyView(
                                                         let updated = list.iter().find(|s| s.id == id).cloned();
                                                         studies.set(list);
                                                         if let Some(updated) = updated {
-                                                            adopt_study(updated);
+                                                            adopt_study(studies, open_study, updated);
                                                         }
                                                     }
                                                 }
@@ -990,6 +974,30 @@ fn first_board(chapter: &ChapterInfo) -> String {
         .unwrap_or_else(|| chapter.primary_board_id.clone())
 }
 
+/// Takes a study the server returned: it replaces the rail's copy and, while
+/// it is still the one open, the open copy. The columns are rebuilt only when
+/// its lifecycle changed: they already show an edited title, description or
+/// tags, and a rebuild restarts the board and a practice run.
+fn adopt_study(
+    studies: RwSignal<Vec<StudyInfo>>,
+    open_study: RwSignal<Option<StudyInfo>>,
+    updated: StudyInfo,
+) {
+    studies.update(|list| {
+        if let Some(row) = list.iter_mut().find(|s| s.id == updated.id) {
+            *row = updated.clone();
+        }
+    });
+    open_study.maybe_update(|open| match open {
+        Some(study) if study.id == updated.id => {
+            let rebuild = study.lifecycle != updated.lifecycle;
+            *study = updated;
+            rebuild
+        }
+        _ => false,
+    });
+}
+
 /// How many of `chapters` are ticked done. Progress rows of chapters no longer
 /// in the study, or a chapter ticked on two boards, count once at most.
 fn chapters_done(chapters: &[ChapterInfo], progress: &[(String, bool)]) -> usize {
@@ -1011,6 +1019,62 @@ mod tests {
             board_ids_json: "[]".to_owned(),
             notes_md: String::new(),
         }
+    }
+
+    fn study(id: &str) -> StudyInfo {
+        StudyInfo {
+            id: id.to_owned(),
+            title: String::new(),
+            description_md: String::new(),
+            lifecycle: "draft".to_owned(),
+            current_version: 0,
+            tags_json: "[]".to_owned(),
+            updated: 0,
+        }
+    }
+
+    #[test]
+    fn an_edit_answer_rebuilds_the_columns_only_when_the_lifecycle_changed() {
+        Owner::new().with(|| {
+            let studies = RwSignal::new(vec![study("a"), study("b")]);
+            let open_study = RwSignal::new(Some(study("a")));
+            // Counts the builds of a column that renders the open study.
+            let builds = StoredValue::new(0);
+            let column = Memo::new(move |_| {
+                open_study.track();
+                builds.update_value(|n| *n += 1);
+            });
+            column.get();
+
+            let tagged = StudyInfo {
+                tags_json: r#"["endgame"]"#.to_owned(),
+                ..study("a")
+            };
+            adopt_study(studies, open_study, tagged.clone());
+            column.get();
+            assert_eq!(builds.get_value(), 1, "a tag edit keeps the columns");
+            assert_eq!(
+                open_study.get_untracked().unwrap().tags_json,
+                tagged.tags_json
+            );
+            assert_eq!(studies.get_untracked()[0].tags_json, tagged.tags_json);
+
+            let published = StudyInfo {
+                lifecycle: "published".to_owned(),
+                ..tagged
+            };
+            adopt_study(studies, open_study, published);
+            column.get();
+            assert_eq!(builds.get_value(), 2, "publishing rebuilds them");
+
+            let renamed = StudyInfo {
+                title: "renamed".to_owned(),
+                ..study("b")
+            };
+            adopt_study(studies, open_study, renamed);
+            assert_eq!(open_study.get_untracked().unwrap().id, "a");
+            assert_eq!(studies.get_untracked()[1].title, "renamed");
+        });
     }
 
     #[test]
