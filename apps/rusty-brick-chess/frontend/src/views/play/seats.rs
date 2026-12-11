@@ -241,6 +241,11 @@ pub fn your_color(payload: &MatchView) -> Option<&'static str> {
     your_side(payload).map(Side::as_str)
 }
 
+/// The other colour.
+pub fn other(color: &'static str) -> &'static str {
+    if color == "white" { "black" } else { "white" }
+}
+
 /// Time left on each clock at `now_ms`. The side to move is charged for the
 /// time since its clock last started; the other clock is as stored.
 pub fn live_clocks(payload: &MatchView, now_ms: i64) -> Option<(i64, i64)> {
