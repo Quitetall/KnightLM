@@ -3,7 +3,6 @@
 //! These drive [`OpenAiProvider`] over a loopback socket rather than a fake
 //! transport, so chunked transfer encoding, streaming reads, headers and
 //! status handling are all exercised as they are in production.
-#![cfg(feature = "provider")]
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};

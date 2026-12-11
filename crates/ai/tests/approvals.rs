@@ -3,7 +3,6 @@
 //!
 //! The bypass tests at the end drive the real agent loop: a write the policy
 //! does not auto-approve must become a request and must never reach the board.
-#![cfg(all(feature = "host", feature = "provider"))]
 
 use std::cell::RefCell;
 use std::sync::Mutex;

@@ -3,7 +3,6 @@
 //! A stream is what a client reconnects to, so the properties that matter are
 //! ordering, a cursor that never repeats or skips, and ids that survive a
 //! restart. The diff is the other half of replay: it says what changed.
-#![cfg(feature = "host")]
 
 use rbc_ai::context_diff::diff_contexts;
 use rbc_ai::events::{EventLog, StreamKey};

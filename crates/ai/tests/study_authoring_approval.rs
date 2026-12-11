@@ -1,6 +1,5 @@
 //! Authoring a study through the permission gate: a study write is not a board
 //! write, and it must not slip through on a board grant.
-#![cfg(feature = "host")]
 
 use rbc_ai::policy::{Origin, PermissionProfile, PermissionScope, PolicyDecision, decide};
 use rbc_ai::protocol::SessionMode;

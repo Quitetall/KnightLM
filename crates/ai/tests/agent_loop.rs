@@ -4,7 +4,6 @@
 //! for the board repository, so each behaviour the loop promises — context
 //! hash, tool rounds, retries, refusal, approval, cancellation, usage and error
 //! persistence — is checked on its own.
-#![cfg(all(feature = "provider", feature = "host"))]
 
 use std::collections::VecDeque;
 use std::sync::Mutex;

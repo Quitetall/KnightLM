@@ -4,7 +4,6 @@
 //! The properties that matter are the ones a person would notice: a casual game
 //! can be talked about and taken back, a competitive one cannot be talked to at
 //! all, and no model reply is ever recorded unless it is legal.
-#![cfg(feature = "provider")]
 
 use std::sync::Mutex;
 

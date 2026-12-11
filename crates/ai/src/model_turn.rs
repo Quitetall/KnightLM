@@ -847,7 +847,7 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(
             &on_disk, generated,
-            "regenerate with UPDATE_MODEL_TOOLS=1 cargo test -p rbc-ai --features core model_turn"
+            "regenerate with UPDATE_MODEL_TOOLS=1 cargo test -p rbc-ai model_turn"
         );
     }
 

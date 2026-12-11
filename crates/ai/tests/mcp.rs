@@ -5,7 +5,6 @@
 //! protocol version, tools are listed with the same schemas the app uses, a call
 //! runs the same host, and anything malformed is refused with a JSON-RPC error
 //! rather than a panic.
-#![cfg(feature = "core")]
 
 use serde_json::{Value, json};
 

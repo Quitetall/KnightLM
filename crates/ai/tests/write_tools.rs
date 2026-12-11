@@ -4,7 +4,6 @@
 //! board's own move list, a stale revision is a conflict and not an overwrite,
 //! a locked board asks for a copy, and content this build does not model
 //! survives a write.
-#![cfg(feature = "host")]
 
 use rbc_ai::agent::ToolHost;
 use rbc_ai::board::{BoardContent, BoardWriteHost};

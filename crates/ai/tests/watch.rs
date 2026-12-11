@@ -1,5 +1,4 @@
 //! Watching two models play: seats, pausing, and the annotated record.
-#![cfg(feature = "provider")]
 
 use std::sync::Mutex;
 

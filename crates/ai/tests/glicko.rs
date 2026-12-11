@@ -1,5 +1,4 @@
 //! Glicko-2 against the paper's own numbers, and the rules around a rating.
-#![cfg(feature = "core")]
 
 use rbc_ai::glicko::{
     Anchor, Game, GameKind, GlickoConfig, Rating, competitor_id, conservative_rank, is_rateable,
@@ -244,7 +243,6 @@ fn an_engine_anchor_is_pinned_at_its_nominal_strength() {
 
 // --- the pool: staging, periods, ledger and rebuild ------------------------
 
-#[cfg(feature = "host")]
 mod pool {
     use rbc_ai::glicko::{GameKind, Rating};
     use rbc_ai::ratings::{RATED_RULESET, RatingGame, apply_period, leaderboard, rebuild, stage};

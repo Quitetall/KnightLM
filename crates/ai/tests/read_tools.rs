@@ -4,7 +4,6 @@
 //! engine, opening book, database and tablebase are faked here, because what
 //! the tools promise is the *shape* of the answer and the fact that an
 //! unconfigured service says so instead of inventing an empty result.
-#![cfg(feature = "host")]
 
 use std::cell::RefCell;
 

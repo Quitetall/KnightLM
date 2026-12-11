@@ -1,6 +1,5 @@
 //! Study authoring over the tool host: create, add chapters and boards, reorder,
 //! write text, publish — and the refusals that make publishing mean something.
-#![cfg(feature = "host")]
 
 use rbc_ai::agent::ToolHost;
 use rbc_ai::board::BoardWriteHost;

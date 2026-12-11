@@ -4,7 +4,6 @@
 //! properties checked here are the ones that decide a result: every termination
 //! reason, the clock, resignation, and the fact that a stored match reloads into
 //! exactly the position and result it had.
-#![cfg(feature = "host")]
 
 use rbc_ai::game::{Match, MatchConfig, MatchState, Player, TimeControl};
 use rbc_db::Db;

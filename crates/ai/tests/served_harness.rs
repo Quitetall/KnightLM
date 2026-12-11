@@ -2,7 +2,6 @@
 //! server and what it does with the answer. A scripted provider stands in for the server and
 //! records the requests; the prompt text is compared with the contract goldens, which
 //! `model/prompt.py` reproduces byte for byte.
-#![cfg(feature = "provider")]
 
 use std::sync::Mutex;
 
