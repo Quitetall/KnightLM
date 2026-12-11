@@ -5,7 +5,7 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, destination, view, screenshot }) => {
+withBrowser(async ({ command, evaluate, click, setField, destination, view, screenshot }) => {
   await view("home");
   assert.ok(!await evaluate('!!document.querySelector(".text-mode")'), "text mode is on before you chose it");
   await destination("settings");
@@ -64,15 +64,10 @@ withBrowser(async ({ command, evaluate, click, destination, view, screenshot }) 
 
   // The command bar turns it off.
   await evaluate('document.dispatchEvent(new KeyboardEvent("keydown", {key: "k", ctrlKey: true, bubbles: true})); true');
-  await waitFor(() => evaluate('!!document.querySelector(".palette input, .command-bar input, [role=dialog] input")'), "the command bar did not open");
-  await evaluate(`(() => {
-    const input = document.querySelector(".palette input, .command-bar input, [role=dialog] input");
-    input.value = "Text mode: off";
-    input.dispatchEvent(new Event("input", {bubbles: true}));
-    return true;
-  })()`);
-  await new Promise(resolve => setTimeout(resolve, 200));
-  await evaluate('document.querySelector(".palette input, .command-bar input, [role=dialog] input").dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true})); true');
+  await waitFor(() => evaluate('!!document.querySelector(".palette-input")'), "the command bar did not open");
+  await setField(".palette-input", "Text mode: off");
+  await waitFor(() => evaluate('document.querySelector(".palette-item")?.textContent.includes("Text mode: off")'), "the command bar did not offer Text mode: off");
+  await evaluate('document.querySelector(".palette-input").dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true})); true');
   await waitFor(() => evaluate('!document.querySelector(".text-mode") && localStorage.getItem("rbc.text_mode") === "0"'), "the command bar did not turn text mode off");
   console.log("RBC_TEXT_MODE_PASS");
 }).catch(error => {
