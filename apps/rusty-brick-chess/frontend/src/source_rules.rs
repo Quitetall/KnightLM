@@ -206,7 +206,7 @@ fn handlers_keep_their_state_in_app_state() {
 const VIEW_LIFETIMES: [(&str, &str); 14] = [
     ("board/mod.rs", "Board"), // its own move animations
     ("views/analysis.rs", "analysis"),
-    ("views/assistant.rs", "assistant"),
+    ("views/assistant/mod.rs", "assistant"),
     ("views/compare.rs", "CompareView"),
     ("views/home.rs", "home"),
     ("views/opening.rs", "opening"),
