@@ -34,11 +34,6 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
         practice_sans,
         practice_step,
         selected_game_id,
-        settings_coords,
-        settings_dark,
-        settings_light,
-        settings_pieces,
-        settings_theme,
         spar_color,
         spar_player,
         spar_finished,
@@ -249,12 +244,6 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
                                     on_position=Callback::new(move |f: String| fen.set(f))
                                     goto=Signal::derive(move || practice_goto.get())
                                     keybinds=Signal::derive(move || keybinds.get())
-                                    theme=Signal::derive(move || settings_theme.get())
-                                    pieces=Signal::derive(move || settings_pieces.get())
-                                    light_color=Signal::derive(move || settings_light.get())
-                                    dark_color=Signal::derive(move || settings_dark.get())
-                                    coords=Signal::derive(move || settings_coords.get())
-                                    lang=Signal::derive(move || language.get())
                                 />
                             }
                                 .into_any()
@@ -274,12 +263,6 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
                                     on_position=Callback::new(move |f: String| fen.set(f))
                                     on_play=Callback::new(on_spar_move)
                                     keybinds=Signal::derive(move || keybinds.get())
-                                    theme=Signal::derive(move || settings_theme.get())
-                                    pieces=Signal::derive(move || settings_pieces.get())
-                                    light_color=Signal::derive(move || settings_light.get())
-                                    dark_color=Signal::derive(move || settings_dark.get())
-                                    coords=Signal::derive(move || settings_coords.get())
-                                    lang=Signal::derive(move || language.get())
                                 />
                             }
                                 .into_any()
@@ -293,12 +276,6 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
                                     on_position=Callback::new(move |f: String| fen.set(f))
                                     read_only=true
                                     keybinds=Signal::derive(move || keybinds.get())
-                                    theme=Signal::derive(move || settings_theme.get())
-                                    pieces=Signal::derive(move || settings_pieces.get())
-                                    light_color=Signal::derive(move || settings_light.get())
-                                    dark_color=Signal::derive(move || settings_dark.get())
-                                    coords=Signal::derive(move || settings_coords.get())
-                                    lang=Signal::derive(move || language.get())
                                 />
                             }
                                 .into_any()

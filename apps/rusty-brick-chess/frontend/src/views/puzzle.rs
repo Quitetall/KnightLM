@@ -28,11 +28,6 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
         puzzle_step,
         puzzle_theme,
         puzzle_themes,
-        settings_coords,
-        settings_dark,
-        settings_light,
-        settings_pieces,
-        settings_theme,
         show_solution,
         status,
         ..
@@ -222,12 +217,6 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
                     orientation=Signal::derive(move || puzzle_orientation.get())
                     shapes=hint_shape
                     resize_key="puzzles"
-                    theme=Signal::derive(move || settings_theme.get())
-                    pieces=Signal::derive(move || settings_pieces.get())
-                    light_color=Signal::derive(move || settings_light.get())
-                    dark_color=Signal::derive(move || settings_dark.get())
-                    coords=Signal::derive(move || settings_coords.get())
-                    lang=Signal::derive(move || language.get())
                 />
                 </div>
                 <div class="puzzle-board" hidden=move || shown() != "mine">
@@ -617,7 +606,6 @@ impl Mine {
     }
 
     fn board(self) -> impl IntoView {
-        let st = self.ctx.state;
         let shapes = Signal::derive(move || {
             let Some((uci, _)) = self.best() else {
                 return Vec::new();
@@ -652,12 +640,6 @@ impl Mine {
                 interaction_disabled=Signal::derive(move || self.done() || self.current.with(Option::is_none))
                 shapes=shapes
                 on_move=Callback::new(move |(_, san, after): (String, String, String)| self.on_move(san, after))
-                theme=Signal::derive(move || st.settings_theme.get())
-                pieces=Signal::derive(move || st.settings_pieces.get())
-                light_color=Signal::derive(move || st.settings_light.get())
-                dark_color=Signal::derive(move || st.settings_dark.get())
-                coords=Signal::derive(move || st.settings_coords.get())
-                lang=st.language.into()
             />
         }
     }

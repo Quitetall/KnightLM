@@ -30,11 +30,6 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
         rep_pgn_input,
         rep_selected,
         reps,
-        settings_coords,
-        settings_dark,
-        settings_light,
-        settings_pieces,
-        settings_theme,
         status,
         ..
     } = ctx.state;
@@ -316,12 +311,6 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
                                                 .unwrap_or_else(|| "white".into())
                                         })
                                         on_move=Callback::new(on_rep_move)
-                                        theme=Signal::derive(move || settings_theme.get())
-                                        pieces=Signal::derive(move || settings_pieces.get())
-                                    light_color=Signal::derive(move || settings_light.get())
-                                    dark_color=Signal::derive(move || settings_dark.get())
-                                    coords=Signal::derive(move || settings_coords.get())
-                                    lang=Signal::derive(move || language.get())
                                     />
                                 </div>
                                 <aside class="engine-pane">
@@ -354,12 +343,6 @@ pub fn opening(ctx: AppCtx) -> impl IntoView {
                     load_fen=Signal::derive(move || explore_load.get())
                     play=Signal::derive(move || explore_play.get())
                     resize_key="openings"
-                    theme=Signal::derive(move || settings_theme.get())
-                    pieces=Signal::derive(move || settings_pieces.get())
-                    light_color=Signal::derive(move || settings_light.get())
-                    dark_color=Signal::derive(move || settings_dark.get())
-                    coords=Signal::derive(move || settings_coords.get())
-                    lang=Signal::derive(move || language.get())
                 />
             </div>
             <section class="panel">

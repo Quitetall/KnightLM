@@ -92,7 +92,6 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
                         board_only=true
                         read_only=true
                         load_fen=Signal::derive(move || Some((last.clone(), variant.clone())))
-                        lang=language.into()
                     />
                     <h3>{title}</h3>
                     <p class="muted">{about.join(". ")}</p>

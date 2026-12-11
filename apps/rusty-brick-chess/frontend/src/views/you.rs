@@ -236,7 +236,6 @@ fn hero(page: Page, last: Option<YourGame>) -> AnyView {
     view! {
         <div class="home-card home-hero-game">
             {still_board(
-                page,
                 game["fen"].as_str().unwrap_or_default().to_owned(),
                 orientation(&game, false),
             )}
@@ -291,7 +290,7 @@ fn last_hero(page: Page, game: YourGame) -> impl IntoView {
     } = game;
     view! {
         <div class="home-card home-hero-game" data-home="last-hero">
-            {still_board(page, fen.unwrap_or_default(), side(as_white))}
+            {still_board(fen.unwrap_or_default(), side(as_white))}
             <div>
                 <p class="muted">{move || page.tr("you.last")}</p>
                 <h2>{title}</h2>
@@ -327,7 +326,7 @@ fn counts_line(page: Page, counts: &LabelCounts) -> String {
 }
 
 /// A picture of a position: not a control, so nothing in it takes focus.
-fn still_board(page: Page, fen: String, side: &'static str) -> impl IntoView {
+fn still_board(fen: String, side: &'static str) -> impl IntoView {
     view! {
         <div class="home-still" aria-hidden="true" prop:inert=true>
             <Board
@@ -336,7 +335,6 @@ fn still_board(page: Page, fen: String, side: &'static str) -> impl IntoView {
                 orientation=Signal::derive(move || side.to_owned())
                 board_only=true
                 read_only=true
-                lang=page.ctx.state.language.into()
             />
         </div>
     }
@@ -579,7 +577,7 @@ fn puzzle_card(page: Page, mistake: YourMistake) -> impl IntoView {
     let as_white = mistake.as_white;
     view! {
         <article class="home-card home-puzzle">
-            {still_board(page, fen, side(as_white))}
+            {still_board(fen, side(as_white))}
             <h3>{move || page.tf("you.puzzle_from", &[("name", name.clone())])}</h3>
             <p class="muted">{move || page.tf("you.puzzle_ask", &[("move", shown.clone())])}</p>
             <div class="home-actions">
@@ -676,7 +674,6 @@ fn solver(page: Page, mistake: YourMistake, left: Memo<Vec<YourMistake>>) -> imp
                     interaction_disabled=Signal::derive(done)
                     shapes=arrow
                     on_move=Callback::new(on_move)
-                    lang=page.ctx.state.language.into()
                 />
             </div>
             <div>
