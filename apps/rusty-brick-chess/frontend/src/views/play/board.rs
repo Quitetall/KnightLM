@@ -16,7 +16,7 @@ fn bar_seat(play: Play, top: bool) -> (Player, Side, Option<i64>, bool) {
     match play.detail.get() {
         Some(payload) => {
             let bottom = orientation(&payload, play.setup.turn_board.get());
-            let side = if top { other(bottom) } else { bottom };
+            let side = if top { bottom.other() } else { bottom };
             let clocks = live_clocks(&payload, play.now.get());
             let clock = clocks.map(|(white, black)| match side {
                 Side::White => white,
@@ -27,7 +27,7 @@ fn bar_seat(play: Play, top: bool) -> (Player, Side, Option<i64>, bool) {
         }
         None => {
             let you = play.setup.facing();
-            let side = if top { other(you) } else { you };
+            let side = if top { you.other() } else { you };
             let seat = match play.setup.opponent.get() {
                 Opponent::Person => person(match side {
                     Side::White => "White",
@@ -181,7 +181,7 @@ fn board_state(play: Play) -> Option<BoardState> {
         Some(_) => your_side(&payload).is_some_and(|you| {
             payload.result.is_none()
                 && matches!(
-                    payload.seat(other(you)),
+                    payload.seat(you.other()),
                     Player::Engine { .. } | Player::Model { .. }
                 )
         }),

@@ -240,12 +240,10 @@ fn recent_games(play: Play) -> impl IntoView {
                         return view! { <li class="hint">{move || i18n::t(&language.get(), "play.empty")}</li> }.into_any();
                     }
                     rows.into_iter().take(12).map(|row| {
-                        let seat = |json: &str| {
-                            serde_json::from_str::<Player>(json)
-                                .map(|seat| seat_name(&seat))
-                                .unwrap_or_default()
+                        let seat = |seat: &Option<Player>| {
+                            seat.as_ref().map(seat_name).unwrap_or_default()
                         };
-                        let label = format!("{} vs {}", seat(&row.white_json), seat(&row.black_json));
+                        let label = format!("{} vs {}", seat(&row.white), seat(&row.black));
                         let ended = row.ended.is_some();
                         let id = row.id;
                         let open = id.clone();

@@ -3,22 +3,12 @@ use rbc_wire::{CompareMarkdown, CompareQuery, CompareScope, ScopeState};
 
 use super::*;
 
-/// The setting the compare scope lives under.
-const COMPARE_SCOPE: &str = "compare_scope";
-
-/// The two studies currently being compared, if any. A cleared scope is
-/// stored as "", which reads as none.
-fn compare_scope(db: &rbc_db::Db) -> Option<CompareScope> {
-    let raw = db.setting(COMPARE_SCOPE).ok().flatten()?;
-    serde_json::from_str(&raw).ok()
-}
-
 /// The compact directory the assistant sees while a scope is set.
 ///
 /// One line per study, not the diff itself: a directory tells the model what it
 /// is looking at, and the tools are how it reads any of it.
 pub(super) fn compare_directory(db: &rbc_db::Db) -> Vec<rbc_context::BoardSummary> {
-    let Some(CompareScope { left, right }) = compare_scope(db) else {
+    let Some(CompareScope { left, right }) = db.compare_scope().ok().flatten() else {
         return Vec::new();
     };
     let mut summaries = Vec::new();
@@ -47,7 +37,7 @@ pub(super) fn compare_directory(db: &rbc_db::Db) -> Vec<rbc_context::BoardSummar
 pub async fn get_compare_scope(
     State(state): State<AppState>,
 ) -> Result<Json<ScopeState>, ApiError> {
-    let scope = state.with_db(|db| Ok(compare_scope(db))).await?;
+    let scope = state.with_db(|db| db.compare_scope()).await?;
     Ok(Json(ScopeState {
         active: scope.is_some(),
         scope,
@@ -59,28 +49,10 @@ pub async fn set_compare_scope(
     State(state): State<AppState>,
     Json(scope): Json<CompareScope>,
 ) -> Result<Json<ScopeState>, ApiError> {
-    if scope.left == scope.right {
-        return Err(ApiError::BadRequest(
-            "a study cannot be compared with itself".into(),
-        ));
-    }
-    let stored = serde_json::to_string(&scope)?;
-    let (left, right) = (scope.left.clone(), scope.right.clone());
-    let saved = state
-        .with_db(move |db| {
-            // Both must exist, so a scope cannot name a study that was deleted.
-            for id in [&left, &right] {
-                if db.study(id)?.is_none() {
-                    return Ok(false);
-                }
-            }
-            db.set_setting(COMPARE_SCOPE, &stored)?;
-            Ok(true)
-        })
+    let stored = scope.clone();
+    state
+        .with_db(move |db| db.set_compare_scope(&stored))
         .await?;
-    if !saved {
-        return Err(ApiError::NotFound);
-    }
     Ok(Json(ScopeState {
         active: true,
         scope: Some(scope),
@@ -91,9 +63,7 @@ pub async fn set_compare_scope(
 pub async fn clear_compare_scope(
     State(state): State<AppState>,
 ) -> Result<Json<ScopeState>, ApiError> {
-    state
-        .with_db(|db| db.set_setting(COMPARE_SCOPE, ""))
-        .await?;
+    state.with_db(|db| db.clear_compare_scope()).await?;
     Ok(Json(ScopeState {
         active: false,
         scope: None,

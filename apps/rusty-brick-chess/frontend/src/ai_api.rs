@@ -1,7 +1,7 @@
 //! Assistant API client: sessions, turns, sends, context compilation,
 //! approvals, matches and tournaments, all in rbc-wire's types.
 
-use crate::api::{delete, encode, get, post, post_empty, put};
+use crate::api::{delete, get, get_with, post, post_empty, put};
 
 pub use rbc_wire::{
     AiMatch, LeaderboardRow, MatchView, ModelMetrics, Outcome as TournamentOutcome,
@@ -112,12 +112,12 @@ pub fn stream_url(id: &str) -> String {
 
 /// Rebuild a stored turn's context and compare it with what was sent.
 pub async fn replay_ai_turn(id: &str, seq: i64, fen: &str) -> Result<AiTurnReplayed, String> {
-    get(&format!(
-        "/api/ai/sessions/{id}/replay/{seq}?fen={}",
-        encode(fen)
-    ))
-    .json()
-    .await
+    let query = rbc_wire::ReplayQuery {
+        fen: Some(fen.into()),
+    };
+    get_with(&format!("/api/ai/sessions/{id}/replay/{seq}"), &query)
+        .json()
+        .await
 }
 
 /// Everything waiting for a person, oldest first.
@@ -156,9 +156,9 @@ pub async fn get_ai_match(id: &str) -> Result<MatchView, String> {
     get(&format!("/api/ai/matches/{id}")).json().await
 }
 
-pub async fn manage_lamu_model(action: &str, model: &str) -> Result<(), String> {
+pub async fn manage_lamu_model(action: rbc_wire::LamuAction, model: &str) -> Result<(), String> {
     post(
-        &format!("/api/providers/lamu/{action}"),
+        &format!("/api/providers/lamu/{}", action.as_str()),
         &rbc_wire::LamuModel {
             model: model.into(),
         },

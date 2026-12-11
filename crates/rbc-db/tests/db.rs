@@ -321,34 +321,66 @@ fn delete_game_removes_dependents() {
 }
 
 #[test]
+fn a_comparison_names_two_studies_that_exist() {
+    let db = Db::open_memory().unwrap();
+    let [a, b] = ["A", "B"].map(|title| db.create_study(title, "").unwrap().id);
+    let scope = |left: &str, right: &str| rbc_wire::CompareScope {
+        left: left.into(),
+        right: right.into(),
+    };
+    let refusal = |left: &str, right: &str| {
+        let error = db.set_compare_scope(&scope(left, right)).unwrap_err();
+        error.downcast_ref::<rbc_db::Refusal>().cloned()
+    };
+
+    assert_eq!(db.compare_scope().unwrap(), None);
+    assert_eq!(
+        refusal(&a, &a),
+        Some(rbc_db::Refusal::Invalid(
+            "a study cannot be compared with itself".into()
+        ))
+    );
+    assert!(matches!(
+        refusal(&a, "no-such-study"),
+        Some(rbc_db::Refusal::NotFound(_))
+    ));
+    assert_eq!(db.compare_scope().unwrap(), None, "a refused scope is kept");
+
+    db.set_compare_scope(&scope(&a, &b)).unwrap();
+    assert_eq!(db.compare_scope().unwrap(), Some(scope(&a, &b)));
+    db.clear_compare_scope().unwrap();
+    assert_eq!(db.compare_scope().unwrap(), None);
+}
+
+#[test]
 fn deleting_a_study_clears_a_comparison_that_names_it() {
     let db = Db::open_memory().unwrap();
     let [a, b, c] = ["A", "B", "C"].map(|title| db.create_study(title, "").unwrap().id);
-    let scope = |left: &str, right: &str| format!(r#"{{"left":"{left}","right":"{right}"}}"#);
-    let stored = || db.setting(rbc_db::COMPARE_SCOPE).unwrap();
+    let scope = |left: &str, right: &str| rbc_wire::CompareScope {
+        left: left.into(),
+        right: right.into(),
+    };
 
-    db.set_setting(rbc_db::COMPARE_SCOPE, &scope(&a, &b))
-        .unwrap();
+    db.set_compare_scope(&scope(&a, &b)).unwrap();
     assert!(db.delete_study(&c).unwrap());
     assert_eq!(
-        stored(),
+        db.compare_scope().unwrap(),
         Some(scope(&a, &b)),
         "a scope of other studies stays"
     );
     assert!(db.delete_study(&b).unwrap());
     assert_eq!(
-        stored().as_deref(),
-        Some(""),
+        db.compare_scope().unwrap(),
+        None,
         "the right-hand study was deleted"
     );
 
     let d = db.create_study("D", "").unwrap().id;
-    db.set_setting(rbc_db::COMPARE_SCOPE, &scope(&a, &d))
-        .unwrap();
+    db.set_compare_scope(&scope(&a, &d)).unwrap();
     assert!(db.delete_study(&a).unwrap());
     assert_eq!(
-        stored().as_deref(),
-        Some(""),
+        db.compare_scope().unwrap(),
+        None,
         "the left-hand study was deleted"
     );
 }
@@ -864,17 +896,18 @@ fn ai_matches_save_state_and_pgn() {
     let session = db
         .create_ai_session("Match", "play", None, None, SessionProfile::default())
         .unwrap();
+    let config = rbc_wire::MatchConfig::default();
     let game = db
-        .create_ai_match(
-            Some(&session.id),
-            r#"{"kind":"human","name":"A"}"#,
-            r#"{"kind":"model","provider":"p","model":"m"}"#,
-            r#"{"max_plies":300}"#,
-            r#"{"state":"playing"}"#,
-            "",
-        )
+        .create_ai_match(Some(&session.id), &config, r#"{"state":"playing"}"#, "")
         .unwrap();
     assert_eq!(game.state_json, r#"{"state":"playing"}"#);
+    assert_eq!(game.config.as_ref(), Some(&config));
+    assert_eq!(
+        game.white.as_ref(),
+        Some(&config.white),
+        "seats come from the config"
+    );
+    assert_eq!(game.black.as_ref(), Some(&config.black));
     assert!(game.ended.is_none());
     let saved = db
         .save_ai_match(
@@ -889,6 +922,46 @@ fn ai_matches_save_state_and_pgn() {
     assert_eq!(saved.termination.as_deref(), Some("checkmate"));
     assert!(saved.ended.is_some());
     assert!(saved.pgn.contains("e4"));
+}
+
+/// A match row reads whatever its seats and config hold: a config from the
+/// first matches (before clocks and watch settings) reads with their defaults,
+/// and seats the browser check seeds by hand read as none instead of failing
+/// the list.
+#[test]
+fn a_stored_match_reads_whatever_its_seats_hold() {
+    let db = Db::open_memory().unwrap();
+    db.connection_for_test()
+        .execute_batch(
+            r#"INSERT INTO ai_matches (id, white_json, black_json, config_json, state_json, created)
+               VALUES ('first', '{"kind":"human","name":"A"}',
+                       '{"kind":"model","provider":"p","model":"m"}',
+                       '{"start_fen":"8/8/8/8/8/8/8/K6k w - - 0 1",
+                         "white":{"kind":"human","name":"A"},
+                         "black":{"kind":"model","provider":"p","model":"m"},
+                         "max_plies":300,"max_retries":3,"rated":false,
+                         "ruleset":"standard-v1"}',
+                       '{}', 1);
+               INSERT INTO ai_matches (id, white_json, black_json, state_json, created)
+               VALUES ('fixture', '{"model":"Quartz"}', '{"model":"Zinc"}', '{}', 2);"#,
+        )
+        .unwrap();
+    let rows = db.ai_matches(10).unwrap();
+    let [fixture, first] = rows.as_slice() else {
+        panic!("{rows:?}");
+    };
+    assert_eq!(fixture.id, "fixture");
+    assert_eq!((&fixture.white, &fixture.black), (&None, &None));
+    assert!(fixture.config.is_none(), "the column default '{{}}'");
+
+    assert_eq!(
+        first.white,
+        Some(rbc_wire::Player::Human { name: "A".into() })
+    );
+    let config = first.config.as_ref().expect("the first config shape");
+    assert_eq!(config.black, first.black.clone().unwrap());
+    assert_eq!(config.time_control, None);
+    assert_eq!(config.watch, rbc_wire::WatchSettings::default());
 }
 
 #[test]
@@ -963,9 +1036,7 @@ fn an_ai_match_save_from_a_stale_read_is_refused() {
     let game = db
         .create_ai_match(
             None,
-            r#"{"kind":"human","name":"A"}"#,
-            r#"{"kind":"human","name":"B"}"#,
-            r#"{"max_plies":300}"#,
+            &rbc_wire::MatchConfig::default(),
             r#"{"state":"playing"}"#,
             "",
         )

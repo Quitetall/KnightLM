@@ -83,6 +83,13 @@ impl Side {
             Self::Black => "black",
         }
     }
+
+    pub const fn other(self) -> Self {
+        match self {
+            Self::White => Self::Black,
+            Self::Black => Self::White,
+        }
+    }
 }
 
 /// A chess clock in milliseconds.
@@ -571,6 +578,8 @@ mod tests {
     fn a_side_is_named_as_the_match_routes_name_it() {
         for side in [Side::White, Side::Black] {
             assert_eq!(serde_json::to_value(side).unwrap(), side.as_str());
+            assert_ne!(side.other(), side);
+            assert_eq!(side.other().other(), side);
         }
     }
 

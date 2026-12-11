@@ -4,8 +4,6 @@
 
 use rbc_wire::Side;
 
-use super::seats::other;
-
 /// Whether `uci` is a legal move in `fen`.
 pub(super) fn premove_legal(fen: &str, uci: &str) -> bool {
     after_move(fen, uci).is_some()
@@ -67,7 +65,7 @@ pub(super) fn premove_board(fen: &str, you: Side, queue: &[String]) -> Option<(S
         match premove_fen(&after, you) {
             Some(next) => current = next,
             // A check: shown with the other side to move, and the queue ends.
-            None => return Some((premove_fen(&after, other(you)).unwrap_or(current), false)),
+            None => return Some((premove_fen(&after, you.other()).unwrap_or(current), false)),
         }
     }
     Some((current, true))

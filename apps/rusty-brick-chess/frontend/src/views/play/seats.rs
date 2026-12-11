@@ -230,14 +230,6 @@ pub fn your_side(payload: &MatchView) -> Option<Side> {
         .find(|side| is_person(payload.seat(*side)))
 }
 
-/// The other side.
-pub fn other(side: Side) -> Side {
-    match side {
-        Side::White => Side::Black,
-        Side::Black => Side::White,
-    }
-}
-
 /// Time left on each clock at `now_ms`. The side to move is charged for the
 /// time since its clock last started; the other clock is as stored.
 pub fn live_clocks(payload: &MatchView, now_ms: i64) -> Option<(i64, i64)> {

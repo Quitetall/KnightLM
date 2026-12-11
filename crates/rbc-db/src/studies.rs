@@ -9,15 +9,11 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::boards::{insert_board, read_board, read_boards, store_content};
+use crate::compare::end_comparison_with;
 use crate::refusal::not_found;
-use crate::settings::read_setting;
 use crate::{Db, NOW, Refusal};
 use rbc_wire::Board;
-use rbc_wire::{Chapter, CompareScope, Study, StudyProgress, StudyVersion};
-
-/// The setting that holds the two studies Compare shows, as a [`CompareScope`]
-/// in JSON; a cleared scope is "".
-pub const COMPARE_SCOPE: &str = "compare_scope";
+use rbc_wire::{Chapter, Study, StudyProgress, StudyVersion};
 
 /// A study as an import brings it, written whole by [`Db::import_study`].
 #[derive(Debug, Clone)]
@@ -262,7 +258,7 @@ fn clone_study(
     Ok(study)
 }
 
-fn read_study(conn: &Connection, id: &str) -> Result<Option<Study>> {
+pub(crate) fn read_study(conn: &Connection, id: &str) -> Result<Option<Study>> {
     Ok(conn
         .query_row(
             &format!("SELECT {STUDY_COLUMNS} FROM studies WHERE id = ?1"),
@@ -535,16 +531,7 @@ impl Db {
                         params![id],
                     )?;
                 }
-                // A comparison with a study that is gone compares nothing:
-                // cleared the way Compare clears it.
-                let scope = read_setting(tx, COMPARE_SCOPE)?
-                    .and_then(|raw| serde_json::from_str::<CompareScope>(&raw).ok());
-                if scope.is_some_and(|scope| scope.left == id || scope.right == id) {
-                    tx.execute(
-                        "UPDATE settings SET value = '' WHERE key = ?1",
-                        params![COMPARE_SCOPE],
-                    )?;
-                }
+                end_comparison_with(tx, id)?;
             }
             Ok(changed > 0)
         })

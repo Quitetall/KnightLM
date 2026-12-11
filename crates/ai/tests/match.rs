@@ -346,14 +346,7 @@ fn match_survives_the_repository_and_resumes() {
     let store = Db::open_memory().expect("database");
     let config = timed(180_000, 2_000);
     let row = store
-        .create_ai_match(
-            None,
-            &serde_json::to_string(&config.white).unwrap(),
-            &serde_json::to_string(&config.black).unwrap(),
-            &serde_json::to_string(&config).unwrap(),
-            "{}",
-            "",
-        )
+        .create_ai_match(None, &config, "{}", "")
         .expect("stored match");
 
     let mut game = Match::new(config).unwrap();
@@ -388,14 +381,7 @@ fn a_stored_match_keeps_its_termination() {
     let store = Db::open_memory().expect("database");
     let config = untimed();
     let row = store
-        .create_ai_match(
-            None,
-            &serde_json::to_string(&config.white).unwrap(),
-            &serde_json::to_string(&config.black).unwrap(),
-            &serde_json::to_string(&config).unwrap(),
-            "{}",
-            "",
-        )
+        .create_ai_match(None, &config, "{}", "")
         .expect("stored match");
 
     let mut game = Match::new(config).unwrap();

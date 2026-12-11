@@ -35,8 +35,8 @@ pub use accounts::{
 pub use ai::{
     AiEvent, AiEventPayload, AiMatch, AiSession, AiTurn, AiTurnReplayed, AiTurnSent, ApprovalQueue,
     ApprovalRequest, ApprovalResolved, ApprovalStatus, Cancelled, CompileContext, CreateAiSession,
-    ErrorInfo, Origin, PermissionScope, RenameAiSession, SendAiTurn, SessionMode, SetAiTarget,
-    SetPermissions, StopReason, ToolResult, Usage,
+    ErrorInfo, Origin, PermissionScope, RenameAiSession, ReplayQuery, SendAiTurn, SessionMode,
+    SetAiTarget, SetPermissions, StopReason, ToolResult, Usage,
 };
 pub use analysis::{
     AnalyzeBody, AnalyzeReply, CloudQuery, ConsoleCommand, ConsoleOutput, ConsoleStart,
@@ -68,8 +68,8 @@ pub use play::{
     WatchSettings, WatchStep, WatchStepped,
 };
 pub use providers::{
-    LamuModel, LocalEndpoint, LocalScan, ModelCard, NewProvider, ProbeFailure, Provider,
-    ProviderList, ProviderTest,
+    LamuAction, LamuModel, LocalEndpoint, LocalScan, ModelCard, NewProvider, ProbeFailure,
+    Provider, ProviderList, ProviderTest,
 };
 pub use review::{AnalyzedMove, GameReport, LabelCounts, MoveLabel, ReportQuery, ReportReply};
 pub use runtime::{BaseModel, Code, Phase, PythonInfo, RuntimeMode, RuntimeStatus};
