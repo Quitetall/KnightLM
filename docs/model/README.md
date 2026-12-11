@@ -1,7 +1,7 @@
 # KnightLM: the map
 
-KnightLM is the ML path of this repository: corpus, tokenizer, board encoder, training,
-evaluation and serving. RBC, the chess app, is a separate product that meets it at one
+KnightLM is the ML path of this repository: corpus, tokenizer, training, evaluation and
+serving of [one language model that plays chess and talks about it](one-model.md). RBC, the chess app, is a separate product that meets it at one
 contract. If you only want the app, you do not need this folder.
 
 **This page is the one index of the model path.** Every model package and every command-line entry
@@ -9,8 +9,8 @@ point is listed below with the page that documents it; other READMEs point here 
 it. `scripts/test_model_map.py` (run by `just check`) fails when an entry point or package is missing
 from this page or a path on it no longer exists.
 
-**Status** lives in one place: the opening of the [training gate](training-gate.md) says what has
-trained and what waits for the owner's go. Nothing here is a strength claim. Each document opens with
+**Status** lives in one place: [one model](one-model.md) holds the direction, the arms and their gates. The
+[training gate](training-gate.md) keeps what trained before it and the measured costs. Nothing here is a strength claim. Each document opens with
 its own `Status:` line; trust that line over the title.
 
 ## Where the commands are
@@ -26,17 +26,17 @@ its own `Status:` line; trust that line over the title.
 
 ## Reading order for a newcomer
 
-1. [Training vocabulary](training-glossary.md): tokens, SFT, LoRA and data terms.
-2. [Implementation contract](plan.md): the invariants. State comes from a deterministic compiler,
+1. [One model](one-model.md): what KnightLM is, its arms and the order of work.
+2. [Training vocabulary](training-glossary.md): tokens, SFT, LoRA and data terms.
+3. [Implementation contract](plan.md): the invariants. State comes from a deterministic compiler,
    never from model memory; no engine at inference; perception is not reasoning; separate axes.
-3. [Version 1 contracts](contracts.md): the packet and the data and evidence records.
-4. [The seam](seam.md): the OpenAI-compatible contract with RBC, and what each side may import.
-5. Representations, in the order the model sees a board: [Chess Graph Text](graph-text.md),
-   [tokenizer](tokenizer.md), [board encoder](board-encoder.md), [move head](move-head.md),
-   [perceiver](perceiver.md).
-6. Data and turns: [corpus v3](corpus-v3.md), [reasoning v2](reasoning-v2.md),
+4. [Version 1 contracts](contracts.md): the packet and the data and evidence records.
+5. [The seam](seam.md): the OpenAI-compatible contract with RBC, and what each side may import.
+6. Representations: the [tokenizer](tokenizer.md) and [Chess Graph Text](graph-text.md). Dropped, kept for their
+   results: [board encoder](board-encoder.md), [move head](move-head.md), [perceiver](perceiver.md).
+7. Data and turns: [corpus v3](corpus-v3.md), [reasoning v2](reasoning-v2.md),
    [modes and tools](modes-and-tools.md).
-7. [Training gate](training-gate.md), then [scorecard](scorecard.md) and
+8. [Training gate](training-gate.md), then [scorecard](scorecard.md) and
    [strength baseline](strength-baseline.md).
 
 ## The code, step by step
