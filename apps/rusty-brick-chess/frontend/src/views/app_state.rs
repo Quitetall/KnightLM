@@ -32,13 +32,6 @@ pub struct AppState {
     pub renaming_ws: RwSignal<Option<u32>>,
     pub rename_text: RwSignal<String>,
     pub session_restored: RwSignal<bool>,
-    pub accounts: RwSignal<Vec<AccountState>>,
-    pub lichess_user_input: RwSignal<String>,
-    pub lichess_token_input: RwSignal<String>,
-    pub chesscom_user_input: RwSignal<String>,
-    pub account_busy: RwSignal<bool>,
-    pub account_msg: RwSignal<String>,
-    pub account_import_max: RwSignal<u32>,
     pub status: RwSignal<String>,
     pub selected_pgn: RwSignal<String>,
     pub game_detail: RwSignal<Option<GameDetail>>,
@@ -205,6 +198,7 @@ pub struct AppState {
     pub ai_target_board: RwSignal<Option<String>>,
     pub settings: SettingsState,
     pub library: LibraryState,
+    pub accounts: AccountsState,
 }
 
 impl AppState {
@@ -246,13 +240,6 @@ impl AppState {
             renaming_ws: RwSignal::new(None::<u32>),
             rename_text: RwSignal::new(String::new()),
             session_restored: RwSignal::new(false),
-            accounts: RwSignal::new(Vec::<api::AccountState>::new()),
-            lichess_user_input: RwSignal::new(String::new()),
-            lichess_token_input: RwSignal::new(String::new()),
-            chesscom_user_input: RwSignal::new(String::new()),
-            account_busy: RwSignal::new(false),
-            account_msg: RwSignal::new(String::new()),
-            account_import_max: RwSignal::new(20u32),
             status: RwSignal::new(String::new()),
             selected_pgn: RwSignal::new(String::new()),
             game_detail: RwSignal::new(None::<api::GameDetail>),
@@ -401,6 +388,7 @@ impl AppState {
             ai_target_board: RwSignal::new(None::<String>),
             settings: SettingsState::new(crate::look::current()),
             library: LibraryState::new(),
+            accounts: AccountsState::new(),
         }
     }
 }
@@ -739,6 +727,32 @@ impl LibraryState {
             sort_by: RwSignal::new("newest".to_string()),
             library_load: crate::latest::Latest::new(),
             home_refresh: RwSignal::new(0_u64),
+        }
+    }
+}
+
+/// Linked lichess and chess.com accounts and their imports.
+#[derive(Clone, Copy)]
+pub struct AccountsState {
+    pub accounts: RwSignal<Vec<AccountState>>,
+    pub lichess_user_input: RwSignal<String>,
+    pub lichess_token_input: RwSignal<String>,
+    pub chesscom_user_input: RwSignal<String>,
+    pub account_busy: RwSignal<bool>,
+    pub account_msg: RwSignal<String>,
+    pub account_import_max: RwSignal<u32>,
+}
+
+impl AccountsState {
+    fn new() -> Self {
+        Self {
+            accounts: RwSignal::new(Vec::<api::AccountState>::new()),
+            lichess_user_input: RwSignal::new(String::new()),
+            lichess_token_input: RwSignal::new(String::new()),
+            chesscom_user_input: RwSignal::new(String::new()),
+            account_busy: RwSignal::new(false),
+            account_msg: RwSignal::new(String::new()),
+            account_import_max: RwSignal::new(20u32),
         }
     }
 }

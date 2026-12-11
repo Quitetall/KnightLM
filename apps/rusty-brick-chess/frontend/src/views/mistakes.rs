@@ -47,7 +47,7 @@ pub(crate) fn fetch_you(ctx: AppState, tasks: Tasks, you: RwSignal<Option<Result
     let asked = Latest::new();
     Effect::new(move |_| {
         ctx.library.home_refresh.track();
-        ctx.accounts.track();
+        ctx.accounts.accounts.track();
         let player = ctx.settings.profile_player.get();
         let ticket = asked.ticket();
         tasks.spawn(async move {

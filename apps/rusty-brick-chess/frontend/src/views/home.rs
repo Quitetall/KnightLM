@@ -1,6 +1,7 @@
 use crate::i18n;
 use crate::latest::{Latest, Tasks};
 use crate::model::*;
+use crate::views::AccountsState;
 use crate::views::AppState;
 use crate::views::LibraryState;
 use crate::views::SettingsState;
@@ -55,11 +56,11 @@ pub fn hub(ctx: AppState, tab: Tab, tabs: &'static [Tab]) -> impl IntoView {
 }
 
 pub fn home(ctx: AppState) -> impl IntoView {
-    let AppState {
+    let AccountsState {
         account_import_max,
         account_msg,
         ..
-    } = ctx;
+    } = ctx.accounts;
     let LibraryState {
         home_recent,
         players,
@@ -180,8 +181,8 @@ pub fn home(ctx: AppState) -> impl IntoView {
             <div class="panel accounts">
                 <div class="panel-head"><h2>{move || i18n::t(&language.get(), "home.accounts")}</h2></div>
                 <div class="account-grid">
-                    {account_card(ctx, LICHESS, ctx.lichess_user_input, Some(ctx.lichess_token_input))}
-                    {account_card(ctx, CHESSCOM, ctx.chesscom_user_input, None)}
+                    {account_card(ctx, LICHESS, ctx.accounts.lichess_user_input, Some(ctx.accounts.lichess_token_input))}
+                    {account_card(ctx, CHESSCOM, ctx.accounts.chesscom_user_input, None)}
                 </div>
                 <div class="account-actions">
                     <label>
@@ -307,11 +308,11 @@ fn account_card(
     user: RwSignal<String>,
     token: Option<RwSignal<String>>,
 ) -> impl IntoView {
-    let AppState {
+    let AccountsState {
         account_busy,
         accounts,
         ..
-    } = ctx;
+    } = ctx.accounts;
     let SettingsState { language, .. } = ctx.settings;
     let tr = move |key: &'static str| i18n::t(&language.get(), key);
     move || {

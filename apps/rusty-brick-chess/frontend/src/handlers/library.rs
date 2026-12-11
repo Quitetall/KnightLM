@@ -5,6 +5,7 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use crate::model::*;
+use crate::views::AccountsState;
 use crate::views::AppState;
 use crate::views::LibraryState;
 use crate::views::SettingsState;
@@ -645,7 +646,7 @@ pub(crate) fn delete_current(s: AppState) -> impl Fn(leptos::ev::MouseEvent) + C
 }
 
 pub(crate) fn link_account(s: AppState) -> impl Fn(&'static str) + Copy + 'static {
-    let AppState {
+    let AccountsState {
         account_busy,
         account_msg,
         accounts,
@@ -653,7 +654,7 @@ pub(crate) fn link_account(s: AppState) -> impl Fn(&'static str) + Copy + 'stati
         lichess_token_input,
         lichess_user_input,
         ..
-    } = s;
+    } = s.accounts;
     let SettingsState { language, .. } = s.settings;
     move |provider: &'static str| {
         let (username, token) = match provider {
@@ -694,12 +695,12 @@ pub(crate) fn link_account(s: AppState) -> impl Fn(&'static str) + Copy + 'stati
 }
 
 pub(crate) fn unlink_account(s: AppState) -> impl Fn(&'static str) + Copy + 'static {
-    let AppState {
+    let AccountsState {
         account_busy,
         account_msg,
         accounts,
         ..
-    } = s;
+    } = s.accounts;
     let SettingsState { language, .. } = s.settings;
     move |provider: &'static str| {
         account_busy.set(true);
@@ -721,12 +722,12 @@ pub(crate) fn unlink_account(s: AppState) -> impl Fn(&'static str) + Copy + 'sta
 }
 
 pub(crate) fn import_account(s: AppState) -> impl Fn(&'static str) + Copy + 'static {
-    let AppState {
+    let AccountsState {
         account_busy,
         account_import_max,
         account_msg,
         ..
-    } = s;
+    } = s.accounts;
     let SettingsState { language, .. } = s.settings;
     let reload = crate::handlers::reload(s);
     move |provider: &'static str| {
