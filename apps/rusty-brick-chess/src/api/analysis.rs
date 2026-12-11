@@ -1,14 +1,91 @@
 use super::*;
 
+/// Which engines answer.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Engines {
+    /// The default engine, or the variant engine for a variant.
+    #[default]
+    Default,
+    /// Every configured engine, or the variant engine alone for a variant.
+    All,
+    /// One configured engine, by its name or its path.
+    Named(String),
+}
+
+/// A position, and what to ask the engines about it.
 #[derive(Deserialize)]
-pub struct LinesQuery {
+pub struct AnalyzeBody {
     pub fen: String,
     #[serde(default)]
     pub variant: Option<String>,
+    /// The saved depth when absent.
     #[serde(default)]
     pub depth: Option<u32>,
+    /// One line when absent.
     #[serde(default)]
     pub lines: Option<u32>,
+    #[serde(default)]
+    pub engines: Engines,
+}
+
+#[derive(Serialize)]
+pub struct AnalyzeReply {
+    /// Why the game is over, in standard chess and Chess960. With no move
+    /// left no engine is asked; with too little material to mate, they are.
+    pub game_over: Option<String>,
+    /// One entry per engine asked, in the order of the settings.
+    pub engines: Vec<EngineAnalysis>,
+}
+
+#[derive(Serialize)]
+pub struct EngineAnalysis {
+    pub name: String,
+    pub path: String,
+    pub lines: Vec<knightlm_engine::Analysis>,
+    pub error: Option<String>,
+}
+
+/// What the engines say about a position.
+pub async fn analyze(
+    State(state): State<AppState>,
+    Json(body): Json<AnalyzeBody>,
+) -> Result<Json<AnalyzeReply>, ApiError> {
+    let settings = effective(&state).await?;
+    let variant = rbc_db::normalize_variant(body.variant.as_deref());
+    let position = matches!(variant.as_str(), "standard" | "chess960")
+        .then(|| knightlm_core::state::parse_chess(&body.fen).ok())
+        .flatten()
+        .map(|(pos, _)| pos);
+    let game_over = position.as_ref().and_then(game_over);
+    if position.is_some_and(|pos| pos.legal_moves().is_empty()) {
+        return Ok(Json(AnalyzeReply {
+            game_over,
+            engines: Vec::new(),
+        }));
+    }
+    let entries: Vec<Option<&EngineEntry>> = match &body.engines {
+        Engines::Named(name) => vec![Some(configured(&settings, name)?)],
+        // A variant has one engine that plays it; chess has every configured one.
+        Engines::All if variant_uci(&variant).is_none() => settings
+            .engines
+            .iter()
+            .take(ENGINE_SLOTS)
+            .map(Some)
+            .collect(),
+        Engines::All | Engines::Default => vec![None],
+    };
+    if entries.is_empty() {
+        return Err(ApiError::Unavailable(crate::engine_locate::NO_ENGINE));
+    }
+    let engines = entries
+        .into_iter()
+        .map(|entry| choose(&settings, &body.fen, &variant, entry))
+        .collect::<Result<_, _>>()?;
+    let depth = depth(&settings, body.depth);
+    let lines = body.lines.unwrap_or(1).clamp(1, MAX_LINES);
+    let engines = answers(engines, body.fen, depth, lines).await?;
+    Ok(Json(AnalyzeReply { game_over, engines }))
 }
 
 /// The deepest search an engine is asked for, and the most lines.
@@ -137,55 +214,6 @@ fn game_over(pos: &Chess) -> Option<String> {
     }
 }
 
-pub async fn analyze_lines(
-    State(state): State<AppState>,
-    Query(q): Query<LinesQuery>,
-) -> Result<Json<Vec<knightlm_engine::Analysis>>, ApiError> {
-    let settings = effective(&state).await?;
-    let variant = rbc_db::normalize_variant(q.variant.as_deref());
-    let engine = choose(&settings, &q.fen, &variant, None)?;
-    let depth = depth(&settings, q.depth);
-    let lines = q.lines.unwrap_or(3).clamp(1, MAX_LINES);
-    Ok(Json(search(&engine, q.fen, depth, lines).await?))
-}
-
-#[derive(Serialize)]
-pub struct EngineAnalysis {
-    pub name: String,
-    pub path: String,
-    pub lines: Vec<knightlm_engine::Analysis>,
-    pub error: Option<String>,
-}
-
-pub async fn analyze_engines(
-    State(state): State<AppState>,
-    Query(q): Query<LinesQuery>,
-) -> Result<Json<Vec<EngineAnalysis>>, ApiError> {
-    let settings = effective(&state).await?;
-    let variant = rbc_db::normalize_variant(q.variant.as_deref());
-    // A variant has one engine that plays it; chess has every configured one.
-    let entries: Vec<Option<&EngineEntry>> = if variant_uci(&variant).is_some() {
-        vec![None]
-    } else {
-        settings
-            .engines
-            .iter()
-            .take(ENGINE_SLOTS)
-            .map(Some)
-            .collect()
-    };
-    if entries.is_empty() {
-        return Err(ApiError::Unavailable(crate::engine_locate::NO_ENGINE));
-    }
-    let engines = entries
-        .into_iter()
-        .map(|entry| choose(&settings, &q.fen, &variant, entry))
-        .collect::<Result<_, _>>()?;
-    let depth = depth(&settings, q.depth);
-    let lines = q.lines.unwrap_or(3).clamp(1, MAX_LINES);
-    Ok(Json(answers(engines, q.fen, depth, lines).await?))
-}
-
 #[derive(Deserialize)]
 pub struct ReportQuery {
     #[serde(default)]
@@ -302,83 +330,6 @@ pub async fn game_report(
         ));
     }
     Ok(Json(ReportResponse { report }))
-}
-
-#[derive(Deserialize)]
-pub struct AnalyzeBody {
-    pub fen: String,
-    #[serde(default)]
-    pub variant: Option<String>,
-    #[serde(default)]
-    pub depth: Option<u32>,
-}
-
-pub async fn analyze(
-    State(state): State<AppState>,
-    Json(body): Json<AnalyzeBody>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    let settings = effective(&state).await?;
-    let variant = rbc_db::normalize_variant(body.variant.as_deref());
-    let engine = choose(&settings, &body.fen, &variant, None)?;
-    let depth = depth(&settings, body.depth);
-    let best = search(&engine, body.fen, depth, 1)
-        .await?
-        .into_iter()
-        .next()
-        .ok_or_else(|| ApiError::Internal(anyhow::anyhow!("engine returned no analysis")))?;
-    Ok(Json(serde_json::to_value(best)?))
-}
-
-#[derive(Deserialize)]
-pub struct EngineMoveBody {
-    pub fen: String,
-    pub engine: String,
-    #[serde(default)]
-    pub depth: Option<u32>,
-}
-
-#[derive(Serialize)]
-pub struct EngineMove {
-    pub best_move: String,
-    pub score_cp: Option<i32>,
-    pub mate: Option<i32>,
-    pub pv: Vec<String>,
-    pub game_over: Option<String>,
-}
-
-/// One move from a specific configured engine (engine-vs-engine matches).
-pub async fn analyze_engine(
-    State(state): State<AppState>,
-    Json(body): Json<EngineMoveBody>,
-) -> Result<Json<EngineMove>, ApiError> {
-    let settings = effective(&state).await?;
-    let entry = configured(&settings, &body.engine)?;
-    let game_over = knightlm_core::state::parse_chess(&body.fen)
-        .ok()
-        .and_then(|(pos, _)| game_over(&pos));
-    if game_over.is_some() {
-        return Ok(Json(EngineMove {
-            best_move: String::new(),
-            score_cp: None,
-            mate: None,
-            pv: Vec::new(),
-            game_over,
-        }));
-    }
-    let engine = choose(&settings, &body.fen, "standard", Some(entry))?;
-    let depth = depth(&settings, body.depth);
-    let best = search(&engine, body.fen, depth, 1)
-        .await?
-        .into_iter()
-        .next()
-        .ok_or_else(|| ApiError::Internal(anyhow::anyhow!("engine returned no analysis")))?;
-    Ok(Json(EngineMove {
-        best_move: best.best_move,
-        score_cp: best.score_cp,
-        mate: best.mate,
-        pv: best.pv,
-        game_over,
-    }))
 }
 
 /// Stockfish's `UCI_Elo` range; other engines that honour the option clamp

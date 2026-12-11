@@ -7,7 +7,7 @@ mod common;
 use axum::http::StatusCode;
 use common::call;
 use rusty_brick_chess::api::AppState;
-use serde_json::json;
+use serde_json::{Value, json};
 
 const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
@@ -42,39 +42,158 @@ fn scripted_engine(dir: &std::path::Path) -> String {
     path.display().to_string()
 }
 
-/// A state whose default engine is the scripted one, configured as `name`.
-async fn state_with_engine(dir: &std::path::Path, name: &str) -> AppState {
+/// A state whose default engine is the scripted one, configured as each of
+/// `names`.
+async fn state_with_engine(dir: &std::path::Path, names: &[&str]) -> AppState {
     let path = scripted_engine(dir);
     let state = AppState {
         engine_path: Some(path.clone()),
         ..common::state()
     };
+    let entries: Vec<_> = names
+        .iter()
+        .map(|name| json!({"name": name, "path": path}))
+        .collect();
     let (status, body) = call(
         &state,
         "PUT",
         "/api/settings",
-        Some(json!({"engines": [{"name": name, "path": path}]})),
+        Some(json!({ "engines": entries })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     state
 }
 
-/// An engine match plays the engine's own `bestmove`, not the first move of
-/// the line it printed: a strength-limited engine prints its best line and
-/// plays a weaker move.
+async fn analyze(state: &AppState, body: Value) -> (StatusCode, Value) {
+    call(state, "POST", "/api/analyze", Some(body)).await
+}
+
+/// The last command the engine in `dir` was sent that starts with `prefix`.
+fn last_sent(dir: &std::path::Path, prefix: &str) -> String {
+    std::fs::read_to_string(dir.join("engine.log"))
+        .unwrap()
+        .lines()
+        .rfind(|line| line.starts_with(prefix))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// One line is the engine's own `bestmove`, not the first move of the line it
+/// printed: a strength-limited engine prints its best line and plays a weaker
+/// move, and an engine match must get the weaker one.
 #[tokio::test(flavor = "multi_thread")]
 async fn one_line_is_the_engines_own_move() {
     let _turn = ENGINE_TESTS.lock().await;
     let dir = tempfile::tempdir().unwrap();
-    let state = state_with_engine(dir.path(), "Weak").await;
-    let (status, body) = call(
+    let state = state_with_engine(dir.path(), &["Weak"]).await;
+    for engines in [json!("default"), json!({"named": "Weak"})] {
+        let (status, body) = analyze(
+            &state,
+            json!({"fen": START, "depth": 1, "engines": engines}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let lines = &body["engines"][0]["lines"];
+        assert_eq!(lines.as_array().map(Vec::len), Some(1), "{body}");
+        assert_eq!(lines[0]["best_move"], "c2c4", "{body}");
+    }
+}
+
+/// Each way of asking names the engines that answered, in the settings'
+/// order; two entries for one program keep their own names.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_way_of_asking_names_its_engines() {
+    let _turn = ENGINE_TESTS.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let state = state_with_engine(dir.path(), &["First", "Second"]).await;
+    let path = state.engine_path.clone().unwrap();
+    for (engines, names) in [
+        (json!("default"), vec!["First"]),
+        (json!({"named": "Second"}), vec!["Second"]),
+        (json!({"named": path}), vec!["First"]),
+        (json!("all"), vec!["First", "Second"]),
+    ] {
+        let (status, body) = analyze(
+            &state,
+            json!({"fen": START, "depth": 1, "lines": 3, "engines": engines}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{engines}: {body}");
+        assert_eq!(body["game_over"], Value::Null, "{body}");
+        let answered: Vec<_> = body["engines"].as_array().unwrap().iter().collect();
+        let answered_names: Vec<_> = answered.iter().map(|e| e["name"].clone()).collect();
+        assert_eq!(answered_names, names, "{engines}: {body}");
+        for engine in answered {
+            assert_eq!(engine["path"], path.as_str(), "{body}");
+            assert_eq!(engine["error"], Value::Null, "{body}");
+            let first_moves: Vec<_> = engine["lines"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|line| line["best_move"].clone())
+                .collect();
+            assert_eq!(first_moves, ["e2e4", "d2d4", "g1f3"], "{body}");
+        }
+    }
+    let (status, body) = analyze(
         &state,
-        "POST",
-        "/api/analyze/engine",
-        Some(json!({"fen": START, "engine": "Weak", "depth": 1})),
+        json!({"fen": START, "engines": {"named": "Nobody"}}),
     )
     .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"], "unknown engine Nobody");
+}
+
+/// Depth is the one asked for, else the saved one, within 1 to 30; lines are
+/// one unless asked, within 1 to 8.
+#[tokio::test(flavor = "multi_thread")]
+async fn depth_and_lines_are_clamped() {
+    let _turn = ENGINE_TESTS.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let state = state_with_engine(dir.path(), &["Engine"]).await;
+    let (status, _) = call(&state, "PUT", "/api/settings", Some(json!({"depth": 7}))).await;
+    assert_eq!(status, StatusCode::OK);
+    for (asked, depth, multipv) in [
+        (json!({}), "go depth 7", "setoption name MultiPV value 1"),
+        (
+            json!({"depth": 99, "lines": 99}),
+            "go depth 30",
+            "setoption name MultiPV value 8",
+        ),
+        (
+            json!({"depth": 0, "lines": 0}),
+            "go depth 1",
+            "setoption name MultiPV value 1",
+        ),
+    ] {
+        let mut body = json!({ "fen": START });
+        body.as_object_mut()
+            .unwrap()
+            .extend(asked.as_object().unwrap().clone());
+        let (status, reply) = analyze(&state, body).await;
+        assert_eq!(status, StatusCode::OK, "{asked}: {reply}");
+        assert_eq!(last_sent(dir.path(), "go "), depth, "{asked}");
+        assert_eq!(
+            last_sent(dir.path(), "setoption name MultiPV"),
+            multipv,
+            "{asked}"
+        );
+    }
+}
+
+/// Too little material to mate ends the game, and Analysis still shows what
+/// the engine says.
+#[tokio::test(flavor = "multi_thread")]
+async fn too_little_material_still_gets_its_lines() {
+    let _turn = ENGINE_TESTS.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let state = state_with_engine(dir.path(), &["Engine"]).await;
+    let (status, body) = analyze(&state, json!({"fen": "8/8/8/8/8/8/8/K6k w - - 0 1"})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["best_move"], "c2c4", "{body}");
+    assert_eq!(body["game_over"], "insufficient material", "{body}");
+    assert_eq!(
+        body["engines"][0]["lines"][0]["best_move"], "c2c4",
+        "{body}"
+    );
 }

@@ -53,7 +53,7 @@ with open(${JSON.stringify(path + ".uci")}, "ab", buffering=0) as log:
     window.engineResponses = [];
     window.fetch = async (...args) => {
       const request = args[0] instanceof Request ? args[0].clone() : new Request(...args);
-      if (new URL(request.url).pathname !== "/api/analyze/engine") return original(...args);
+      if (new URL(request.url).pathname !== "/api/analyze") return original(...args);
       window.engineRequests.push(await request.json());
       const index = window.engineRequests.length;
       const response = await original(...args);
@@ -70,8 +70,8 @@ with open(${JSON.stringify(path + ".uci")}, "ab", buffering=0) as log:
     throw error;
   }
   const requests = await evaluate("window.engineRequests");
-  if (requests[0].fen !== start || requests[0].engine !== paths[0] ||
-      requests[1].engine !== paths[1] || !requests[1].fen.includes(" b ") ||
+  if (requests[0].fen !== start || requests[0].engines?.named !== paths[0] ||
+      requests[1].engines?.named !== paths[1] || !requests[1].fen.includes(" b ") ||
       !requests.every(request => request.depth === 4)) throw new Error("wrong engine, FEN, or depth");
   for (const [index, path] of paths.entries()) {
     const uci = readFileSync(path + ".uci", "utf8");

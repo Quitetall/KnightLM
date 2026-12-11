@@ -51,7 +51,7 @@ withBrowser(async ({ command, evaluate, click, setField, view, clickSquare, watc
   if (whiteRequest?.depth !== 5 || whiteRequest?.fen !== waiting) throw new Error("engine settings or requested position changed");
   await release(analyze);
   await waitFor(async () => (await fen())?.includes(" w ") && await fen() !== waiting, "black engine reply did not apply");
-  await waitFor(async () => !!(await calls())[0].response?.best_move, "black engine returned no legal reply");
+  await waitFor(async () => !!(await calls())[0].response?.engines?.[0]?.lines?.[0]?.best_move, "black engine returned no legal reply");
 
   await toggle(false);
   await load();

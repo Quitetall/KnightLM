@@ -235,30 +235,33 @@ async fn recognition_without_the_model_is_unavailable() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
 }
 
-/// Every engine route checks the position before it starts an engine; the
-/// configured engine here does not exist, so reaching it would fail as 500.
+/// Every way of asking the engines checks the position before it starts an
+/// engine; the configured engine here does not exist, so reaching it would
+/// answer with its error instead.
 #[tokio::test]
-async fn every_engine_route_refuses_a_bad_position_first() {
+async fn every_way_of_asking_refuses_a_bad_position_first() {
     let mut state = state();
     state.engine_path = Some("/nonexistent/engine".into());
     let (status, body) = call(
         &state,
         "POST",
-        "/api/analyze/engine",
-        Some(json!({"fen": "not a position", "engine": "Stockfish"})),
+        "/api/analyze",
+        Some(json!({"fen": "not a position", "engines": {"named": "Stockfish"}})),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body["error"].as_str().unwrap().contains("not a valid FEN"));
     let (status, body) = call(
         &state,
-        "GET",
-        "/api/analyze/engines?fen=8/8/8/8/8/8/8/K6k%20w%20-%20-%200%201%0Aquit",
-        None,
+        "POST",
+        "/api/analyze",
+        Some(json!({"fen": "8/8/8/8/8/8/8/K6k w - - 0 1\nquit", "engines": "all"})),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 }
+
+const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
 #[tokio::test]
 async fn a_variant_needs_only_the_variant_engine() {
@@ -271,18 +274,58 @@ async fn a_variant_needs_only_the_variant_engine() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR%20w%20KQkq%20-%200%201";
     let (status, body) = call(
         &state,
-        "GET",
-        &format!("/api/analyze/engines?fen={start}&variant=atomic&depth=1"),
-        None,
+        "POST",
+        "/api/analyze",
+        Some(json!({"fen": START, "variant": "atomic", "depth": 1, "engines": "all"})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body[0]["name"], "Variant engine", "{body}");
-    assert_eq!(body[0]["path"], "/nonexistent/fairy", "{body}");
-    assert!(body[0]["error"].is_string(), "{body}");
+    let engines = &body["engines"];
+    assert_eq!(engines[0]["name"], "Variant engine", "{body}");
+    assert_eq!(engines[0]["path"], "/nonexistent/fairy", "{body}");
+    assert!(engines[0]["error"].is_string(), "{body}");
+}
+
+/// No engine to ask is the server's state, not the caller's mistake; an
+/// engine that fails is its own entry's error.
+#[tokio::test]
+async fn without_an_engine_the_answer_says_so() {
+    let state = state();
+    for (variant, engines) in [
+        ("standard", json!("default")),
+        ("standard", json!("all")),
+        ("atomic", json!("default")),
+    ] {
+        let (status, body) = call(
+            &state,
+            "POST",
+            "/api/analyze",
+            Some(json!({"fen": START, "variant": variant, "engines": engines})),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{variant} {engines}: {body}"
+        );
+    }
+    let state = rusty_brick_chess::api::AppState {
+        engine_path: Some("/nonexistent/engine".into()),
+        ..state
+    };
+    let (status, body) = call(
+        &state,
+        "POST",
+        "/api/analyze",
+        Some(json!({"fen": START, "depth": 1})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["engines"][0]["path"], "/nonexistent/engine", "{body}");
+    assert_eq!(body["engines"][0]["lines"], json!([]), "{body}");
+    assert!(body["engines"][0]["error"].is_string(), "{body}");
 }
 
 #[tokio::test]

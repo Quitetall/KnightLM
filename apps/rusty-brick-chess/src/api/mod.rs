@@ -569,21 +569,22 @@ mod tests {
             .await
             .unwrap();
         let _long_jobs = ENGINES.acquire_many(ENGINE_SLOTS as u32 - 1).await.unwrap();
-        let query = LinesQuery {
+        let body = AnalyzeBody {
             fen: knightlm_core::state::START_FEN.into(),
             variant: None,
             depth: Some(1),
             lines: Some(1),
+            engines: Engines::All,
         };
-        let Json(answers) = tokio::time::timeout(
+        let Json(reply) = tokio::time::timeout(
             std::time::Duration::from_secs(20),
-            analyze_engines(State(state), Query(query)),
+            analyze(State(state), Json(body)),
         )
         .await
         .expect("all engines waited for every slot at once")
         .unwrap();
-        assert_eq!(answers.len(), 4);
-        for answer in answers {
+        assert_eq!(reply.engines.len(), 4);
+        for answer in reply.engines {
             assert_eq!(answer.error, None, "{}", answer.name);
             assert_eq!(answer.lines[0].best_move, "e2e4");
         }

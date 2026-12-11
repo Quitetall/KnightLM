@@ -332,8 +332,15 @@ pub(crate) fn fetch_lines(
             return;
         }
         spawn_local(async move {
-            let depth = settings_depth.get_untracked();
-            match api::engine_lines(&position.fen, depth, 3, &position.variant).await {
+            let body = api::AnalyzeBody {
+                fen: &position.fen,
+                variant: &position.variant,
+                depth: settings_depth.get_untracked(),
+                lines: 3,
+                engines: api::Engines::Default,
+            };
+            let reply = api::ask_engines(&body).await;
+            match reply.and_then(api::AnalyzeReply::lines) {
                 Ok(l) if analysis_position.get_untracked() == position => lines.set(l),
                 Err(e) if analysis_position.get_untracked() == position => status.set(e),
                 _ => {}
@@ -359,8 +366,15 @@ pub(crate) fn fetch_engine_lines(
         }
         engine_results.set(Vec::new());
         spawn_local(async move {
-            let depth = settings_depth.get_untracked();
-            match api::analyze_engines(&position.fen, depth, 3, &position.variant).await {
+            let body = api::AnalyzeBody {
+                fen: &position.fen,
+                variant: &position.variant,
+                depth: settings_depth.get_untracked(),
+                lines: 3,
+                engines: api::Engines::All,
+            };
+            let reply = api::ask_engines(&body).await;
+            match reply.and_then(api::AnalyzeReply::answers) {
                 Ok(list) if analysis_position.get_untracked() == position => {
                     engine_results.set(list)
                 }
