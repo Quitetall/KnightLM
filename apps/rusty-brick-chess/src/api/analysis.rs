@@ -320,10 +320,6 @@ pub async fn game_report(
     Ok(Json(ReportResponse { report }))
 }
 
-/// Stockfish's `UCI_Elo` range; other engines that honour the option clamp
-/// it themselves.
-pub(crate) const ENGINE_ELO_MIN: u32 = 1320;
-pub(crate) const ENGINE_ELO_MAX: u32 = 3190;
 /// Depth cap for a strength-limited opponent: a weakened engine gains
 /// nothing from a deep search and should answer quickly.
 const LIMITED_DEPTH: u32 = 14;
@@ -335,7 +331,8 @@ pub(crate) fn strength_options(elo: Option<u32>) -> Vec<(String, String)> {
             ("UCI_LimitStrength".into(), "true".into()),
             (
                 "UCI_Elo".into(),
-                elo.clamp(ENGINE_ELO_MIN, ENGINE_ELO_MAX).to_string(),
+                elo.clamp(rbc_wire::ENGINE_ELO_MIN, rbc_wire::ENGINE_ELO_MAX)
+                    .to_string(),
             ),
         ],
         None => Vec::new(),

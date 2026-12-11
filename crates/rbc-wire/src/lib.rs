@@ -10,6 +10,7 @@ mod analysis;
 mod boards;
 mod dock;
 mod games;
+mod play;
 mod runtime;
 mod settings;
 mod studies;
@@ -22,6 +23,10 @@ pub use dock::{Arrow, Circle, ClientAction, DEFAULT_COLOR, DockReply};
 pub use games::{
     Annotation, Collection, Continuation, EvalRow, EventRow, Explorer, Game, PlayerRow,
     QueryResponse, Stats,
+};
+pub use play::{
+    ENGINE_ELO_MAX, ENGINE_ELO_MIN, LAMU_KNIGHTLM_MODEL, LAMU_PROVIDER, TEST_BOT_MODEL,
+    TEST_BOT_PROVIDER,
 };
 pub use runtime::{BaseModel, Code, Phase, PythonInfo, RuntimeMode, RuntimeStatus};
 pub use settings::{EngineEntry, Settings, SettingsInput, UI_LOOKS};

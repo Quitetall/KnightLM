@@ -150,7 +150,7 @@ pub async fn model_match_move(
     let options = options.map(|Json(options)| options);
     let longer =
         options.as_ref().is_some_and(|options| options.thinking) && policy.request_reasoning;
-    let lamu = seat.provider == rbc_ai::provider::LAMU_PROVIDER;
+    let lamu = seat.provider == rbc_wire::LAMU_PROVIDER;
     let knightlm = rbc_ai::provider::is_lamu_knightlm(&seat);
     let native_thinking = longer && lamu && !knightlm;
     let sampled = longer && knightlm;

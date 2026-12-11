@@ -37,12 +37,8 @@ pub mod test_bot;
 
 pub use knightlm_serve::{KnightLmServeProvider, SERVE_MODEL, SERVE_PROVIDER};
 pub use openai::OpenAiProvider;
-pub use test_bot::{TEST_BOT_PROVIDER, TestBotProvider, is_test_bot};
-
-/// The seat provider id of the LAMU runtime on this machine.
-pub const LAMU_PROVIDER: &str = "local:LAMU";
-/// The model id LAMU serves the KnightLM checkpoint under.
-pub const LAMU_KNIGHTLM_MODEL: &str = "knightlm-smolvlm-500m";
+use rbc_wire::{LAMU_KNIGHTLM_MODEL, LAMU_PROVIDER};
+pub use test_bot::{TestBotProvider, is_test_bot};
 
 /// Whether a seat is KnightLM served by LAMU rather than by its own move server.
 pub fn is_lamu_knightlm(model: &ModelRef) -> bool {

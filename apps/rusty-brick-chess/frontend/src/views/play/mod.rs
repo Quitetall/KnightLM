@@ -299,7 +299,7 @@ impl Models {
             }
             "lamu" => {
                 ai_api::manage_lamu_model("load", LAMU_KNIGHTLM).await?;
-                Ok(model_seat("local:LAMU", LAMU_KNIGHTLM))
+                Ok(model_seat(LAMU_PROVIDER, LAMU_KNIGHTLM))
             }
             "default" if !default_model.trim().is_empty() => Ok(model_seat("local", "assistant")),
             other => {

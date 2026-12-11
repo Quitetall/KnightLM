@@ -5,15 +5,10 @@
 use serde_json::{Value, json};
 
 pub use crate::model::START_FEN;
-/// The built-in test bot: random legal moves, always available.
-pub const BOT_PROVIDER: &str = "local:rbc-test-bot";
-pub const BOT_MODEL: &str = "rbc-test-bot";
-/// KnightLM as served by a running LAMU.
-pub const LAMU_KNIGHTLM: &str = "knightlm-smolvlm-500m";
-
-/// Stockfish's `UCI_Elo` range; the server clamps to the same bounds.
-pub const ELO_MIN: u32 = 1320;
-pub const ELO_MAX: u32 = 3190;
+pub use rbc_wire::{
+    ENGINE_ELO_MAX as ELO_MAX, ENGINE_ELO_MIN as ELO_MIN, LAMU_KNIGHTLM_MODEL as LAMU_KNIGHTLM,
+    LAMU_PROVIDER, TEST_BOT_MODEL as BOT_MODEL, TEST_BOT_PROVIDER as BOT_PROVIDER,
+};
 pub const ELO_DEFAULT: u32 = 1500;
 
 /// Who sits across the board.
@@ -118,7 +113,7 @@ pub fn match_config(
 
 /// A seat's name on a player bar.
 pub fn seat_name(seat: &Value) -> String {
-    if seat["provider"] == "local:LAMU" && seat["model"] == LAMU_KNIGHTLM {
+    if seat["provider"] == LAMU_PROVIDER && seat["model"] == LAMU_KNIGHTLM {
         return "KnightLM".into();
     }
     match seat["kind"].as_str() {
@@ -367,7 +362,7 @@ mod tests {
         assert_eq!(seat_detail(&engine_seat(1500)), "Engine, about 1500 Elo");
         assert_eq!(seat_name(&model_seat(BOT_PROVIDER, BOT_MODEL)), "Test bot");
         assert_eq!(
-            seat_name(&model_seat("local:LAMU", LAMU_KNIGHTLM)),
+            seat_name(&model_seat(LAMU_PROVIDER, LAMU_KNIGHTLM)),
             "KnightLM"
         );
         assert_eq!(

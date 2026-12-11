@@ -5,6 +5,7 @@
 //! its chat is a short canned reply that says so. The app labels it as a test bot everywhere
 //! and never presents it as KnightLM.
 
+use rbc_wire::TEST_BOT_PROVIDER;
 use serde_json::{Value, json};
 
 use crate::protocol::{ErrorInfo, StopReason, ToolCall, TurnRole, Usage};
@@ -12,8 +13,6 @@ use crate::provider::{
     Cancellation, CompletionRequest, CompletionResponse, Provider, ProviderEvent, error, error_code,
 };
 
-/// The seat provider id of the test bot.
-pub const TEST_BOT_PROVIDER: &str = "local:rbc-test-bot";
 /// The `knightlm.manifest_hash` it reports, so a record never reads as a model's.
 pub const TEST_BOT_MANIFEST: &str = "rbc-test-bot";
 /// The `knightlm.path` it reports.

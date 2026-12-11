@@ -81,7 +81,7 @@ pub(super) fn provider_for(
             .map_err(|error| error.message)?;
         return Ok(Box::new(provider));
     }
-    let local_move = move_only && seat.provider == rbc_ai::provider::LAMU_PROVIDER;
+    let local_move = move_only && seat.provider == rbc_wire::LAMU_PROVIDER;
     let config = rbc_ai::provider::ProviderConfig::openai_compatible(
         url,
         "openai_compatible",

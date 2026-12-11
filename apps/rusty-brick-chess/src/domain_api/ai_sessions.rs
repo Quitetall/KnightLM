@@ -302,11 +302,11 @@ async fn run_ai_turn(
     {
         model.model = id.to_owned();
     }
-    let knightlm = model.model == rbc_ai::provider::LAMU_KNIGHTLM_MODEL;
+    let knightlm = model.model == rbc_wire::LAMU_KNIGHTLM_MODEL;
     let url = if knightlm {
         // Picking the KnightLM model id routes an Assistant session to LAMU,
         // whatever provider it had.
-        model.provider = rbc_ai::provider::LAMU_PROVIDER.into();
+        model.provider = rbc_wire::LAMU_PROVIDER.into();
         let base = crate::lamu_runtime::ensure_runtime(&state.lamu_child)
             .await
             .map_err(crate::lamu_runtime::upstream)?;
