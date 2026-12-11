@@ -2,7 +2,7 @@ use super::*;
 use crate::api::lock;
 use rbc_wire::{
     AiTurnReplayed, AiTurnSent, CompileContext, ContextSummary, CreateAiSession, RenameAiSession,
-    SendAiTurn, SetAiTarget,
+    ReplayQuery, SendAiTurn, SetAiTarget,
 };
 
 fn default_json_object() -> String {
@@ -547,15 +547,10 @@ fn history_messages(
     messages
 }
 
-#[derive(Deserialize, Default)]
-pub struct ReplayPosition {
-    pub fen: Option<String>,
-}
-
 pub async fn replay_ai_turn(
     State(state): State<AppState>,
     Path((id, seq)): Path<(String, i64)>,
-    Query(position): Query<ReplayPosition>,
+    Query(position): Query<ReplayQuery>,
 ) -> Result<Json<AiTurnReplayed>, ApiError> {
     let (turn, compiled) = state
         .with_db(move |db| {

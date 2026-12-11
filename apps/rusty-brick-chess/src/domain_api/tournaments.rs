@@ -244,18 +244,13 @@ pub async fn tournament_action(
                             black: tournament_seat(&pairing.black),
                             ..MatchConfig::default()
                         })?;
-                        let config = game.config();
+                        let config = game.config().clone();
                         let id = match_id.clone();
-                        let white = serde_json::to_string(&config.white)?;
-                        let black = serde_json::to_string(&config.black)?;
-                        let config = serde_json::to_string(config)?;
                         let snapshot = serde_json::to_string(&game.snapshot())?;
                         let pgn = game.pgn();
                         let inserted = state
                             .with_db(move |db| {
-                                db.ensure_tournament_match(
-                                    &id, &white, &black, &config, &snapshot, &pgn,
-                                )
+                                db.ensure_tournament_match(&id, &config, &snapshot, &pgn)
                             })
                             .await?;
                         if inserted {

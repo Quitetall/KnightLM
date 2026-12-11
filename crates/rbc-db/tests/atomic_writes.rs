@@ -664,6 +664,30 @@ fn cards_are_not_kept_for_a_repertoire_deleted_meanwhile() {
     assert_eq!(orphans, 0);
 }
 
+/// A study deleted just as a comparison with it is stored: the comparison is
+/// refused, not stored naming a study that is gone.
+#[test]
+fn a_comparison_is_not_stored_for_a_study_deleted_meanwhile() {
+    let scratch = Scratch::new("compare");
+    let path = scratch.0.join("s.db");
+    let path = path.to_str().unwrap();
+    let db = Db::open(path).unwrap();
+    let [left, right] = ["Old", "New"].map(|title| db.create_study(title, "").unwrap().id);
+    let deleted = right.clone();
+    let scope = rbc_wire::CompareScope { left, right };
+    let mut stored = Ok(());
+    meanwhile(
+        &db,
+        path,
+        "BEGIN",
+        move |other| other.delete_study(&deleted),
+        || stored = db.set_compare_scope(&scope),
+    )
+    .unwrap();
+    assert!(stored.is_err(), "the comparison was stored");
+    assert_eq!(db.compare_scope().unwrap(), None);
+}
+
 /// One panic must not take the database down for every later call, and the write
 /// it interrupted must not survive.
 #[test]

@@ -35,20 +35,10 @@ pub async fn create_match(
     // A timed match starts its clock when it is created, not on the first move:
     // otherwise the side to move would think for free. An untimed one ignores it.
     game.tick(now_ms());
-    let config_json = serde_json::to_string(&body.config)?;
-    let white_json = serde_json::to_string(&body.config.white)?;
-    let black_json = serde_json::to_string(&body.config.black)?;
     let (state_json, pgn) = (serde_json::to_string(&game.snapshot())?, game.pgn());
     let row = state
         .with_db(move |db| {
-            db.create_ai_match(
-                body.session_id.as_deref(),
-                &white_json,
-                &black_json,
-                &config_json,
-                &state_json,
-                &pgn,
-            )
+            db.create_ai_match(body.session_id.as_deref(), &body.config, &state_json, &pgn)
         })
         .await?;
     Ok(Json(match_payload(&row.id, &game)))

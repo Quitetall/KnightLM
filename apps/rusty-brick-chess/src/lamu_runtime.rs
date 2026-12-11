@@ -6,6 +6,7 @@ use anyhow::{Context, Result, anyhow, ensure};
 use axum::Json;
 use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{HeaderMap, header::HOST, uri::Authority};
+use rbc_wire::LamuAction;
 use serde_json::{Value, json};
 
 use crate::api::{ApiError, AppState};
@@ -125,33 +126,6 @@ pub(crate) async fn knightlm_move_endpoint(child: &Mutex<Option<Child>>) -> Resu
     .context("KnightLM backend lookup failed")?
 }
 
-/// What a request may ask LAMU to do with a model.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ModelAction {
-    Load,
-    Unload,
-}
-
-impl ModelAction {
-    fn parse(action: &str) -> Option<Self> {
-        match action {
-            "load" => Some(Self::Load),
-            "unload" => Some(Self::Unload),
-            _ => None,
-        }
-    }
-}
-
-/// The word LAMU's admin route uses.
-impl std::fmt::Display for ModelAction {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Load => "load",
-            Self::Unload => "unload",
-        })
-    }
-}
-
 /// Whether a request came from this computer and was addressed to it. This
 /// local app has no remote administrator. The socket alone is not enough: a
 /// browser page reached through DNS rebinding connects over loopback with a
@@ -181,12 +155,12 @@ pub(crate) async fn manage_model(
     if !from_this_computer(peer.ip(), host) {
         return Err(ApiError::Unauthorized);
     }
-    let action = ModelAction::parse(&action)
+    let action = LamuAction::parse(&action)
         .filter(|_| !selection.model.trim().is_empty())
         .ok_or_else(|| ApiError::BadRequest("choose one LAMU model to load or unload".into()))?;
     let base = match action {
-        ModelAction::Load => ensure_runtime(&state.lamu_child).await.map_err(upstream)?,
-        ModelAction::Unload => base_url()?,
+        LamuAction::Load => ensure_runtime(&state.lamu_child).await.map_err(upstream)?,
+        LamuAction::Unload => base_url()?,
     };
     crate::api::blocking(move || {
         model_action(&base, action, &selection.model)
@@ -196,7 +170,8 @@ pub(crate) async fn manage_model(
     .await?
 }
 
-fn model_action(base: &str, action: ModelAction, model: &str) -> Result<Value> {
+fn model_action(base: &str, action: LamuAction, model: &str) -> Result<Value> {
+    let word = action.as_str();
     let agent: ureq::Agent = crate::net::config(Duration::from_secs(10))
         .http_status_as_error(false)
         .max_redirects(0)
@@ -205,19 +180,19 @@ fn model_action(base: &str, action: ModelAction, model: &str) -> Result<Value> {
     // An untimed chess game needs a short context. Keep the KV cache small
     // enough for larger opponents to fit alongside the desktop.
     let request = match action {
-        ModelAction::Load => json!({ "model": model, "context": 8192 }),
-        ModelAction::Unload => json!({ "model": model }),
+        LamuAction::Load => json!({ "model": model, "context": 8192 }),
+        LamuAction::Unload => json!({ "model": model }),
     };
     let mut response = agent
-        .post(format!("{base}/admin/models/{action}"))
+        .post(format!("{base}/admin/models/{word}"))
         .send_json(request)
-        .with_context(|| format!("could not reach LAMU to {action} {model}"))?;
+        .with_context(|| format!("could not reach LAMU to {word} {model}"))?;
     let status = response.status();
     let result: Value = response
         .body_mut()
         .read_json()
-        .with_context(|| format!("LAMU returned HTTP {status} while trying to {action} {model}"))?;
-    let already_unloaded = action == ModelAction::Unload && result["error"]["code"] == "not_loaded";
+        .with_context(|| format!("LAMU returned HTTP {status} while trying to {word} {model}"))?;
+    let already_unloaded = action == LamuAction::Unload && result["error"]["code"] == "not_loaded";
     ensure!(
         status.is_success() || already_unloaded,
         "{}",
@@ -225,7 +200,7 @@ fn model_action(base: &str, action: ModelAction, model: &str) -> Result<Value> {
             .as_str()
             .unwrap_or("LAMU refused the model operation")
     );
-    if action == ModelAction::Load && status.as_u16() == 202 {
+    if action == LamuAction::Load && status.as_u16() == 202 {
         let deadline = std::time::Instant::now() + Duration::from_secs(120);
         loop {
             let mut response = agent.get(format!("{base}/models")).call()?;
@@ -251,12 +226,12 @@ fn model_action(base: &str, action: ModelAction, model: &str) -> Result<Value> {
             std::thread::sleep(Duration::from_millis(500));
         }
     }
-    Ok(json!({ "model": model, "loaded": action == ModelAction::Load }))
+    Ok(json!({ "model": model, "loaded": action == LamuAction::Load }))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ModelAction, from_this_computer};
+    use super::from_this_computer;
 
     #[test]
     fn only_this_computer_addressed_by_a_local_name_may_manage_models() {
@@ -283,15 +258,5 @@ mod tests {
         }
         let remote = std::net::IpAddr::from([192, 168, 1, 2]);
         assert!(!from_this_computer(remote, Some("localhost:3000")));
-    }
-
-    #[test]
-    fn an_action_is_load_or_unload() {
-        assert_eq!(ModelAction::parse("load"), Some(ModelAction::Load));
-        assert_eq!(ModelAction::parse("unload"), Some(ModelAction::Unload));
-        for unknown in ["", "Load", "delete", "load "] {
-            assert!(ModelAction::parse(unknown).is_none(), "{unknown}");
-        }
-        assert_eq!(ModelAction::Unload.to_string(), "unload");
     }
 }

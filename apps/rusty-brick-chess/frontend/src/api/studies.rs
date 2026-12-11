@@ -2,10 +2,7 @@
 
 use super::*;
 
-pub use rbc_wire::{
-    BoardDiff, Chapter as ChapterInfo, DiffReport, Study as StudyInfo,
-    StudyProgress as StudyProgressInfo, StudyVersion as StudyVersionInfo,
-};
+pub use rbc_wire::{BoardDiff, Chapter, DiffReport, Study, StudyProgress, StudyVersion};
 use rbc_wire::{
     CompareMarkdown, CompareQuery, CompareScope, CreateChapter, CreateStudy, NewChapterBoard,
     PrimaryBoard, ProgressQuery, PublishStudy, ReorderChapters, ScopeState, SetProgress,
@@ -16,11 +13,11 @@ use rbc_wire::{
 /// saved ones.
 const PROGRESS_USER: &str = "you";
 
-pub async fn list_studies() -> Result<Vec<StudyInfo>, String> {
+pub async fn list_studies() -> Result<Vec<Study>, String> {
     get("/api/studies").json().await
 }
 
-pub async fn create_study(title: &str, description_md: &str) -> Result<StudyInfo, String> {
+pub async fn create_study(title: &str, description_md: &str) -> Result<Study, String> {
     let body = CreateStudy {
         title: title.into(),
         description_md: description_md.into(),
@@ -28,7 +25,7 @@ pub async fn create_study(title: &str, description_md: &str) -> Result<StudyInfo
     post("/api/studies", &body).json().await
 }
 
-pub async fn list_chapters(study_id: &str) -> Result<Vec<ChapterInfo>, String> {
+pub async fn list_chapters(study_id: &str) -> Result<Vec<Chapter>, String> {
     get(&format!("/api/studies/{study_id}/chapters"))
         .json()
         .await
@@ -132,7 +129,7 @@ pub async fn update_study(
     study_id: &str,
     title: Option<&str>,
     description_md: Option<&str>,
-) -> Result<StudyInfo, String> {
+) -> Result<Study, String> {
     let body = UpdateStudy {
         title: title.map(str::to_owned),
         description_md: description_md.map(str::to_owned),
@@ -142,7 +139,7 @@ pub async fn update_study(
 }
 
 /// Replace a study's tags.
-pub async fn update_study_tags(study_id: &str, tags: &[String]) -> Result<StudyInfo, String> {
+pub async fn update_study_tags(study_id: &str, tags: &[String]) -> Result<Study, String> {
     let body = UpdateStudy {
         tags: Some(tags.to_vec()),
         ..UpdateStudy::default()
@@ -150,10 +147,7 @@ pub async fn update_study_tags(study_id: &str, tags: &[String]) -> Result<StudyI
     put(&format!("/api/studies/{study_id}"), &body).json().await
 }
 
-pub async fn publish_study(
-    study_id: &str,
-    expected_version: i64,
-) -> Result<StudyVersionInfo, String> {
+pub async fn publish_study(study_id: &str, expected_version: i64) -> Result<StudyVersion, String> {
     post(
         &format!("/api/studies/{study_id}/publish"),
         &PublishStudy { expected_version },
@@ -163,7 +157,7 @@ pub async fn publish_study(
 }
 
 #[expect(dead_code, reason = "the Study page has no Copy button yet")]
-pub async fn copy_study(study_id: &str) -> Result<StudyInfo, String> {
+pub async fn copy_study(study_id: &str) -> Result<Study, String> {
     post_empty(&format!("/api/studies/{study_id}/copy"))
         .json()
         .await
@@ -185,7 +179,7 @@ fn chapter_key(study_id: &str) -> String {
     format!("rbc.study.{study_id}.chapter")
 }
 
-pub async fn study_progress(study_id: &str) -> Result<Vec<StudyProgressInfo>, String> {
+pub async fn study_progress(study_id: &str) -> Result<Vec<StudyProgress>, String> {
     let query = ProgressQuery {
         user: PROGRESS_USER.into(),
     };

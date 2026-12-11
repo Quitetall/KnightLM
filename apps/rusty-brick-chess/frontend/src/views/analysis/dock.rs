@@ -2,6 +2,7 @@
 //! console on one of your engines.
 
 use crate::i18n;
+use crate::model::Dock;
 use crate::views::{AppState, DockState, SettingsState};
 use leptos::prelude::*;
 
@@ -9,23 +10,20 @@ pub(super) fn dock(ctx: AppState) -> impl IntoView {
     let dock = ctx.dock.dock;
     let language = ctx.settings.language;
     move || {
-        let kind = dock.get();
-        if kind.is_empty() {
-            return None;
-        }
+        let kind = dock.get()?;
         Some(view! {
             <div class="engine-dock">
                 <div class="dock-head">
                     <div class="dock-tabs">
                         <button
-                            class=if kind == "ai" { "dock-tab active" } else { "dock-tab" }
-                            on:click=move |_| dock.set("ai".into())
+                            class=if kind == Dock::Chat { "dock-tab active" } else { "dock-tab" }
+                            on:click=move |_| dock.set(Some(Dock::Chat))
                         >
                             {move || i18n::t(&language.get(), "analysis.ai")}
                         </button>
                         <button
-                            class=if kind == "console" { "dock-tab active" } else { "dock-tab" }
-                            on:click=move |_| dock.set("console".into())
+                            class=if kind == Dock::Console { "dock-tab active" } else { "dock-tab" }
+                            on:click=move |_| dock.set(Some(Dock::Console))
                         >
                             {move || i18n::t(&language.get(), "analysis.console")}
                         </button>
@@ -33,12 +31,15 @@ pub(super) fn dock(ctx: AppState) -> impl IntoView {
                     <button
                         class="dock-close"
                         aria-label={move || i18n::t(&language.get(), "analysis.close_panel")}
-                        on:click=move |_| dock.set(String::new())
+                        on:click=move |_| dock.set(None)
                     >
                         "×"
                     </button>
                 </div>
-                {if kind == "ai" { chat(ctx).into_any() } else { console(ctx).into_any() }}
+                {match kind {
+                    Dock::Chat => chat(ctx).into_any(),
+                    Dock::Console => console(ctx).into_any(),
+                }}
             </div>
         })
     }

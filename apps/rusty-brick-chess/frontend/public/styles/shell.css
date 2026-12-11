@@ -382,7 +382,10 @@ kbd {
 .analysis .an-tab[aria-selected="true"], .practice-controls .practice-modes button.mode.active { color: var(--ink); border-bottom-color: var(--live); }
 .an-pane[hidden] { display: none; }
 .an-pane:not([hidden]) { display: flex; flex-direction: column; gap: .6rem; }
-.an-pane + .an-pane:not([hidden]) { margin-top: .4rem; }
+/* The Board editor and Annotation sections start the second half of their
+   tab, so a wider break sets them off from the sections above. */
+.analysis .an-pane[data-pane="tools"] > .muted + .panel-sub,
+.analysis .an-pane[data-pane="notes"] > .panel-sub:not(:first-child) { margin-top: 1.1rem; }
 .analysis .line { padding: .1rem 0; }
 .analysis .line .preview-engine-line { background: transparent; border-color: transparent; padding: .3rem .45rem; }
 .analysis .line .preview-engine-line:hover,

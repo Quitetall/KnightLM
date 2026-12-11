@@ -52,7 +52,7 @@ impl Setup {
                 stored["elo"]
                     .as_u64()
                     .map_or(ELO_DEFAULT, |elo| elo as u32)
-                    .clamp(ELO_MIN, ELO_MAX),
+                    .clamp(ENGINE_ELO_MIN, ENGINE_ELO_MAX),
             ),
             time: RwSignal::new(time),
             color: RwSignal::new(color),
@@ -196,7 +196,7 @@ pub(super) fn setup_panel(play: Play) -> impl IntoView {
                             {move || i18n::tf(&language.get(), "play.strength", &[("elo", setup.elo.get().to_string())])}
                         </label>
                         <input id="play-elo" type="range" class="play-elo"
-                            min=ELO_MIN max=ELO_MAX step="10"
+                            min=ENGINE_ELO_MIN max=ENGINE_ELO_MAX step="10"
                             prop:value=move || setup.elo.get().to_string()
                             on:input=move |event| setup.elo.set(event_target_value(&event).parse().unwrap_or(ELO_DEFAULT))
                             on:change=move |_| save() />
@@ -240,12 +240,10 @@ fn recent_games(play: Play) -> impl IntoView {
                         return view! { <li class="hint">{move || i18n::t(&language.get(), "play.empty")}</li> }.into_any();
                     }
                     rows.into_iter().take(12).map(|row| {
-                        let seat = |json: &str| {
-                            serde_json::from_str::<Player>(json)
-                                .map(|seat| seat_name(&seat))
-                                .unwrap_or_default()
+                        let seat = |seat: &Option<Player>| {
+                            seat.as_ref().map(seat_name).unwrap_or_default()
                         };
-                        let label = format!("{} vs {}", seat(&row.white_json), seat(&row.black_json));
+                        let label = format!("{} vs {}", seat(&row.white), seat(&row.black));
                         let ended = row.ended.is_some();
                         let id = row.id;
                         let open = id.clone();

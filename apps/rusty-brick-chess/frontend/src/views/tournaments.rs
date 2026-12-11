@@ -301,9 +301,9 @@ pub fn tournaments(ctx: AppState) -> impl IntoView {
                                 <ol class="pairings">
                                     {pairings.into_iter().map(|game| {
                                         let outcome = match game.outcome {
-                                            Some(ai_api::TournamentOutcome::White) => "1-0",
-                                            Some(ai_api::TournamentOutcome::Black) => "0-1",
-                                            Some(ai_api::TournamentOutcome::Draw) => "½-½",
+                                            Some(ai_api::Outcome::White) => "1-0",
+                                            Some(ai_api::Outcome::Black) => "0-1",
+                                            Some(ai_api::Outcome::Draw) => "½-½",
                                             None => "·",
                                         };
                                         view! { <li class="pairing">{format!("{} — {}  {outcome}", game.white, game.black)}</li> }

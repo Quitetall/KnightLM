@@ -156,3 +156,21 @@ async fn deleting_a_study_ends_a_comparison_that_names_it() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body, json!({"active": false}));
 }
+
+/// A comparison of a study with itself is the caller's mistake, and one with a
+/// study that does not exist names nothing.
+#[tokio::test]
+async fn a_comparison_needs_two_studies_that_exist() {
+    let state = state();
+    let study = state.db.create_study("Only", "").unwrap().id;
+    let put = |right: &str| json!({"left": study, "right": right});
+
+    let (status, body) = call(&state, "PUT", "/api/compare/scope", Some(put(&study))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"], "a study cannot be compared with itself");
+    let (status, body) = call(&state, "PUT", "/api/compare/scope", Some(put("gone"))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["error"], "not found");
+    let (_, body) = call(&state, "GET", "/api/compare/scope", None).await;
+    assert_eq!(body, json!({"active": false}));
+}

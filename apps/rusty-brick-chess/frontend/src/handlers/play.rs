@@ -358,7 +358,7 @@ fn normalize_san(san: &str) -> String {
 }
 
 /// Guessing `game`'s moves starts again from its first move.
-pub(crate) fn reset_guess(s: AppState, game: &api::GameDetail) {
+pub(crate) fn reset_guess(s: AppState, game: &api::Game) {
     s.practice.practice_step.set(0);
     s.practice.practice_hits.set(0);
     s.practice.practice_misses.set(0);

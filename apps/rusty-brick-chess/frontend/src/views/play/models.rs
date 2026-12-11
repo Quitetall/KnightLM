@@ -3,7 +3,7 @@
 
 use crate::latest::{Tasks, spawn_detached};
 use leptos::prelude::*;
-use rbc_wire::{ModelMoveOptions, Player, RolledChat, SeatRef};
+use rbc_wire::{LamuAction, ModelMoveOptions, Player, RolledChat, SeatRef};
 
 use super::controller::Play;
 use super::knightlm::{Runtime, plain};
@@ -68,7 +68,7 @@ impl Models {
                                 .into_iter()
                                 .map(move |model| (label.clone(), model))
                         })
-                        .filter(|(label, model)| label != "LAMU" || model != LAMU_KNIGHTLM)
+                        .filter(|(label, model)| label != "LAMU" || model != LAMU_KNIGHTLM_MODEL)
                         .collect(),
                 );
             }
@@ -189,20 +189,23 @@ impl Models {
             .map(|(provider, model)| SeatRef { provider, model })
     }
 
-    fn manage_lamu(self, action: &'static str) {
-        self.lamu_status.set(if action == "load" {
-            format!("Loading {LAMU_KNIGHTLM}…")
+    fn manage_lamu(self, action: LamuAction) {
+        self.lamu_status.set(if action == LamuAction::Load {
+            format!("Loading {LAMU_KNIGHTLM_MODEL}…")
         } else {
-            format!("Unloading {LAMU_KNIGHTLM}…")
+            format!("Unloading {LAMU_KNIGHTLM_MODEL}…")
         });
         // Outlives the view: a write is finished even if the view closes.
         spawn_detached(async move {
-            match ai_api::manage_lamu_model(action, LAMU_KNIGHTLM).await {
-                Ok(()) if action == "load" => {
-                    self.lamu_status.set(format!("{LAMU_KNIGHTLM} is loaded"));
+            match ai_api::manage_lamu_model(action, LAMU_KNIGHTLM_MODEL).await {
+                Ok(()) if action == LamuAction::Load => {
+                    self.lamu_status
+                        .set(format!("{LAMU_KNIGHTLM_MODEL} is loaded"));
                     self.scan();
                 }
-                Ok(()) => self.lamu_status.set(format!("{LAMU_KNIGHTLM} is unloaded")),
+                Ok(()) => self
+                    .lamu_status
+                    .set(format!("{LAMU_KNIGHTLM_MODEL} is unloaded")),
                 Err(error) => self.lamu_status.set(plain(&error)),
             }
         });
@@ -216,14 +219,14 @@ impl Models {
         lang: &str,
     ) -> Result<Player, String> {
         match key {
-            "bot" => Ok(model_seat(BOT_PROVIDER, BOT_MODEL)),
+            "bot" => Ok(model_seat(TEST_BOT_PROVIDER, TEST_BOT_MODEL)),
             "knightlm" => {
                 let provider = self.runtime.start(lang).await?;
                 Ok(model_seat(&provider, "knightlm"))
             }
             "lamu" => {
-                ai_api::manage_lamu_model("load", LAMU_KNIGHTLM).await?;
-                Ok(model_seat(LAMU_PROVIDER, LAMU_KNIGHTLM))
+                ai_api::manage_lamu_model(LamuAction::Load, LAMU_KNIGHTLM_MODEL).await?;
+                Ok(model_seat(LAMU_PROVIDER, LAMU_KNIGHTLM_MODEL))
             }
             "default" if !default_model.trim().is_empty() => Ok(model_seat("local", "assistant")),
             other => {
@@ -333,8 +336,8 @@ pub(super) fn ai_fields(play: Play) -> impl IntoView {
                     <p class="hint">{t("play.knightlm_hint")}</p>
                 })}
                 <div class="play-row">
-                    <button type="button" class="btn" on:click=move |_| models.manage_lamu("load")>{t("play.load_model")}</button>
-                    <button type="button" class="btn" on:click=move |_| models.manage_lamu("unload")>{t("play.unload_model")}</button>
+                    <button type="button" class="btn" on:click=move |_| models.manage_lamu(LamuAction::Load)>{t("play.load_model")}</button>
+                    <button type="button" class="btn" on:click=move |_| models.manage_lamu(LamuAction::Unload)>{t("play.unload_model")}</button>
                 </div>
                 <p class="hint" role="status">{move || models.lamu_status.get()}</p>
             })}

@@ -245,7 +245,7 @@ impl Play {
                 }
                 Err(error) => {
                     let bot = matches!(payload.seat(payload.turn),
-                        Player::Model { provider, .. } if provider == BOT_PROVIDER);
+                        Player::Model { provider, .. } if provider == TEST_BOT_PROVIDER);
                     self.message.set(plain(&error));
                     self.offer_bot.set(route == "model-move" && !bot);
                     return;
@@ -472,7 +472,7 @@ impl Play {
             self.matches.with_untracked(|rows| {
                 rows.iter()
                     .find(|row| row.id == id)
-                    .and_then(|row| serde_json::from_str::<MatchConfig>(&row.config_json).ok())
+                    .and_then(|row| row.config.clone())
             })
         });
         let Some(mut config) = config else {

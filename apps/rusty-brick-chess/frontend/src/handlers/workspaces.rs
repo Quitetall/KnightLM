@@ -20,7 +20,7 @@ use crate::{api, i18n};
 // same revision checks apply as for the assistant.
 
 // Map a server board onto the shape the strip renders.
-fn to_board_ref(info: &api::BoardInfo) -> BoardRef {
+fn to_board_ref(info: &api::Board) -> BoardRef {
     BoardRef {
         id: info.id.clone(),
         title: info.title.clone(),
@@ -681,9 +681,9 @@ pub(crate) fn new_workspace(s: AppState) -> impl Fn() + Copy + 'static {
 
 pub(crate) fn open_study_board(
     s: AppState,
-) -> impl Fn(api::BoardInfo, Vec<String>, usize) + Copy + 'static {
+) -> impl Fn(api::Board, Vec<String>, usize) + Copy + 'static {
     let create_analysis_workspace = crate::handlers::create_analysis_workspace(s);
-    move |board: api::BoardInfo, moves: Vec<String>, ply: usize| {
+    move |board: api::Board, moves: Vec<String>, ply: usize| {
         let pgn = crate::board::pgn_for(&board, &moves);
         let ply = ply.min(moves.len());
         create_analysis_workspace(board.title, pgn, moves, board.variant, ply);
@@ -923,7 +923,7 @@ pub(crate) fn switch_tab(s: AppState) -> impl Fn(Tab) + Copy + 'static {
     }
 }
 
-pub(crate) fn open_game_at(s: AppState) -> impl Fn((api::GameSummary, usize)) + Copy + 'static {
+pub(crate) fn open_game_at(s: AppState) -> impl Fn((api::Game, usize)) + Copy + 'static {
     let AnalysisState {
         ann_ply,
         board_variant,
@@ -941,7 +941,7 @@ pub(crate) fn open_game_at(s: AppState) -> impl Fn((api::GameSummary, usize)) + 
     let SettingsState { language, .. } = s.settings;
     let remember_workspace = crate::handlers::remember_workspace(s);
     let save_workspace = crate::handlers::save_workspace(s);
-    move |(g, ply): (api::GameSummary, usize)| {
+    move |(g, ply): (api::Game, usize)| {
         save_workspace();
         let sans: Vec<String> = g.moves.split_whitespace().map(str::to_owned).collect();
         let preview_only = g
@@ -988,7 +988,7 @@ pub(crate) fn open_game_at(s: AppState) -> impl Fn((api::GameSummary, usize)) + 
     }
 }
 
-pub(crate) fn open_game(s: AppState) -> impl Fn(api::GameSummary) + Copy + 'static {
+pub(crate) fn open_game(s: AppState) -> impl Fn(api::Game) + Copy + 'static {
     let open_game_at = crate::handlers::open_game_at(s);
     move |game| open_game_at((game, 0))
 }

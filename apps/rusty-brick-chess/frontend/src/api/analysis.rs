@@ -3,8 +3,8 @@
 use super::*;
 
 pub use rbc_wire::{
-    AnalyzeBody, AnalyzeReply, Arrow, Circle, ClientAction, DockReply, EngineAnalysis,
-    EngineLine as Analysis, Engines, Explorer, GameOver, TablebaseReply as Tablebase,
+    AnalyzeBody, AnalyzeReply, Arrow, Circle, ClientAction, DockReply, EngineAnalysis, EngineLine,
+    Engines, Explorer, GameOver, TablebaseReply,
 };
 pub use rbc_wire::{AnalyzedMove, EngineInfo, GameReport, LabelCounts, MoveLabel};
 use rbc_wire::{
@@ -17,7 +17,7 @@ pub async fn ask_engines(body: &AnalyzeBody) -> Result<AnalyzeReply, String> {
 }
 
 /// The best line of the default engine (the variant engine for a variant).
-pub async fn analyze(fen: &str, depth: u32, variant: &str) -> Result<Analysis, String> {
+pub async fn analyze(fen: &str, depth: u32, variant: &str) -> Result<EngineLine, String> {
     let body = AnalyzeBody {
         fen: fen.into(),
         variant: Some(variant.into()),
@@ -85,7 +85,7 @@ pub async fn console_stop() -> Result<(), String> {
     post_empty("/api/engine/console/stop").done().await
 }
 
-pub async fn tablebase(fen: &str, variant: &str) -> Result<Tablebase, String> {
+pub async fn tablebase(fen: &str, variant: &str) -> Result<TablebaseReply, String> {
     let query = OpeningQuery {
         fen: fen.into(),
         variant: Some(variant.into()),
