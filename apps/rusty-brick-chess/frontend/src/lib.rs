@@ -478,7 +478,8 @@ pub fn App() -> impl IntoView {
         }
         on_import.forget();
         // ...and this after choosing an engine in its menu, which the server
-        // already saved: the form shows it, and the next save keeps it.
+        // already saved: the form shows it, the next save keeps it, and a save
+        // with the field cleared unsets it.
         let on_engine = Closure::<dyn FnMut(web_sys::Event)>::new(move |event: web_sys::Event| {
             let path = event
                 .dyn_ref::<web_sys::CustomEvent>()
@@ -486,6 +487,7 @@ pub fn App() -> impl IntoView {
                 .unwrap_or_default();
             if !path.is_empty() {
                 settings_engine.set(path);
+                api::note_engine_held();
             }
         });
         if let Some(window) = web_sys::window() {
