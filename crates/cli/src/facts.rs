@@ -21,7 +21,7 @@ const ROLES: [Role; 6] = [
     Role::King,
 ];
 
-fn name(role: Role) -> &'static str {
+pub(crate) fn name(role: Role) -> &'static str {
     match role {
         Role::Pawn => "pawn",
         Role::Knight => "knight",
@@ -32,7 +32,7 @@ fn name(role: Role) -> &'static str {
     }
 }
 
-fn points(role: Role) -> u32 {
+pub(crate) fn points(role: Role) -> u32 {
     match role {
         Role::Pawn => 1,
         Role::Knight | Role::Bishop => 3,
@@ -42,7 +42,7 @@ fn points(role: Role) -> u32 {
     }
 }
 
-fn side(color: Color) -> &'static str {
+pub(crate) fn side(color: Color) -> &'static str {
     if color.is_white() { "white" } else { "black" }
 }
 
