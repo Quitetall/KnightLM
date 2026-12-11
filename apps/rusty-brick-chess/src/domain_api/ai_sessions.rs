@@ -1,22 +1,12 @@
 use super::*;
 
+/// A new session. Its scopes are granted through `PUT /permissions` and its
+/// board through `POST /target`, where they are checked.
 #[derive(Deserialize)]
 pub struct CreateAiSession {
     pub title: String,
-    #[serde(default = "default_chat_mode")]
-    pub mode: String,
-    pub home_board_id: Option<String>,
-    pub target_board_id: Option<String>,
-    #[serde(default = "default_json_object")]
-    pub model_json: String,
-    #[serde(default = "default_json_object")]
-    pub context_spec_json: String,
-    #[serde(default = "default_json_object")]
-    pub permissions_json: String,
-}
-
-fn default_chat_mode() -> String {
-    "chat".into()
+    #[serde(default)]
+    pub mode: rbc_ai::protocol::SessionMode,
 }
 
 fn default_json_object() -> String {
@@ -35,14 +25,10 @@ pub async fn create_ai_session(
 ) -> Result<Json<rbc_db::AiSession>, ApiError> {
     Ok(Json(state.db.create_ai_session(
         &body.title,
-        &body.mode,
-        body.home_board_id.as_deref(),
-        body.target_board_id.as_deref(),
-        rbc_db::SessionProfile {
-            model_json: &body.model_json,
-            context_spec_json: &body.context_spec_json,
-            permissions_json: &body.permissions_json,
-        },
+        body.mode.as_str(),
+        None,
+        None,
+        rbc_db::SessionProfile::default(),
     )?))
 }
 
@@ -169,8 +155,9 @@ pub struct CompileContextBody {
     pub fen: Option<String>,
     #[serde(default)]
     pub history: Vec<String>,
-    pub mode: Option<String>,
-    pub side: Option<String>,
+    /// Absent or null is chat.
+    pub mode: Option<rbc_context::Mode>,
+    pub side: Option<rbc_context::Side>,
     pub variant: Option<String>,
     pub preset: Option<String>,
     pub token_budget: Option<u32>,
@@ -179,33 +166,17 @@ pub struct CompileContextBody {
 pub async fn compile_context(
     Json(body): Json<CompileContextBody>,
 ) -> Result<Json<rbc_context::CompiledContext>, ApiError> {
-    let mut spec = match body.preset.as_deref().unwrap_or("chat-v1") {
-        "play-v1" => rbc_context::ContextSpec::play_v1(),
-        "rated-standard-v1" => rbc_context::ContextSpec::rated_standard_v1(),
-        "training-v1" => rbc_context::ContextSpec::training_v1(),
-        "chat-v1" => rbc_context::ContextSpec::chat_v1(),
-        other => return Err(ApiError::BadRequest(format!("unknown preset {other}"))),
-    };
+    let name = body.preset.as_deref().unwrap_or("chat-v1");
+    let mut spec = rbc_context::ContextSpec::preset(name)
+        .ok_or_else(|| ApiError::BadRequest(format!("unknown preset {name}")))?;
     if let Some(budget) = body.token_budget {
         spec.token_budget = budget;
     }
-    let mode = match body.mode.as_deref().unwrap_or("chat") {
-        "chat" => rbc_context::Mode::Chat,
-        "play" => rbc_context::Mode::Play,
-        "watch" => rbc_context::Mode::Watch,
-        other => return Err(ApiError::BadRequest(format!("unknown mode {other}"))),
-    };
-    let side = match body.side.as_deref() {
-        Some("white") => Some(rbc_context::Side::White),
-        Some("black") => Some(rbc_context::Side::Black),
-        Some(other) => return Err(ApiError::BadRequest(format!("unknown side {other}"))),
-        None => None,
-    };
     let input = rbc_context::ContextInput {
         fen: body.fen,
         history: body.history,
-        mode,
-        side,
+        mode: body.mode.unwrap_or_default(),
+        side: body.side,
         variant: body.variant,
         ..Default::default()
     };
@@ -288,12 +259,11 @@ async fn run_ai_turn(
     use rbc_ai::policy::PermissionProfile;
     use rbc_ai::protocol::{ModelRef, SessionMode};
 
-    // One token per running turn; `POST /cancel` finds it in the registry.
+    // One token per running turn; `POST /cancel` finds it in the registry. The
+    // slot is held until the turn is stored, so the budget check of a send
+    // right behind it sees this turn's tokens.
     let cancel = rbc_ai::provider::Cancellation::new();
-    let slot = TurnSlot::claim(&state.turn_cancels, &id, cancel.clone())?;
-    // Read after the claim, so the budget check sees the newest token count. A
-    // turn adds its tokens just after it frees its slot, so one sent right
-    // behind it can still miss them.
+    let _slot = TurnSlot::claim(&state.turn_cancels, &id, cancel.clone())?;
     let session = state.db.ai_session(&id)?.ok_or(ApiError::NotFound)?;
     // A session can carry its own ceiling. A spent budget refuses the turn with
     // a reason instead of half-running it.
@@ -304,6 +274,7 @@ async fn run_ai_turn(
         )));
     }
     let settings = crate::api::effective(&state);
+    // Sessions store "{}" for their model, which reads as this default.
     let mut model: ModelRef = serde_json::from_str(&session.model_json)
         .unwrap_or_else(|_| ModelRef::new("openai_compatible", "knightlm"));
     if let Some(id) = body
@@ -314,13 +285,15 @@ async fn run_ai_turn(
     {
         model.model = id.to_owned();
     }
-    let knightlm = model.model == crate::lamu_runtime::KNIGHTLM_MODEL;
+    let knightlm = model.model == rbc_ai::provider::LAMU_KNIGHTLM_MODEL;
     let url = if knightlm {
-        model.provider = "local:LAMU".into();
-        format!(
-            "{}/chat/completions",
-            crate::lamu_runtime::ensure_runtime(&state.lamu_child).await?
-        )
+        // Picking the KnightLM model id routes an Assistant session to LAMU,
+        // whatever provider it had.
+        model.provider = rbc_ai::provider::LAMU_PROVIDER.into();
+        let base = crate::lamu_runtime::ensure_runtime(&state.lamu_child)
+            .await
+            .map_err(crate::lamu_runtime::upstream)?;
+        format!("{base}/chat/completions")
     } else {
         settings
             .model_url
@@ -328,51 +301,26 @@ async fn run_ai_turn(
             .ok_or(ApiError::Unavailable("model URL is not set"))?
     };
     let model_json = serde_json::to_string(&model)?;
-    let fen = match body.fen.filter(|value| !value.trim().is_empty()) {
-        Some(fen) => fen,
-        None => {
-            let board_id = session
-                .target_board_id
-                .as_deref()
-                .or(session.home_board_id.as_deref());
-            match board_id {
-                Some(board_id) => state
-                    .db
-                    .board(board_id)?
-                    .map(|board| board.start_fen)
-                    .unwrap_or_else(|| {
-                        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".into()
-                    }),
-                None => "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".into(),
-            }
-        }
-    };
-    let spec = rbc_context::ContextSpec::chat_v1();
-    let input = rbc_context::ContextInput {
-        fen: Some(fen.clone()),
-        evidence: rbc_context::Evidence {
-            compare: compare_directory(&state.db),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let compiled = rbc_context::compile(&spec, &input)?;
+    let compiled = chat_context(&state.db, session_fen(&state.db, &session, body.fen)?)?;
     let mut stored_context = compiled.data.clone();
     stored_context["_rbc_packet"] = serde_json::to_value(&compiled)?;
-    let stored_context_json = serde_json::to_string(&stored_context)?;
+    // The replay metadata every stored turn of this send carries.
+    let stored = rbc_db::AiTurnInput {
+        context_json: serde_json::to_string(&stored_context)?,
+        context_sha256: compiled.sha256.clone(),
+        spec_version: spec_label(&compiled),
+        template_version: rbc_context::PROMPT_TEMPLATE_VERSION.into(),
+        tool_schema_version: rbc_ai::tools::TOOL_SCHEMA_VERSION.into(),
+        model_json,
+        ..Default::default()
+    };
 
     let user_turn = state.db.append_ai_turn(
         &id,
         &rbc_db::AiTurnInput {
             role: "user".into(),
             content: body.message.clone(),
-            context_json: stored_context_json.clone(),
-            context_sha256: compiled.sha256.clone(),
-            spec_version: format!("{}@{}", compiled.spec_id, compiled.spec_version),
-            template_version: "rbc-prompt-v1".into(),
-            tool_schema_version: "1".into(),
-            model_json: model_json.clone(),
-            ..Default::default()
+            ..stored.clone()
         },
     )?;
 
@@ -386,7 +334,7 @@ async fn run_ai_turn(
         TurnContext {
             system: compiled.prompt.clone(),
             context_sha256: compiled.sha256.clone(),
-            spec_version: format!("{}@{}", compiled.spec_id, compiled.spec_version),
+            spec_version: stored.spec_version.clone(),
             tokens_estimate: compiled.tokens,
         },
         body.message.clone(),
@@ -397,11 +345,7 @@ async fn run_ai_turn(
     if let Some(temperature) = body.temperature {
         plan.temperature = temperature.clamp(0.0, 2.0);
     }
-    plan.mode = match session.mode.as_str() {
-        "play" => SessionMode::Play,
-        "watch" => SessionMode::Watch,
-        _ => SessionMode::Chat,
-    };
+    plan.mode = SessionMode::parse(&session.mode).unwrap_or_default();
     plan.permissions = permissions;
     plan.history = history_messages(&state.db, &id, user_turn.seq);
 
@@ -458,9 +402,10 @@ async fn run_ai_turn(
             Ok(outcome)
         })
         .await
-        .map_err(|error| ApiError::Internal(anyhow::anyhow!(error)))?;
-    // The turn is over, whatever it returned: nothing can cancel it now.
-    drop(slot);
+        // A panicking turn is stored like a failed provider call, so the
+        // question never stands without a reply. The default hook has printed
+        // the panic; its text is not sent.
+        .unwrap_or_else(|_| Err("the reply stopped with an internal error".to_owned()));
 
     let outcome = match outcome {
         Ok(outcome) => outcome,
@@ -475,15 +420,8 @@ async fn run_ai_turn(
                 &id,
                 &rbc_db::AiTurnInput {
                     role: "assistant".into(),
-                    context_json: stored_context_json.clone(),
-                    context_sha256: compiled.sha256.clone(),
-                    spec_version: format!("{}@{}", compiled.spec_id, compiled.spec_version),
-                    template_version: "rbc-prompt-v1".into(),
-                    tool_schema_version: "1".into(),
-                    engine_fingerprint: None,
-                    model_json: model_json.clone(),
                     error_json: Some(error_json),
-                    ..Default::default()
+                    ..stored
                 },
             )?;
             return Ok(Json(serde_json::json!({
@@ -502,6 +440,8 @@ async fn run_ai_turn(
         .flat_map(|draft| draft.tool_calls.clone())
         .collect();
     let reply = outcome.reply();
+    let tokens_in = i64::from(outcome.usage.tokens_in);
+    let tokens_out = i64::from(outcome.usage.tokens_out);
     let assistant_turn = state.db.append_ai_turn(
         &id,
         &rbc_db::AiTurnInput {
@@ -515,27 +455,20 @@ async fn run_ai_turn(
             tool_calls_json: serde_json::to_string(&calls).unwrap_or_else(|_| "[]".into()),
             tool_results_json: serde_json::to_string(&outcome.tool_results)
                 .unwrap_or_else(|_| "[]".into()),
-            context_json: stored_context_json.clone(),
-            context_sha256: compiled.sha256.clone(),
-            spec_version: format!("{}@{}", compiled.spec_id, compiled.spec_version),
-            template_version: "rbc-prompt-v1".into(),
-            tool_schema_version: "1".into(),
-            engine_fingerprint: None,
-            model_json: model_json.clone(),
-            tokens_in: outcome.usage.tokens_in as i64,
-            tokens_out: outcome.usage.tokens_out as i64,
+            tokens_in,
+            tokens_out,
             latency_ms: outcome.usage.latency_ms as i64,
             error_json: outcome
                 .error
                 .as_ref()
                 .map(|error| serde_json::to_string(error).unwrap_or_default()),
+            ..stored
         },
     )?;
     // What the turn cost counts against the session's own ceiling.
-    state.db.add_ai_session_tokens(
-        &id,
-        (outcome.usage.tokens_in + outcome.usage.tokens_out) as i64,
-    )?;
+    state
+        .db
+        .add_ai_session_tokens(&id, tokens_in + tokens_out)?;
 
     if reply.trim().is_empty()
         && let Some(error) = &outcome.error
@@ -615,31 +548,7 @@ pub async fn replay_ai_turn(
         .into_iter()
         .find(|turn| turn.seq == seq)
         .ok_or(ApiError::NotFound)?;
-    let board_id = session
-        .target_board_id
-        .as_deref()
-        .or(session.home_board_id.as_deref());
-    let fen = if let Some(fen) = position.fen.filter(|fen| !fen.trim().is_empty()) {
-        fen
-    } else {
-        match board_id {
-            Some(board_id) => state
-                .db
-                .board(board_id)?
-                .map(|board| board.start_fen)
-                .unwrap_or_else(|| {
-                    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".into()
-                }),
-            None => "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".into(),
-        }
-    };
-    let compiled = rbc_context::compile(
-        &rbc_context::ContextSpec::chat_v1(),
-        &rbc_context::ContextInput {
-            fen: Some(fen),
-            ..Default::default()
-        },
-    )?;
+    let compiled = chat_context(&state.db, session_fen(&state.db, &session, position.fen)?)?;
     let mut stored_context: serde_json::Value =
         serde_json::from_str(&turn.context_json).unwrap_or(serde_json::Value::Null);
     if let Some(data) = stored_context.as_object_mut() {
@@ -652,11 +561,52 @@ pub async fn replay_ai_turn(
         "stored_spec": turn.spec_version,
         "diff": diff,
         "rebuilt_sha256": compiled.sha256,
-        "rebuilt_spec": format!("{}@{}", compiled.spec_id, compiled.spec_version),
+        "rebuilt_spec": spec_label(&compiled),
         "match": turn.context_sha256 == compiled.sha256,
         "tokens": compiled.tokens,
         "sections": compiled.sections,
     })))
+}
+
+/// The position a session turn is about: the FEN sent, else the start of the
+/// session's target or home board, else the standard start.
+fn session_fen(
+    db: &rbc_db::Db,
+    session: &rbc_db::AiSession,
+    sent: Option<String>,
+) -> Result<String, ApiError> {
+    if let Some(fen) = sent.filter(|fen| !fen.trim().is_empty()) {
+        return Ok(fen);
+    }
+    let board_id = session
+        .target_board_id
+        .as_deref()
+        .or(session.home_board_id.as_deref());
+    let start = match board_id {
+        Some(id) => db.board(id)?.map(|board| board.start_fen),
+        None => None,
+    };
+    Ok(start.unwrap_or_else(|| knightlm_core::state::START_FEN.to_owned()))
+}
+
+/// The context a turn is sent with; replay rebuilds it with the same call.
+fn chat_context(db: &rbc_db::Db, fen: String) -> Result<rbc_context::CompiledContext, ApiError> {
+    let input = rbc_context::ContextInput {
+        fen: Some(fen),
+        evidence: rbc_context::Evidence {
+            compare: compare_directory(db),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    Ok(rbc_context::compile(
+        &rbc_context::ContextSpec::chat_v1(),
+        &input,
+    )?)
+}
+
+fn spec_label(compiled: &rbc_context::CompiledContext) -> String {
+    format!("{}@{}", compiled.spec_id, compiled.spec_version)
 }
 
 #[cfg(test)]
