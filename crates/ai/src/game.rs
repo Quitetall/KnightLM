@@ -11,238 +11,25 @@ use shakmaty::san::{San, SanPlus};
 use shakmaty::uci::UciMove;
 use shakmaty::{CastlingMode, Chess, Color, EnPassantMode, Position};
 
-use crate::tournament::Outcome;
+use rbc_wire::Outcome;
+pub use rbc_wire::{
+    ClockState, MatchConfig, MatchMove, MatchResult, MatchState, Player, STANDARD_RULESET, Side,
+    TimeControl, WatchSettings,
+};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Player {
-    Human {
-        name: String,
-    },
-    Model {
-        provider: String,
-        model: String,
-    },
-    /// A UCI engine seat. `engine` names a configured engine (empty means the
-    /// default engine); `elo` asks the engine to limit its strength.
-    Engine {
-        #[serde(default)]
-        engine: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        elo: Option<u32>,
-    },
-}
-
-impl Player {
-    /// The name this seat carries in a PGN header.
-    pub fn display_name(&self) -> String {
-        match self {
-            Player::Human { name } => name.clone(),
-            Player::Model { provider, model } => format!("{provider}/{model}"),
-            Player::Engine { engine, elo } => {
-                let name = if engine.trim().is_empty() {
-                    "Engine"
-                } else {
-                    engine.as_str()
-                };
-                match elo {
-                    Some(elo) => format!("{name} (Elo {elo})"),
-                    None => name.to_string(),
-                }
-            }
-        }
+/// The side `color` names.
+pub const fn side(color: Color) -> Side {
+    match color {
+        Color::White => Side::White,
+        Color::Black => Side::Black,
     }
 }
 
-/// A chess clock in milliseconds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TimeControl {
-    /// Time each side starts with.
-    pub initial_ms: u64,
-    /// Time added to a side after it moves.
-    #[serde(default)]
-    pub increment_ms: u64,
-}
-
-/// Time left for each side.
-///
-/// The state machine has no clock of its own: a caller that wants time to pass
-/// passes the timestamp (`tick`, `apply_at`). That keeps a match replayable —
-/// the same moves at the same timestamps always produce the same result — and
-/// keeps tests deterministic.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ClockState {
-    pub white_ms: u64,
-    pub black_ms: u64,
-    /// When the running side's clock was last charged, in Unix milliseconds.
-    #[serde(default)]
-    pub last_at: Option<i64>,
-}
-
-impl ClockState {
-    /// Both sides start with `control.initial_ms`.
-    pub fn start(control: &TimeControl) -> Self {
-        Self {
-            white_ms: control.initial_ms,
-            black_ms: control.initial_ms,
-            last_at: None,
-        }
-    }
-
-    /// Time left for `color`.
-    pub fn remaining(&self, color: Color) -> u64 {
-        match color {
-            Color::White => self.white_ms,
-            _ => self.black_ms,
-        }
-    }
-
-    fn charge(&mut self, color: Color, elapsed_ms: u64) {
-        let remaining = self.remaining(color).saturating_sub(elapsed_ms);
-        match color {
-            Color::White => self.white_ms = remaining,
-            _ => self.black_ms = remaining,
-        }
-    }
-
-    fn add(&mut self, color: Color, increment_ms: u64) {
-        match color {
-            Color::White => self.white_ms = self.white_ms.saturating_add(increment_ms),
-            _ => self.black_ms = self.black_ms.saturating_add(increment_ms),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MatchConfig {
-    pub start_fen: String,
-    pub white: Player,
-    pub black: Player,
-    pub max_plies: u32,
-    #[serde(default = "default_retries")]
-    pub max_retries: u8,
-    #[serde(default)]
-    pub rated: bool,
-    #[serde(default = "default_ruleset")]
-    pub ruleset: String,
-    /// Absent means an untimed match.
-    #[serde(default)]
-    pub time_control: Option<TimeControl>,
-    /// Which sides keep their reasoning in the record. A tournament of models
-    /// is often run with one side annotated and the other silent.
-    #[serde(default)]
-    pub watch: WatchSettings,
-}
-
-/// Per-side reasoning toggles for a watched game.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub struct WatchSettings {
-    #[serde(default)]
-    pub white_reasoning: bool,
-    #[serde(default)]
-    pub black_reasoning: bool,
-}
-
-impl WatchSettings {
-    /// Whether this side's reasoning is kept.
-    pub const fn for_side(&self, color: Color) -> bool {
-        match color {
-            Color::White => self.white_reasoning,
-            Color::Black => self.black_reasoning,
-        }
-    }
-
-    /// Both sides annotated.
-    pub const fn both() -> Self {
-        Self {
-            white_reasoning: true,
-            black_reasoning: true,
-        }
-    }
-}
-
-fn default_retries() -> u8 {
-    3
-}
-
-/// The only rules a match is played by.
-pub const STANDARD_RULESET: &str = "standard-v1";
-
-fn default_ruleset() -> String {
-    STANDARD_RULESET.into()
-}
-
-impl Default for MatchConfig {
-    fn default() -> Self {
-        Self {
-            start_fen: START_FEN.into(),
-            white: Player::Human {
-                name: "White".into(),
-            },
-            black: Player::Model {
-                provider: "test".into(),
-                model: "test".into(),
-            },
-            max_plies: 300,
-            max_retries: 3,
-            rated: false,
-            ruleset: default_ruleset(),
-            time_control: None,
-            watch: WatchSettings::default(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MatchState {
-    AwaitingWhite,
-    AwaitingBlack,
-    Finished,
-    Paused,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MatchMove {
-    pub ply: u32,
-    /// `white` or `black`.
-    pub color: String,
-    pub san: String,
-    pub uci: String,
-    pub fen: String,
-    /// PGN comment written after the move, as `{...}`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub comment: Option<String>,
-    /// How many replies the model needed before one was legal. `0` means the
-    /// move did not come from a model (a human, or a replay); `1` is a clean
-    /// first answer, and more means the model had to be corrected.
-    ///
-    /// This is what "legal rate" is measured from, so it is recorded rather than
-    /// inferred.
-    #[serde(default)]
-    pub attempts: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MatchResult {
-    /// Stored as `1-0`, `0-1` or `1/2-1/2`.
-    #[serde(with = "pgn_score")]
-    pub score: Outcome,
-    pub termination: String,
-}
-
-/// [`Outcome`] as its PGN token. A tournament stores the same type by name.
-mod pgn_score {
-    use super::Outcome;
-    use serde::{Deserialize, Deserializer, Serializer, de::Error};
-
-    pub fn serialize<S: Serializer>(score: &Outcome, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(score.pgn())
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Outcome, D::Error> {
-        let token = String::deserialize(deserializer)?;
-        Outcome::from_pgn(&token).ok_or_else(|| D::Error::custom(format!("unknown score {token}")))
+/// The clock `color` runs on.
+const fn side_clock(clock: &mut ClockState, color: Color) -> &mut u64 {
+    match color {
+        Color::White => &mut clock.white_ms,
+        Color::Black => &mut clock.black_ms,
     }
 }
 
@@ -334,10 +121,11 @@ impl Match {
         let clock = self.clock.as_mut()?;
         if let Some(last_at) = clock.last_at {
             let elapsed = (at_ms - last_at).max(0) as u64;
-            clock.charge(color, elapsed);
+            let left = side_clock(clock, color);
+            *left = left.saturating_sub(elapsed);
         }
         clock.last_at = Some(at_ms);
-        if clock.remaining(color) > 0 {
+        if *side_clock(clock, color) > 0 {
             return None;
         }
         // Running out of time loses, whatever the position says.
@@ -434,7 +222,8 @@ impl Match {
         let color = self.turn();
         let played = self.apply(input)?;
         if let (Some(clock), Some(control)) = (self.clock.as_mut(), self.config.time_control) {
-            clock.add(color, control.increment_ms);
+            let left = side_clock(clock, color);
+            *left = left.saturating_add(control.increment_ms);
             clock.last_at = Some(at_ms);
         }
         Ok(played)

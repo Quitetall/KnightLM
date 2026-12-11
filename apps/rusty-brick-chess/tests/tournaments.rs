@@ -112,12 +112,15 @@ async fn reset_clears_the_ended_marker_when_a_match_reopens() {
         .await
         .unwrap()
         .0;
-    let id = created["id"].as_str().unwrap().to_owned();
+    let id = created.id;
     let resign = serde_json::from_value(serde_json::json!({"color":"white"})).unwrap();
     let resigned = domain_api::resign_match(State(state.clone()), Path(id.clone()), Json(resign))
         .await
         .unwrap();
-    assert_eq!(resigned.0["result"]["score"], "0-1");
+    assert_eq!(
+        resigned.0.result.map(|result| result.score),
+        Some(rbc_ai::tournament::Outcome::Black)
+    );
     assert!(state.db.ai_match(&id).unwrap().unwrap().ended.is_some());
     let reset = domain_api::watch_reset(State(state.clone()), Path(id.clone()))
         .await

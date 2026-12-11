@@ -25,8 +25,9 @@ pub use games::{
     QueryResponse, Stats,
 };
 pub use play::{
-    ENGINE_ELO_MAX, ENGINE_ELO_MIN, LAMU_KNIGHTLM_MODEL, LAMU_PROVIDER, TEST_BOT_MODEL,
-    TEST_BOT_PROVIDER,
+    ClockState, ENGINE_ELO_MAX, ENGINE_ELO_MIN, LAMU_KNIGHTLM_MODEL, LAMU_PROVIDER, MatchConfig,
+    MatchMove, MatchResult, MatchState, MatchView, Outcome, Player, STANDARD_RULESET, Side,
+    TEST_BOT_MODEL, TEST_BOT_PROVIDER, TimeControl, WatchSettings,
 };
 pub use runtime::{BaseModel, Code, Phase, PythonInfo, RuntimeMode, RuntimeStatus};
 pub use settings::{EngineEntry, Settings, SettingsInput, UI_LOOKS};

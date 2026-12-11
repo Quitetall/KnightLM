@@ -11,6 +11,7 @@ pub mod seats;
 
 use crate::latest::{Tasks, spawn_detached};
 use leptos::prelude::*;
+use rbc_wire::{AiMatch, MatchConfig, MatchState, MatchView, Player, Side};
 use serde_json::{Value, json};
 
 use crate::ai_api;
@@ -290,7 +291,7 @@ impl Models {
     }
 
     /// The seat for an AI key, starting or loading the model if it needs it.
-    async fn seat_for(self, key: &str, default_model: &str, lang: &str) -> Result<Value, String> {
+    async fn seat_for(self, key: &str, default_model: &str, lang: &str) -> Result<Player, String> {
         match key {
             "bot" => Ok(model_seat(BOT_PROVIDER, BOT_MODEL)),
             "knightlm" => {
@@ -330,14 +331,14 @@ struct Play {
     setup: Setup,
     models: Models,
     selected: RwSignal<Option<String>>,
-    detail: RwSignal<Option<Value>>,
-    matches: RwSignal<Vec<Value>>,
+    detail: RwSignal<Option<MatchView>>,
+    matches: RwSignal<Vec<AiMatch>>,
     busy: RwSignal<bool>,
     message: RwSignal<String>,
     /// After a model failed: offer the test bot instead.
     offer_bot: RwSignal<bool>,
     /// The config of the game on the board, for a rematch.
-    last_config: RwSignal<Option<Value>>,
+    last_config: RwSignal<Option<MatchConfig>>,
     replay_ply: RwSignal<Option<usize>>,
     vote: RwSignal<Option<Value>>,
     chat_log: RwSignal<Vec<(String, String)>>,
@@ -387,8 +388,8 @@ impl Play {
     }
 
     /// Show a payload if it is still the game on the board.
-    fn show(self, id: &str, payload: Value) {
-        if self.on_board(id) && payload.get("id").is_some() {
+    fn show(self, id: &str, payload: MatchView) {
+        if self.on_board(id) {
             self.detail.set(Some(payload));
         }
     }
@@ -462,7 +463,7 @@ impl Play {
             let Some(payload) = self.detail.get_untracked() else {
                 return;
             };
-            if payload["id"].as_str() != Some(id.as_str()) || your_color(&payload).is_none() {
+            if payload.id != id || your_color(&payload).is_none() {
                 return;
             }
             let Some(route) = machine_route(&payload) else {
@@ -488,15 +489,14 @@ impl Play {
                     if route == "model-move" {
                         self.apply_turn(&reply);
                     }
-                    let next = reply.get("match").cloned().unwrap_or(reply);
-                    if next.get("id").is_none() {
+                    let Some(next) = ai_api::match_in(&reply) else {
                         return;
-                    }
+                    };
                     self.show(&id, next);
                 }
                 Err(error) => {
-                    let turn = payload["turn"].as_str().unwrap_or("white");
-                    let bot = payload[turn]["provider"] == BOT_PROVIDER;
+                    let bot = matches!(payload.seat(payload.turn),
+                        Player::Model { provider, .. } if provider == BOT_PROVIDER);
                     self.message.set(plain(&error));
                     self.offer_bot.set(route == "model-move" && !bot);
                     return;
@@ -505,7 +505,7 @@ impl Play {
         }
     }
 
-    fn create(self, config: Value) {
+    fn create(self, config: MatchConfig) {
         if self.busy.get_untracked() {
             return;
         }
@@ -513,17 +513,14 @@ impl Play {
         self.clear_game_state();
         // Outlives the view: a write is finished even if the view closes.
         spawn_detached(async move {
-            let created = ai_api::create_ai_match(config.clone()).await;
+            let created = ai_api::create_ai_match(&config).await;
             if !self.alive.current() {
                 return;
             }
             self.busy.set(false);
             match created {
                 Ok(value) => {
-                    let Some(id) = value["id"].as_str().map(str::to_owned) else {
-                        self.message.set("The game could not be created.".into());
-                        return;
-                    };
+                    let id = value.id.clone();
                     self.last_config.set(Some(config));
                     self.selected.set(Some(id.clone()));
                     self.detail.set(Some(value));
@@ -545,7 +542,7 @@ impl Play {
         let time = time_for(opponent, self.setup.time.get_untracked());
         self.setup.save();
         match opponent {
-            Opponent::Person => self.create(match_config(opponent, Value::Null, you, time)),
+            Opponent::Person => self.create(match_config(opponent, person("Black"), you, time)),
             Opponent::Engine => {
                 let seat = engine_seat(self.setup.elo.get_untracked());
                 self.create(match_config(opponent, seat, you, time));
@@ -588,7 +585,7 @@ impl Play {
             match seat {
                 Ok(seat) => {
                     let mut config = match_config(Opponent::Ai, seat.clone(), "white", "none");
-                    config["white"] = seat;
+                    config.white = seat;
                     self.create(config);
                 }
                 Err(error) => self.message.set(plain(&error)),
@@ -612,7 +609,9 @@ impl Play {
             self.busy.set(false);
             match reply {
                 Ok(value) => {
-                    self.show(&id, value.get("match").cloned().unwrap_or(value));
+                    if let Some(next) = ai_api::match_in(&value) {
+                        self.show(&id, next);
+                    }
                     self.reload_list();
                     self.drive(id).await;
                 }
@@ -645,9 +644,9 @@ impl Play {
                     if action == "watch/step" && current {
                         self.apply_turn(&value);
                     }
-                    match value.get("match").cloned().unwrap_or(value) {
-                        next if next.get("id").is_some() => self.show(&id, next),
-                        _ => self.load_detail(id),
+                    match ai_api::match_in(&value) {
+                        Some(next) => self.show(&id, next),
+                        None => self.load_detail(id),
                     }
                     self.reload_list();
                 }
@@ -667,8 +666,8 @@ impl Play {
         let Some(payload) = self.detail.get_untracked() else {
             return;
         };
-        let plies = payload["moves"].as_array().map_or(0, Vec::len);
-        let twice = your_color(&payload).is_some_and(|you| payload["turn"] == you) && plies >= 2;
+        let plies = payload.moves.len();
+        let twice = your_color(&payload) == Some(payload.turn.as_str()) && plies >= 2;
         self.busy.set(true);
         self.message.set(String::new());
         // Outlives the view: a write is finished even if the view closes.
@@ -680,7 +679,7 @@ impl Play {
                     return;
                 }
                 match reply {
-                    Ok(value) => last = value.get("match").cloned(),
+                    Ok(value) => last = ai_api::match_in(&value),
                     Err(error) => {
                         self.message.set(plain(&error));
                         break;
@@ -699,10 +698,7 @@ impl Play {
         let Some(payload) = self.detail.get_untracked() else {
             return;
         };
-        let color = match your_color(&payload) {
-            Some(color) => color.to_string(),
-            None => payload["turn"].as_str().unwrap_or("white").to_string(),
-        };
+        let color = your_color(&payload).unwrap_or(payload.turn.as_str());
         self.act("resign", json!({ "color": color }));
     }
 
@@ -712,21 +708,17 @@ impl Play {
             let id = self.id()?;
             self.matches.with_untracked(|rows| {
                 rows.iter()
-                    .find(|row| row["id"].as_str() == Some(id.as_str()))
-                    .and_then(|row| row["config_json"].as_str())
-                    .and_then(|json| serde_json::from_str::<Value>(json).ok())
+                    .find(|row| row.id == id)
+                    .and_then(|row| serde_json::from_str::<MatchConfig>(&row.config_json).ok())
             })
         });
         let Some(mut config) = config else {
             self.message.set("This game has no stored setup.".into());
             return;
         };
-        let one_person =
-            (config["white"]["kind"] == "human") != (config["black"]["kind"] == "human");
-        if one_person {
-            let white = config["white"].take();
-            config["white"] = config["black"].take();
-            config["black"] = white;
+        let person = |seat: &Player| matches!(seat, Player::Human { .. });
+        if person(&config.white) != person(&config.black) {
+            std::mem::swap(&mut config.white, &mut config.black);
         }
         self.create(config);
     }
@@ -747,7 +739,7 @@ impl Play {
         let ply = self
             .replay_ply
             .get_untracked()
-            .unwrap_or_else(|| payload["moves"].as_array().map_or(0, Vec::len));
+            .unwrap_or(payload.moves.len());
         let ctx = self.ctx;
         let lang = self.language.get_untracked();
         // Outlives the view: a write is finished even if the view closes.
@@ -837,22 +829,20 @@ impl Play {
         let Some(payload) = self.detail.get_untracked() else {
             return;
         };
-        if !payload["result"].is_null() {
+        if payload.result.is_some() {
             return;
         }
         let now = now_ms();
         let Some((white, black)) = live_clocks(&payload, now) else {
             return;
         };
-        let out = if payload["turn"] == "black" {
+        let out = if payload.turn == Side::Black {
             black
         } else {
             white
         };
-        let Some(id) = payload["id"].as_str().map(str::to_owned) else {
-            return;
-        };
-        let plies = payload["moves"].as_array().map_or(0, Vec::len);
+        let id = payload.id;
+        let plies = payload.moves.len();
         let due = self
             .flagged
             .with_untracked(|flagged| flag_due(flagged.as_ref(), &id, plies, now));
@@ -863,11 +853,13 @@ impl Play {
         self.flagged.set(Some((id.clone(), plies, i64::MAX)));
         // Outlives the view: a write is finished even if the view closes.
         spawn_detached(async move {
-            let reply = ai_api::match_action(&id, "tick", json!({})).await;
+            let reply = ai_api::match_action(&id, "tick", json!({}))
+                .await
+                .map(|value| ai_api::match_in(&value));
             if !self.alive.current() {
                 return;
             }
-            let over = reply.as_ref().is_ok_and(|value| !value["result"].is_null());
+            let over = matches!(&reply, Ok(Some(next)) if next.result.is_some());
             if !over {
                 // Again in a second: the report failed, or the server's clock
                 // still had time left.
@@ -875,12 +867,14 @@ impl Play {
                     .set(Some((id.clone(), plies, now_ms() + 1_000)));
             }
             match reply {
-                Ok(value) => {
+                Ok(next) => {
                     // Over on time: an error the live game showed is moot now.
                     if over && self.on_board(&id) {
                         self.message.set(String::new());
                     }
-                    self.show(&id, value);
+                    if let Some(next) = next {
+                        self.show(&id, next);
+                    }
                     self.reload_list();
                 }
                 Err(error) => {
@@ -947,14 +941,14 @@ pub fn play(ctx: AppCtx) -> impl IntoView {
             play.premove.set(Vec::new());
             return;
         };
-        if !payload["result"].is_null() {
+        if payload.result.is_some() {
             play.premove.set(Vec::new());
             return;
         }
-        if payload["turn"] != you {
+        if payload.turn.as_str() != you {
             return;
         }
-        let fen = payload["fen"].as_str().unwrap_or(START_FEN).to_owned();
+        let fen = payload.fen;
         if premove_legal(&fen, &uci) {
             play.premove.set(queue[1..].to_vec());
             play.play_move(uci);
@@ -979,7 +973,7 @@ pub fn play(ctx: AppCtx) -> impl IntoView {
             let timed = play.detail.with_untracked(|payload| {
                 payload
                     .as_ref()
-                    .is_some_and(|p| p["clock"].is_object() && p["result"].is_null())
+                    .is_some_and(|p| p.clock.is_some() && p.result.is_none())
             });
             if timed {
                 play.now.set(now_ms());
@@ -1008,7 +1002,7 @@ pub fn play(ctx: AppCtx) -> impl IntoView {
             <aside class="play-panel" aria-label=move || i18n::t(&language.get(), "nav.play")>
                 {move || match play.detail.get() {
                     None => setup_panel(play).into_any(),
-                    Some(payload) if payload["result"].is_null() => {
+                    Some(payload) if payload.result.is_none() => {
                         play.live.set(play.selected.get_untracked());
                         game_panel(play, payload).into_any()
                     }
@@ -1033,7 +1027,7 @@ fn other(color: &'static str) -> &'static str {
 
 /// The seat, colour and clock a player bar shows, before or during a game.
 /// The bottom bar is the side the board faces.
-fn bar_seat(play: Play, top: bool) -> (Value, &'static str, Option<i64>, bool) {
+fn bar_seat(play: Play, top: bool) -> (Player, &'static str, Option<i64>, bool) {
     match play.detail.get() {
         Some(payload) => {
             let bottom = orientation(&payload, play.setup.turn_board.get());
@@ -1041,8 +1035,8 @@ fn bar_seat(play: Play, top: bool) -> (Value, &'static str, Option<i64>, bool) {
             let clocks = live_clocks(&payload, play.now.get());
             let clock = clocks.map(|(white, black)| if color == "white" { white } else { black });
             let running =
-                payload["result"].is_null() && payload["turn"] == color && clock.is_some();
-            (payload[color].clone(), color, clock, running)
+                payload.result.is_none() && payload.turn.as_str() == color && clock.is_some();
+            (seat_of(&payload, color).clone(), color, clock, running)
         }
         None => {
             let you = if play.setup.color.get() == "black" {
@@ -1057,13 +1051,14 @@ fn bar_seat(play: Play, top: bool) -> (Value, &'static str, Option<i64>, bool) {
                 Opponent::Engine => engine_seat(play.setup.elo.get()),
                 Opponent::Ai => match play.setup.ai.get().as_str() {
                     "bot" => model_seat(BOT_PROVIDER, BOT_MODEL),
-                    "knightlm" | "lamu" => json!({"kind": "model", "model": "knightlm"}),
-                    _ => json!({"kind": "model", "model": "AI model"}),
+                    "knightlm" | "lamu" => model_seat("", "knightlm"),
+                    _ => model_seat("", "AI model"),
                 },
             };
             let clock = match play.setup.opponent.get() {
                 Opponent::Ai => None,
-                _ => time_control(play.setup.time.get())["initial_ms"].as_i64(),
+                _ => time_control(play.setup.time.get())
+                    .and_then(|control| i64::try_from(control.initial_ms).ok()),
             };
             (seat, color, clock, false)
         }
@@ -1241,7 +1236,7 @@ fn play_keys(play: Play) {
         }
         let Some(total) = play
             .detail
-            .with_untracked(|d| d.as_ref().and_then(|p| p["moves"].as_array().map(Vec::len)))
+            .with_untracked(|d| d.as_ref().map(|p| p.moves.len()))
         else {
             return;
         };
@@ -1279,10 +1274,10 @@ struct BoardState {
 
 fn board_state(play: Play) -> Option<BoardState> {
     let payload = play.detail.get()?;
-    let moves = payload["moves"].as_array().map_or(0, Vec::len);
+    let moves = payload.moves.len();
     let replay = play.replay_ply.get().filter(|ply| *ply < moves);
-    let pgn = payload["pgn"].as_str().unwrap_or("").to_string();
-    let live_fen = payload["fen"].as_str().unwrap_or(START_FEN).to_owned();
+    let pgn = payload.pgn.clone();
+    let live_fen = payload.fen.clone();
     let fen = replay
         .and_then(|ply| {
             let mut board = brick_chess::Widget::new();
@@ -1297,18 +1292,16 @@ fn board_state(play: Play) -> Option<BoardState> {
     let shown = replay.unwrap_or(moves);
     let last_move = shown
         .checked_sub(1)
-        .and_then(|index| payload["moves"][index]["uci"].as_str())
+        .and_then(|index| payload.moves.get(index))
+        .map(|mv| mv.uci.as_str())
         .and_then(crate::board::uci_squares)
         .map(|(from, to)| brick_chess::Shape::Highlight {
             squares: vec![from.to_owned(), to.to_owned()],
             color: "last".into(),
         });
-    let turn = payload["turn"].as_str().unwrap_or("white");
-    let your_turn = payload[turn]["kind"] == "human";
-    let read_only = !payload["result"].is_null()
-        || !your_turn
-        || replay.is_some()
-        || payload["tournament"] == true;
+    let your_turn = matches!(payload.seat(payload.turn), Player::Human { .. });
+    let read_only =
+        payload.result.is_some() || !your_turn || replay.is_some() || payload.tournament;
     let facing = orientation(&payload, play.setup.turn_board.get_untracked());
     // Your move on its way to the server is shown played, with the other side to move.
     let sending = play.sending.get().filter(|_| replay.is_none());
@@ -1329,14 +1322,16 @@ fn board_state(play: Play) -> Option<BoardState> {
     // can still be moved: that queues a premove.
     let machine_next = match sending {
         Some(_) => your_color(&payload).is_some_and(|you| {
-            let them = if you == "white" { "black" } else { "white" };
-            payload["result"].is_null()
-                && matches!(payload[them]["kind"].as_str(), Some("engine" | "model"))
+            payload.result.is_none()
+                && matches!(
+                    seat_of(&payload, other(you)),
+                    Player::Engine { .. } | Player::Model { .. }
+                )
         }),
         None => machine_route(&payload).is_some(),
     };
-    let premove_side = your_color(&payload)
-        .filter(|_| machine_next && replay.is_none() && payload["tournament"] != true);
+    let premove_side =
+        your_color(&payload).filter(|_| machine_next && replay.is_none() && !payload.tournament);
     let queued = play.premove.get();
     let premove_state = premove_side.and_then(|you| premove_board(&fen, you, &queued));
     let premoving = premove_state.as_ref().is_some_and(|(_, more)| *more);
@@ -1714,15 +1709,14 @@ fn recent_games(play: Play) -> impl IntoView {
                         return view! { <li class="hint">{move || i18n::t(&language.get(), "play.empty")}</li> }.into_any();
                     }
                     rows.into_iter().take(12).map(|row| {
-                        let id = row["id"].as_str().unwrap_or("").to_string();
-                        let seat = |key: &str| {
-                            row[key].as_str()
-                                .and_then(|json| serde_json::from_str::<Value>(json).ok())
+                        let seat = |json: &str| {
+                            serde_json::from_str::<Player>(json)
                                 .map(|seat| seat_name(&seat))
                                 .unwrap_or_default()
                         };
-                        let label = format!("{} vs {}", seat("white_json"), seat("black_json"));
-                        let ended = !row["ended"].is_null();
+                        let label = format!("{} vs {}", seat(&row.white_json), seat(&row.black_json));
+                        let ended = row.ended.is_some();
+                        let id = row.id;
                         let open = id.clone();
                         view! {
                             <li>
@@ -1746,16 +1740,8 @@ fn recent_games(play: Play) -> impl IntoView {
 }
 
 /// The scoresheet: numbered rows, each move a button that shows its position.
-fn scoresheet(play: Play, payload: &Value) -> impl IntoView + use<> {
-    let moves: Vec<String> = payload["moves"]
-        .as_array()
-        .map(|moves| {
-            moves
-                .iter()
-                .map(|mv| mv["san"].as_str().unwrap_or("").to_string())
-                .collect()
-        })
-        .unwrap_or_default();
+fn scoresheet(play: Play, payload: &MatchView) -> impl IntoView + use<> {
+    let moves: Vec<String> = payload.moves.iter().map(|mv| mv.san.clone()).collect();
     let total = moves.len();
     let language = play.language;
     let cell = move |ply: usize, san: Option<String>| match san {
@@ -1806,34 +1792,40 @@ fn scoresheet(play: Play, payload: &Value) -> impl IntoView + use<> {
     }
 }
 
-fn game_panel(play: Play, payload: Value) -> impl IntoView {
+fn game_panel(play: Play, payload: MatchView) -> impl IntoView {
     let language = play.language;
     let t = move |key: &'static str| move || i18n::t(&language.get(), key);
     let lang = language.get_untracked();
-    let turn = payload["turn"].as_str().unwrap_or("white").to_string();
+    let turn = payload.turn;
     let local = is_local(&payload);
-    let watching = payload["white"]["kind"] != "human" && payload["black"]["kind"] != "human";
-    let tournament = payload["tournament"] == true;
-    let opponent_name = your_color(&payload).map(|you| seat_name(&payload[other(you)]));
-    let has_model = ["white", "black"]
-        .iter()
-        .any(|color| payload[*color]["kind"] == "model");
+    let person = |seat: &Player| matches!(seat, Player::Human { .. });
+    let watching = !person(&payload.white) && !person(&payload.black);
+    let tournament = payload.tournament;
+    let opponent_name = your_color(&payload).map(|you| seat_name(seat_of(&payload, other(you))));
+    let has_model = [&payload.white, &payload.black]
+        .into_iter()
+        .any(|seat| matches!(seat, Player::Model { .. }));
     let machine_turn = machine_route(&payload).is_some() && !watching;
     let title = match (&opponent_name, local) {
         (_, true) => i18n::t(&lang, "play.over_the_board").to_string(),
         (Some(name), _) => i18n::tf(&lang, "play.versus", &[("name", name.clone())]),
         _ => format!(
             "{} vs {}",
-            seat_name(&payload["white"]),
-            seat_name(&payload["black"])
+            seat_name(&payload.white),
+            seat_name(&payload.black)
         ),
     };
     let name = opponent_name.unwrap_or_default();
-    let state = payload["state"].as_str().unwrap_or("").replace('_', " ");
+    let state = match payload.state {
+        MatchState::AwaitingWhite => "awaiting white",
+        MatchState::AwaitingBlack => "awaiting black",
+        MatchState::Finished => "finished",
+        MatchState::Paused => "paused",
+    };
     let status = move || {
         let lang = language.get();
         let side_turn = || {
-            let side = i18n::side(&lang, turn != "black");
+            let side = i18n::side(&lang, turn == Side::White);
             i18n::tf(&lang, "play.side_turn", &[("side", side.to_string())])
         };
         if tournament {
@@ -1850,7 +1842,7 @@ fn game_panel(play: Play, payload: Value) -> impl IntoView {
             i18n::tf(&lang, "play.to_move", &[("name", name.clone())])
         }
     };
-    let plies = payload["moves"].as_array().map_or(0, Vec::len);
+    let plies = payload.moves.len();
     view! {
         <div class="play-game">
             <h2>{title}</h2>
@@ -1957,14 +1949,14 @@ fn chat_box(play: Play) -> impl IntoView {
     }
 }
 
-fn result_panel(play: Play, payload: Value) -> impl IntoView {
+fn result_panel(play: Play, payload: MatchView) -> impl IntoView {
     let language = play.language;
     let t = move |key: &'static str| move || i18n::t(&language.get(), key);
     let (head, why) = result_keys(&payload).unwrap_or(("play.result_over", "play.game_over"));
-    let plies = payload["moves"].as_array().map_or(0, Vec::len);
+    let plies = payload.moves.len();
     // The names the screen shows, as in the Library copy.
     let pgn = named_pgn(&payload);
-    let tournament = payload["tournament"] == true;
+    let tournament = payload.tournament;
     // A finished game goes to the Library by itself; tournament games are kept
     // by the tournament.
     let seen_live = play.live.get_untracked().is_some()

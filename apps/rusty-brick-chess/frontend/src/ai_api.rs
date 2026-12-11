@@ -8,7 +8,8 @@ use crate::api::{delete, encode, get, post, post_empty, put};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-pub use rbc_wire::{AiSession as AiSessionInfo, AiTurn as AiTurnInfo};
+use rbc_wire::MatchConfig;
+pub use rbc_wire::{AiMatch, AiSession as AiSessionInfo, AiTurn as AiTurnInfo, MatchView};
 
 /// A section of the compiled context (`rbc_context::Section`).
 #[derive(Debug, Clone, Deserialize)]
@@ -198,12 +199,12 @@ pub async fn set_ai_permissions(id: &str, in_app: &[String]) -> Result<(), Strin
 // --- matches ---------------------------------------------------------------
 
 /// Recent matches, newest first.
-pub async fn list_ai_matches() -> Result<Vec<Value>, String> {
+pub async fn list_ai_matches() -> Result<Vec<AiMatch>, String> {
     get("/api/ai/matches").json().await
 }
 
 /// One match's live state.
-pub async fn get_ai_match(id: &str) -> Result<Value, String> {
+pub async fn get_ai_match(id: &str) -> Result<MatchView, String> {
     get(&format!("/api/ai/matches/{id}")).json().await
 }
 
@@ -217,7 +218,7 @@ pub async fn manage_lamu_model(action: &str, model: &str) -> Result<(), String> 
 }
 
 /// Create a match from a config.
-pub async fn create_ai_match(config: Value) -> Result<Value, String> {
+pub async fn create_ai_match(config: &MatchConfig) -> Result<MatchView, String> {
     post("/api/ai/matches", &json!({ "config": config }))
         .json()
         .await
@@ -229,6 +230,12 @@ pub async fn match_action(id: &str, action: &str, body: Value) -> Result<Value, 
     post(&format!("/api/ai/matches/{id}/{action}"), &body)
         .json()
         .await
+}
+
+/// The match a sub-route answered with, bare or under `match`; `None` from a
+/// route that answers without it (`chat`, `watch/pause`, `watch/resume`).
+pub fn match_in(reply: &Value) -> Option<MatchView> {
+    MatchView::deserialize(reply.get("match").unwrap_or(reply)).ok()
 }
 
 // --- leaderboard and tournaments -------------------------------------------

@@ -519,7 +519,7 @@ pub fn watch_step_with(
     } else {
         &seats.black
     };
-    let keep = game.config().watch.for_side(color);
+    let keep = game.config().watch.for_side(crate::game::side(color));
     // A watched game is moves-only as far as the policy is concerned; the
     // reasoning flag controls whether the note is kept, not whether talking is
     // allowed.
