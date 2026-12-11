@@ -123,3 +123,22 @@ async fn a_settings_read_that_fails_is_an_error_not_the_defaults() {
     let (status, reply) = call(&state, "GET", "/api/settings", None).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{reply}");
 }
+
+#[tokio::test]
+async fn an_annotation_goes_on_the_game_in_the_path() {
+    let state = state();
+    let ids = state
+        .db
+        .import_pgn("[White \"A\"]\n[Black \"B\"]\n\n1. e4 e5 *\n", None)
+        .unwrap();
+    let path = format!("/api/games/{}/annotations", ids[0]);
+    let note = json!({"ply": 1, "path": "0", "comment": "fine", "nag": 1});
+    let (status, reply) = call(&state, "POST", &path, Some(note.clone())).await;
+    assert_eq!(status, StatusCode::CREATED, "{reply}");
+    let (_, rows) = call(&state, "GET", &path, None).await;
+    assert_eq!(rows[0]["comment"], "fine", "{rows}");
+
+    let missing = format!("/api/games/{}/annotations", ids[0] + 1);
+    let (status, _) = call(&state, "POST", &missing, Some(note)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
