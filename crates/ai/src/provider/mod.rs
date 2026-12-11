@@ -41,6 +41,16 @@ pub use test_bot::{
     TEST_BOT_LABEL, TEST_BOT_MODEL, TEST_BOT_PROVIDER, TestBotProvider, is_test_bot,
 };
 
+/// The seat provider id of the LAMU runtime on this machine.
+pub const LAMU_PROVIDER: &str = "local:LAMU";
+/// The model id LAMU serves the KnightLM checkpoint under.
+pub const LAMU_KNIGHTLM_MODEL: &str = "knightlm-smolvlm-500m";
+
+/// Whether a seat is KnightLM served by LAMU rather than by its own move server.
+pub fn is_lamu_knightlm(model: &ModelRef) -> bool {
+    model.provider == LAMU_PROVIDER && model.model == LAMU_KNIGHTLM_MODEL
+}
+
 /// Stable error codes returned by providers.
 pub mod error_code {
     /// The endpoint did not answer in time.
