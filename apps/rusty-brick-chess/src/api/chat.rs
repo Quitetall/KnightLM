@@ -42,7 +42,7 @@ impl Engine for SlotEngine {
 pub async fn chat(
     State(state): State<AppState>,
     Json(body): Json<ChatBody>,
-) -> Result<Json<rbc_ai::analysis_dock::Reply>, ApiError> {
+) -> Result<Json<rbc_wire::DockReply>, ApiError> {
     let settings = effective(&state).await?;
     let url = settings
         .model_url

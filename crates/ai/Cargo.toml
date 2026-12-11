@@ -10,6 +10,7 @@ description = "Assistant domain: sessions, tools, providers, matches, ratings an
 knightlm-contract = { path = "../contract" }
 knightlm-core = { path = "../core" }
 rbc-db = { path = "../rbc-db" }
+rbc-wire = { path = "../rbc-wire" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }

@@ -8,6 +8,7 @@
 mod ai;
 mod analysis;
 mod boards;
+mod dock;
 mod games;
 mod runtime;
 mod settings;
@@ -17,6 +18,7 @@ mod training;
 pub use ai::{AiMatch, AiSession, AiTurn};
 pub use analysis::{AnalyzeBody, AnalyzeReply, EngineAnalysis, EngineLine, Engines, GameOver};
 pub use boards::{Board, Workspace};
+pub use dock::{Arrow, Circle, ClientAction, DEFAULT_COLOR, DockReply};
 pub use games::{
     Annotation, Collection, Continuation, EvalRow, EventRow, Explorer, Game, PlayerRow,
     QueryResponse, Stats,

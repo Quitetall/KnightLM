@@ -3,7 +3,8 @@
 use super::*;
 
 pub use rbc_wire::{
-    AnalyzeBody, AnalyzeReply, EngineAnalysis, EngineLine as Analysis, Engines, Explorer, GameOver,
+    AnalyzeBody, AnalyzeReply, Arrow, Circle, ClientAction, DockReply, EngineAnalysis,
+    EngineLine as Analysis, Engines, Explorer, GameOver,
 };
 
 pub async fn ask_engines(body: &AnalyzeBody) -> Result<AnalyzeReply, String> {
@@ -127,19 +128,10 @@ pub async fn game_report(id: i64, depth: u32) -> Result<GameReport, String> {
     Ok(r.report)
 }
 
-pub async fn chat(fen: &str, message: &str) -> Result<ChatReply, String> {
+pub async fn chat(fen: &str, message: &str) -> Result<DockReply, String> {
     post("/api/chat", &json!({ "message": message, "fen": fen }))
         .json()
         .await
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct ChatReply {
-    pub reply: String,
-    #[serde(default)]
-    pub actions: Vec<Value>,
-    #[serde(default)]
-    pub tools: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

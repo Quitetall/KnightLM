@@ -4238,6 +4238,7 @@ dependencies = [
  "knightlm-contract",
  "knightlm-core",
  "rbc-db",
+ "rbc-wire",
  "serde",
  "serde_json",
  "shakmaty",

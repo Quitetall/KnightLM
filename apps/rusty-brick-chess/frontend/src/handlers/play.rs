@@ -9,67 +9,35 @@ use crate::views::AppState;
 use crate::{api, i18n};
 use leptos::ev::MouseEvent;
 
-pub(crate) fn apply_ai_action(s: AppState) -> impl Fn(serde_json::Value) + Copy + 'static {
+pub(crate) fn apply_ai_action(s: AppState) -> impl Fn(api::ClientAction) + Copy + 'static {
     let AppState {
         ai_shapes,
         play_uci,
         ..
     } = s;
-    move |action: serde_json::Value| match action.get("kind").and_then(|v| v.as_str()) {
-        Some("arrow") => {
-            let from = action
-                .get("from")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default();
-            let to = action
-                .get("to")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default();
-            let color = action
-                .get("color")
-                .and_then(|v| v.as_str())
-                .unwrap_or("green");
+    move |action: api::ClientAction| match action {
+        api::ClientAction::Arrow(api::Arrow { from, to, color }) => {
             if !from.is_empty() && !to.is_empty() {
                 ai_shapes.update(|list| {
                     list.retain(|shape| {
-                        !matches!(shape, brick_chess::Shape::Arrow { from: f, to: t, .. } if f == from && t == to)
+                        !matches!(shape, brick_chess::Shape::Arrow { from: f, to: t, .. } if *f == from && *t == to)
                     });
-                    list.push(brick_chess::Shape::Arrow {
-                        from: from.to_owned(),
-                        to: to.to_owned(),
-                        color: color.to_owned(),
-                    });
+                    list.push(brick_chess::Shape::Arrow { from, to, color });
                 });
             }
         }
-        Some("circle") => {
-            let square = action
-                .get("square")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default();
-            let color = action
-                .get("color")
-                .and_then(|v| v.as_str())
-                .unwrap_or("green");
+        api::ClientAction::Circle(api::Circle { square, color }) => {
             if !square.is_empty() {
                 ai_shapes.update(|list| {
                     list.retain(|shape| {
-                        !matches!(shape, brick_chess::Shape::Circle { square: s, .. } if s == square)
+                        !matches!(shape, brick_chess::Shape::Circle { square: s, .. } if *s == square)
                     });
-                    list.push(brick_chess::Shape::Circle {
-                        square: square.to_owned(),
-                        color: color.to_owned(),
-                    });
+                    list.push(brick_chess::Shape::Circle { square, color });
                 });
             }
         }
-        Some("clear") => ai_shapes.set(Vec::new()),
-        Some("move") => {
-            if let Some(uci) = action.get("uci").and_then(|v| v.as_str()) {
-                play_uci.set(Some(uci.to_owned()));
-            }
-        }
-        _ => {}
+        api::ClientAction::Clear => ai_shapes.set(Vec::new()),
+        api::ClientAction::Move { uci, .. } => play_uci.set(Some(uci)),
     }
 }
 
