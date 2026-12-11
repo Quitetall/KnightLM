@@ -512,11 +512,8 @@ kbd {
 .rep-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; padding: .55rem .7rem; border: 1px solid var(--line); border-radius: var(--radius-s); margin-bottom: .4rem; }
 .rep-row .rep-name { font-weight: 600; color: var(--ink); }
 .opening-shell .panel-head .chip.active { background: var(--act); color: var(--act-ink); border-color: transparent; }
-.opening-shell select, .puzzles-page select, .practice-controls select {
-  background: var(--sunk); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-s);
-  padding: .35rem .5rem; font: inherit; font-size: .85rem;
-}
-.puzzles-page input[type="number"] { background: var(--sunk); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-s); padding: .35rem .5rem; font: inherit; font-size: .85rem; }
+.opening-shell select, .practice-controls select { padding: .35rem .5rem; }
+.puzzles-page select, .puzzles-page input[type="number"] { background: var(--sunk); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-s); padding: .35rem .5rem; font: inherit; font-size: .85rem; }
 
 /* ---- Practice: the three ways to practise are tabs over one board. ---- */
 .practice-modes { gap: .15rem; border-bottom: 1px solid var(--line); }
@@ -548,10 +545,7 @@ kbd {
 .lib-tools > summary { cursor: pointer; font-weight: 600; color: var(--ink-2); padding: .2rem 0; }
 .lib-tools[open] > summary { margin-bottom: .6rem; }
 @media (max-width: 1099px) { .lib-preview { display: none; } }
-.library .filters label { text-transform: none; letter-spacing: 0; font-size: .8rem; }
-.library .filters input, .library .filters select, .library .load input, .library .load select {
-  background: var(--sunk); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-s); padding: .35rem .5rem; font: inherit; font-size: .85rem;
-}
+.library .filters input, .library .filters select, .library .load input, .library .load select { padding: .35rem .5rem; font-size: .85rem; }
 
 /* ---- Settings: highlight and arrow colours. ---- */
 .color-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: .4rem .9rem; margin: .3rem 0 .8rem; }
