@@ -1,9 +1,9 @@
 //! The tool host an assistant session runs against.
 //!
-//! It is the join between the two halves of the tool surface: board and study
-//! writes go to [`BoardWriteHost`] (revision-checked, mutability-checked), and
-//! everything else goes to [`ReadHost`] (position, engine, sources). The agent
-//! loop only ever sees one [`ToolHost`].
+//! It is the join between the two halves of the tool surface: reading and
+//! writing boards and studies goes to [`BoardWriteHost`] (revision-checked,
+//! mutability-checked), and everything else goes to [`ReadHost`] (position,
+//! engine, sources). The agent loop only ever sees one [`ToolHost`].
 
 use rbc_ai::agent::ToolHost;
 use rbc_ai::approval::{ApprovalStore, Changeset};
@@ -12,28 +12,6 @@ use rbc_ai::policy::Origin;
 use rbc_ai::protocol::{ToolCall, ToolResult};
 use rbc_ai::reads::{Engine, EngineLine, ReadHost};
 use rbc_db::Db;
-
-/// Tools the board host owns: the ones that write, plus reading boards and
-/// studies back. Everything else is served by [`ReadHost`].
-const BOARD_TOOLS: &[&str] = &[
-    "play_move",
-    "draw_arrow",
-    "draw_circle",
-    "clear_shapes",
-    "annotate",
-    "write_note",
-    "create_board",
-    "copy_board",
-    "lock_board",
-    "unlock_board",
-    "create_study",
-    // Board and study reads live with the writes so there is one
-    // implementation of each, over one repository handle.
-    "list_boards",
-    "get_board",
-    "list_studies",
-    "get_study",
-];
 
 /// A host over the repository, with an engine when one is configured.
 pub(crate) struct SessionHost<'a> {
@@ -74,11 +52,15 @@ impl ToolHost for SessionHost<'_> {
         if call.name == "approval_status" {
             return self.approval_status(call);
         }
-        if BOARD_TOOLS.contains(&call.name.as_str()) {
+        if self.board.serves(&call.name) {
             self.board.call(call)
         } else {
             self.reads.call(call)
         }
+    }
+
+    fn serves(&self, tool: &str) -> bool {
+        tool == "approval_status" || self.board.serves(tool) || self.reads.serves(tool)
     }
 
     /// Queue the write for a person instead of performing it.
@@ -241,5 +223,31 @@ impl<'a> SessionHost<'a> {
                 error.to_string(),
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_registered_tool_is_answered_and_one_without_a_source_is_not_offered() {
+        let db = Db::open_memory().expect("db");
+        let mut host = SessionHost::new(&db, "test", None, "test", Origin::InApp);
+        let mut hidden = Vec::new();
+        for spec in rbc_ai::tools::ToolRegistry::builtin().iter() {
+            let call = ToolCall::new("c1", spec.name.clone(), serde_json::json!({}));
+            let result = host.call(&call);
+            assert!(
+                !result.summary.starts_with("no tool called"),
+                "{}",
+                result.summary
+            );
+            if !host.serves(&spec.name) {
+                hidden.push(spec.name.clone());
+            }
+        }
+        hidden.sort();
+        assert_eq!(hidden, ["opening_explorer", "search_database", "tablebase"]);
     }
 }

@@ -88,12 +88,13 @@ A connection gets 240 requests a minute; past that it gets `429`. A message over
 
 The same registry the in-app assistant uses, with the same schemas: read tools
 (`get_position`, `get_history`, `legal_moves`, `analyze`, `evaluate`,
-`opening_explorer`, `search_database`, `tablebase`, `list_boards`, …), board
+`list_boards`, …), board
 writes (`play_move`, `draw_arrow`, `annotate`, `write_note`, `create_board`,
 `copy_board`), study writes (`create_study`, `add_chapter`,
 `add_board_to_chapter`, `reorder_chapters`, `publish_study`, `write_study_text`)
 and `approval_status` for polling. `tools/list` is the authority; ask it rather
-than hardcoding names.
+than hardcoding names. `opening_explorer`, `search_database` and `tablebase` are
+listed only when a source is attached for them, which the app does not do yet.
 
 There is deliberately **no** chat, no Lua, no settings, no provider keys and no
 access to AI sessions over MCP.
