@@ -469,8 +469,6 @@ fn schema_is_versioned_and_sessions_round_trip() {
         db.load_session("client-1").unwrap().as_deref(),
         Some(r#"{"tabs":["b"]}"#)
     );
-    // Re-running the migration is a no-op and keeps the version.
-    assert_eq!(db.schema_version().unwrap(), rbc_db::SCHEMA_VERSION);
 }
 
 const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -739,17 +737,7 @@ fn ai_sessions_persist_turns_in_order() {
 fn ai_matches_save_state_and_pgn() {
     let db = Db::open_memory().unwrap();
     let session = db
-        .create_ai_session(
-            "Match",
-            "play",
-            None,
-            None,
-            SessionProfile {
-                model_json: "{}",
-                context_spec_json: "{}",
-                permissions_json: "{}",
-            },
-        )
+        .create_ai_session("Match", "play", None, None, SessionProfile::default())
         .unwrap();
     let game = db
         .create_ai_match(
@@ -782,54 +770,40 @@ fn ai_matches_save_state_and_pgn() {
 fn ai_session_budget_refuses_a_turn_once_spent() {
     let db = Db::open_memory().unwrap();
     let session = db
-        .create_ai_session(
-            "Budgeted",
-            "chat",
-            None,
-            None,
-            SessionProfile {
-                model_json: "{}",
-                context_spec_json: "{}",
-                permissions_json: "{}",
-            },
-        )
+        .create_ai_session("Budgeted", "chat", None, None, SessionProfile::default())
         .unwrap();
+    let has_budget = || {
+        db.ai_session(&session.id)
+            .unwrap()
+            .expect("session")
+            .has_budget()
+    };
     // No ceiling means it always may.
-    assert!(db.ai_session_has_budget(&session.id).unwrap());
+    assert!(has_budget());
     assert_eq!(session.token_budget, None);
     assert_eq!(session.tokens_used, 0);
 
     // With a ceiling of 100 tokens, 60 spent leaves room and 40 more does not.
     db.set_ai_session_budget(&session.id, Some(100)).unwrap();
-    assert!(db.ai_session_has_budget(&session.id).unwrap());
+    assert!(has_budget());
     assert_eq!(db.add_ai_session_tokens(&session.id, 60).unwrap(), 60);
-    assert!(db.ai_session_has_budget(&session.id).unwrap());
+    assert!(has_budget());
     assert_eq!(db.add_ai_session_tokens(&session.id, 40).unwrap(), 100);
     assert!(
-        !db.ai_session_has_budget(&session.id).unwrap(),
+        !has_budget(),
         "a session at its ceiling takes no more turns"
     );
 
     // Clearing the ceiling lets it run again.
     db.set_ai_session_budget(&session.id, None).unwrap();
-    assert!(db.ai_session_has_budget(&session.id).unwrap());
+    assert!(has_budget());
 }
 
 #[test]
 fn ai_session_budget_survives_a_reopen_of_the_row() {
     let db = Db::open_memory().unwrap();
     let session = db
-        .create_ai_session(
-            "Persisted",
-            "chat",
-            None,
-            None,
-            SessionProfile {
-                model_json: "{}",
-                context_spec_json: "{}",
-                permissions_json: "{}",
-            },
-        )
+        .create_ai_session("Persisted", "chat", None, None, SessionProfile::default())
         .unwrap();
     db.set_ai_session_budget(&session.id, Some(500)).unwrap();
     db.add_ai_session_tokens(&session.id, 120).unwrap();

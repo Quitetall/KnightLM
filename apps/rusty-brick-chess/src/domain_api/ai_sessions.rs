@@ -288,13 +288,14 @@ async fn run_ai_turn(
     use rbc_ai::policy::PermissionProfile;
     use rbc_ai::protocol::{ModelRef, SessionMode};
 
-    let session = state.db.ai_session(&id)?.ok_or(ApiError::NotFound)?;
     // One token per running turn; `POST /cancel` finds it in the registry.
     let cancel = rbc_ai::provider::Cancellation::new();
     let slot = TurnSlot::claim(&state.turn_cancels, &id, cancel.clone())?;
+    // Read after the claim, so the tokens the previous turn spent are counted.
+    let session = state.db.ai_session(&id)?.ok_or(ApiError::NotFound)?;
     // A session can carry its own ceiling. A spent budget refuses the turn with
     // a reason instead of half-running it.
-    if !state.db.ai_session_has_budget(&id)? {
+    if !session.has_budget() {
         return Err(ApiError::BadRequest(format!(
             "this session has spent its {} token budget",
             session.token_budget.unwrap_or(0)

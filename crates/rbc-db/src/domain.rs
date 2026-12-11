@@ -221,11 +221,23 @@ const VERSION_COLUMNS: &str = "id, study_id, version, bundle_json, provenance, c
 /// They are separate columns but always travel together, and passing them as
 /// three `&str` arguments made the call site a guessing game about which was
 /// which.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub struct SessionProfile<'a> {
     pub model_json: &'a str,
     pub context_spec_json: &'a str,
     pub permissions_json: &'a str,
+}
+
+impl Default for SessionProfile<'_> {
+    /// Empty objects, as the columns default to: the app's own model and
+    /// context, and no granted scopes.
+    fn default() -> Self {
+        Self {
+            model_json: "{}",
+            context_spec_json: "{}",
+            permissions_json: "{}",
+        }
+    }
 }
 
 fn insert_board(
@@ -1220,6 +1232,14 @@ pub struct AiSession {
     pub archived: bool,
 }
 
+impl AiSession {
+    /// Whether this session may take another turn. One with no ceiling always may.
+    pub fn has_budget(&self) -> bool {
+        self.token_budget
+            .is_none_or(|budget| self.tokens_used < budget)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiTurn {
     pub id: String,
@@ -1498,19 +1518,6 @@ impl Db {
             |row| row.get(0),
         )?;
         Ok(used)
-    }
-
-    /// Whether a session may take another turn, and how much is left.
-    ///
-    /// A session with no ceiling always may; the answer is `(true, None)`.
-    pub fn ai_session_has_budget(&self, id: &str) -> Result<bool> {
-        let session = self
-            .ai_session(id)?
-            .with_context(|| format!("AI session {id} not found"))?;
-        Ok(match session.token_budget {
-            Some(budget) => session.tokens_used < budget,
-            None => true,
-        })
     }
 
     /// Replace a session's permission profile.
