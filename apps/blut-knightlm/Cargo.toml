@@ -22,21 +22,22 @@ path = "src/main.rs"
 
 [dependencies]
 # ENGINE: the published blut that blut-cookbook-standard itself requires
-# (`=0.3.0-alpha.1`). lamu and lamquant still pin the git rev e1bb077 (blut
+# (`=0.3.0-alpha.2`). lamu and lamquant still pin the git rev e1bb077 (blut
 # 1.0.0-era); mixing that rev with the standard cookbook on `main` of
 # blut-cookbooks would link two different `blut` crates whose Stage and Recipe
 # types do not unify. One engine only: whatever blut-cookbook-standard resolves.
-blut = { version = "=0.3.0-alpha.1", default-features = false }
-# STANDARD COOKBOOK: the merge commit of blut-cookbooks PR #15 on `main`, which holds the trainer
-# track's CB-1 to CB-5 (#11 trainer contract v2, #13 per-step scheduler, #14 grad_accum windows and
-# max_steps, #10 param-group lr_mult, #12 image-text inputs, #15 trainable-only checkpoints, the
-# export hook and min_vram_mib). Engine 0.3.0-alpha.1, Rust 1.100.
+blut = { version = "=0.3.0-alpha.2", default-features = false }
+# STANDARD COOKBOOK: the merge commit of blut-cookbooks PR #18 on `main`, which moves to engine
+# 0.3.0-alpha.2 (Rust 1.100). It holds the trainer track's CB-1 to CB-5 (#11 trainer contract v2,
+# #13 per-step scheduler, #14 grad_accum windows and max_steps, #10 param-group lr_mult, #12
+# image-text inputs, #15 trainable-only checkpoints, the export hook and min_vram_mib) and the
+# sampling cookbook (#16), which this crate does not depend on yet.
 # Earlier: PR #3 added arch = "image_text"; PR #5 added `trainable_token_indices` for an
 # extended-vocabulary base (arms T1/T3); PR #8 moved to blut 0.3.0-alpha.1.
-blut-backends = { package = "blut-cookbook-standard", git = "https://github.com/Quitetall/blut-cookbooks.git", rev = "081b68572ba3918a80cb1f286c0c9284d7f3d163" }
+blut-backends = { package = "blut-cookbook-standard", git = "https://github.com/Quitetall/blut-cookbooks.git", rev = "1c70065417055828775ef082605ad5b81cad4a19" }
 # CORE COOKBOOK: the generic trainer stage (`train_model`) that knightlm_head and knightlm_board
 # train through. The same rev as blut-backends, so the graph keeps one `blut` (`cargo tree -i blut`).
-blut-cookbook-core = { git = "https://github.com/Quitetall/blut-cookbooks.git", rev = "081b68572ba3918a80cb1f286c0c9284d7f3d163" }
+blut-cookbook-core = { git = "https://github.com/Quitetall/blut-cookbooks.git", rev = "1c70065417055828775ef082605ad5b81cad4a19" }
 tokio = { version = "1", features = ["full"] }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
