@@ -1930,6 +1930,7 @@ dependencies = [
  "brick-chess-analysis",
  "flate2",
  "getrandom 0.4.3",
+ "hex",
  "http-body-util",
  "image",
  "knightlm-core",

@@ -26,7 +26,7 @@ pub const TOKEN_COOKIE: &str = "rbc_token";
 pub fn new_token() -> std::io::Result<String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes)?;
-    Ok(crate::model_runtime::hex(&bytes))
+    Ok(hex::encode(bytes))
 }
 
 pub(crate) fn same(a: &str, b: &str) -> bool {

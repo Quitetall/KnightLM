@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::boards::{Board, insert_board, read_board, read_boards};
+use crate::boards::{Board, insert_board, read_board, read_boards, store_content};
 use crate::refusal::not_found;
 use crate::{Db, NOW, Refusal};
 
@@ -46,6 +46,32 @@ impl Chapter {
     fn board_ids(&self) -> Vec<String> {
         serde_json::from_str(&self.board_ids_json).unwrap_or_default()
     }
+}
+
+/// A study as an import brings it, written whole by [`Db::import_study`].
+#[derive(Debug, Clone)]
+pub struct NewStudy {
+    pub title: String,
+    pub description_md: String,
+    pub chapters: Vec<NewChapter>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewChapter {
+    pub title: String,
+    pub start_fen: String,
+    pub notes_md: String,
+    /// What the chapter's own board shows; without it the board starts empty.
+    pub content_json: Option<String>,
+    /// Further boards in the chapter.
+    pub boards: Vec<NewBoard>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewBoard {
+    pub title: String,
+    pub start_fen: String,
+    pub content_json: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -381,6 +407,46 @@ impl Db {
                 params![study_id],
             )?;
             Ok(added)
+        })
+    }
+
+    /// Create a study with all its chapters and boards, or nothing if any of
+    /// it fails. A board's content is its first edit, recorded as made by the
+    /// import.
+    pub fn import_study(&self, study: &NewStudy) -> Result<Study> {
+        self.write(|tx| {
+            let created = insert_study(tx, &study.title, &study.description_md, "{}")?;
+            for chapter in &study.chapters {
+                let (added, board) = insert_chapter(
+                    tx,
+                    &created.id,
+                    &chapter.title,
+                    &chapter.start_fen,
+                    &chapter.notes_md,
+                    "{}",
+                )?;
+                if let Some(content) = &chapter.content_json {
+                    store_content(tx, &board.id, board.revision, content, Some("import"))?;
+                }
+                for extra in &chapter.boards {
+                    let board = insert_chapter_board(
+                        tx,
+                        &created.id,
+                        &added.id,
+                        &extra.title,
+                        &extra.start_fen,
+                        "{}",
+                    )?;
+                    store_content(
+                        tx,
+                        &board.id,
+                        board.revision,
+                        &extra.content_json,
+                        Some("import"),
+                    )?;
+                }
+            }
+            Ok(created)
         })
     }
 

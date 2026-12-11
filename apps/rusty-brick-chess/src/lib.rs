@@ -19,6 +19,7 @@ pub mod net;
 mod pieces;
 mod provider_api;
 mod providers;
+mod short_command;
 mod vision;
 
 use axum::{

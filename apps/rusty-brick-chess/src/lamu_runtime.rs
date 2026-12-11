@@ -131,18 +131,39 @@ pub(crate) struct ModelSelection {
     model: String,
 }
 
-pub(crate) async fn manage_model(
-    State(state): State<AppState>,
-    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
-    Path(action): Path<String>,
-    headers: HeaderMap,
-    Json(selection): Json<ModelSelection>,
-) -> Result<Json<Value>, ApiError> {
-    // This local app has no remote administrator. Check both the socket and
-    // Host so a browser page reached through DNS rebinding cannot manage LAMU.
-    let local_host = headers
-        .get(HOST)
-        .and_then(|host| host.to_str().ok())
+/// What a request may ask LAMU to do with a model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModelAction {
+    Load,
+    Unload,
+}
+
+impl ModelAction {
+    fn parse(action: &str) -> Option<Self> {
+        match action {
+            "load" => Some(Self::Load),
+            "unload" => Some(Self::Unload),
+            _ => None,
+        }
+    }
+}
+
+/// The word LAMU's admin route uses.
+impl std::fmt::Display for ModelAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Load => "load",
+            Self::Unload => "unload",
+        })
+    }
+}
+
+/// Whether a request came from this computer and was addressed to it. This
+/// local app has no remote administrator. The socket alone is not enough: a
+/// browser page reached through DNS rebinding connects over loopback with a
+/// foreign Host.
+fn from_this_computer(peer: std::net::IpAddr, host: Option<&str>) -> bool {
+    let local_host = host
         .and_then(|host| host.parse::<Authority>().ok())
         .is_some_and(|host| {
             host.host().eq_ignore_ascii_case("localhost")
@@ -152,28 +173,36 @@ pub(crate) async fn manage_model(
                     .parse::<std::net::IpAddr>()
                     .is_ok_and(|ip| ip.is_loopback())
         });
-    if !peer.ip().is_loopback() || !local_host {
+    peer.is_loopback() && local_host
+}
+
+pub(crate) async fn manage_model(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    Path(action): Path<String>,
+    headers: HeaderMap,
+    Json(selection): Json<ModelSelection>,
+) -> Result<Json<Value>, ApiError> {
+    let host = headers.get(HOST).and_then(|host| host.to_str().ok());
+    if !from_this_computer(peer.ip(), host) {
         return Err(ApiError::Unauthorized);
     }
-    if !matches!(action.as_str(), "load" | "unload") || selection.model.trim().is_empty() {
-        return Err(ApiError::BadRequest(
-            "choose one LAMU model to load or unload".into(),
-        ));
-    }
-    let base = if action == "load" {
-        ensure_runtime(&state.lamu_child).await.map_err(upstream)?
-    } else {
-        base_url()?
+    let action = ModelAction::parse(&action)
+        .filter(|_| !selection.model.trim().is_empty())
+        .ok_or_else(|| ApiError::BadRequest("choose one LAMU model to load or unload".into()))?;
+    let base = match action {
+        ModelAction::Load => ensure_runtime(&state.lamu_child).await.map_err(upstream)?,
+        ModelAction::Unload => base_url()?,
     };
     crate::api::blocking(move || {
-        model_action(&base, &action, &selection.model)
+        model_action(&base, action, &selection.model)
             .map(Json)
             .map_err(upstream)
     })
     .await?
 }
 
-fn model_action(base: &str, action: &str, model: &str) -> Result<Value> {
+fn model_action(base: &str, action: ModelAction, model: &str) -> Result<Value> {
     let agent: ureq::Agent = crate::net::config(Duration::from_secs(10))
         .http_status_as_error(false)
         .max_redirects(0)
@@ -181,10 +210,9 @@ fn model_action(base: &str, action: &str, model: &str) -> Result<Value> {
         .into();
     // An untimed chess game needs a short context. Keep the KV cache small
     // enough for larger opponents to fit alongside the desktop.
-    let request = if action == "load" {
-        json!({ "model": model, "context": 8192 })
-    } else {
-        json!({ "model": model })
+    let request = match action {
+        ModelAction::Load => json!({ "model": model, "context": 8192 }),
+        ModelAction::Unload => json!({ "model": model }),
     };
     let mut response = agent
         .post(format!("{base}/admin/models/{action}"))
@@ -195,7 +223,7 @@ fn model_action(base: &str, action: &str, model: &str) -> Result<Value> {
         .body_mut()
         .read_json()
         .with_context(|| format!("LAMU returned HTTP {status} while trying to {action} {model}"))?;
-    let already_unloaded = action == "unload" && result["error"]["code"] == "not_loaded";
+    let already_unloaded = action == ModelAction::Unload && result["error"]["code"] == "not_loaded";
     ensure!(
         status.is_success() || already_unloaded,
         "{}",
@@ -203,7 +231,7 @@ fn model_action(base: &str, action: &str, model: &str) -> Result<Value> {
             .as_str()
             .unwrap_or("LAMU refused the model operation")
     );
-    if action == "load" && status.as_u16() == 202 {
+    if action == ModelAction::Load && status.as_u16() == 202 {
         let deadline = std::time::Instant::now() + Duration::from_secs(120);
         loop {
             let mut response = agent.get(format!("{base}/models")).call()?;
@@ -229,5 +257,47 @@ fn model_action(base: &str, action: &str, model: &str) -> Result<Value> {
             std::thread::sleep(Duration::from_millis(500));
         }
     }
-    Ok(json!({ "model": model, "loaded": action == "load" }))
+    Ok(json!({ "model": model, "loaded": action == ModelAction::Load }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ModelAction, from_this_computer};
+
+    #[test]
+    fn only_this_computer_addressed_by_a_local_name_may_manage_models() {
+        let loopback = std::net::IpAddr::from([127, 0, 0, 1]);
+        let ipv6 = std::net::IpAddr::from(std::net::Ipv6Addr::LOCALHOST);
+        for host in [
+            "localhost:3000",
+            "LOCALHOST",
+            "127.0.0.1:3000",
+            "[::1]:3000",
+        ] {
+            assert!(from_this_computer(loopback, Some(host)), "{host}");
+            assert!(from_this_computer(ipv6, Some(host)), "{host}");
+        }
+        for host in [
+            Some("evil.example:3000"),
+            Some("localhost.evil.example"),
+            Some("127.0.0.1.evil.example"),
+            Some("192.168.1.2:3000"),
+            Some(""),
+            None,
+        ] {
+            assert!(!from_this_computer(loopback, host), "{host:?}");
+        }
+        let remote = std::net::IpAddr::from([192, 168, 1, 2]);
+        assert!(!from_this_computer(remote, Some("localhost:3000")));
+    }
+
+    #[test]
+    fn an_action_is_load_or_unload() {
+        assert_eq!(ModelAction::parse("load"), Some(ModelAction::Load));
+        assert_eq!(ModelAction::parse("unload"), Some(ModelAction::Unload));
+        for unknown in ["", "Load", "delete", "load "] {
+            assert!(ModelAction::parse(unknown).is_none(), "{unknown}");
+        }
+        assert_eq!(ModelAction::Unload.to_string(), "unload");
+    }
 }

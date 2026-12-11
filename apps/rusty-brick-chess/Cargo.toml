@@ -30,6 +30,7 @@ arrow-array = "60"
 arrow-schema = "60"
 tract-onnx = "0.23"
 sha2 = "0.11"
+hex = "0.4"
 getrandom = { version = "0.4", features = ["std"] }
 tar = "0.4"
 flate2 = "1"

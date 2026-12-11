@@ -198,19 +198,6 @@ pub async fn delete_provider(
             if !db.delete_provider(&id)? {
                 return Ok(false);
             }
-            // A stored seat naming the deleted provider would fail every later coach
-            // turn and every seat save; it falls back to its default instead.
-            let reference = format!("{REGISTERED_PREFIX}{id}");
-            let mut seats = load_seats(db);
-            let before = seats.clone();
-            for seat in [&mut seats.white, &mut seats.black, &mut seats.coach] {
-                if seat.as_ref().is_some_and(|seat| seat.provider == reference) {
-                    *seat = None;
-                }
-            }
-            if seats != before {
-                store_seats(db, &seats)?;
-            }
             let _ = db.append_audit("person", "provider.delete", "provider", &id, "{}");
             Ok(true)
         })
@@ -402,21 +389,31 @@ pub struct ModelSeats {
 
 const SEATS_KEY: &str = "model_seats";
 
-fn store_seats(db: &rbc_db::Db, seats: &ModelSeats) -> anyhow::Result<()> {
-    db.set_setting(SEATS_KEY, &serde_json::to_string(seats)?)
-}
-
 /// The stored seats, read off the async workers.
 pub async fn stored_seats(state: &AppState) -> Result<ModelSeats, ApiError> {
-    state.with_db(|db| Ok(load_seats(db))).await
+    state.with_db(load_seats).await
 }
 
-fn load_seats(db: &rbc_db::Db) -> ModelSeats {
-    db.settings()
-        .ok()
-        .and_then(|settings| settings.get(SEATS_KEY).cloned())
+/// The stored seats, with a seat empty whose registered provider is gone. It
+/// would fail every later coach turn and every seat save, so it falls back to
+/// its default. Checking here rather than when a provider is deleted means no
+/// seat saved meanwhile is lost, and none outlives its provider.
+fn load_seats(db: &rbc_db::Db) -> anyhow::Result<ModelSeats> {
+    let mut seats: ModelSeats = db
+        .setting(SEATS_KEY)?
         .and_then(|json| serde_json::from_str(&json).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let registered: Vec<String> = db.list_providers()?.into_iter().map(|row| row.id).collect();
+    for seat in [&mut seats.white, &mut seats.black, &mut seats.coach] {
+        let gone = seat
+            .as_ref()
+            .and_then(|seat| seat.provider.strip_prefix(REGISTERED_PREFIX))
+            .is_some_and(|id| !registered.iter().any(|known| known == id));
+        if gone {
+            *seat = None;
+        }
+    }
+    Ok(seats)
 }
 
 fn check_seat(db: &rbc_db::Db, name: &str, seat: &SeatRef) -> Result<(), ApiError> {
@@ -469,7 +466,7 @@ pub async fn put_seats(
                 check_seat(&db, name, seat)?;
             }
         }
-        store_seats(&db, &seats)?;
+        db.set_setting(SEATS_KEY, &serde_json::to_string(&seats)?)?;
         Ok(Json(json!(seats)))
     })
     .await?

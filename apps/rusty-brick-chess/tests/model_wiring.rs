@@ -406,6 +406,29 @@ async fn deleting_a_provider_clears_the_seats_that_name_it() {
     assert_eq!(status, StatusCode::OK, "{text}");
 }
 
+/// A seat saved while its provider was being deleted names a provider that is
+/// gone. It reads as empty, as it would had the delete come second.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_seat_whose_provider_is_gone_reads_as_empty() {
+    let state = state();
+    let (base, _) = serve_fake(&[]).await;
+    let gone = register(&state, "Gone", &base, None).await;
+    let seat = json!({"provider": format!("provider:{gone}"), "model": "fake-model"});
+    let (status, _, text) = call(
+        &state,
+        "PUT",
+        "/api/model-seats",
+        Some(json!({"coach": seat, "chat": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(state.db.delete_provider(&gone).unwrap());
+
+    let (_, seats, _) = call(&state, "GET", "/api/model-seats", None).await;
+    assert_eq!(seats["coach"], Value::Null, "{seats}");
+    assert_eq!(seats["chat"], true);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn chat_on_runs_a_coach_turn_and_chat_off_runs_the_play_harness() {
     unsafe { std::env::set_var(KEY_NAME, KEY_VALUE) };

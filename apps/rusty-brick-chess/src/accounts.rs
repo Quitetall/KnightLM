@@ -335,8 +335,10 @@ pub fn migrate_plaintext_token(
     }
     match store(&legacy) {
         Ok(reference) => {
-            db.set_setting(TOKEN_REF_SETTING, &reference)?;
-            db.delete_setting(LEGACY_TOKEN_SETTING)?;
+            db.set_settings(&[
+                (TOKEN_REF_SETTING, Some(&reference)),
+                (LEGACY_TOKEN_SETTING, None),
+            ])?;
             Ok(Migration::Moved(reference))
         }
         Err(reason) => Ok(Migration::Kept(reason)),
@@ -449,6 +451,30 @@ mod token_tests {
         assert!(!settings.contains_key(TOKEN_REF_SETTING));
         // The kept copy still works for calls until the person re-links.
         assert_eq!(resolve_lichess_token(&settings).as_deref(), Some(SECRET));
+    }
+
+    /// The reference is stored with the plaintext row's removal or not at all.
+    #[test]
+    fn a_migration_that_cannot_remove_the_plaintext_row_stores_no_reference() {
+        let db = rbc_db::Db::open_memory().expect("db");
+        db.set_setting(LEGACY_TOKEN_SETTING, SECRET).expect("seed");
+        db.connection_for_test()
+            .execute_batch(&format!(
+                "CREATE TRIGGER keep BEFORE DELETE ON settings
+                 WHEN OLD.key = '{LEGACY_TOKEN_SETTING}'
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END;"
+            ))
+            .expect("trigger");
+        let outcome = migrate_plaintext_token(&db, &|_| {
+            Ok("keyring:rusty-brick-chess/lichess-token".into())
+        });
+        assert!(outcome.is_err());
+        let settings = db.settings().expect("settings");
+        assert_eq!(
+            settings.get(LEGACY_TOKEN_SETTING).map(String::as_str),
+            Some(SECRET)
+        );
+        assert!(!settings.contains_key(TOKEN_REF_SETTING));
     }
 
     #[test]

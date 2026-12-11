@@ -17,12 +17,13 @@
 //! network; [`Runtime::python_info`] applies them to this machine.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
 use super::Runtime;
+use crate::short_command::output_within;
 
 /// `(major, minor, micro)`.
 pub(super) type Version = (u32, u32, u32);
@@ -96,39 +97,6 @@ pub(super) fn probe_version(path: &Path) -> Option<Version> {
         return None;
     }
     parse_version(&String::from_utf8_lossy(&output.stdout))
-}
-
-/// Run a short command with stdin closed and stderr discarded, and return what it printed. It
-/// is killed, and the error is `TimedOut`, when it has not exited within `limit`.
-pub(crate) fn output_within(command: &mut Command, limit: Duration) -> std::io::Result<Output> {
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let deadline = Instant::now() + limit;
-    // A program written a moment ago can still be open for writing in a process this app
-    // started meanwhile (an engine, say), until that one has loaded. Linux refuses to run it
-    // for that long.
-    let mut child = loop {
-        match command.spawn() {
-            Err(error)
-                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
-                    && Instant::now() < deadline =>
-            {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            started => break started?,
-        }
-    };
-    while child.try_wait()?.is_none() {
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(std::io::ErrorKind::TimedOut.into());
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    child.wait_with_output()
 }
 
 /// The names to try on `PATH`. On Windows `py -3.x` resolves to a real path first (see

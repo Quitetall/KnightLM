@@ -3981,6 +3981,7 @@ dependencies = [
  "brick-chess-analysis",
  "flate2",
  "getrandom 0.4.3",
+ "hex",
  "image",
  "knightlm-core",
  "knightlm-engine",

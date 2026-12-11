@@ -339,18 +339,28 @@ impl Engine {
     }
 
     /// MultiPV analysis: `lines` best lines at `depth`, each as an `Analysis`.
+    /// The first line's move is the engine's own `bestmove`, as from
+    /// [`Self::analyse`]: a strength-limited engine prints its best line and
+    /// plays a weaker move. Every other line's move is its first.
     pub fn analyse_lines(&mut self, fen: &str, depth: u32, lines: u32) -> Result<Vec<Analysis>> {
-        let (mut best, bestmove) = self.search(fen, depth, lines.clamp(1, 8))?;
+        let lines = lines.clamp(1, 8);
+        let (mut best, bestmove) = self.search(fen, depth, lines)?;
+        // An engine that ignores MultiPV can print more lines than were asked for.
+        best.retain(|index, _| u32::from(*index) <= lines);
         // An engine that answers `bestmove` without a usable info line (a
         // one-node policy search) still names its first line.
         let first = best.entry(1).or_default();
         if first.pv.is_empty() {
-            first.pv = vec![bestmove];
+            first.pv = vec![bestmove.clone()];
         }
         Ok(best
             .into_iter()
             .map(|(index, line)| {
-                let best_move = line.pv.first().cloned().unwrap_or_default();
+                let best_move = if index == 1 {
+                    bestmove.clone()
+                } else {
+                    line.pv.first().cloned().unwrap_or_default()
+                };
                 self.analysis(line, depth, best_move, Some(index))
             })
             .collect())
@@ -539,6 +549,28 @@ mod search_tests {
         engine.analyse(START, 5).unwrap_err();
         let error = engine.analyse(AFTER_E4, 5).unwrap_err();
         assert!(error.to_string().contains("did not stop"), "{error}");
+    }
+
+    #[test]
+    fn the_first_line_plays_the_engines_own_move() {
+        let mut engine = fake_engine(
+            "weak",
+            5,
+            "echo 'info depth 5 multipv 1 score cp 31 pv e2e4 e7e5'; \
+             echo 'info depth 5 multipv 2 score cp 12 pv d2d4'; echo 'bestmove c2c4'",
+        );
+        let lines = engine.analyse_lines(START, 5, 2).unwrap();
+        let moves: Vec<_> = lines.iter().map(|line| line.best_move.as_str()).collect();
+        assert_eq!(moves, ["c2c4", "d2d4"]);
+        assert_eq!(lines[0].pv, ["e2e4", "e7e5"]);
+        assert_eq!(engine.analyse(START, 5).unwrap().best_move, "c2c4");
+        let one = engine.analyse_lines(START, 5, 1).unwrap();
+        assert_eq!(
+            one.len(),
+            1,
+            "the engine printed two lines; one was asked for"
+        );
+        assert_eq!(one[0].best_move, "c2c4");
     }
 
     #[test]

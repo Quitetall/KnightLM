@@ -79,9 +79,9 @@ fn last_sent(dir: &std::path::Path, prefix: &str) -> String {
         .to_owned()
 }
 
-/// One line is the engine's own `bestmove`, not the first move of the line it
-/// printed: a strength-limited engine prints its best line and plays a weaker
-/// move, and an engine match must get the weaker one.
+/// The first line's move is the engine's own `bestmove`, not the first move of
+/// the line it printed: a strength-limited engine prints its best line and
+/// plays a weaker move, and an engine match must get the weaker one.
 #[tokio::test(flavor = "multi_thread")]
 async fn one_line_is_the_engines_own_move() {
     let _turn = ENGINE_TESTS.lock().await;
@@ -127,13 +127,13 @@ async fn each_way_of_asking_names_its_engines() {
         for engine in answered {
             assert_eq!(engine["path"], path.as_str(), "{body}");
             assert_eq!(engine["error"], Value::Null, "{body}");
-            let first_moves: Vec<_> = engine["lines"]
+            let moves: Vec<_> = engine["lines"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .map(|line| line["best_move"].clone())
                 .collect();
-            assert_eq!(first_moves, ["e2e4", "d2d4", "g1f3"], "{body}");
+            assert_eq!(moves, ["c2c4", "d2d4", "g1f3"], "{body}");
         }
     }
     let (status, body) = analyze(
