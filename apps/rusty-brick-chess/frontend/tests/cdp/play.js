@@ -2,7 +2,7 @@
 // opponent, start, and move on the board with real mouse events.
 const { waitFor } = require("./browser");
 
-function playHelpers({ command, evaluate, click, destination, view }) {
+function playHelpers({ evaluate, click, clickSquare, destination, view }) {
   const text = selector => evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent.trim()`);
   const status = () => text(".match-status");
   // The game on the board, or "" while the setup panel is shown.
@@ -38,17 +38,10 @@ function playHelpers({ command, evaluate, click, destination, view }) {
     await waitFor(async () => { const id = await current(); return id && id !== before; }, "game did not start");
     return current();
   };
-  const square = async name => {
-    const point = await evaluate(`(() => {
-      const r = document.querySelector('.play-board [data-square="${name}"]')?.getBoundingClientRect();
-      return r && {x:r.left + r.width / 2, y:r.top + r.height / 2};
-    })()`);
-    if (!point) throw new Error("missing square: " + name);
-    for (const type of ["mousePressed", "mouseReleased"]) {
-      await command("Input.dispatchMouseEvent", {type, ...point, button:"left", clickCount:1});
-    }
+  const move = async (from, to) => {
+    await clickSquare(".play-board", from);
+    await clickSquare(".play-board", to);
   };
-  const move = async (from, to) => { await square(from); await square(to); };
   // The recent-games list is part of the setup panel.
   const openCard = async id => {
     await openSetup();
@@ -57,7 +50,7 @@ function playHelpers({ command, evaluate, click, destination, view }) {
     await click(`.match-card[data-match-id="${id}"]`);
     await waitFor(async () => (await current()) === id, "match did not open: " + id);
   };
-  return { text, status, current, game, openSetup, opponent, chooseAi, choose, start, square, move, openCard };
+  return { text, status, current, game, openSetup, opponent, chooseAi, choose, start, move, openCard };
 }
 
 module.exports = { playHelpers };
