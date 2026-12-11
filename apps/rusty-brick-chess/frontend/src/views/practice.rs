@@ -3,17 +3,20 @@ use crate::board::Board;
 use crate::i18n;
 use crate::latest::{Latest, Tasks};
 use crate::model::*;
-use crate::views::AppCtx;
+use crate::views::AnalysisState;
 use crate::views::AppState;
+use crate::views::PracticeState;
+use crate::views::SettingsState;
 use crate::views::number_input::{on_number_commit, on_number_input};
 use leptos::prelude::*;
 
-pub fn practice(ctx: AppCtx) -> impl IntoView {
-    let AppState {
-        engines,
+pub fn practice(ctx: AppState) -> impl IntoView {
+    let AnalysisState {
         fen,
-        keybinds,
-        language,
+        selected_game_id,
+        ..
+    } = ctx.analysis;
+    let PracticeState {
         match_black,
         match_depth,
         match_epoch,
@@ -37,7 +40,6 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
         practice_query,
         practice_sans,
         practice_step,
-        selected_game_id,
         spar_color,
         spar_player,
         spar_finished,
@@ -47,16 +49,22 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
         spar_status,
         spar_thinking,
         ..
-    } = ctx.state;
+    } = ctx.practice;
+    let SettingsState {
+        engines,
+        keybinds,
+        language,
+        ..
+    } = ctx.settings;
     let tasks = Tasks::new();
-    let on_match_play = move |args| ctx.on_match_play.run(args);
-    let on_practice_move = move |args| ctx.on_practice_move.run(args);
-    let on_spar_move = move |args| ctx.on_spar_move.run(args);
-    let pause_match = move |a| ctx.pause_match.run(a);
-    let reset_match = move |a| ctx.reset_match.run(a);
-    let start_guess = move |a| ctx.start_guess.run(a);
-    let start_match = move |a| ctx.start_match.run(a);
-    let start_spar = move |a| ctx.start_spar.run(a);
+    let on_match_play = crate::handlers::on_match_play(ctx);
+    let on_practice_move = crate::handlers::on_practice_move(ctx);
+    let on_spar_move = crate::handlers::on_spar_move(ctx);
+    let pause_match = crate::handlers::pause_match(ctx);
+    let reset_match = crate::handlers::reset_match(ctx);
+    let start_guess = crate::handlers::start_guess(ctx);
+    let start_match = crate::handlers::start_match(ctx);
+    let start_spar = crate::handlers::start_spar(ctx);
     // The games to practise on, for what the filter says. Only the newest
     // filter's search applies.
     let search = Latest::new();
@@ -337,7 +345,7 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
                                             disabled=move || practice_sans.get().is_empty()
                                             on:click=move |_| {
                                                 if let Some(game) = practice_game.get_untracked() {
-                                                    crate::handlers::reset_guess(ctx.state, &game);
+                                                    crate::handlers::reset_guess(ctx, &game);
                                                     practice_feedback.set(String::new());
                                                 }
                                             }

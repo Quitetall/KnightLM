@@ -5,8 +5,9 @@ use leptos::prelude::*;
 
 use crate::i18n;
 use crate::model::Tab;
-use crate::views::AppCtx;
 use crate::views::AppState;
+use crate::views::SettingsState;
+use crate::views::ShellState;
 
 /// One thing the command bar can do.
 #[derive(Clone, PartialEq)]
@@ -71,8 +72,8 @@ const PAGES: [Tab; 17] = [
     Tab::Settings,
 ];
 
-fn items(ctx: AppCtx, query: &str) -> Vec<Item> {
-    let lang = ctx.state.language.get_untracked();
+fn items(ctx: AppState, query: &str) -> Vec<Item> {
+    let lang = ctx.settings.language.get_untracked();
     let t = |k: &str| i18n::t(&lang, k).to_string();
     let go = t("cmd.go");
     let mut all: Vec<Item> = PAGES
@@ -89,7 +90,7 @@ fn items(ctx: AppCtx, query: &str) -> Vec<Item> {
         hint: "Ctrl T".into(),
         action: Action::NewTab,
     });
-    if ctx.state.active_ws.get_untracked() != 0 {
+    if ctx.shell.active_ws.get_untracked() != 0 {
         all.push(Item {
             label: t("ws.close"),
             hint: "Ctrl W".into(),
@@ -121,9 +122,8 @@ fn items(ctx: AppCtx, query: &str) -> Vec<Item> {
     ranked.sort_by_key(|(s, _)| std::cmp::Reverse(*s));
     let mut out: Vec<Item> = ranked.into_iter().map(|(_, item)| item).take(8).collect();
     // A move on the Analysis board goes first when the text is one.
-    let state = ctx.state;
-    if state.tab.get_untracked() == Tab::Analysis && !state.vs_engine.get_untracked() {
-        let pos = ctx.analysis_position.get_untracked();
+    if ctx.shell.tab.get_untracked() == Tab::Analysis && !ctx.analysis.vs_engine.get_untracked() {
+        let pos = ctx.analysis.analysis_position.get_untracked();
         if brick_chess::move_text::parse_move_text(&pos.fen, &pos.variant, query).is_some() {
             out.insert(
                 0,
@@ -138,43 +138,41 @@ fn items(ctx: AppCtx, query: &str) -> Vec<Item> {
     out
 }
 
-fn run(ctx: AppCtx, action: Action) {
-    let state = ctx.state;
+fn run(state: AppState, action: Action) {
     match action {
-        Action::Go(tab) => ctx.switch_tab.run(tab),
+        Action::Go(tab) => crate::handlers::switch_tab(state)(tab),
         Action::NewTab => crate::handlers::new_blank_tab(state)(),
         Action::CloseTab => {
-            let key = state.active_ws.get_untracked();
+            let key = state.shell.active_ws.get_untracked();
             if key != 0 {
                 crate::handlers::request_close(state)(key);
             }
         }
-        Action::Shortcuts => state.keys_open.set(true),
+        Action::Shortcuts => state.shell.keys_open.set(true),
         Action::TextMode(enabled) => {
             crate::views::text_mode::set(enabled);
             if enabled {
-                ctx.switch_tab.run(Tab::Analysis);
+                crate::handlers::switch_tab(state)(Tab::Analysis);
             }
         }
-        Action::Look(look) => crate::handlers::set_look(state, look.to_string(), state.status),
+        Action::Look(look) => {
+            crate::handlers::set_look(state, look.to_string(), state.shell.status)
+        }
         Action::Move(text) => {
-            let pos = ctx.analysis_position.get_untracked();
+            let pos = state.analysis.analysis_position.get_untracked();
             if let Some(uci) =
                 brick_chess::move_text::parse_move_text(&pos.fen, &pos.variant, &text)
             {
-                state.play_uci.set(Some(uci));
+                state.analysis.play_uci.set(Some(uci));
             }
         }
     }
 }
 
 /// The command bar overlay.
-pub fn command_bar(ctx: AppCtx) -> impl IntoView {
-    let AppState {
-        palette_open,
-        language,
-        ..
-    } = ctx.state;
+pub fn command_bar(ctx: AppState) -> impl IntoView {
+    let ShellState { palette_open, .. } = ctx.shell;
+    let SettingsState { language, .. } = ctx.settings;
     let query = RwSignal::new(String::new());
     let selected = RwSignal::new(0usize);
     let input_ref = NodeRef::<leptos::html::Input>::new();
@@ -286,13 +284,11 @@ pub fn command_bar(ctx: AppCtx) -> impl IntoView {
 }
 
 /// The `?` sheet: every shortcut, the board ones as the user bound them.
-pub fn shortcut_sheet(ctx: AppCtx) -> impl IntoView {
-    let AppState {
-        keys_open,
-        keybinds,
-        language,
-        ..
-    } = ctx.state;
+pub fn shortcut_sheet(ctx: AppState) -> impl IntoView {
+    let ShellState { keys_open, .. } = ctx.shell;
+    let SettingsState {
+        keybinds, language, ..
+    } = ctx.settings;
     let tr = move |key: &'static str| i18n::t(&language.get(), key);
     let close_ref = NodeRef::<leptos::html::Button>::new();
     Effect::new(move |_| {

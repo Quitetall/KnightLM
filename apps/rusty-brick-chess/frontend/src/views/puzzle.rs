@@ -3,23 +3,24 @@ use crate::board::Board;
 use crate::i18n;
 use crate::latest::{Latest, Tasks, spawn_detached};
 use crate::model::*;
-use crate::views::AppCtx;
 use crate::views::AppState;
+use crate::views::PuzzlesState;
+use crate::views::SettingsState;
+use crate::views::ShellState;
 use crate::views::mistakes::{Solver, fetch_you, played, read_solved, unsolved};
 use crate::views::number_input::{on_number_commit, on_number_input};
 use crate::views::you::side;
 use leptos::prelude::*;
 
-pub fn puzzle(ctx: AppCtx) -> impl IntoView {
-    let AppState {
+pub fn puzzle(ctx: AppState) -> impl IntoView {
+    let ShellState { status, .. } = ctx.shell;
+    let PuzzlesState {
         attempts,
-        language,
         puzzle,
         puzzle_csv,
         puzzle_delta,
         puzzle_orientation,
         puzzle_pgn,
-        puzzle_rating,
         puzzle_recorded,
         puzzle_san,
         puzzle_solution,
@@ -28,9 +29,13 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
         puzzle_theme,
         puzzle_themes,
         show_solution,
-        status,
         ..
-    } = ctx.state;
+    } = ctx.puzzles;
+    let SettingsState {
+        language,
+        puzzle_rating,
+        ..
+    } = ctx.settings;
     let tasks = Tasks::new();
     // The board back at the puzzle's start, for a new try.
     let restart = move |fen: &str, sans: &[String], has_setup: bool| {
@@ -391,7 +396,7 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
 /// the solved set Home keeps.
 #[derive(Clone, Copy)]
 struct Mine {
-    ctx: AppCtx,
+    ctx: AppState,
     you: RwSignal<Option<Result<api::You, String>>>,
     /// Unsolved, in the order the server ranks them.
     left: Memo<Vec<api::YourMistake>>,
@@ -400,7 +405,7 @@ struct Mine {
 }
 
 impl Mine {
-    fn new(ctx: AppCtx, tasks: Tasks) -> Self {
+    fn new(ctx: AppState, tasks: Tasks) -> Self {
         let you = RwSignal::new(None::<Result<api::You, String>>);
         let solved = RwSignal::new(read_solved());
         let left = Memo::new(move |_| you.with(|you| solved.with(|solved| unsolved(you, solved))));
@@ -424,11 +429,11 @@ impl Mine {
     }
 
     fn tr(self, key: &'static str) -> &'static str {
-        i18n::t(&self.ctx.state.language.get(), key)
+        i18n::t(&self.ctx.settings.language.get(), key)
     }
 
     fn tf(self, key: &'static str, args: &[(&str, String)]) -> String {
-        i18n::tf(&self.ctx.state.language.get(), key, args)
+        i18n::tf(&self.ctx.settings.language.get(), key, args)
     }
 
     fn start(self, mistake: api::YourMistake) {
@@ -485,7 +490,7 @@ impl Mine {
                         <p>{move || self.tr(if loading { "puzzles.mine_loading" } else { "puzzles.mine_none" })}</p>
                         <p class="muted">{move || self.tr("puzzles.mine_none_sub")}</p>
                         <div class="row-btns">
-                            <button class="primary" on:click=move |_| self.ctx.switch_tab.run(Tab::Review)>
+                            <button class="primary" on:click=move |_| crate::handlers::switch_tab(self.ctx)(Tab::Review)>
                                 {move || self.tr("newtab.review")}
                             </button>
                         </div>
@@ -505,7 +510,7 @@ impl Mine {
                 view! {
                     <div class="puzzle-now mine-now" data-state=move || solver.state.get().as_str()>
                         <h2 class="puzzle-turn">{move || {
-                            let side = i18n::side(&self.ctx.state.language.get(), as_white);
+                            let side = i18n::side(&self.ctx.settings.language.get(), as_white);
                             self.tf("play.side_turn", &[("side", side.to_string())])
                         }}</h2>
                         <div class="muted">{move || self.tf("you.puzzle_from", &[("name", name.clone())])}</div>
@@ -528,8 +533,8 @@ impl Mine {
                             <button on:click={
                                 let (white, black) = (white.clone(), black.clone());
                                 move |_| {
-                                    let lang = self.ctx.state.language.get_untracked();
-                                    self.ctx.open_review.run((id, crate::views::review::review_title(&lang, &white, &black)));
+                                    let lang = self.ctx.settings.language.get_untracked();
+                                    crate::handlers::open_review(self.ctx)((id, crate::views::review::review_title(&lang, &white, &black)));
                                 }
                             }>{move || self.tr("review.open")}</button>
                         </div>

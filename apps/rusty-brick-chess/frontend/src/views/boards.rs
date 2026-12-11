@@ -4,8 +4,10 @@ use leptos::prelude::*;
 use crate::ai_api;
 use crate::i18n;
 use crate::model::BoardRef;
-use crate::views::AppCtx;
 use crate::views::AppState;
+use crate::views::AssistantState;
+use crate::views::SettingsState;
+use crate::views::ShellState;
 
 /// The board strip above the board.
 ///
@@ -17,26 +19,26 @@ use crate::views::AppState;
 /// The actions mirror the repository: a new board is created in the workspace's
 /// server workspace, a copy gets a new id and keeps its provenance, and a
 /// locked board refuses edits until it is unlocked or copied.
-pub fn boards_bar(ctx: AppCtx) -> impl IntoView {
-    let AppCtx {
-        copy_active_board,
-        move_active_board,
-        new_board,
-        select_board,
-        toggle_active_board_lock,
-        ..
-    } = ctx;
-    let AppState {
+pub fn boards_bar(ctx: AppState) -> impl IntoView {
+    let copy_active_board = crate::handlers::copy_active_board(ctx);
+    let move_active_board = crate::handlers::move_active_board(ctx);
+    let new_board = crate::handlers::new_board(ctx);
+    let select_board = crate::handlers::select_board(ctx);
+    let toggle_active_board_lock = crate::handlers::toggle_active_board_lock(ctx);
+    let ShellState {
         active_ws,
-        ai_session_id,
-        ai_target_board,
         board_move_target,
         boards_busy,
         boards_msg,
-        language,
         workspaces,
         ..
-    } = ctx.state;
+    } = ctx.shell;
+    let AssistantState {
+        ai_session_id,
+        ai_target_board,
+        ..
+    } = ctx.assistant;
+    let SettingsState { language, .. } = ctx.settings;
 
     let current = move || {
         workspaces
@@ -96,7 +98,7 @@ pub fn boards_bar(ctx: AppCtx) -> impl IntoView {
                                         && let Some(index) =
                                             ws.boards.iter().position(|board| board.id == target)
                                         {
-                                            select_board.run(index);
+                                            select_board(index);
                                         }
                             }
                         >
@@ -120,7 +122,7 @@ pub fn boards_bar(ctx: AppCtx) -> impl IntoView {
             <button
                 class="board-action board-actions-start"
                 disabled=move || boards_busy.get() || current().is_none_or(|ws| ws.backend().is_none())
-                on:click=move |_| new_board.run(())
+                on:click=move |_| new_board()
             >
                 {move || i18n::t(&language.get(), "boards.new")}
             </button>
@@ -152,14 +154,14 @@ pub fn boards_bar(ctx: AppCtx) -> impl IntoView {
             <button
                 class="board-action"
                 disabled=move || boards_busy.get()
-                on:click=move |_| copy_active_board.run(())
+                on:click=move |_| copy_active_board()
             >
                 {move || i18n::t(&language.get(), "boards.copy")}
             </button>
             <button
                 class="board-action"
                 disabled=move || boards_busy.get()
-                on:click=move |_| toggle_active_board_lock.run(())
+                on:click=move |_| toggle_active_board_lock()
             >
                 {move || {
                     let locked = current()
@@ -192,7 +194,7 @@ pub fn boards_bar(ctx: AppCtx) -> impl IntoView {
             <button
                 class="board-action"
                 disabled=move || boards_busy.get() || board_move_target.get().is_empty()
-                on:click=move |_| move_active_board.run(())
+                on:click=move |_| move_active_board()
             >
                 {move || i18n::t(&language.get(), "boards.move")}
             </button>
@@ -207,7 +209,7 @@ fn chip(
     index: usize,
     active: bool,
     target: bool,
-    select: UnsyncCallback<usize, ()>,
+    select: impl Fn(usize) + Copy + 'static,
 ) -> impl IntoView {
     let title = board.title.clone();
     let revision = board.revision;
@@ -232,7 +234,7 @@ fn chip(
             class=class
             title=label
             aria-pressed=if active { "true" } else { "false" }
-            on:click=move |_| select.run(index)
+            on:click=move |_| select(index)
         >
             {text}
         </button>

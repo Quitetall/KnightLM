@@ -17,8 +17,11 @@ use crate::board::Board;
 use crate::i18n;
 use crate::model::{Tab, WorkspaceKind, eval_bar, white_to_move};
 use crate::review::{self, Step};
+use crate::views::AppState;
+use crate::views::LibraryState;
+use crate::views::SettingsState;
+use crate::views::ShellState;
 use crate::views::icons::icon;
-use crate::views::{AppCtx, AppState};
 
 type Verdict = (GameReport, Vec<EvalRow>);
 
@@ -88,12 +91,12 @@ fn made_for(report: &GameReport, moves: &[String]) -> bool {
 }
 
 /// The Review page: the open review tab's game, or a choice of games.
-pub fn review(ctx: AppCtx) -> impl IntoView {
-    let AppState {
+pub fn review(ctx: AppState) -> impl IntoView {
+    let ShellState {
         active_ws,
         workspaces,
         ..
-    } = ctx.state;
+    } = ctx.shell;
     let game = Memo::new(move |_| {
         let active = active_ws.get();
         workspaces.with(|list| {
@@ -109,12 +112,9 @@ pub fn review(ctx: AppCtx) -> impl IntoView {
 }
 
 /// No game yet: recent games, or the Library.
-fn choose(ctx: AppCtx) -> impl IntoView {
-    let AppState {
-        home_recent,
-        language,
-        ..
-    } = ctx.state;
+fn choose(ctx: AppState) -> impl IntoView {
+    let LibraryState { home_recent, .. } = ctx.library;
+    let SettingsState { language, .. } = ctx.settings;
     let tr = move |key: &'static str| i18n::t(&language.get(), key);
     view! {
         <section class="newtab review-choose" aria-labelledby="review-choose-h">
@@ -133,7 +133,7 @@ fn choose(ctx: AppCtx) -> impl IntoView {
                                     <button
                                         class="newtab-game"
                                         data-review-game=g.id.to_string()
-                                        on:click=move |_| ctx.open_review.run((g.id, title.clone()))
+                                        on:click=move |_| crate::handlers::open_review(ctx)((g.id, title.clone()))
                                     >
                                         <span class="players">{label}</span>
                                         <span class="result">{g.result.clone()}</span>
@@ -145,7 +145,7 @@ fn choose(ctx: AppCtx) -> impl IntoView {
                         .collect_view()
                 }}
             </ul>
-            <button class="btn" on:click=move |_| ctx.switch_tab.run(Tab::Database)>
+            <button class="btn" on:click=move |_| crate::handlers::switch_tab(ctx)(Tab::Database)>
                 {move || tr("review.library")}
             </button>
         </section>
@@ -164,7 +164,7 @@ pub fn review_title(lang: &str, white: &str, black: &str) -> String {
 /// What the review knows, and where you are in it.
 #[derive(Clone, Copy)]
 struct Review {
-    ctx: AppCtx,
+    ctx: AppState,
     tasks: Tasks,
     id: i64,
     game: RwSignal<Option<Result<Game, String>>>,
@@ -181,7 +181,7 @@ struct Review {
 
 impl Review {
     fn lang(self) -> String {
-        self.ctx.state.language.get()
+        self.ctx.settings.language.get()
     }
 
     fn with_game<T>(self, f: impl FnOnce(&Game) -> T) -> Option<T> {
@@ -212,7 +212,12 @@ impl Review {
 
     /// Load the game, then have the engine go over it (or reuse an earlier review).
     fn load(self) {
-        let depth = self.ctx.state.settings_depth.get_untracked().clamp(1, 20);
+        let depth = self
+            .ctx
+            .settings
+            .settings_depth
+            .get_untracked()
+            .clamp(1, 20);
         self.verdict.set(Ok(None));
         self.tasks.spawn(async move {
             let (game, sans) = match api::get_game(self.id).await {
@@ -297,7 +302,7 @@ impl Review {
     }
 }
 
-fn review_game(ctx: AppCtx, id: i64) -> impl IntoView {
+fn review_game(ctx: AppState, id: i64) -> impl IntoView {
     let tasks = Tasks::new();
     let rv = Review {
         ctx,
@@ -313,7 +318,7 @@ fn review_game(ctx: AppCtx, id: i64) -> impl IntoView {
     };
     rv.load();
     keys(rv);
-    let language = ctx.state.language;
+    let language = ctx.settings.language;
     view! {
         <section class="review">
             {move || match rv.game.get() {
@@ -333,9 +338,9 @@ fn review_game(ctx: AppCtx, id: i64) -> impl IntoView {
 /// pane no taller than the board. Hidden panes stay mounted, so a question
 /// to the coach survives a look at the moves.
 fn side(rv: Review) -> impl IntoView {
-    let language = rv.ctx.state.language;
+    let language = rv.ctx.settings.language;
     let pane = RwSignal::new("overview");
-    let has_ai = move || rv.ctx.state.chat_model_configured();
+    let has_ai = move || rv.ctx.settings.chat_model_configured();
     let tab = move |id: &'static str, key: &'static str| {
         view! {
             <button
@@ -396,7 +401,7 @@ fn side(rv: Review) -> impl IntoView {
 /// ← → Home End step through the game (your keybinds), Esc leaves your own
 /// line, the flip key turns the board. Keys typed into a field are text.
 fn keys(rv: Review) {
-    let keybinds = rv.ctx.state.keybinds;
+    let keybinds = rv.ctx.settings.keybinds;
     let handle = window_event_listener(leptos::ev::keydown, move |ev| {
         if ev.default_prevented() || ev.ctrl_key() || ev.meta_key() || ev.alt_key() {
             return;
@@ -431,7 +436,7 @@ fn keys(rv: Review) {
 
 /// The board with its players, eval bar and the buttons that step through.
 fn stage(rv: Review) -> impl IntoView {
-    let language = rv.ctx.state.language;
+    let language = rv.ctx.settings.language;
     let shown = Memo::new(move |_| {
         rv.line
             .with(|l| l.last().map(|(_, fen)| fen.clone()))
@@ -557,7 +562,7 @@ fn stage(rv: Review) -> impl IntoView {
 
 /// The coach: what happened, in a few sentences, and the moves to look at.
 fn coach(rv: Review) -> impl IntoView {
-    let language = rv.ctx.state.language;
+    let language = rv.ctx.settings.language;
     let tr = move |key: &'static str| move || i18n::t(&language.get(), key);
     view! {
         <details class="panel review-coach" open>
@@ -568,7 +573,7 @@ fn coach(rv: Review) -> impl IntoView {
                         <p>{tr("review.failed")}" "{error}</p>
                         <div class="row">
                             <button type="button" class="btn primary sm" on:click=move |_| rv.load()>{tr("review.retry")}</button>
-                            <button type="button" class="btn sm" on:click=move |_| rv.ctx.switch_tab.run(Tab::Settings)>{tr("review.settings")}</button>
+                            <button type="button" class="btn sm" on:click=move |_| crate::handlers::switch_tab(rv.ctx)(Tab::Settings)>{tr("review.settings")}</button>
                         </div>
                     </div>
                 }.into_any(),
@@ -577,7 +582,7 @@ fn coach(rv: Review) -> impl IntoView {
                 }
                 Ok(None) => view! {
                     <p class="review-wait" role="status">
-                        {move || i18n::tf(&language.get(), "review.loading", &[("depth", rv.ctx.state.settings_depth.get().clamp(1, 20).to_string())])}
+                        {move || i18n::tf(&language.get(), "review.loading", &[("depth", rv.ctx.settings.settings_depth.get().clamp(1, 20).to_string())])}
                     </p>
                     <div class="review-busy" aria-hidden="true"></div>
                 }.into_any(),
@@ -660,7 +665,7 @@ fn explain_prompt(rv: Review, ply: usize) -> Option<(String, String, String)> {
 /// own, through the assistant's provider, in one assistant session per review.
 /// Shown only when a model is set up in Settings.
 fn ai(rv: Review) -> impl IntoView {
-    let language = rv.ctx.state.language;
+    let language = rv.ctx.settings.language;
     let tr = move |key: &'static str| move || i18n::t(&language.get(), key);
     let session = StoredValue::new(None::<String>);
     let turns = RwSignal::new(Vec::<(bool, String)>::new());
@@ -828,7 +833,7 @@ fn summary(report: &GameReport, game: &Game, lang: &str) -> Vec<String> {
 
 /// The move on the board: its badge, the engine's verdict and your own line.
 fn now(rv: Review) -> impl IntoView {
-    let language = rv.ctx.state.language;
+    let language = rv.ctx.settings.language;
     view! {
         <section class="panel review-now" aria-live="polite">
             {move || {
@@ -896,7 +901,7 @@ fn now(rv: Review) -> impl IntoView {
 /// The winning-chances graph, both accuracies and the count of each label.
 /// The win-chance graph under the board; a click jumps to that move.
 fn graph(rv: Review) -> impl IntoView {
-    let language = rv.ctx.state.language;
+    let language = rv.ctx.settings.language;
     let tr = move |key: &'static str| move || i18n::t(&language.get(), key);
     move || {
         let (report, _) = rv.verdict.get().ok().flatten()?;
@@ -951,7 +956,7 @@ fn graph(rv: Review) -> impl IntoView {
 }
 
 fn numbers(rv: Review) -> impl IntoView {
-    let language = rv.ctx.state.language;
+    let language = rv.ctx.settings.language;
     let tr = move |key: &'static str| move || i18n::t(&language.get(), key);
     move || {
         let (report, _) = rv.verdict.get().ok().flatten()?;

@@ -17,7 +17,11 @@ use crate::ai_api;
 use crate::board::Board;
 use crate::i18n;
 use crate::model::{START_FEN, line_pgn};
-use crate::views::{AppCtx, AppState};
+use crate::views::AnalysisState;
+use crate::views::AppState;
+use crate::views::AssistantState;
+use crate::views::SettingsState;
+use crate::views::ShellState;
 
 /// One tool call as a card: what ran, and what it answered.
 #[derive(Clone, Debug)]
@@ -128,22 +132,29 @@ fn newest_with_context(turns: &[ai_api::AiTurnInfo]) -> Option<&ai_api::AiTurnIn
         .find(|turn| turn.role == "assistant" && !turn.context_sha256.is_empty())
 }
 
-pub fn assistant(ctx: AppCtx) -> impl IntoView {
-    let AppState {
-        assistant_draft: draft,
-        language,
-        fen,
-        selected_pgn,
-        // Published back to the shell so the board strip can mark the target.
-        ai_session_id,
-        ai_target_board,
+pub fn assistant(ctx: AppState) -> impl IntoView {
+    let AnalysisState {
+        fen, selected_pgn, ..
+    } = ctx.analysis;
+    let ShellState {
         workspaces,
         active_ws,
+        ..
+    } = ctx.shell;
+    let AssistantState {
+        assistant_draft: draft,
+        // Set here; the board strip reads them to mark the target.
+        ai_session_id,
+        ai_target_board,
+        ..
+    } = ctx.assistant;
+    let SettingsState {
+        language,
         settings_loaded,
         ..
-    } = ctx.state;
+    } = ctx.settings;
     let tasks = Tasks::new();
-    let pin_session = ctx.pin_session;
+    let pin_session = crate::handlers::pin_session(ctx);
     // The conversation this tab is pinned to, when it is a pinned tab.
     let active = active_ws.get_untracked();
     let pinned = workspaces.with_untracked(|list| {
@@ -178,7 +189,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
     // the Model URL. Without either, every send fails, so say so before it does.
     let no_model = move || {
         settings_loaded.get()
-            && !ctx.state.chat_model_configured()
+            && !ctx.settings.chat_model_configured()
             && model_override.get() != super::play::seats::LAMU_KNIGHTLM
     };
 
@@ -863,7 +874,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                                         <button
                                             title=move || i18n::t(&language.get(), "assistant.pin")
                                             aria-label=move || i18n::t(&language.get(), "assistant.pin")
-                                            on:click=move |_| pin_session.run(id_pin.clone())
+                                            on:click=move |_| pin_session(id_pin.clone())
                                         >
                                             "⧉"
                                         </button>
@@ -1656,7 +1667,7 @@ pub fn assistant(ctx: AppCtx) -> impl IntoView {
                         "KnightLM (LAMU)"
                     </button>
                     <button type="button" class="composer-play"
-                        on:click=move |_| ctx.switch_tab.run(crate::model::Tab::Play)>
+                        on:click=move |_| crate::handlers::switch_tab(ctx)(crate::model::Tab::Play)>
                         {move || i18n::t(&language.get(), "play.from_assistant")}
                     </button>
                     <label class="composer-temperature">

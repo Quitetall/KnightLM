@@ -2,13 +2,14 @@ use crate::api;
 use crate::board::Board;
 use crate::i18n;
 use crate::model::Tab;
-use crate::views::AppCtx;
 use crate::views::AppState;
+use crate::views::LibraryState;
+use crate::views::SettingsState;
 use crate::views::number_input::{on_number_commit, on_number_input};
 use leptos::prelude::*;
 
-pub fn database(ctx: AppCtx) -> impl IntoView {
-    let AppState {
+pub fn database(ctx: AppState) -> impl IntoView {
+    let LibraryState {
         active_collection,
         collection_name,
         collections,
@@ -24,7 +25,6 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
         games,
         import_busy,
         import_text,
-        language,
         manage_collection,
         new_collection,
         new_database,
@@ -40,18 +40,19 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
         sort_by,
         total,
         ..
-    } = ctx.state;
-    let add_collection_clicked = move |a| ctx.add_collection_clicked.run(a);
-    let create_db = move |a| ctx.create_db.run(a);
-    let delete_collection = move |a| ctx.delete_collection.run(a);
-    let import = move |a| ctx.import.run(a);
-    let import_online = move |a| ctx.import_online.run(a);
-    let on_file_pick = move |a| ctx.on_file_pick.run(a);
-    let open_game = move |a| ctx.open_game.run(a);
-    let reload = move || ctx.reload.run(());
-    let rename_collection = move |a| ctx.rename_collection.run(a);
-    let search_position = move |a| ctx.search_position.run(a);
-    let switch_db = move |a| ctx.switch_db.run(a);
+    } = ctx.library;
+    let SettingsState { language, .. } = ctx.settings;
+    let add_collection_clicked = crate::handlers::add_collection_clicked(ctx);
+    let create_db = crate::handlers::create_db(ctx);
+    let delete_collection = crate::handlers::delete_collection(ctx);
+    let import = crate::handlers::import(ctx);
+    let import_online = crate::handlers::import_online(ctx);
+    let on_file_pick = crate::handlers::on_file_pick(ctx);
+    let open_game = crate::handlers::open_game(ctx);
+    let reload = crate::handlers::reload(ctx);
+    let rename_collection = crate::handlers::rename_collection(ctx);
+    let search_position = crate::handlers::search_position(ctx);
+    let switch_db = crate::handlers::switch_db(ctx);
     // The game under the pointer (or focus): its last position and what to do
     // with it. The first game until you point at another.
     let picked = RwSignal::new(None::<api::GameSummary>);
@@ -100,7 +101,7 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
                     <div class="row-btns">
                         <button class="primary" data-lib="review" on:click=move |_| {
                             let lang = language.get_untracked();
-                            ctx.open_review.run((id, crate::views::review::review_title(&lang, &white, &black)));
+                            crate::handlers::open_review(ctx)((id, crate::views::review::review_title(&lang, &white, &black)));
                         }>{move || i18n::t(&language.get(), "review.open")}</button>
                         <button data-lib="analysis" on:click=move |_| open_game(open.clone())>
                             {move || i18n::t(&language.get(), "db.open_analysis")}
@@ -142,17 +143,17 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
                 </form>
             </div>
             <div class="row-btns lib-links">
-                <button on:click=move |_| ctx.switch_tab.run(Tab::Study)>
+                <button on:click=move |_| crate::handlers::switch_tab(ctx)(Tab::Study)>
                     {move || i18n::t(&language.get(), "study.studies")}
                 </button>
                 <button on:click=move |_| {
-                    ctx.opening_mode.set(crate::model::OpeningMode::Repertoire);
-                    ctx.switch_tab.run(Tab::Openings);
+                    ctx.openings.opening_mode.set(crate::model::OpeningMode::Repertoire);
+                    crate::handlers::switch_tab(ctx)(Tab::Openings);
                 }>{move || i18n::t(&language.get(), "openings.repertoires")}</button>
-                <button on:click=move |_| ctx.switch_tab.run(Tab::Compare)>
+                <button on:click=move |_| crate::handlers::switch_tab(ctx)(Tab::Compare)>
                     {move || i18n::t(&language.get(), "nav.compare")}
                 </button>
-                <button on:click=move |_| ctx.switch_tab.run(Tab::Stats)>
+                <button on:click=move |_| crate::handlers::switch_tab(ctx)(Tab::Stats)>
                     {move || i18n::t(&language.get(), "db.statistics")}
                 </button>
             </div>

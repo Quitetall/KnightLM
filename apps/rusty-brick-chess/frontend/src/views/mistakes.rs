@@ -12,7 +12,7 @@ use crate::api::{self, You, YourMistake};
 use crate::i18n;
 use crate::latest::{Latest, Tasks, Ticket};
 use crate::review;
-use crate::views::AppCtx;
+use crate::views::AppState;
 
 /// Mistakes you have since found the answer to, remembered on this device.
 const SOLVED_KEY: &str = "rbc.home.solved";
@@ -43,12 +43,12 @@ pub(crate) fn unsolved(you: &Option<Result<You, String>>, solved: &Solved) -> Ve
 /// Keeps `you` on what the server says about your games, asking again when
 /// games come in, an account is linked or you choose another player. Only the
 /// newest question's answer applies.
-pub(crate) fn fetch_you(ctx: AppCtx, tasks: Tasks, you: RwSignal<Option<Result<You, String>>>) {
+pub(crate) fn fetch_you(ctx: AppState, tasks: Tasks, you: RwSignal<Option<Result<You, String>>>) {
     let asked = Latest::new();
     Effect::new(move |_| {
-        ctx.state.home_refresh.track();
-        ctx.state.accounts.track();
-        let player = ctx.state.profile_player.get();
+        ctx.library.home_refresh.track();
+        ctx.accounts.accounts.track();
+        let player = ctx.settings.profile_player.get();
         let ticket = asked.ticket();
         tasks.spawn(async move {
             let answer = api::you(player.trim()).await;
@@ -175,14 +175,14 @@ pub(crate) struct Solver {
 
 impl Solver {
     pub(crate) fn new(
-        ctx: AppCtx,
+        ctx: AppState,
         tasks: Tasks,
         solved: RwSignal<Solved>,
         current: RwSignal<Option<YourMistake>>,
     ) -> Self {
         Self {
             tasks,
-            language: ctx.state.language,
+            language: ctx.settings.language,
             solved,
             current,
             state: RwSignal::new(Try::Waiting),

@@ -6,12 +6,12 @@ use leptos::prelude::*;
 
 use crate::ai_api;
 use crate::i18n;
-use crate::views::AppCtx;
+use crate::views::AppState;
 
-pub fn tournaments(ctx: AppCtx) -> impl IntoView {
+pub fn tournaments(ctx: AppState) -> impl IntoView {
     let tasks = Tasks::new();
-    let language = ctx.language;
-    let message = ctx.status;
+    let language = ctx.settings.language;
+    let message = ctx.shell.status;
     let board_rows = RwSignal::new(Vec::<ai_api::LeaderboardRow>::new());
     let board_metrics = RwSignal::new(Vec::<ai_api::ModelMetrics>::new());
     let board_filter = RwSignal::new(String::new());

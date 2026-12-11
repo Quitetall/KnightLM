@@ -21,7 +21,7 @@ use crate::ai_api::{self, MatchAction};
 use crate::api as db_api;
 use crate::board::Board;
 use crate::i18n;
-use crate::views::AppCtx;
+use crate::views::AppState;
 use knightlm::{Runtime, plain};
 use seats::*;
 
@@ -331,7 +331,7 @@ impl Models {
 /// The game on the board, and everything that changes it.
 #[derive(Clone, Copy)]
 struct Play {
-    ctx: AppCtx,
+    ctx: AppState,
     tasks: Tasks,
     /// Current while the Play view exists; async work checks it before
     /// touching the view again (its signals are gone once you leave).
@@ -556,7 +556,7 @@ impl Play {
             }
             Opponent::Ai => {
                 let key = self.setup.ai.get_untracked();
-                let default_model = self.ctx.state.settings_model.get_untracked();
+                let default_model = self.ctx.settings.settings_model.get_untracked();
                 let lang = self.language.get_untracked();
                 self.busy.set(true);
                 self.message.set(String::new());
@@ -581,7 +581,7 @@ impl Play {
             return;
         }
         let key = self.setup.ai.get_untracked();
-        let default_model = self.ctx.state.settings_model.get_untracked();
+        let default_model = self.ctx.settings.settings_model.get_untracked();
         let lang = self.language.get_untracked();
         self.busy.set(true);
         self.message.set(String::new());
@@ -782,9 +782,9 @@ impl Play {
             match db_api::get_game(id).await {
                 Ok(game) if then == Then::Review => {
                     let title = crate::views::review::review_title(&lang, &game.white, &game.black);
-                    ctx.open_review.run((id, title));
+                    crate::handlers::open_review(ctx)((id, title));
                 }
-                Ok(game) => ctx.open_game_at.run((game, ply)),
+                Ok(game) => crate::handlers::open_game_at(ctx)((game, ply)),
                 Err(error) => self.message.set(plain(&error)),
             }
         });
@@ -887,8 +887,8 @@ impl Play {
     }
 }
 
-pub fn play(ctx: AppCtx) -> impl IntoView {
-    let language = ctx.state.language;
+pub fn play(ctx: AppState) -> impl IntoView {
+    let language = ctx.settings.language;
     let tasks = Tasks::new();
     let alive = crate::latest::alive();
     let play = Play {
@@ -898,7 +898,7 @@ pub fn play(ctx: AppCtx) -> impl IntoView {
         language,
         setup: Setup::load(),
         models: Models::new(tasks),
-        selected: ctx.state.play_match_id,
+        selected: ctx.shell.play_match_id,
         detail: RwSignal::new(None),
         matches: RwSignal::new(Vec::new()),
         busy: RwSignal::new(false),
@@ -1220,7 +1220,7 @@ fn premove_shown(fen: &str, uci: &str) -> Option<String> {
 /// ← → step through the game, Home and End jump to its ends (your keybinds),
 /// Esc drops a queued premove. Keys typed into a field are text.
 fn play_keys(play: Play) {
-    let keybinds = play.ctx.state.keybinds;
+    let keybinds = play.ctx.settings.keybinds;
     let handle = window_event_listener(leptos::ev::keydown, move |ev| {
         if ev.default_prevented() || ev.ctrl_key() || ev.meta_key() || ev.alt_key() {
             return;
@@ -1596,7 +1596,7 @@ fn ai_fields(play: Play) -> impl IntoView {
     let t = move |key: &'static str| move || i18n::t(&language.get(), key);
     let setup = play.setup;
     let models = play.models;
-    let default_model = play.ctx.state.settings_model;
+    let default_model = play.ctx.settings.settings_model;
     view! {
         <div class="field">
             <label class="lab" for="play-ai-model">{t("play.model")}</label>
