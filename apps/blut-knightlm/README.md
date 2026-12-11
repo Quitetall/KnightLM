@@ -59,15 +59,14 @@ overrides the LoRA targets. A finished run is never extended: retry under a new
 `Cargo.toml` pins `blut` to the published `=0.3.0-alpha.1` (the version
 `blut-cookbook-standard` requires; lamu and lamquant still pin the older git rev
 `e1bb077`, whose types do not unify with it) and `blut-cookbook-standard` to
-blut-cookbooks `main` at `0e05c5d` (the merge of PR #12, after the trainer
-track's #10, #11, #13 and #14). The tests also use `blut-cookbook-core` (its
-`train_model` stage) from the same rev, so the graph holds one `blut`
-(`cargo tree -i blut`).
+blut-cookbooks `main` at `081b685` (the merge of PR #15, after the trainer
+track's #10 to #14). `blut-cookbook-core` (its `train_model` stage) comes from
+the same rev, so the graph holds one `blut` (`cargo tree -i blut`).
 
 To move to a newer standard cookbook, change both `rev`s in `Cargo.toml` to a
 merge commit on blut-cookbooks `main`, update `STANDARD_REV_SHORT` in
 `src/runctx.rs` (a test checks it matches), then `cargo update -p
-blut-cookbook-standard`, in the same commit.
+blut-cookbook-standard -p blut-cookbook-core`, in the same commit.
 
 `build.rs` stamps the build's identity (`identity()`: the last commit that
 touched this crate, the repository's `model/` package or the tool schemas its
