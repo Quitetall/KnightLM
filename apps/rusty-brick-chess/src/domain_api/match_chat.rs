@@ -122,7 +122,7 @@ pub async fn model_match_move(
     Path(id): Path<String>,
     options: Option<Json<ModelMoveOptions>>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let settings = crate::api::effective(&state);
+    let settings = crate::api::effective(&state).await?;
     let row = interactive_match(&state, &id)?;
     let snapshot: MatchSnapshot = serde_json::from_str(&row.state_json)?;
     let mut game = Match::from_snapshot(snapshot)?;
@@ -313,7 +313,7 @@ pub async fn chat_match(
     Path(id): Path<String>,
     Json(body): Json<MatchChatBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let settings = crate::api::effective(&state);
+    let settings = crate::api::effective(&state).await?;
     let row = state.db.ai_match(&id)?.ok_or(ApiError::NotFound)?;
     let snapshot: MatchSnapshot = serde_json::from_str(&row.state_json)?;
     let game = Match::from_snapshot(snapshot)?;

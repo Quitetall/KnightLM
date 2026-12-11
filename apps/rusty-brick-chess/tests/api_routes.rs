@@ -67,3 +67,42 @@ async fn a_database_name_that_leaves_the_folder_is_refused() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_refused_setting_saves_nothing() {
+    let state = state();
+    for body in [
+        json!({"depth": 9, "engine_path": "/a", "ui_look": "nope"}),
+        json!({"depth": 9, "engine_path": "/a", "keybinds": "not json"}),
+    ] {
+        let (status, reply) = call(&state, "PUT", "/api/settings", Some(body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{reply}");
+    }
+    let (_, settings) = call(&state, "GET", "/api/settings", None).await;
+    assert_eq!(settings["depth"], 12, "{settings}");
+    assert_eq!(settings["engine_path"], Value::Null, "{settings}");
+
+    let (status, saved) = call(
+        &state,
+        "PUT",
+        "/api/settings",
+        Some(json!({"depth": 9, "ui_look": " hall ", "sound_volume": 400})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["depth"], 9);
+    assert_eq!(saved["ui_look"], "hall");
+    assert_eq!(saved["sound_volume"], 100);
+}
+
+#[tokio::test]
+async fn a_settings_read_that_fails_is_an_error_not_the_defaults() {
+    let state = state();
+    state
+        .db
+        .connection_for_test()
+        .execute_batch("DROP TABLE settings")
+        .unwrap();
+    let (status, reply) = call(&state, "GET", "/api/settings", None).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{reply}");
+}

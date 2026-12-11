@@ -130,7 +130,7 @@ pub(super) async fn watch_match_steps(
     mut game: Match,
     plies: u32,
 ) -> Result<(Match, Vec<rbc_ai::play::WatchStep>), ApiError> {
-    let settings = crate::api::effective(state);
+    let settings = crate::api::effective(state).await?;
     let seats = watch_seats_or_refuse(&game)?;
     let white_target = match registered_seat(state, &seats.white)? {
         Some(target) => target,

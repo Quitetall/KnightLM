@@ -31,8 +31,15 @@ pub async fn next_puzzle(
     State(state): State<AppState>,
     Query(q): Query<PuzzleQuery>,
 ) -> Result<Json<Option<rbc_db::Puzzle>>, ApiError> {
-    let rating = q.rating.or(Some(effective(&state).puzzle_rating));
-    Ok(Json(state.db.next_puzzle(rating, q.theme.as_deref())?))
+    let rating = match q.rating {
+        Some(rating) => rating,
+        None => effective(&state).await?.puzzle_rating,
+    };
+    Ok(Json(
+        state
+            .with_db(move |db| db.next_puzzle(Some(rating), q.theme.as_deref()))
+            .await?,
+    ))
 }
 
 #[derive(Serialize)]

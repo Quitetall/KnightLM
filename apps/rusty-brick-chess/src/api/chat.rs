@@ -515,7 +515,7 @@ pub async fn chat(
     State(state): State<AppState>,
     Json(body): Json<ChatBody>,
 ) -> Result<Json<ChatReply>, ApiError> {
-    let settings = effective(&state);
+    let settings = effective(&state).await?;
     let url = settings
         .model_url
         .clone()

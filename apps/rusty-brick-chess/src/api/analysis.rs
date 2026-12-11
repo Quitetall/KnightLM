@@ -15,7 +15,7 @@ pub async fn analyze_lines(
     State(state): State<AppState>,
     Query(q): Query<LinesQuery>,
 ) -> Result<Json<Vec<knightlm_engine::Analysis>>, ApiError> {
-    let settings = effective(&state);
+    let settings = effective(&state).await?;
     let depth = q.depth.unwrap_or(settings.depth).clamp(1, 30);
     let lines = q.lines.unwrap_or(3).clamp(1, 8);
     let fen = q.fen;
@@ -42,7 +42,7 @@ pub async fn analyze_engines(
     State(state): State<AppState>,
     Query(q): Query<LinesQuery>,
 ) -> Result<Json<Vec<EngineAnalysis>>, ApiError> {
-    let settings = effective(&state);
+    let settings = effective(&state).await?;
     let engines: Vec<EngineEntry> = settings.engines.iter().take(4).cloned().collect();
     if engines.is_empty() {
         return Err(ApiError::Unavailable(crate::engine_locate::NO_ENGINE));
@@ -122,7 +122,7 @@ pub async fn game_report(
     Query(q): Query<ReportQuery>,
 ) -> Result<Json<ReportResponse>, ApiError> {
     let game = state.db.get(id)?.ok_or(ApiError::NotFound)?;
-    let settings = effective(&state);
+    let settings = effective(&state).await?;
     let variant = game.variant.clone().unwrap_or_else(|| "standard".into());
     let depth = q.depth.unwrap_or(settings.depth).clamp(1, 20);
     let (path, options) = engine_for(&settings, &game.fen, &variant)?;
@@ -231,7 +231,7 @@ pub async fn analyze(
     State(state): State<AppState>,
     Json(body): Json<AnalyzeBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let settings = effective(&state);
+    let settings = effective(&state).await?;
     let depth = body.depth.unwrap_or(settings.depth).clamp(1, 30);
     let fen = body.fen;
     let variant = body.variant.unwrap_or_else(|| "standard".into());
@@ -269,7 +269,7 @@ pub async fn analyze_engine(
     State(state): State<AppState>,
     Json(body): Json<EngineMoveBody>,
 ) -> Result<Json<EngineMove>, ApiError> {
-    let settings = effective(&state);
+    let settings = effective(&state).await?;
     let depth = body.depth.unwrap_or(settings.depth).clamp(1, 30);
     let variant = body.variant.unwrap_or_else(|| "standard".into());
     let entry = settings
@@ -340,7 +340,7 @@ pub(crate) async fn engine_seat_move(
     engine: &str,
     elo: Option<u32>,
 ) -> Result<String, ApiError> {
-    let settings = effective(state);
+    let settings = effective(state).await?;
     let (path, mut options) = if engine.trim().is_empty() {
         engine_for(&settings, fen, "standard")?
     } else {
@@ -397,7 +397,7 @@ pub async fn tablebase(
     State(state): State<AppState>,
     Query(q): Query<OpeningQuery>,
 ) -> Result<Json<TablebaseReply>, ApiError> {
-    let path = effective(&state)
+    let path = effective(&state).await?
         .syzygy_path
         .ok_or(ApiError::Unavailable("syzygy path is not set"))?;
     let fen = q.fen;
@@ -499,7 +499,7 @@ pub async fn console_start(
     State(state): State<AppState>,
     Json(body): Json<ConsoleStartBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let settings = effective(&state);
+    let settings = effective(&state).await?;
     let path = body
         .path
         .filter(|p| !p.trim().is_empty())
