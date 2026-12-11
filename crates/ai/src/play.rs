@@ -21,7 +21,7 @@ use crate::coach::{
 };
 use crate::game::{Match, MatchConfig, MatchMove, Player};
 use crate::model_turn::{
-    ChatLine, ProvisionalTracker, READ_BUDGET, chat_context, coach_prompt, execute_read,
+    ChatLine, ChatRole, ProvisionalTracker, READ_BUDGET, chat_context, coach_prompt, execute_read,
     format_tool_result, play_prompt, strip_provisional_lines,
 };
 use crate::protocol::{ErrorInfo, ModelRef, StopReason};
@@ -1018,15 +1018,12 @@ pub fn served_chat(
     }
     let (_, packet, _) = served_packet(game)?;
     let mut recent = context.recent.clone();
-    recent.push(ChatLine {
-        role: "user".into(),
-        text: message.to_owned(),
-    });
+    recent.push(ChatLine::new(ChatRole::User, message));
     chat_context(context.summary.as_deref(), &recent).map_err(protocol_error)?;
     let mut messages: Vec<ChatMessage> = recent
         .iter()
         .map(|line| {
-            if line.role == "assistant" {
+            if line.role == ChatRole::Assistant {
                 ChatMessage::assistant(line.text.clone())
             } else {
                 ChatMessage::user(line.text.clone())
@@ -1090,7 +1087,7 @@ fn served_coach(
             .recent
             .iter()
             .map(|line| {
-                if line.role == "assistant" {
+                if line.role == ChatRole::Assistant {
                     ChatMessage::assistant(line.text.clone())
                 } else {
                     ChatMessage::user(line.text.clone())

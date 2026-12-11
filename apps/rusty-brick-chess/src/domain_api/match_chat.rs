@@ -29,6 +29,7 @@ pub struct ChatEntry {
 }
 
 fn to_lines(entries: &[ChatEntry]) -> Vec<rbc_ai::model_turn::ChatLine> {
+    use rbc_ai::model_turn::ChatRole;
     entries
         .iter()
         .map(|entry| {
@@ -38,9 +39,9 @@ fn to_lines(entries: &[ChatEntry]) -> Vec<rbc_ai::model_turn::ChatLine> {
                 .take(rbc_ai::model_turn::MAX_MESSAGE_CHARS)
                 .collect();
             let role = if entry.role == "assistant" {
-                "assistant"
+                ChatRole::Assistant
             } else {
-                "user"
+                ChatRole::User
             };
             rbc_ai::model_turn::ChatLine::new(role, &text)
         })
@@ -67,7 +68,7 @@ fn rolled_json(
 ) -> serde_json::Value {
     serde_json::json!({
         "summary": summary,
-        "recent": recent.iter().map(|line| serde_json::json!({"role": line.role, "text": line.text})).collect::<Vec<_>>(),
+        "recent": recent.iter().map(|line| serde_json::json!({"role": line.role.as_str(), "text": line.text})).collect::<Vec<_>>(),
     })
 }
 

@@ -7,7 +7,7 @@
 use std::sync::Mutex;
 
 use rbc_ai::game::{Match, MatchConfig, Player};
-use rbc_ai::model_turn::ChatLine;
+use rbc_ai::model_turn::{ChatLine, ChatRole};
 use rbc_ai::play::{CoachContext, MoveHarness, PlayPolicy, request_move_with_harness};
 use rbc_ai::protocol::{ErrorInfo, ModelRef, StopReason, ToolCall};
 use rbc_ai::provider::{
@@ -259,8 +259,8 @@ fn the_coach_request_carries_the_chat_and_the_packet_and_no_prompt() {
     let context = CoachContext {
         summary: Some("We discussed the Ruy Lopez.".into()),
         recent: vec![
-            ChatLine::new("user", "Why not Nf3?"),
-            ChatLine::new("assistant", "It blocks the f-pawn."),
+            ChatLine::new(ChatRole::User, "Why not Nf3?"),
+            ChatLine::new(ChatRole::Assistant, "It blocks the f-pawn."),
         ],
     };
     let moved = run(&mut game, &server, &MoveHarness::ServedCoach(context)).unwrap();

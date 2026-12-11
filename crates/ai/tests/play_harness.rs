@@ -6,7 +6,7 @@
 use std::sync::Mutex;
 
 use rbc_ai::game::{Match, MatchConfig, Player};
-use rbc_ai::model_turn::{ChatLine, READ_BUDGET, format_play_completion};
+use rbc_ai::model_turn::{ChatLine, ChatRole, READ_BUDGET, format_play_completion};
 use rbc_ai::play::{
     CoachContext, MoveHarness, PlayPolicy, request_move, request_move_with_harness,
 };
@@ -280,7 +280,7 @@ fn coach_last_valid_provisional_wins_and_the_reply_is_clean() {
     ]);
     let ctx = CoachContext {
         summary: Some("We talked openings.".into()),
-        recent: vec![ChatLine::new("user", "What now?")],
+        recent: vec![ChatLine::new(ChatRole::User, "What now?")],
     };
     let out = run(
         &mut game(),
