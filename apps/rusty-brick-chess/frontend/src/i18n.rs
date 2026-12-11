@@ -909,6 +909,7 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("board.hide_pgn", "Hide PGN", "Ocultar PGN"),
     ("board.paste_pgn", "Paste PGN…", "Pegar PGN…"),
     ("board.fen_copied", "FEN copied", "FEN copiado"),
+    ("board.title", "Board", "Tablero"),
     ("common.add", "Add", "Añadir"),
     ("common.close", "Close", "Cerrar"),
     ("common.create", "Create", "Crear"),
@@ -1233,6 +1234,11 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Usar el color del aspecto",
     ),
     ("db.import_games", "Import games", "Importar partidas"),
+    (
+        "db.manage_tools",
+        "Databases and collections",
+        "Bases de datos y colecciones",
+    ),
     ("db.open_analysis", "Open in Analysis", "Abrir en Análisis"),
     (
         "db.preview_result",
