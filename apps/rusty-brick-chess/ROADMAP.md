@@ -62,7 +62,6 @@ has the gate each step must pass.
 - The engine rule in SPEC, the SAS and the Warrants: [proposed wording](../../docs/model/one-model.md#the-engine-rule-wording-waiting-for-the-owner).
 - Licences: whether share-alike text (Wikipedia, Wikibooks) may be trained on; the Leela network, for scoring; Lichess
   studies and broadcasts.
-- Whether to close the Run 1 tickets the new design replaced: t-a475, t-f724, t-5cd8, t-ab7d, t-c199.
 - Sign-offs: SPEC and ADR acceptance, SAS 0.2.1, KLM-WAR-0001, RBCUI-LIB-09, t-3458.
 - Release tags.
 

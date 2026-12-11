@@ -156,9 +156,6 @@ evidence other work cites. The format, every field and how an arm becomes `main`
 | Isolate the RBC browser release gate | [t-5b6e](docs/work/t-5b6e/t-5b6e-qa-engineer-isolate-the-rbc-browser-release-gate.md) | QA |
 | A step of KnightLM's new design | [One model, order of work](docs/model/one-model.md#order-of-work-and-gates); say which on a draft pull request first | data, training, evaluation |
 
-Some open tickets were written for Run 1 and no longer match the plan: t-a475, t-f724, t-5cd8, t-ab7d and t-c199. Ask before
-starting one.
-
 Tickets are mirrored to [GitHub Issues](https://github.com/Quitetall/KnightLM/issues);
 the ticket file is the record. An ordinary pull request needs no ticket.
 

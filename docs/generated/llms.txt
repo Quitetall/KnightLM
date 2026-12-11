@@ -9,7 +9,7 @@
 
 ## CONTRIBUTING.md
 > -
-- doc:CONTRIBUTING.md · document · - · Contributing to RustyBrickChess and KnightLM · CONTRIBUTING.md:1
+- doc:CONTRIBUTING.md · document · - · Contributing · CONTRIBUTING.md:1
 
 ## README.md
 > -
@@ -65,29 +65,21 @@
 > -
 - doc:docs/app/third-party.md · document · - · Third-party software shipped with the desktop app · docs/app/third-party.md:1
 
-## docs/contributors/README.md
+## docs/app/ui-redesign/plan.md
 > -
-- doc:docs/contributors/README.md · document · - · Getting started · docs/contributors/README.md:1
+- doc:docs/app/ui-redesign/plan.md · document · - · Rusty Brick Chess UI redesign · docs/app/ui-redesign/plan.md:1
 
-## docs/contributors/secrets.md
+## docs/app/ui-redesign/status.md
 > -
-- doc:docs/contributors/secrets.md · document · - · Secrets · docs/contributors/secrets.md:1
+- doc:docs/app/ui-redesign/status.md · document · - · Redesign verification checkpoint · docs/app/ui-redesign/status.md:1
 
 ## docs/contributors/signing.md
 > -
 - doc:docs/contributors/signing.md · document · - · Operator checklist: closing a delivery Warrant · docs/contributors/signing.md:1
 
-## docs/contributors/work/README.md
-> -
-- doc:docs/contributors/work/README.md · document · - · Contributor work orders · docs/contributors/work/README.md:1
-
-## docs/contributors/work/training-loop.md
-> -
-- doc:docs/contributors/work/training-loop.md · document · - · Four-person training plan · docs/contributors/work/training-loop.md:1
-
 ## docs/model/README.md
 > -
-- doc:docs/model/README.md · document · - · KnightLM model docs · docs/model/README.md:1
+- doc:docs/model/README.md · document · - · KnightLM: the map · docs/model/README.md:1
 
 ## docs/model/board-encoder.md
 > -
@@ -101,9 +93,17 @@
 > -
 - doc:docs/model/corpus-v3.md · document · - · Corpus v3: one pipeline for every source · docs/model/corpus-v3.md:1
 
+## docs/model/cpu-checks.md
+> -
+- doc:docs/model/cpu-checks.md · document · - · CPU checks and parity · docs/model/cpu-checks.md:1
+
 ## docs/model/graph-text.md
 > -
 - doc:docs/model/graph-text.md · document · - · Chess Graph Text (`cgt/1`) · docs/model/graph-text.md:1
+
+## docs/model/history/pilot.md
+> -
+- doc:docs/model/history/pilot.md · document · - · The Lichess LoRA pilot (history) · docs/model/history/pilot.md:1
 
 ## docs/model/history/verification.md
 > -
@@ -116,6 +116,10 @@
 ## docs/model/move-head.md
 > -
 - doc:docs/model/move-head.md · document · - · Move-policy head (arm: human-only move head) · docs/model/move-head.md:1
+
+## docs/model/one-model.md
+> -
+- doc:docs/model/one-model.md · document · - · One model: KnightLM plays chess and talks about it · docs/model/one-model.md:1
 
 ## docs/model/perceiver.md
 > -
@@ -136,6 +140,10 @@
 ## docs/model/seam.md
 > -
 - doc:docs/model/seam.md · document · - · The seam between RBC and KnightLM · docs/model/seam.md:1
+
+## docs/model/serving.md
+> -
+- doc:docs/model/serving.md · document · - · Serving a checkpoint · docs/model/serving.md:1
 
 ## docs/model/strength-baseline.md
 > -
@@ -388,7 +396,7 @@
 
 ## docs/work/t-5cd8/t-5cd8-representation-evaluation-engineer-agree-on-the.md
 > Define the versioned corpus manifest and a small shared fixture so the data builder and trainer can work independently.
-- t-5cd8 · ticket · open · Representation/Evaluation Engineer — Agree on the corpus-to-trainer contract · docs/work/t-5cd8/t-5cd8-representation-evaluation-engineer-agree-on-the.md:1
+- t-5cd8 · ticket · done · Representation/Evaluation Engineer — Agree on the corpus-to-trainer contract · docs/work/t-5cd8/t-5cd8-representation-evaluation-engineer-agree-on-the.md:1
 
 ## docs/work/t-5ede/t-5ede-study-tests-crud-round-trip-progress-authoring.md
 > Pin the study product end to end.
@@ -460,7 +468,7 @@
 
 ## docs/work/t-a475/t-a475-data-engineer-inventory-sources-for-run-1.md
 > List the Lichess inputs available for Run 1 and show what is still needed for a later holdout.
-- t-a475 · ticket · open · Data Engineer — Inventory sources for Run 1 · docs/work/t-a475/t-a475-data-engineer-inventory-sources-for-run-1.md:1
+- t-a475 · ticket · done · Data Engineer — Inventory sources for Run 1 · docs/work/t-a475/t-a475-data-engineer-inventory-sources-for-run-1.md:1
 
 ## docs/work/t-a488/t-a488-leaderboard-metrics-and-budgets.md
 > Show rating/RD/rank, metrics and enforce token/cost caps.
@@ -476,7 +484,7 @@
 
 ## docs/work/t-ab7d/t-ab7d-mlops-cv-engineer-test-the-joined-source-to.md
 > Prove that adding a source produces a new audited snapshot and that a single command can train from it.
-- t-ab7d · ticket · in_progress · MLOps/CV Engineer — Test the joined source-to-training loop · docs/work/t-ab7d/t-ab7d-mlops-cv-engineer-test-the-joined-source-to.md:1
+- t-ab7d · ticket · done · MLOps/CV Engineer — Test the joined source-to-training loop · docs/work/t-ab7d/t-ab7d-mlops-cv-engineer-test-the-joined-source-to.md:1
 
 ## docs/work/t-b1ab/t-b1ab-read-tools-position-engine-openings-database.md
 > Bind the read-only chess tools to existing engine/database services.
@@ -512,7 +520,7 @@
 
 ## docs/work/t-c199/t-c199-representation-evaluation-engineer-implement-the.md
 > Score baseline and trained model predictions under the same rules and retain the evidence for the project lead.
-- t-c199 · ticket · in_progress · Representation/Evaluation Engineer — Implement the held-out scorecard · docs/work/t-c199/t-c199-representation-evaluation-engineer-implement-the.md:1
+- t-c199 · ticket · done · Representation/Evaluation Engineer — Implement the held-out scorecard · docs/work/t-c199/t-c199-representation-evaluation-engineer-implement-the.md:1
 
 ## docs/work/t-c5a4/t-c5a4-performance-and-load.md
 > Measure 1M DB, long sessions, SSE and 16-model tournaments.
@@ -572,7 +580,7 @@
 
 ## docs/work/t-f724/t-f724-data-engineer-build-a-repeatable-chess-etl-loop.md
 > Ingest a new chess source into a reproducible, audited corpus snapshot that the training entry point can consume.
-- t-f724 · ticket · open · Data Engineer — Build a repeatable chess ETL loop · docs/work/t-f724/t-f724-data-engineer-build-a-repeatable-chess-etl-loop.md:1
+- t-f724 · ticket · done · Data Engineer — Build a repeatable chess ETL loop · docs/work/t-f724/t-f724-data-engineer-build-a-repeatable-chess-etl-loop.md:1
 
 ## spec/section-106-architecture-requirements-index.md
 > 106. Architecture requirements index, from docs/sas/KnightLM_SAS.md.

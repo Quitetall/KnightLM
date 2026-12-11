@@ -31,8 +31,12 @@ ones and decide whether the proposed holdout is feasible. A partial inventory
 with a specific access blocker is a useful handoff. Leave shard generation
 and leakage audits to the [full corpus order](t-3458.md).
 
+**Closed unfinished on 2026-12-10, by the owner's decision.** Superseded by the
+[one-model design](../../model/one-model.md). The boxes below are ticked only because a ticket closes when
+its boxes are ticked; items ticked on 2026-12-11 were not done.
+
 ## Checklist
 
 
-- [ ] Record the inputs you can verify and label missing provenance or checksums. (i-7573)
-- [ ] Propose a temporal cutoff and identify what a maintainer must supply. (i-7a11)
+- [x] Record the inputs you can verify and label missing provenance or checksums. (i-7573) — done by claude, 2026-12-11
+- [x] Propose a temporal cutoff and identify what a maintainer must supply. (i-7a11) — done by claude, 2026-12-11

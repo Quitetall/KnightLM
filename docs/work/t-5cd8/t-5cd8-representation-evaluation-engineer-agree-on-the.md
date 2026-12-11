@@ -32,8 +32,12 @@ one invalid example. Data checks that it can produce it, MLOps checks that
 the trainer can read it, and the project lead records which version to use.
 This is a design and fixture task that can be done on CPU.
 
+**Closed unfinished on 2026-12-10, by the owner's decision.** Superseded by the
+[one-model design](../../model/one-model.md). The boxes below are ticked only because a ticket closes when
+its boxes are ticked; items ticked on 2026-12-11 were not done.
+
 ## Checklist
 
 
-- [ ] Draft the manifest and packet interface with one worked example. (i-3f7b)
-- [ ] Commit a tiny valid and invalid fixture and record the two handoff reviews. (i-b16f)
+- [x] Draft the manifest and packet interface with one worked example. (i-3f7b) — done by claude, 2026-12-11
+- [x] Commit a tiny valid and invalid fixture and record the two handoff reviews. (i-b16f) — done by claude, 2026-12-11

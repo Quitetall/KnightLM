@@ -194,7 +194,7 @@ by kind, and `war sign` needs a terminal or an ssh agent loaded with `-c`.
 
 | id | title | target | digest |
 |---|---|---|---|
-| D-001 | OpenWarrant adoption and the project's agent instructions | `AGENTS.md` | verified |
+| D-001 | OpenWarrant adoption and the project's agent instructions | `AGENTS.md` | drift |
 | D-002 | Warrant corpus root | `docs/warrants/KLM-WAR-0001/manifest.toml` | verified |
 | D-003 | The repository's own check entry point | `scripts/check_all.sh` | verified |
 
@@ -801,7 +801,7 @@ consumer risk is zero.
 | id | title | target | digest |
 |---|---|---|---|
 | D-001 | Variant start positions and FRC support | `crates/core/src/state.rs` | verified |
-| D-002 | Format parity checker | `model/parity/check_san.py` | verified |
+| D-002 | Format parity checker | `model/parity/check_san.py` | drift |
 
 #### KLM-WAR-0005 — Engine tooling: Stockfish 19 UCI client, label harness, and the boundary gate
 
@@ -1011,7 +1011,7 @@ detection claims are scoped to the mutations planted.
 
 | id | title | target | digest |
 |---|---|---|---|
-| D-001 | Stockfish UCI client | `crates/engine/src/lib.rs` | verified |
+| D-001 | Stockfish UCI client | `crates/engine/src/lib.rs` | drift |
 | D-002 | Engine smoke test | `crates/engine/tests/smoke.rs` | verified |
 
 #### KLM-WAR-0006 — knightlm-uci: a compliant UCI engine with a random-legal baseline player
@@ -1417,7 +1417,7 @@ weekly ingest reports log refusal shapes.
 
 | id | title | target | digest |
 |---|---|---|---|
-| D-001 | Corpus ingest pipeline | `model/corpus/pipeline.py` | verified |
+| D-001 | Corpus ingest pipeline | `model/corpus/pipeline.py` | drift |
 | D-002 | Corpus documentation | `README.md` | drift |
 
 #### KLM-WAR-0008 — Track A run 1: SmolVLM LoRA harness, execution within cap, per-axis eval
@@ -1632,7 +1632,7 @@ reporting risk: the report states the seed and the count, not vibes.
 
 | id | title | target | digest |
 |---|---|---|---|
-| D-001 | Track A training harness | `model/train/harness.py` | verified |
+| D-001 | Track A training harness | `model/train/harness.py` | drift |
 | D-002 | Model crate and its infrastructure test | `crates/model/tests/infrastructure.rs` | verified |
 
 #### KLM-WAR-0009 — Serving: the model speaks, knightlm-uci plays, boundary intact
@@ -1849,7 +1849,7 @@ narrative, not a strength claim — the strength axis stays in W-0008.
 
 | id | title | target | digest |
 |---|---|---|---|
-| D-001 | Serving entry point | `model/serve/server.py` | verified |
+| D-001 | Serving entry point | `model/serve/server.py` | drift |
 
 #### KLM-WAR-0010 — The Leptos viewer: any notation in, board and facts out, all formats back out
 
@@ -2271,7 +2271,7 @@ not this Warrant.
 | id | title | target | digest |
 |---|---|---|---|
 | D-001 | Track B parity battery | `crates/model/tests/trackb_parity.rs` | verified |
-| D-002 | Track B study | `docs/model/trackb-smolvlm-study.md` | verified |
+| D-002 | Track B study | `docs/model/trackb-smolvlm-study.md` | drift |
 
 #### KLM-WAR-0012 — Foundation: schema v4, multi-board workspaces, studies, stable IDs and reset
 
@@ -2458,10 +2458,10 @@ until the release gate records otherwise.
 
 | id | title | target | digest |
 |---|---|---|---|
-| D-001 | Schema v4 and the reset | `crates/rbc-db/src/lib.rs` | verified |
+| D-001 | Schema v4 and the reset | `crates/rbc-db/src/lib.rs` | drift |
 | D-002 | Workspaces, boards and studies repository | `crates/rbc-db/src/domain.rs` | drift |
 | D-003 | Foundation fixtures | `crates/rbc-db/tests/foundation.rs` | verified |
-| D-004 | Migration notes | `docs/app/migrations.md` | verified |
+| D-004 | Migration notes | `docs/app/migrations.md` | drift |
 
 #### KLM-WAR-0013 — Deterministic context compiler and headless CLI
 
@@ -2936,8 +2936,8 @@ until the release gate records otherwise.
 
 | id | title | target | digest |
 |---|---|---|---|
-| D-001 | Assistant tab and session rail | `apps/rusty-brick-chess/frontend/src/views/assistant.rs` | verified |
-| D-002 | Streaming and context inspector UI | `apps/rusty-brick-chess/frontend/src/views/analysis.rs` | verified |
+| D-001 | Assistant tab and session rail | `apps/rusty-brick-chess/frontend/src/views/assistant.rs` | drift |
+| D-002 | Streaming and context inspector UI | `apps/rusty-brick-chess/frontend/src/views/analysis.rs` | drift |
 | D-003 | Assistant CDP suites | `apps/rusty-brick-chess/frontend/tests/cdp/cdp_ai_rail.js` | verified |
 
 #### KLM-WAR-0016 — Play and arena: human vs AI, watch mode, match loop, PGN
@@ -3066,9 +3066,9 @@ until the release gate records otherwise.
 
 | id | title | target | digest |
 |---|---|---|---|
-| D-001 | Match state machine and PGN | `crates/ai/src/game.rs` | verified |
+| D-001 | Match state machine and PGN | `crates/ai/src/game.rs` | drift |
 | D-002 | Play policy and watch mode | `crates/ai/src/play.rs` | drift |
-| D-003 | Match UI | `apps/rusty-brick-chess/frontend/src/views/play.rs` | drift |
+| D-003 | Match UI | `apps/rusty-brick-chess/frontend/src/views/play.rs` | target_unreadable |
 | D-004 | Play and watch CDP suites | `apps/rusty-brick-chess/frontend/tests/cdp/cdp_ai_play.js` | verified |
 
 #### KLM-WAR-0017 — Tournaments and ratings: Swiss, knockout, round robin, Glicko-2
@@ -3200,7 +3200,7 @@ until the release gate records otherwise.
 |---|---|---|---|
 | D-001 | Glicko-2 ratings | `crates/ai/src/glicko.rs` | verified |
 | D-002 | Tournament formats | `crates/ai/src/tournament.rs` | verified |
-| D-003 | Tournament UI and leaderboard | `apps/rusty-brick-chess/frontend/src/views/play.rs` | drift |
+| D-003 | Tournament UI and leaderboard | `apps/rusty-brick-chess/frontend/src/views/play.rs` | target_unreadable |
 | D-004 | Leaderboard CDP suite | `apps/rusty-brick-chess/frontend/tests/cdp/cdp_leaderboard.js` | verified |
 
 #### KLM-WAR-0018 — Structured studies: editor, chapters, boards, versions, progress, import/export
@@ -3410,7 +3410,7 @@ until the release gate records otherwise.
 | id | title | target | digest |
 |---|---|---|---|
 | D-001 | Study tools and their locks | `crates/ai/src/board.rs` | verified |
-| D-002 | Study editor | `apps/rusty-brick-chess/frontend/src/views/study.rs` | verified |
+| D-002 | Study editor | `apps/rusty-brick-chess/frontend/src/views/study.rs` | drift |
 | D-003 | Study bundle import/export | `crates/ai/src/study_bundle.rs` | verified |
 | D-004 | Study suites | `scripts/check_studies.sh` | verified |
 | D-005 | Study editor CDP suite | `apps/rusty-brick-chess/frontend/tests/cdp/cdp_study.js` | verified |
@@ -3546,7 +3546,7 @@ until the release gate records otherwise.
 |---|---|---|---|
 | D-001 | Structural diff engine | `crates/ai/src/diff.rs` | verified |
 | D-002 | Diff tests | `crates/ai/tests/diff.rs` | verified |
-| D-003 | Compare UI | `apps/rusty-brick-chess/frontend/src/views/compare.rs` | verified |
+| D-003 | Compare UI | `apps/rusty-brick-chess/frontend/src/views/compare.rs` | drift |
 | D-004 | Compare CDP suite | `apps/rusty-brick-chess/frontend/tests/cdp/cdp_compare.js` | verified |
 
 #### KLM-WAR-0020 — Core MCP server: stdio, localhost HTTP, tools, resources, prompts, approvals
@@ -3817,7 +3817,7 @@ until the release gate records otherwise.
 
 | id | title | target | digest |
 |---|---|---|---|
-| D-001 | Security review | `docs/app/security.md` | verified |
+| D-001 | Security review | `docs/app/security.md` | drift |
 | D-002 | Security tests | `crates/ai/tests/security.rs` | verified |
 | D-003 | The full check suite | `scripts/check_all.sh` | verified |
 | D-004 | Running and packaging documentation | `docs/app/running.md` | drift |
