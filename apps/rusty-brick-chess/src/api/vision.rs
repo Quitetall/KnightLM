@@ -1,23 +1,32 @@
 use super::*;
 
+/// The largest picture accepted for recognition.
+const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+/// The request body limit of a recognition: the picture as a base64 data URL,
+/// a third larger.
+pub const VISION_BODY_LIMIT: usize = 12 * 1024 * 1024;
+
+/// One recognition at a time: each loads and optimises the ~100 MB model and
+/// may decode a large picture, so parallel requests multiply that.
+static RECOGNIZE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+/// One download at a time: two would each hold the 100 MB body and write the
+/// same partial file.
+static DOWNLOAD: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
 #[derive(Serialize)]
 pub struct VisionStatus {
-    pub installed: bool,
-    pub path: String,
-    pub bytes: u64,
-    pub name: &'static str,
-    pub license: &'static str,
-    pub url: &'static str,
-    pub sha256: &'static str,
-    pub size: u64,
+    #[serde(flatten)]
+    model: crate::vision::ModelStatus,
+    name: &'static str,
+    license: &'static str,
+    url: &'static str,
+    sha256: &'static str,
+    size: u64,
 }
 
 fn vision_status(state: &AppState) -> VisionStatus {
-    let status = crate::vision::status(&state.data_dir);
     VisionStatus {
-        installed: status.installed,
-        path: status.path,
-        bytes: status.bytes,
+        model: crate::vision::status(&state.data_dir),
         name: crate::vision::NAME,
         license: crate::vision::LICENSE,
         url: crate::vision::URL,
@@ -33,10 +42,16 @@ pub async fn get_vision(State(state): State<AppState>) -> Json<VisionStatus> {
 pub async fn download_vision(
     State(state): State<AppState>,
 ) -> Result<Json<VisionStatus>, ApiError> {
+    let permit = DOWNLOAD
+        .try_acquire()
+        .map_err(|_| ApiError::Conflict("the vision model is already downloading".into()))?;
     let data_dir = state.data_dir.clone();
-    tokio::task::spawn_blocking(move || crate::vision::download(&data_dir))
-        .await
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))??;
+    // The permit goes with the download, which carries on if the client leaves.
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        crate::vision::download(&data_dir)
+    })
+    .await??;
     Ok(Json(vision_status(&state)))
 }
 
@@ -45,37 +60,28 @@ pub struct VisionImage {
     pub image: String,
 }
 
-#[derive(Serialize)]
-pub struct VisionResult {
-    pub placement: String,
-    pub confidence: f32,
-    pub board: [f32; 4],
-    pub detections: usize,
-    pub turn: String,
-}
-
 pub async fn recognize_image(
     State(state): State<AppState>,
     Json(body): Json<VisionImage>,
-) -> Result<Json<VisionResult>, ApiError> {
-    use base64::Engine;
-    let payload = body
-        .image
-        .split_once(',')
-        .map(|(_, data)| data)
-        .unwrap_or(&body.image);
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(payload)
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!("invalid image: {e}")))?;
+) -> Result<Json<crate::vision::Recognition>, ApiError> {
+    let bytes = data_url_bytes(&body.image, "The image could not be read.")?;
+    if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
+        return Err(ApiError::BadRequest(
+            "An image must be a non-empty file of at most 8 MiB.".into(),
+        ));
+    }
     let model = crate::vision::model_path(&state.data_dir);
-    let result = tokio::task::spawn_blocking(move || crate::vision::recognize(&model, &bytes))
+    if !model.exists() {
+        return Err(ApiError::Unavailable("vision model is not installed"));
+    }
+    let permit = RECOGNIZE
+        .acquire()
         .await
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))??;
-    Ok(Json(VisionResult {
-        placement: result.placement,
-        confidence: result.confidence,
-        board: result.board,
-        detections: result.detections,
-        turn: result.turn,
-    }))
+        .map_err(|e| ApiError::Internal(e.into()))?;
+    let recognition = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        crate::vision::recognize(&model, &bytes)
+    })
+    .await??;
+    Ok(Json(recognition))
 }

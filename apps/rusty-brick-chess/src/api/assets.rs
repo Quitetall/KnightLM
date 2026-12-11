@@ -63,15 +63,7 @@ pub async fn upload_sound(
             "That is not a valid sound name.".into(),
         ));
     };
-    let payload = body
-        .data
-        .split_once(',')
-        .map(|(_, data)| data)
-        .unwrap_or(&body.data);
-    use base64::Engine;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(payload)
-        .map_err(|_| ApiError::BadRequest("The sound file could not be read.".into()))?;
+    let bytes = data_url_bytes(&body.data, "The sound file could not be read.")?;
     if bytes.is_empty() || bytes.len() > MAX_SOUND_BYTES {
         return Err(ApiError::BadRequest(
             "A sound must be a non-empty file of at most 8 MiB.".into(),

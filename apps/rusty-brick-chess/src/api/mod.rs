@@ -300,6 +300,17 @@ fn engine_for(
     Ok((path, options))
 }
 
+/// The bytes of a base64 data URL (`data:<type>;base64,<payload>`) or of bare
+/// base64. A payload that does not decode is the caller's mistake: 400 with
+/// `unreadable`, not the decoder's text.
+fn data_url_bytes(value: &str, unreadable: &str) -> Result<Vec<u8>, ApiError> {
+    use base64::Engine;
+    let payload = value.split_once(',').map_or(value, |(_, data)| data);
+    base64::engine::general_purpose::STANDARD
+        .decode(payload)
+        .map_err(|_| ApiError::BadRequest(unreadable.into()))
+}
+
 fn fen_of<P: Position>(pos: &P) -> String {
     Fen::from_position(pos, EnPassantMode::Legal).to_string()
 }

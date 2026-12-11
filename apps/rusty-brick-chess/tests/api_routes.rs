@@ -142,3 +142,17 @@ async fn an_annotation_goes_on_the_game_in_the_path() {
     let (status, _) = call(&state, "POST", &missing, Some(note)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn recognition_without_the_model_is_unavailable() {
+    let mut state = state();
+    state.data_dir = std::path::PathBuf::from("/nonexistent/rbc-vision-test");
+    let (status, body) = call(
+        &state,
+        "POST",
+        "/api/vision/recognize",
+        Some(json!({ "image": "data:image/png;base64,AAEC" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+}
