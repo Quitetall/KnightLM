@@ -2271,7 +2271,7 @@ not this Warrant.
 | id | title | target | digest |
 |---|---|---|---|
 | D-001 | Track B parity battery | `crates/model/tests/trackb_parity.rs` | verified |
-| D-002 | Track B study | `docs/model/trackb-smolvlm-study.md` | verified |
+| D-002 | Track B study | `docs/model/trackb-smolvlm-study.md` | drift |
 
 #### KLM-WAR-0012 — Foundation: schema v4, multi-board workspaces, studies, stable IDs and reset
 
@@ -2461,7 +2461,7 @@ until the release gate records otherwise.
 | D-001 | Schema v4 and the reset | `crates/rbc-db/src/lib.rs` | drift |
 | D-002 | Workspaces, boards and studies repository | `crates/rbc-db/src/domain.rs` | drift |
 | D-003 | Foundation fixtures | `crates/rbc-db/tests/foundation.rs` | verified |
-| D-004 | Migration notes | `docs/app/migrations.md` | verified |
+| D-004 | Migration notes | `docs/app/migrations.md` | drift |
 
 #### KLM-WAR-0013 — Deterministic context compiler and headless CLI
 
@@ -3817,7 +3817,7 @@ until the release gate records otherwise.
 
 | id | title | target | digest |
 |---|---|---|---|
-| D-001 | Security review | `docs/app/security.md` | verified |
+| D-001 | Security review | `docs/app/security.md` | drift |
 | D-002 | Security tests | `crates/ai/tests/security.rs` | verified |
 | D-003 | The full check suite | `scripts/check_all.sh` | verified |
 | D-004 | Running and packaging documentation | `docs/app/running.md` | drift |
