@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 pub use rbc_wire::{
     AiMatch, AiSession as AiSessionInfo, AiTurn as AiTurnInfo, ApprovalRequest as ApprovalInfo,
-    MatchView,
+    MatchView, Outcome as TournamentOutcome,
 };
 use rbc_wire::{ApprovalQueue, MatchConfig};
 
@@ -290,13 +290,6 @@ pub struct TournamentGame {
     pub black: String,
     /// `None` until the game is over.
     pub outcome: Option<TournamentOutcome>,
-}
-
-#[derive(Debug, Clone, Copy, Deserialize)]
-pub enum TournamentOutcome {
-    White,
-    Black,
-    Draw,
 }
 
 #[derive(Debug, Clone, Deserialize)]
