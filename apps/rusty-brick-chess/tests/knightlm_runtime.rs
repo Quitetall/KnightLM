@@ -28,13 +28,6 @@ fn sha(bytes: &[u8]) -> String {
         .collect()
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("rbc-runtime-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
 const ADAPTER_DIR: &str = "knightlm-run1-short-adapter";
 const ADAPTER_FILES: [(&str, &[u8]); 2] = [
     ("adapter_config.json", b"{\"r\": 8}"),
@@ -66,7 +59,6 @@ fn spec(name: &str, body: &[u8]) -> FileSpec {
 }
 
 struct Fixture {
-    base: String,
     files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     ranges: Arc<Mutex<Vec<String>>>,
     manifest: Manifest,
@@ -138,7 +130,6 @@ async fn fixture() -> Fixture {
         python: Vec::new(),
     };
     Fixture {
-        base,
         files,
         ranges,
         manifest,
@@ -252,7 +243,8 @@ fn the_embedded_manifest_is_pinned_and_other_urls_are_refused() {
 
 #[test]
 fn a_pinned_runtime_will_not_run_an_unpinned_manifest() {
-    let dir = scratch("unpinned");
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
     let mut config = Config {
         manifest: Manifest::pinned(),
         unpinned: false,
@@ -262,17 +254,17 @@ fn a_pinned_runtime_will_not_run_an_unpinned_manifest() {
         code_dir: None,
     };
     config.manifest.adapter.url = "http://127.0.0.1:1/x.tgz".into();
-    let runtime = install_runtime(&dir, config);
+    let runtime = install_runtime(dir, config);
     let error = runtime.run_install().unwrap_err();
     assert!(format!("{error:#}").contains("pinned"), "{error:#}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // --- hashes --------------------------------------------------------------------------------
 
 #[test]
 fn a_corrupt_file_is_refused() {
-    let dir = scratch("verify");
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
     let file = dir.join("f.bin");
     std::fs::write(&file, b"hello").unwrap();
     verify_file(&file, 5, &sha(b"hello")).unwrap();
@@ -284,7 +276,6 @@ fn a_corrupt_file_is_refused() {
         sha256_file(&file).unwrap(),
         "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // --- the tarball -----------------------------------------------------------------------------
@@ -312,7 +303,8 @@ fn raw_tar(entries: &[(&[u8], u8, &[u8])]) -> Vec<u8> {
 #[tokio::test]
 async fn extraction_refuses_traversal_links_and_surprises() {
     let manifest = fixture().await.manifest;
-    let dir = scratch("tar");
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
     let good = |name: &str| format!("{ADAPTER_DIR}/{name}").into_bytes();
     type Case = (&'static str, Vec<(Vec<u8>, u8, Vec<u8>)>);
     let cases: Vec<Case> = vec![
@@ -384,7 +376,6 @@ async fn extraction_refuses_traversal_links_and_surprises() {
     std::fs::write(&tgz, adapter_tgz()).unwrap();
     extract_adapter(&tgz, &dir.join("out-good"), &manifest.adapter).unwrap();
     assert!(dir.join("out-good/adapter_config.json").is_file());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // --- install -----------------------------------------------------------------------------------
@@ -392,8 +383,9 @@ async fn extraction_refuses_traversal_links_and_surprises() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn install_downloads_verifies_and_only_then_is_ready() {
     let fx = fixture().await;
-    let dir = scratch("install");
-    let rt = runtime(&dir, &fx.manifest);
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let rt = runtime(dir, &fx.manifest);
     assert_eq!(rt.phase(), Phase::NotInstalled);
     let started = rt.clone();
     tokio::task::spawn_blocking(move || started.install())
@@ -439,7 +431,6 @@ async fn install_downloads_verifies_and_only_then_is_ready() {
         !dir.join("knightlm/staging").exists() && !dir.join("knightlm/partial").exists(),
         "no scratch left"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -449,8 +440,9 @@ async fn a_corrupt_download_is_refused_and_never_marked_ready() {
         "model.safetensors".into(),
         b"0123456789abcdef-EVIL-weights".to_vec(),
     );
-    let dir = scratch("corrupt");
-    let rt = runtime(&dir, &fx.manifest);
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let rt = runtime(dir, &fx.manifest);
     let error = tokio::task::spawn_blocking({
         let rt = rt.clone();
         move || rt.run_install()
@@ -472,14 +464,14 @@ async fn a_corrupt_download_is_refused_and_never_marked_ready() {
         !dir.join("knightlm/partial/model.safetensors.part").exists(),
         "the bad bytes are discarded"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_partial_download_is_not_ready_and_resumes() {
     let fx = fixture().await;
-    let dir = scratch("resume");
-    let rt = runtime(&dir, &fx.manifest);
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let rt = runtime(dir, &fx.manifest);
     // An interrupted earlier run: half of one file, no marker.
     let partial = dir.join("knightlm/partial");
     std::fs::create_dir_all(&partial).unwrap();
@@ -499,16 +491,15 @@ async fn a_partial_download_is_not_ready_and_resumes() {
         ["bytes=10-"],
         "resumed, not restarted"
     );
-    let _ = fx.base;
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unreachable_source_is_a_download_error_not_a_ready_state() {
     let mut fx = fixture().await;
     fx.manifest.base.url_prefix = "http://127.0.0.1:9/".into();
-    let dir = scratch("down");
-    let rt = runtime(&dir, &fx.manifest);
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let rt = runtime(dir, &fx.manifest);
     let error = tokio::task::spawn_blocking({
         let rt = rt.clone();
         move || rt.run_install()
@@ -518,7 +509,6 @@ async fn an_unreachable_source_is_a_download_error_not_a_ready_state() {
     .unwrap_err();
     assert!(format!("{error:#}").contains("resumes"), "{error:#}");
     assert!(!rt.files_installed());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // --- start and stop with the fake server ----------------------------------------------------------
@@ -530,8 +520,9 @@ async fn start_registers_the_provider_and_stop_leaves_no_process() {
         return;
     }
     let fx = fixture().await;
-    let dir = scratch("start");
-    let rt = runtime(&dir, &fx.manifest);
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let rt = runtime(dir, &fx.manifest);
     let db = db();
     // Not installed: a clear refusal.
     let early = tokio::task::spawn_blocking({
@@ -594,7 +585,84 @@ async fn start_registers_the_provider_and_stop_leaves_no_process() {
     assert_eq!(db.list_providers().unwrap().len(), 1);
     assert_eq!(db.list_providers().unwrap()[0].base_url, second);
     rt.stop();
-    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_starts_at_once_share_one_server_and_leave_other_rows_alone() {
+    if !have_python() {
+        return;
+    }
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let rt = runtime(dir, &fx.manifest);
+    let db = db();
+    // A KnightLM server someone added by hand, sorted before the managed one.
+    let theirs = "http://127.0.0.1:9/v1";
+    db.add_provider("Alpha", "knightlm", theirs, None).unwrap();
+    tokio::task::spawn_blocking({
+        let rt = rt.clone();
+        move || rt.run_install()
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let start = || {
+        let (rt, db) = (rt.clone(), db.clone());
+        tokio::task::spawn_blocking(move || rt.start(&db).unwrap())
+    };
+    let (one, two) = tokio::join!(start(), start());
+    let url = one.unwrap();
+    assert_eq!(url, two.unwrap(), "the second start waits for the first");
+    let rows = db.list_providers().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].base_url, theirs);
+    assert_eq!(rows[1].base_url, url);
+    assert_eq!(rt.provider_id(&db).as_ref(), Some(&rows[1].id));
+    rt.stop();
+}
+
+/// Stands in for a Python whose model server never comes up.
+#[cfg(target_os = "linux")]
+#[test]
+fn stopping_ends_a_start_in_flight() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let python = dir.join("python");
+    std::fs::write(
+        &python,
+        "#!/bin/sh\ncase \"$2\" in\n*version_info*) echo 3.12.1;;\n\
+         'import fastapi'*) exit 0;;\n*) exec sleep 60;;\nesac\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::create_dir_all(dir.join("knightlm")).unwrap();
+    std::fs::write(dir.join("knightlm/installed.json"), "{}").unwrap();
+    let mut config = config(&tiny_manifest());
+    config.python = Some(python);
+    let rt = install_runtime(dir, config);
+    let starting = std::thread::spawn({
+        let rt = rt.clone();
+        move || rt.start(&db())
+    });
+    while rt.phase() != Phase::Starting {
+        assert!(!starting.is_finished(), "{:?}", rt.phase());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let busy = rt.install().unwrap_err();
+    assert!(busy.to_string().contains("finish starting"), "{busy}");
+    let asked = std::time::Instant::now();
+    rt.stop();
+    let error = starting.join().unwrap().unwrap_err();
+    assert!(
+        error.to_string().contains("stopped while it was starting"),
+        "{error}"
+    );
+    assert!(asked.elapsed() < std::time::Duration::from_secs(20));
+    assert_eq!(rt.child_pid(), None);
+    assert_eq!(rt.phase(), Phase::Ready);
 }
 
 #[cfg(target_os = "linux")]
@@ -604,8 +672,9 @@ async fn the_server_exits_when_the_app_goes_away() {
         return;
     }
     let fx = fixture().await;
-    let dir = scratch("orphan");
-    let rt = runtime(&dir, &fx.manifest);
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let rt = runtime(dir, &fx.manifest);
     let db = db();
     tokio::task::spawn_blocking({
         let rt = rt.clone();
@@ -634,7 +703,6 @@ async fn the_server_exits_when_the_app_goes_away() {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     assert!(gone, "the server must not outlive the app");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // --- the routes ---------------------------------------------------------------------------------------
@@ -649,13 +717,14 @@ async fn the_routes_drive_the_whole_flow() {
         return;
     }
     let fx = fixture().await;
-    let dir = scratch("routes");
-    install_runtime(&dir, config(&fx.manifest));
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    install_runtime(dir, config(&fx.manifest));
     let state = rusty_brick_chess::api::AppState {
         tournament_actions: Default::default(),
         db: db(),
-        db_dir: dir.clone(),
-        data_dir: dir.clone(),
+        db_dir: dir.to_path_buf(),
+        data_dir: dir.to_path_buf(),
         engine_path: None,
         model_url: None,
         default_depth: 12,
@@ -688,6 +757,10 @@ async fn the_routes_drive_the_whole_flow() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["phase"]["state"], "not_installed");
     assert_eq!(body["mode"], "fake");
+    let (status, body) = call("POST", "/api/knightlm/runtime/start").await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let message = body["error"].as_str().unwrap();
+    assert!(message.contains("Get the model"), "{message}");
     let (status, _) = call("POST", "/api/knightlm/runtime/install").await;
     assert_eq!(status, StatusCode::OK);
     let mut state_name = String::new();
@@ -706,7 +779,6 @@ async fn the_routes_drive_the_whole_flow() {
     assert!(body["provider_id"].is_string());
     let (_, body) = call("POST", "/api/knightlm/runtime/stop").await;
     assert_eq!(body["phase"]["state"], "ready");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // --- the private Python ---------------------------------------------------------------------
@@ -770,7 +842,8 @@ fn the_private_python_is_downloaded_verified_unpacked_and_probed() {
     let Some(target) = rusty_brick_chess::py_runtime::host_target() else {
         return;
     };
-    let dir = scratch("privpy");
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
     let tgz = fake_python_tgz();
     std::fs::write(dir.join("py.tar.gz"), &tgz).unwrap();
     let build = |sha: String| PythonBuild {
@@ -803,12 +876,12 @@ fn the_private_python_is_downloaded_verified_unpacked_and_probed() {
     let error = rt2.ensure_private_python(0, 1).unwrap_err();
     assert!(format!("{error:#}").contains("checksum"), "{error:#}");
     assert!(!data2.join("knightlm/python").exists());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_computer_with_no_pinned_python_says_so_plainly() {
-    let dir = scratch("nopy");
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
     let mut manifest = tiny_manifest();
     manifest.python = Vec::new();
     let rt = install_runtime(&dir.join("d"), config(&manifest));
@@ -817,7 +890,6 @@ fn a_computer_with_no_pinned_python_says_so_plainly() {
         format!("{error:#}").contains("no built-in download"),
         "{error:#}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn tiny_manifest() -> Manifest {

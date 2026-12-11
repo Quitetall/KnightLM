@@ -125,12 +125,6 @@ impl From<anyhow::Error> for ApiError {
     }
 }
 
-impl From<rusqlite::Error> for ApiError {
-    fn from(e: rusqlite::Error) -> Self {
-        ApiError::Internal(e.into())
-    }
-}
-
 impl From<serde_json::Error> for ApiError {
     fn from(e: serde_json::Error) -> Self {
         ApiError::Internal(e.into())
@@ -213,7 +207,6 @@ fn engine_options(
         threads: (settings.threads > 0).then_some(settings.threads),
         hash_mb: (settings.hash_mb > 0).then_some(settings.hash_mb),
         syzygy_path: settings.syzygy_path.clone(),
-        multipv: None,
         chess960,
         variant: variant_uci(&canonical).map(str::to_owned),
         extra: Vec::new(),

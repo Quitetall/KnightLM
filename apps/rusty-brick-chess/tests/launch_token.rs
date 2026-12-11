@@ -27,14 +27,12 @@ async fn start(token: Option<String>) -> (u16, tokio::sync::oneshot::Sender<()>)
 
 #[tokio::test(flavor = "multi_thread")]
 async fn token_gates_the_api_and_browser_mode_is_open() {
-    let dir = std::env::temp_dir().join(format!("rbc-token-test-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = tempfile::tempdir().unwrap();
     // SAFETY: this is the only test in this binary; nothing else reads the environment.
-    unsafe { std::env::set_var("RBC_DB", dir.join("t.db")) };
+    unsafe { std::env::set_var("RBC_DB", dir.path().join("t.db")) };
 
     let token = rusty_brick_chess::launch_guard::new_token().unwrap();
     let (port, stop) = start(Some(token.clone())).await;
-    let (open_port, open_stop) = start(None).await;
     let token_c = token.clone();
     tokio::task::spawn_blocking(move || {
         for _ in 0..50 {
@@ -59,7 +57,13 @@ async fn token_gates_the_api_and_browser_mode_is_open() {
             page.starts_with("HTTP/1.1 303") && page.to_lowercase().contains("set-cookie"),
             "{page}"
         );
-        // Browser mode: no token configured, no token needed.
+    })
+    .await
+    .unwrap();
+    // Browser mode: no token configured, no token needed. Started only now, so
+    // two servers are not creating the same new database at the same moment.
+    let (open_port, open_stop) = start(None).await;
+    tokio::task::spawn_blocking(move || {
         let browser = request(open_port, "GET /api/health HTTP/1.1");
         assert!(browser.starts_with("HTTP/1.1 200"), "{browser}");
     })
@@ -67,5 +71,4 @@ async fn token_gates_the_api_and_browser_mode_is_open() {
     .unwrap();
     let _ = stop.send(());
     let _ = open_stop.send(());
-    let _ = std::fs::remove_dir_all(dir);
 }

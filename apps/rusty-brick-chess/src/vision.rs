@@ -35,6 +35,7 @@ pub fn model_path(data_dir: &Path) -> PathBuf {
     data_dir.join("models").join("chess-yolov8m.onnx")
 }
 
+#[derive(serde::Serialize)]
 pub struct ModelStatus {
     pub installed: bool,
     pub path: String,
@@ -73,7 +74,7 @@ pub fn download(data_dir: &Path) -> Result<ModelStatus> {
     Ok(status(data_dir))
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct Recognition {
     pub placement: String,
     pub confidence: f32,
@@ -112,7 +113,8 @@ pub fn recognize(model: &Path, image_bytes: &[u8]) -> Result<Recognition> {
     if !model.exists() {
         bail!("vision model is not installed");
     }
-    let image = decode_limited(image_bytes)?;
+    let image = decode_limited(image_bytes)
+        .map_err(|error| rbc_db::Refusal::Invalid(format!("{error:#}")))?;
     let (input, scale, pad_x, pad_y) = letterbox(&image);
 
     let model = tract_onnx::onnx()
@@ -122,20 +124,18 @@ pub fn recognize(model: &Path, image_bytes: &[u8]) -> Result<Recognition> {
     let tensor =
         tract_onnx::prelude::tract_ndarray::Array4::from_shape_vec((1, 3, INPUT, INPUT), input)?;
     let outputs = model.run(tvec!(tensor.into_tvalue()))?;
-    let output = outputs[0]
+    let output = outputs
+        .first()
+        .context("the model has no output")?
         .to_plain_array_view::<f32>()
         .context("model output is not f32")?;
     let shape = output.shape();
-    if shape.len() != 3 {
-        bail!("unexpected model output shape: {shape:?}");
-    }
     // YOLOv8: [1, 4 + classes, anchors] (or transposed).
-    let (channels_first, anchors, stride) = if shape[1] as usize == CLASSES.len() + 4 {
-        (true, shape[2] as usize, 1usize)
-    } else if shape[2] as usize == CLASSES.len() + 4 {
-        (false, shape[1] as usize, shape[2] as usize)
-    } else {
-        bail!("unexpected model output shape: {shape:?}");
+    let fields = CLASSES.len() + 4;
+    let (channels_first, anchors) = match *shape {
+        [(1..), channels, anchors] if channels == fields => (true, anchors),
+        [(1..), anchors, channels] if channels == fields => (false, anchors),
+        _ => bail!("unexpected model output shape: {shape:?}"),
     };
 
     let mut detections = Vec::new();
@@ -143,10 +143,8 @@ pub fn recognize(model: &Path, image_bytes: &[u8]) -> Result<Recognition> {
         let value = |channel: usize| -> f32 {
             if channels_first {
                 output[[0, channel, anchor]]
-            } else if stride > 0 {
-                output[[0, anchor, channel]]
             } else {
-                0.0
+                output[[0, anchor, channel]]
             }
         };
         let mut best_class = 0usize;

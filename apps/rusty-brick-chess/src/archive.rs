@@ -5,10 +5,9 @@
 //! file; `import-parquet` loads it back without building the index unless it is
 //! explicitly requested, so archives stay cheap to move and to browse.
 
-use anyhow::{Context, Result};
-use arrow::array::{Array, ArrayRef, Int32Array, Int64Array, StringArray};
-use arrow::datatypes::{DataType, Field, Schema};
-use arrow::record_batch::RecordBatch;
+use anyhow::{Context, Result, ensure};
+use arrow_array::{Array, ArrayRef, Int32Array, Int64Array, RecordBatch, StringArray};
+use arrow_schema::{DataType, Field, Schema};
 use parquet::arrow::ArrowWriter;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use rbc_db::{ArchiveGame, Db, GameQuery};
@@ -103,28 +102,37 @@ pub fn export(db_path: &str, out: &Path) -> Result<usize> {
     Ok(total)
 }
 
-fn string_at(batch: &RecordBatch, column: usize, row: usize) -> Option<String> {
-    let array = batch.column(column);
-    let array = array.as_any().downcast_ref::<StringArray>()?;
-    if array.is_null(row) {
-        None
-    } else {
-        Some(array.value(row).to_owned())
-    }
+/// One column of a batch, or `None` when the file does not have it.
+fn column<'a, A: Array + 'static>(batch: &'a RecordBatch, name: &str) -> Result<Option<&'a A>> {
+    let Some(column) = batch.column_by_name(name) else {
+        return Ok(None);
+    };
+    let typed = column.as_any().downcast_ref::<A>().with_context(|| {
+        format!(
+            "column `{name}` has type {}, which export-parquet does not write",
+            column.data_type()
+        )
+    })?;
+    Ok(Some(typed))
 }
 
-fn required_string(batch: &RecordBatch, column: usize, row: usize) -> String {
-    string_at(batch, column, row).unwrap_or_default()
+fn required<'a>(batch: &'a RecordBatch, name: &str) -> Result<&'a StringArray> {
+    let column = column::<StringArray>(batch, name)?
+        .with_context(|| format!("the file has no `{name}` column"))?;
+    ensure!(column.null_count() == 0, "column `{name}` has empty cells");
+    Ok(column)
 }
 
-fn int_at(batch: &RecordBatch, column: usize, row: usize) -> Option<i32> {
-    let array = batch.column(column);
-    let array = array.as_any().downcast_ref::<Int32Array>()?;
-    if array.is_null(row) {
-        None
-    } else {
-        Some(array.value(row))
-    }
+fn text(column: Option<&StringArray>, row: usize) -> Option<String> {
+    column
+        .filter(|column| column.is_valid(row))
+        .map(|column| column.value(row).to_owned())
+}
+
+fn number(column: Option<&Int32Array>, row: usize) -> Option<i32> {
+    column
+        .filter(|column| column.is_valid(row))
+        .map(|column| column.value(row))
 }
 
 pub fn import(db_path: &str, file: &Path, index_positions: bool) -> Result<usize> {
@@ -136,21 +144,34 @@ pub fn import(db_path: &str, file: &Path, index_positions: bool) -> Result<usize
     db.begin_bulk()?;
     for batch in reader {
         let batch = batch?;
+        let event = column(&batch, "event")?;
+        let site = column(&batch, "site")?;
+        let date = column(&batch, "date")?;
+        let round = column(&batch, "round")?;
+        let white = required(&batch, "white")?;
+        let white_elo = column(&batch, "white_elo")?;
+        let black = required(&batch, "black")?;
+        let black_elo = column(&batch, "black_elo")?;
+        let result = required(&batch, "result")?;
+        let fen = required(&batch, "fen")?;
+        let moves = required(&batch, "moves")?;
+        let time_control = column(&batch, "time_control")?;
+        let variant = column(&batch, "variant")?;
         for row in 0..batch.num_rows() {
             let game = ArchiveGame {
-                event: string_at(&batch, 1, row),
-                site: string_at(&batch, 2, row),
-                date: string_at(&batch, 3, row),
-                round: string_at(&batch, 4, row),
-                white: required_string(&batch, 5, row),
-                white_elo: int_at(&batch, 6, row),
-                black: required_string(&batch, 7, row),
-                black_elo: int_at(&batch, 8, row),
-                result: required_string(&batch, 9, row),
-                fen: required_string(&batch, 10, row),
-                moves: required_string(&batch, 11, row),
-                time_control: string_at(&batch, 12, row),
-                variant: string_at(&batch, 13, row),
+                event: text(event, row),
+                site: text(site, row),
+                date: text(date, row),
+                round: text(round, row),
+                white: white.value(row).to_owned(),
+                white_elo: number(white_elo, row),
+                black: black.value(row).to_owned(),
+                black_elo: number(black_elo, row),
+                result: result.value(row).to_owned(),
+                fen: fen.value(row).to_owned(),
+                moves: moves.value(row).to_owned(),
+                time_control: text(time_control, row),
+                variant: text(variant, row),
             };
             db.insert_archive_game(&game, index_positions)?;
             imported += 1;
@@ -170,13 +191,10 @@ mod tests {
 
     #[test]
     fn parquet_round_trip() {
-        let dir = std::env::temp_dir().join(format!("rbc-archive-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let source = dir.join("source.db");
-        let target = dir.join("target.db");
-        let file = dir.join("games.parquet");
-        let _ = std::fs::remove_file(&source);
-        let _ = std::fs::remove_file(&target);
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.db");
+        let target = dir.path().join("target.db");
+        let file = dir.path().join("games.parquet");
 
         let db = Db::open(&source.display().to_string()).unwrap();
         db.import_pgn(
@@ -200,5 +218,42 @@ mod tests {
                 .any(|g| g.white == "W1" && g.moves.starts_with("e4"))
         );
         assert_eq!(target_db.schema_version().unwrap(), rbc_db::SCHEMA_VERSION);
+    }
+    /// Why a file with these columns is refused; nothing of it is stored.
+    fn import_error(fields: &[(&str, ArrayRef)]) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("games.parquet");
+        let batch = RecordBatch::try_from_iter(fields.iter().cloned()).unwrap();
+        let mut writer =
+            ArrowWriter::try_new(std::fs::File::create(&file).unwrap(), batch.schema(), None)
+                .unwrap();
+        writer.write(&batch).unwrap();
+        writer.close().unwrap();
+        let target = dir.path().join("target.db").display().to_string();
+        let error = import(&target, &file, false).unwrap_err();
+        let games = Db::open(&target).unwrap().query(&GameQuery::default());
+        assert_eq!(games.unwrap().total, 0);
+        format!("{error:#}")
+    }
+
+    #[test]
+    fn a_file_that_is_not_an_archive_is_refused_by_column() {
+        let text = |value: &str| Arc::new(StringArray::from(vec![value])) as ArrayRef;
+        let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        let mut fields = vec![
+            ("white", text("W")),
+            ("black", text("B")),
+            ("result", text("1-0")),
+            ("moves", text("e4")),
+        ];
+        let error = import_error(&fields);
+        assert!(error.contains("no `fen` column"), "{error}");
+        fields.push(("fen", text(start)));
+        fields[0].1 = Arc::new(arrow_array::LargeStringArray::from(vec!["W"]));
+        let error = import_error(&fields);
+        assert!(error.contains("column `white` has type"), "{error}");
+        fields[0].1 = Arc::new(StringArray::from(vec![None::<&str>]));
+        let error = import_error(&fields);
+        assert!(error.contains("column `white` has empty cells"), "{error}");
     }
 }

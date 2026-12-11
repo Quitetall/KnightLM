@@ -161,9 +161,7 @@ impl LocalEngine {
     /// Start an engine at `path`.
     pub fn spawn(path: &str, options: knightlm_engine::EngineOptions) -> anyhow::Result<Self> {
         let engine = knightlm_engine::Engine::spawn_with(path, 60, options)?;
-        let label = format!("{} {}", engine.name(), engine.version())
-            .trim()
-            .to_string();
+        let label = engine.name().trim().to_string();
         Ok(Self {
             engine: std::sync::Mutex::new(engine),
             label,

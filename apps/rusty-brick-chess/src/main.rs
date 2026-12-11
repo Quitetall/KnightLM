@@ -39,8 +39,10 @@ async fn main() -> anyhow::Result<()> {
     match arguments.first().map(String::as_str) {
         Some("mcp") => {
             // stdio MCP server: inherits process trust, so no token.
-            let path = std::env::var("RBC_DB")
-                .unwrap_or_else(|_| rusty_brick_chess::default_db_path().display().to_string());
+            let path = db_path();
+            if let Some(parent) = std::path::Path::new(&path).parent() {
+                std::fs::create_dir_all(parent)?;
+            }
             let db = rbc_db::Db::open(&path)?;
             return rusty_brick_chess::serve_mcp_stdio(&db);
         }
@@ -92,6 +94,12 @@ async fn main() -> anyhow::Result<()> {
     rusty_brick_chess::serve_from_env().await
 }
 
+/// The database the server would open.
+fn db_path() -> String {
+    std::env::var("RBC_DB")
+        .unwrap_or_else(|_| rusty_brick_chess::default_db_path().display().to_string())
+}
+
 fn open_browser(addr: &str) {
     let url = format!("http://{addr}/");
     println!("opening {url}");
@@ -118,7 +126,8 @@ fn open_browser(addr: &str) {
 
 fn import_dump(arguments: &[String]) -> anyhow::Result<()> {
     use rusty_brick_chess::importer::{DumpFilters, DumpOptions, import_dump as run};
-    let mut options: Option<DumpOptions> = None;
+    let (mut file, mut db, mut max_games, mut batch) = (None, None, None, None);
+    let mut index_positions = false;
     let mut filters = DumpFilters::default();
     let mut index = 0;
     while index < arguments.len() {
@@ -131,32 +140,11 @@ fn import_dump(arguments: &[String]) -> anyhow::Result<()> {
                 .ok_or_else(|| anyhow::anyhow!("missing value for {flag}"))
         };
         match flag {
-            "--file" => {
-                let file = value(&mut index)?;
-                options = Some(DumpOptions::new(file, "september-slice.db"));
-            }
-            "--db" => {
-                let db = value(&mut index)?;
-                let file = options.as_ref().map(|o| o.file.clone()).unwrap_or_default();
-                options = Some(DumpOptions::new(file, db));
-            }
-            "--max" => {
-                options
-                    .as_mut()
-                    .ok_or_else(|| anyhow::anyhow!("put --file before --max"))?
-                    .max_games = value(&mut index)?.parse()?
-            }
-            "--batch" => {
-                options
-                    .as_mut()
-                    .ok_or_else(|| anyhow::anyhow!("put --file before --batch"))?
-                    .batch = value(&mut index)?.parse()?
-            }
-            "--index-positions" => {
-                if let Some(options) = options.as_mut() {
-                    options.index_positions = true;
-                }
-            }
+            "--file" => file = Some(value(&mut index)?),
+            "--db" => db = Some(value(&mut index)?),
+            "--max" => max_games = Some(value(&mut index)?.parse()?),
+            "--batch" => batch = Some(value(&mut index)?.parse()?),
+            "--index-positions" => index_positions = true,
             "--player" => filters.player = Some(value(&mut index)?),
             "--date-from" => filters.date_from = Some(value(&mut index)?),
             "--date-to" => filters.date_to = Some(value(&mut index)?),
@@ -168,13 +156,23 @@ fn import_dump(arguments: &[String]) -> anyhow::Result<()> {
         }
         index += 1;
     }
-    let options = options.ok_or_else(|| anyhow::anyhow!("--file is required"))?;
+    let mut options = DumpOptions::new(
+        file.ok_or_else(|| anyhow::anyhow!("--file is required"))?,
+        db.ok_or_else(|| anyhow::anyhow!("--db is required"))?,
+    );
+    options.index_positions = index_positions;
+    if let Some(games) = max_games {
+        options.max_games = games;
+    }
+    if let Some(games) = batch {
+        options.batch = games;
+    }
     run(&options, &filters)
 }
 
 fn archive_command(arguments: &[String], export: bool) -> anyhow::Result<()> {
     use rusty_brick_chess::archive;
-    let mut db = rusty_brick_chess::default_db_path().display().to_string();
+    let mut db = db_path();
     let mut file: Option<String> = None;
     let mut index = false;
     let mut position = 0;
@@ -189,7 +187,12 @@ fn archive_command(arguments: &[String], export: bool) -> anyhow::Result<()> {
             }
             "--out" | "--file" => {
                 position += 1;
-                file = arguments.get(position).cloned();
+                file = Some(
+                    arguments
+                        .get(position)
+                        .cloned()
+                        .ok_or_else(|| anyhow::anyhow!("missing value for --out/--file"))?,
+                );
             }
             "--index-positions" => index = true,
             other => anyhow::bail!("unknown option: {other}"),

@@ -27,7 +27,6 @@ use axum::{
     routing::{get, post},
 };
 use tower_http::services::{ServeDir, ServeFile};
-use tower_http::trace::TraceLayer;
 
 /// Assets as built in the source tree (fallback for `cargo run`).
 pub const COMPILE_STATIC_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/frontend/public");
@@ -409,7 +408,6 @@ pub fn router(state: api::AppState) -> Router {
         .route("/api/report", post(api::report))
         .route("/api/chat", post(api::chat))
         .fallback_service(ServeDir::new(static_dir).fallback(ServeFile::new(index)))
-        .layer(TraceLayer::new_for_http())
         .with_state(state)
 }
 
