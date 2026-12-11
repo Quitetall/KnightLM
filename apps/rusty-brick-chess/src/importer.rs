@@ -8,8 +8,14 @@
 use anyhow::{Context, Result, bail};
 use rbc_db::Db;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
+
+/// The blank line before the next game's first tag.
+const GAME_SEPARATOR: &[u8] = b"\n\n[Event ";
+/// Far above any real game. A longer one is skipped, so input without
+/// separators cannot fill memory.
+const MAX_GAME_BYTES: usize = 4 << 20;
 
 #[derive(Debug, Default, Clone)]
 pub struct DumpFilters {
@@ -74,6 +80,7 @@ pub fn import_dump(options: &DumpOptions, filters: &DumpFilters) -> Result<()> {
     let mut skipped: u64 = 0;
     let mut pending = 0usize;
     let mut done = false;
+    let mut oversized = false;
 
     db.begin_bulk()?;
     while !done {
@@ -81,23 +88,32 @@ pub fn import_dump(options: &DumpOptions, filters: &DumpFilters) -> Result<()> {
         if read == 0 {
             done = true;
         } else {
-            buffer.extend_from_slice(&chunk[..read]);
+            // Without '\r', a CRLF dump splits on the same separator.
+            buffer.extend(chunk[..read].iter().copied().filter(|&byte| byte != b'\r'));
         }
 
-        // Games are separated by a blank line before the next `[Event `.
-        while let Some(index) = find(&buffer, b"\n\n[Event ") {
-            let game = String::from_utf8_lossy(&buffer[..index]).into_owned();
-            buffer.drain(..index + 2);
+        loop {
+            let end = match find(&buffer, GAME_SEPARATOR) {
+                Some(index) => index,
+                None if done && !buffer.is_empty() => buffer.len(),
+                None => break,
+            };
+            let game = String::from_utf8_lossy(&buffer[..end]).into_owned();
+            buffer.drain(..(end + 2).min(buffer.len()));
             seen += 1;
+            if std::mem::take(&mut oversized) {
+                skipped += 1;
+                continue;
+            }
             if !matches(&game, filters) {
                 continue;
             }
             matched += 1;
             match db.import_pgn_lenient_opts(&game, None, options.index_positions) {
-                Ok((_ids, misses)) => {
-                    imported += 1;
+                Ok((ids, misses)) => {
+                    imported += ids.len() as u64;
                     skipped += misses as u64;
-                    pending += 1;
+                    pending += ids.len();
                 }
                 Err(_) => skipped += 1,
             }
@@ -111,22 +127,10 @@ pub fn import_dump(options: &DumpOptions, filters: &DumpFilters) -> Result<()> {
                 pending = 0;
             }
         }
-        if done && !buffer.is_empty() {
-            let game = String::from_utf8_lossy(&buffer).into_owned();
-            buffer.clear();
-            seen += 1;
-            let under_cap = options.max_games == 0 || (imported as usize) < options.max_games;
-            if under_cap && matches(&game, filters) {
-                matched += 1;
-                if let Ok((_ids, misses)) =
-                    db.import_pgn_lenient_opts(&game, None, options.index_positions)
-                {
-                    imported += 1;
-                    skipped += misses as u64;
-                } else {
-                    skipped += 1;
-                }
-            }
+        if buffer.len() > MAX_GAME_BYTES {
+            // Drop what there is of it, but not a separator that was cut in half.
+            buffer.drain(..buffer.len() - (GAME_SEPARATOR.len() - 1));
+            oversized = true;
         }
         if last_report.elapsed() >= Duration::from_secs(5) {
             let elapsed = started.elapsed().as_secs_f64().max(0.001);
@@ -171,10 +175,7 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 fn matches(game: &str, filters: &DumpFilters) -> bool {
-    let header_end = game
-        .find("\n\n1.")
-        .or_else(|| game.find("\n\n1..."))
-        .unwrap_or(game.len());
+    let header_end = game.find("\n\n1.").unwrap_or(game.len());
     let header = &game[..header_end];
     let tag = |name: &str| -> Option<&str> {
         let needle = format!("[{name} \"");
@@ -236,11 +237,6 @@ fn matches(game: &str, filters: &DumpFilters) -> bool {
     true
 }
 
-/// Path of the example slice created from the bundled dump location.
-pub fn default_slice_path(data_dir: &Path) -> PathBuf {
-    data_dir.join("september-2026-slice.db")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,10 +269,14 @@ mod tests {
     }
 
     fn write_dump(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        write_pgn(name, &sample_pgn())
+    }
+
+    fn write_pgn(name: &str, pgn: &str) -> (std::path::PathBuf, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("rbc-import-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let dump = dir.join("slice.pgn.zst");
-        let compressed = zstd::stream::encode_all(sample_pgn().as_bytes(), 3).unwrap();
+        let compressed = zstd::stream::encode_all(pgn.as_bytes(), 3).unwrap();
         std::fs::write(&dump, compressed).unwrap();
         let db = dir.join("out.db");
         (dump, db)
@@ -314,6 +314,32 @@ mod tests {
                 .iter()
                 .all(|g| g.white == "Alpha" || g.black == "Alpha")
         );
+    }
+
+    #[test]
+    fn a_crlf_dump_is_split_and_filtered_game_by_game() {
+        let (dump, db_path) = write_pgn("crlf", &sample_pgn().replace('\n', "\r\n"));
+        let filters = DumpFilters {
+            player: Some("alpha".into()),
+            ..DumpFilters::default()
+        };
+        import_dump(&DumpOptions::new(&dump, &db_path), &filters).unwrap();
+
+        let db = Db::open(&db_path.display().to_string()).unwrap();
+        assert_eq!(db.query(&GameQuery::default()).unwrap().total, 2);
+    }
+
+    #[test]
+    fn a_game_too_long_to_be_real_is_skipped_and_the_rest_still_import() {
+        let long = format!(
+            "[Event \"Long\"]\n[White \"L\"]\n[Black \"M\"]\n[Result \"1-0\"]\n\n1. e4 {{{}}} e5 1-0\n\n",
+            "word ".repeat(MAX_GAME_BYTES / 4)
+        );
+        let (dump, db_path) = write_pgn("long", &format!("{}{long}{}", sample_pgn(), sample_pgn()));
+        import_dump(&DumpOptions::new(&dump, &db_path), &DumpFilters::default()).unwrap();
+
+        let db = Db::open(&db_path.display().to_string()).unwrap();
+        assert_eq!(db.query(&GameQuery::default()).unwrap().total, 6);
     }
 
     #[test]
