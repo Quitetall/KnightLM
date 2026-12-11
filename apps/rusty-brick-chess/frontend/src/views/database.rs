@@ -127,7 +127,16 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
                         aria-label=move || i18n::t(&language.get(), "top.search_player")
                         placeholder=move || i18n::t(&language.get(), "top.search_player")
                         prop:value=move || query.get()
-                        on:input=move |ev| query.set(event_target_value(&ev))
+                        // Typing waits for Enter or Search; emptying the box
+                        // shows every game again at once.
+                        on:input=move |ev| {
+                            let value = event_target_value(&ev);
+                            let cleared = value.is_empty() && !query.get_untracked().is_empty();
+                            query.set(value);
+                            if cleared {
+                                reload();
+                            }
+                        }
                     />
                     <button type="submit">{move || i18n::t(&language.get(), "top.search")}</button>
                 </form>
