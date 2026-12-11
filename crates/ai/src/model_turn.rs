@@ -294,14 +294,7 @@ fn is_uci_shape(mv: &str) -> bool {
 /// Legality is the gate's job, not the parser's.
 pub fn parse_play_completion(text: &str) -> Result<PlayCompletion, PlayCompletionError> {
     use PlayCompletionError as E;
-    if text.matches(TOOL_CALL_OPEN).count() != 1 || text.matches(TOOL_CALL_CLOSE).count() != 1 {
-        return Err(E::NotOneCall);
-    }
-    let start = text.find(TOOL_CALL_OPEN).expect("counted above");
-    let end = text.find(TOOL_CALL_CLOSE).expect("counted above");
-    if end < start {
-        return Err(E::NotOneCall);
-    }
+    let (start, end) = crate::tools::single_tool_call_span(text).ok_or(E::NotOneCall)?;
     let after = end + TOOL_CALL_CLOSE.len();
     if !text[..start].trim().is_empty() || !text[after..].trim().is_empty() {
         return Err(E::ExtraText);

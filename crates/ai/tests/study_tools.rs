@@ -251,6 +251,7 @@ fn every_advertised_tool_is_answered() {
 fn a_board_or_study_tool_knows_every_argument_its_schema_declares() {
     let db = rbc_db::Db::open_memory().expect("db");
     let mut host = BoardWriteHost::new(&db, "test");
+    let mut checked = 0;
     for spec in rbc_ai::tools::ToolRegistry::builtin().iter() {
         if !host.serves(&spec.name) {
             continue;
@@ -276,7 +277,9 @@ fn a_board_or_study_tool_knows_every_argument_its_schema_declares() {
             spec.name,
             result.summary
         );
+        checked += 1;
     }
+    assert!(checked > 0, "the host serves no tool");
 }
 
 #[test]

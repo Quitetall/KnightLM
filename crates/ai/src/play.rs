@@ -1060,8 +1060,7 @@ fn served_coach(
 
 /// Whether `model` is a KnightLM seat, which answers through its legal-move grammar.
 fn is_knightlm_seat(model: &ModelRef) -> bool {
-    (model.provider == "local:LAMU" && model.model == "knightlm-smolvlm-500m")
-        || model.provider == crate::provider::SERVE_PROVIDER
+    crate::provider::is_lamu_knightlm(model) || model.provider == crate::provider::SERVE_PROVIDER
 }
 
 /// Obtain one model move with the chosen harness.
