@@ -1,4 +1,4 @@
-//! Which Python builds the model's environment, and the private Python the app can fetch.
+//! Which Python the model's environment is built from and run with.
 //!
 //! The rules (also in `docs/app/models.md`):
 //!
@@ -13,21 +13,23 @@
 //!    pinned sha256, see `knightlm_manifest.json`). It is also the fallback when a system
 //!    Python cannot create a venv (Debian without `python3-venv`).
 //!
-//! Everything here that decides something is a pure function, so it is unit-tested with fake
-//! probes (including a Store stub) and fixture archives, without a network.
+//! The rules are pure functions, unit-tested with fake probes (including a Store stub) without a
+//! network; [`Runtime::python_info`] applies them to this machine.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail, ensure};
+use serde::Serialize;
+
+use super::Runtime;
 
 /// `(major, minor, micro)`.
-pub type Version = (u32, u32, u32);
+pub(super) type Version = (u32, u32, u32);
 
 /// Where a candidate came from; the order of this enum is the order of preference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Kind {
+pub(super) enum Kind {
     /// `RBC_KNIGHTLM_PYTHON`.
     Override,
     /// The app's venv (only believed when its imports work; see `python_info`).
@@ -39,13 +41,13 @@ pub enum Kind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Candidate {
-    pub path: PathBuf,
-    pub kind: Kind,
+pub(super) struct Candidate {
+    pub(super) path: PathBuf,
+    pub(super) kind: Kind,
 }
 
 /// Parse `3.12.4`, `Python 3.12.4`, `Python 3.13.0rc1`, with or without a newline.
-pub fn parse_version(text: &str) -> Option<Version> {
+fn parse_version(text: &str) -> Option<Version> {
     let text = text.trim();
     let text = text.strip_prefix("Python").unwrap_or(text).trim();
     let mut parts = text.split('.');
@@ -61,7 +63,7 @@ pub fn parse_version(text: &str) -> Option<Version> {
 }
 
 /// Whether a Python of this kind and version may build or run the model environment.
-pub fn suitable(kind: Kind, version: Version) -> bool {
+pub(super) fn suitable(kind: Kind, version: Version) -> bool {
     match kind {
         // A person's explicit choice, and our own venv, only need to be new enough.
         Kind::Override | Kind::Venv => version >= (3, 10, 0),
@@ -71,7 +73,7 @@ pub fn suitable(kind: Kind, version: Version) -> bool {
 
 /// The first candidate whose probed version is suitable for its kind. `probe` returns `None`
 /// for anything that did not report a version (missing file, Store stub, crash, timeout).
-pub fn select(
+fn select(
     candidates: &[Candidate],
     probe: &dyn Fn(&Path) -> Option<Version>,
 ) -> Option<(Candidate, Version)> {
@@ -84,7 +86,7 @@ pub fn select(
 /// Ask a Python for its version. It must exit 0 and print a parseable version within 10
 /// seconds. The Windows Store stub fails all three ways: it prints a hint and exits 9009 (or
 /// opens the Store), so it can never be selected.
-pub fn probe_version(path: &Path) -> Option<Version> {
+pub(super) fn probe_version(path: &Path) -> Option<Version> {
     let output = output_within(
         Command::new(path).args(["-c", "import sys; print('%d.%d.%d' % sys.version_info[:3])"]),
         Duration::from_secs(10),
@@ -132,7 +134,7 @@ pub(crate) fn output_within(command: &mut Command, limit: Duration) -> std::io::
 /// The names to try on `PATH`. On Windows `py -3.x` resolves to a real path first (see
 /// [`windows_launcher_paths`]); a bare `python.exe` may be the Store stub, which [`probe_version`]
 /// rejects.
-pub fn system_names() -> Vec<PathBuf> {
+fn system_names() -> Vec<PathBuf> {
     [
         "python3.13",
         "python3.12",
@@ -147,7 +149,7 @@ pub fn system_names() -> Vec<PathBuf> {
 }
 
 /// Ask the Windows `py` launcher where its 3.13 to 3.10 interpreters are (no-op elsewhere).
-pub fn windows_launcher_paths() -> Vec<PathBuf> {
+fn windows_launcher_paths() -> Vec<PathBuf> {
     if !cfg!(windows) {
         return Vec::new();
     }
@@ -174,7 +176,7 @@ pub fn windows_launcher_paths() -> Vec<PathBuf> {
 
 /// Where the interpreter is inside an unpacked python-build-standalone `install_only` tree:
 /// `python/python.exe` on Windows, `python/bin/python3` elsewhere.
-pub fn python_exe_in(unpacked: &Path, windows: bool) -> PathBuf {
+pub(super) fn python_exe_in(unpacked: &Path, windows: bool) -> PathBuf {
     if windows {
         unpacked.join("python.exe")
     } else {
@@ -183,7 +185,7 @@ pub fn python_exe_in(unpacked: &Path, windows: bool) -> PathBuf {
 }
 
 /// The interpreter inside a venv: `Scripts/python.exe` on Windows, `bin/python` elsewhere.
-pub fn venv_python(venv: &Path, windows: bool) -> PathBuf {
+pub(super) fn venv_python(venv: &Path, windows: bool) -> PathBuf {
     if windows {
         venv.join("Scripts/python.exe")
     } else {
@@ -192,7 +194,7 @@ pub fn venv_python(venv: &Path, windows: bool) -> PathBuf {
 }
 
 /// The manifest key for an OS and CPU, or `None` when no standalone Python is pinned for it.
-pub fn target_for(os: &str, arch: &str) -> Option<&'static str> {
+fn target_for(os: &str, arch: &str) -> Option<&'static str> {
     match (os, arch) {
         ("linux", "x86_64") => Some("linux-x86_64"),
         ("windows", "x86_64") => Some("windows-x86_64"),
@@ -206,46 +208,135 @@ pub fn host_target() -> Option<&'static str> {
     target_for(std::env::consts::OS, std::env::consts::ARCH)
 }
 
-/// Unpack a python-build-standalone `install_only` tarball (`python/...`) into `dest`, which
-/// must not exist yet. The archive is already hash-checked; this still refuses every entry
-/// that is not under `python/`, has a `..`, or is an absolute path, and never writes outside
-/// `dest` (`unpack_in`). Links inside the tree (`python3 -> python3.12`) are kept.
-pub fn extract_python(tgz: &Path, dest: &Path) -> Result<()> {
-    let file = std::fs::File::open(tgz).with_context(|| format!("open {}", tgz.display()))?;
-    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
-    archive.set_preserve_permissions(true);
-    std::fs::create_dir_all(dest)?;
-    for entry in archive.entries()? {
-        let mut entry = entry?;
-        let raw = entry.path()?.into_owned();
-        let mut first = true;
-        for component in raw.components() {
-            match component {
-                std::path::Component::Normal(part) => {
-                    if first {
-                        ensure!(
-                            part == "python",
-                            "the Python archive has an entry outside python/: {}",
-                            raw.display()
-                        );
-                        first = false;
-                    }
-                }
-                std::path::Component::CurDir => {}
-                _ => bail!("the Python archive has an unsafe path: {}", raw.display()),
+// --- the runtime's choice --------------------------------------------------------------------
+
+/// How long a Python may take to import the serving packages; torch's first import is slow on
+/// some machines. One that runs out counts as not ready, and installing then rebuilds the venv.
+const IMPORT_LIMIT: Duration = Duration::from_secs(300);
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PythonInfo {
+    pub found: bool,
+    pub path: Option<String>,
+    /// Whether the serving dependencies import (torch etc., or fastapi in fake mode).
+    pub ready: bool,
+    pub cuda: bool,
+}
+
+impl Runtime {
+    /// The private Python's interpreter, whether or not it is there yet.
+    pub(super) fn private_python_exe(&self) -> PathBuf {
+        python_exe_in(&self.private_python_dir(), cfg!(windows))
+    }
+
+    /// Every Python worth asking, best first: the override, our venv, the private Python, then
+    /// the system's (Windows: the `py` launcher's answers before bare names).
+    fn candidates(&self) -> Vec<Candidate> {
+        let mut list = Vec::new();
+        if let Some(python) = &self.config.python {
+            list.push(Candidate {
+                path: python.clone(),
+                kind: Kind::Override,
+            });
+        }
+        let venv = venv_python(&self.venv_dir(), cfg!(windows));
+        if venv.is_file() {
+            list.push(Candidate {
+                path: venv,
+                kind: Kind::Venv,
+            });
+        }
+        let private = self.private_python_exe();
+        if private.is_file() {
+            list.push(Candidate {
+                path: private,
+                kind: Kind::Private,
+            });
+        }
+        let system = windows_launcher_paths().into_iter().chain(system_names());
+        list.extend(system.map(|path| Candidate {
+            path,
+            kind: Kind::System,
+        }));
+        list
+    }
+
+    fn imports(&self) -> &'static str {
+        if self.config.fake {
+            "import fastapi, uvicorn"
+        } else {
+            "import torch, torchvision, transformers, peft, PIL, numpy, fastapi, uvicorn"
+        }
+    }
+
+    /// Probe the Python the runtime would use, cached for a short while.
+    pub fn python_info(&self, fresh: bool) -> PythonInfo {
+        if !fresh {
+            let inner = self.inner();
+            if let Some((when, info)) = &inner.python
+                && when.elapsed() < Duration::from_secs(60)
+            {
+                return info.clone();
             }
         }
-        if first {
-            continue; // "." or an empty name
+        let mut found: Option<PathBuf> = None;
+        let mut info = PythonInfo {
+            found: false,
+            path: None,
+            ready: false,
+            cuda: false,
+        };
+        for candidate in self.candidates() {
+            let Candidate {
+                path: candidate,
+                kind,
+            } = candidate;
+            // It must say its own version, and be one we can run the model on. A Windows Store
+            // stub, a Python 3.9 and a Python 3.14 are all skipped here.
+            let Some(version) = probe_version(&candidate) else {
+                continue;
+            };
+            if !suitable(kind, version) {
+                continue;
+            }
+            if kind != Kind::Venv {
+                found.get_or_insert_with(|| candidate.clone());
+            }
+            let runs = |script: &str| {
+                output_within(Command::new(&candidate).args(["-c", script]), IMPORT_LIMIT)
+                    .is_ok_and(|output| output.status.success())
+            };
+            if runs(self.imports()) {
+                let cuda = !self.config.fake
+                    && runs("import sys, torch; sys.exit(0 if torch.cuda.is_available() else 1)");
+                info = PythonInfo {
+                    found: true,
+                    path: Some(candidate.display().to_string()),
+                    ready: true,
+                    cuda,
+                };
+                break;
+            }
         }
-        ensure!(
-            entry.unpack_in(dest)?,
-            "the Python archive has an unsafe path: {}",
-            raw.display()
-        );
+        if !info.found
+            && let Some(path) = found
+        {
+            info.found = true;
+            info.path = Some(path.display().to_string());
+        }
+        self.inner().python = Some((Instant::now(), info.clone()));
+        info
     }
-    ensure!(dest.join("python").is_dir(), "the Python archive was empty");
-    Ok(())
+
+    /// The Python to build the venv from: override, private, then system, never our own venv.
+    pub(super) fn base_python(&self) -> Option<Candidate> {
+        let list: Vec<Candidate> = self
+            .candidates()
+            .into_iter()
+            .filter(|c| c.kind != Kind::Venv)
+            .collect();
+        select(&list, &probe_version).map(|(candidate, _)| candidate)
+    }
 }
 
 #[cfg(test)]
@@ -418,66 +509,5 @@ mod tests {
         assert_eq!(target_for("macos", "x86_64"), Some("macos-x86_64"));
         assert_eq!(target_for("linux", "aarch64"), None);
         assert_eq!(target_for("windows", "aarch64"), None);
-    }
-
-    fn tgz_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
-        let mut tar_bytes = Vec::new();
-        {
-            let mut builder = tar::Builder::new(&mut tar_bytes);
-            for (name, body) in entries {
-                let mut header = tar::Header::new_gnu();
-                header.set_size(body.len() as u64);
-                header.set_mode(0o755);
-                header.set_cksum();
-                builder.append_data(&mut header, name, *body).unwrap();
-            }
-            builder.finish().unwrap();
-        }
-        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-        std::io::Write::write_all(&mut gz, &tar_bytes).unwrap();
-        gz.finish().unwrap()
-    }
-
-    #[test]
-    fn the_python_archive_unpacks_under_python_and_refuses_strays() {
-        let dir = tempfile::tempdir().unwrap();
-        let dir = dir.path();
-
-        let good = dir.join("good.tgz");
-        std::fs::write(
-            &good,
-            tgz_of(&[
-                ("python/bin/python3", b"#!/bin/sh\n"),
-                ("python/python.exe", b"MZ"),
-            ]),
-        )
-        .unwrap();
-        extract_python(&good, &dir.join("out")).unwrap();
-        assert!(python_exe_in(&dir.join("out/python"), false).is_file());
-        assert!(python_exe_in(&dir.join("out/python"), true).is_file());
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(dir.join("out/python/bin/python3"))
-                .unwrap()
-                .permissions()
-                .mode();
-            assert!(
-                mode & 0o111 != 0,
-                "the interpreter keeps its executable bit"
-            );
-        }
-
-        let stray = dir.join("stray.tgz");
-        std::fs::write(&stray, tgz_of(&[("other/evil", b"x")])).unwrap();
-        let error = extract_python(&stray, &dir.join("out2")).unwrap_err();
-        assert!(
-            format!("{error:#}").contains("outside python/"),
-            "{error:#}"
-        );
-
-        let empty = dir.join("empty.tgz");
-        std::fs::write(&empty, tgz_of(&[])).unwrap();
-        assert!(extract_python(&empty, &dir.join("out3")).is_err());
     }
 }
