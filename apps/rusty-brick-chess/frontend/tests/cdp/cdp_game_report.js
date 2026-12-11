@@ -2,7 +2,7 @@
 // against a real Stockfish classification of a known mating sequence.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, clickText, destination, view }) => {
+withBrowser(async ({ command, evaluate, click, clickText, view, open }) => {
   await view("home");
   const game = await evaluate(`(async () => {
     const pgn = '[White "Report White"]\\n[Black "Report Black"]\\n[Result "0-1"]\\n\\n1. f3 e5 {[%clk 0:02:57]} (1... d5 2. e4 (2. d4 Nf6)) 2. g4 Qh4# 0-1';
@@ -16,9 +16,7 @@ withBrowser(async ({ command, evaluate, click, clickText, destination, view }) =
   if (!configured) throw new Error("could not set report depth");
   await command("Page.reload");
   await view("home");
-  await destination("workbench");
-  await click('[data-open-view="database"]');
-  await view("database");
+  await open("workbench", "database");
   await waitFor(() => evaluate(`!!document.querySelector('[data-game-id="${game}"]')`), "report fixture not listed");
   await click(`[data-game-id="${game}"]`);
   await view("analysis");

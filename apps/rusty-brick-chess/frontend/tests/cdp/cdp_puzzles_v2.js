@@ -6,7 +6,7 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, destination, view, clickSquare, screenshot }) => {
+withBrowser(async ({ command, evaluate, click, destination, view, open, clickSquare, screenshot }) => {
   const has = sel => evaluate(`!!document.querySelector(${JSON.stringify(sel)})`);
   const text = sel => evaluate(`document.querySelector(${JSON.stringify(sel)})?.textContent.trim() || ""`);
   const source = () => evaluate('document.querySelector(".puzzles-page")?.dataset.puzzleSource');
@@ -15,12 +15,7 @@ withBrowser(async ({ command, evaluate, click, destination, view, clickSquare, s
     await command("Page.reload");
     await waitFor(() => evaluate('!window.beforeReload && document.querySelector("main")?.dataset.view'), "no reload");
   };
-  const puzzles = async () => {
-    await destination("train");
-    await view("train");
-    await click('[data-open-view="puzzles"]');
-    await view("puzzles");
-  };
+  const puzzles = () => open("train", "puzzles");
 
   await view("home");
   await destination("train");

@@ -1,7 +1,7 @@
 // RBCUI-AN-02. Edit stored branches through the board and PGN editor.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, clickText, setField, destination, view, clickSquare }) => {
+withBrowser(async ({ command, evaluate, click, clickText, setField, view, open, clickSquare }) => {
   await view("home");
   const seed = (white, moves) => evaluate(`(async () => {
     const pgn = ${JSON.stringify(`[White "${white}"]\n[Black "Fixture"]\n[Result "*"]\n\n${moves} *`)};
@@ -13,10 +13,8 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
   if (!first || !second) throw new Error("could not seed tree fixtures");
   const game = id => evaluate(`fetch("/api/games/${id}").then(response => response.json())`);
   const pgn = id => evaluate(`fetch("/api/games/${id}/pgn").then(response => response.text())`);
-  const open = async id => {
-    await destination("workbench");
-    await click('[data-open-view="database"]');
-    await view("database");
+  const openGame = async id => {
+    await open("workbench", "database");
     await click(".lib-search button");
     await waitFor(() => evaluate(`!!document.querySelector('[data-game-id="${id}"]')`), "tree fixture not listed");
     await click(`[data-game-id="${id}"]`);
@@ -34,7 +32,7 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
   const fen = () => evaluate('document.querySelector(".recorded-board .fen-line code")?.textContent');
   const action = text => clickText(".detailed-analysis button", text);
   const boardClick = square => clickSquare(".recorded-board", square);
-  await open(first);
+  await openGame(first);
   const record = '.detailed-analysis label.checkline:has(input)';
   await evaluate(`(() => {
     const label = [...document.querySelectorAll(${JSON.stringify(record)})].find(label => label.textContent.trim() === "Record moves");
@@ -61,7 +59,7 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
   await action("Delete from here");
   await waitFor(async () => (await game(first)).moves === "e4 c5 Nf3" && !(await pgn(first)).includes("e5"), "delete did not remove only selected branch");
 
-  await open(second);
+  await openGame(second);
   await node("d5");
   await waitFor(async () => (await fen())?.includes(" w ") && (await fen())?.includes("/3p4/"), "d5 position not selected");
   await action("Keep up to current move");

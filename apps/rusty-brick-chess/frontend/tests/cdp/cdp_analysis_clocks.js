@@ -1,17 +1,15 @@
 // RBCUI-PLAY-07. Exercise a short game through the Analysis clock controls.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ evaluate, click, clickText, setField, destination, view, clickSquare }) => {
+withBrowser(async ({ evaluate, click, clickText, setField, view, open, clickSquare }) => {
   await view("home");
   const importPgn = pgn => evaluate(`fetch("/api/games", {
     method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({pgn:${JSON.stringify(pgn)}}),
   }).then(response=>response.json()).then(data=>data.imported?.[0])`);
   const id = await importPgn('[White "Clock White"]\n[Black "Clock Black"]\n[Result "*"]\n[TimeControl "4+3"]\n\n1. e4 *');
   if (!id) throw new Error("clock fixture import failed");
-  const open = async game => {
-    await destination("workbench");
-    await click('[data-open-view="database"]');
-    await view("database");
+  const openGame = async game => {
+    await open("workbench", "database");
     await click(".lib-search button");
     await waitFor(() => evaluate(`!!document.querySelector('[data-game-id="${game}"]')`), "clock fixture not listed");
     await click(`[data-game-id="${game}"]`);
@@ -29,7 +27,7 @@ withBrowser(async ({ evaluate, click, clickText, setField, destination, view, cl
   })()`), "recorded timed move missing");
   const square = name => clickSquare(".recorded-board", name);
 
-  await open(id);
+  await openGame(id);
   await waitFor(async () => (await clocks()).join("/") === "White 0:04/Black 0:04", "PGN time control did not initialize");
   await setField(".clock-controls input:first-of-type", "5");
   await setField(".clock-controls input:last-of-type", "2");
@@ -58,7 +56,7 @@ withBrowser(async ({ evaluate, click, clickText, setField, destination, view, cl
   const exported = await saved();
   const imported = await importPgn(exported.replace("Clock White", "Reimported Clock White"));
   if (!imported) throw new Error("clock PGN did not reimport");
-  await open(imported);
+  await openGame(imported);
   await node("d4");
   await waitFor(() => evaluate('document.querySelector(".tree .tnode.current")?.textContent.includes("0:00:07")'), "replayed move lost PGN clock");
   console.log("RBC_ANALYSIS_CLOCKS_PASS");

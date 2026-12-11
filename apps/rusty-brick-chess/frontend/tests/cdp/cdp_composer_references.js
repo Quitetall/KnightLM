@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ evaluate, click, destination, view, setField, command }) => {
+withBrowser(async ({ evaluate, click, view, open, setField, command }) => {
   await view("home");
   await evaluate(`(async () => {
     const post = async (path,body) => {
@@ -20,9 +20,7 @@ withBrowser(async ({ evaluate, click, destination, view, setField, command }) =>
       return response;
     };
   })()`);
-  await destination("workbench");
-  await click('[data-open-view="assistant"]');
-  await view("assistant");
+  await open("workbench", "assistant");
   await setField(".composer","@MentionBoard");
   await waitFor(() => evaluate('!!window.releaseReferences'),"references request did not arrive");
   await evaluate("window.releaseReferences()");

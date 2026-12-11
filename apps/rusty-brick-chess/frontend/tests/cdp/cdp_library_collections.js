@@ -1,12 +1,8 @@
 // RBCUI-LIB-02. All writes go to the runner's disposable SQLite fixture.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ evaluate, click, clickText, setField, destination, view }) => {
-  const library = async () => {
-    await destination("workbench");
-    await click('[data-open-view="database"]');
-    await view("database");
-  };
+withBrowser(async ({ evaluate, click, clickText, setField, view, open }) => {
+  const library = () => open("workbench", "database");
   const createGame = (white, move) => evaluate(`(async () => {
     const pgn = '[White "${white}"]\\n[Black "Opponent"]\\n[Result "*"]\\n\\n1. ${move} *';
     const response = await fetch("/api/games", {

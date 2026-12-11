@@ -2,14 +2,12 @@ const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ base, evaluate, click, clickText, setField, destination, view }) => {
+withBrowser(async ({ base, evaluate, click, clickText, setField, view, open }) => {
   await view("home");
   const response = await fetch(new URL("/api/games",base),{method:"POST",headers:{"content-type":"application/json"},
     body:JSON.stringify({pgn:'[Result "1-0"]\n\n1. e4 e5 1-0\n\n[Result "0-1"]\n\n1. d4 d5 0-1'})});
   assert.ok(response.ok);
-  await destination("train");
-  await click('[data-open-view="openings"]');
-  await view("openings");
+  await open("train", "openings");
   const source = '.opening-shell select:has(option[value="masters"])';
   const input = '.opening-shell input[placeholder="FEN…"]';
   const start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -63,9 +61,7 @@ with sqlite3.connect(os.environ["RBC_DB"]) as db:
   assert.equal(await evaluate('document.querySelectorAll(".opening .row:not(.head)").length'),0,"failed explorer retained stale continuations");
   await setField(input,"8/8/8/8/8/2k5/5R2/7K w - - 0 1");
   assert.deepEqual((await explore("local")).continuations,[]);
-  await destination("workbench");
-  await click('[data-open-view="analysis"]');
-  await view("analysis");
+  await open("workbench", "analysis");
   await click('[data-analysis-view="detailed"]');
   await clickText(".detailed-analysis button","Open in Openings");
   await view("openings");

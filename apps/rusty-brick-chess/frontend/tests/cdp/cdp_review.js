@@ -6,7 +6,7 @@ const { withBrowser, waitFor } = require("./browser");
 const { playHelpers } = require("./play");
 
 withBrowser(async (ctx) => {
-  const { command, evaluate, click, clickText, destination, view, clickSquare, screenshot } = ctx;
+  const { command, evaluate, click, clickText, destination, view, open, clickSquare, screenshot } = ctx;
   await view("home");
   const game = await evaluate(`(async () => {
     await fetch("/api/settings", {method:"PUT",headers:{"content-type":"application/json"},body:JSON.stringify({depth:8})});
@@ -36,9 +36,7 @@ withBrowser(async (ctx) => {
   const accuracy = side => evaluate(`parseInt(document.querySelector('[data-accuracy="${side}"]')?.textContent)`);
 
   // Library game -> Analysis -> Review.
-  await destination("workbench");
-  await click('[data-open-view="database"]');
-  await view("database");
+  await open("workbench", "database");
   await waitFor(() => evaluate(`!!document.querySelector('[data-game-id="${game}"]')`), "game not listed");
   await click(`[data-game-id="${game}"]`);
   await view("analysis");

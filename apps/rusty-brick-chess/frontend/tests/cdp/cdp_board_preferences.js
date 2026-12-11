@@ -1,11 +1,9 @@
 // RBCUI-CFG-05 and RBCUI-BOARD-03 on the shared Analysis board.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ base, command, evaluate, click, clickText, setField, destination, view }) => {
+withBrowser(async ({ base, command, evaluate, click, clickText, setField, destination, view, open }) => {
   const analysis = async () => {
-    await destination("workbench");
-    await click('[data-open-view="analysis"]');
-    await view("analysis");
+    await open("workbench", "analysis");
     await click('[data-analysis-view="detailed"]');
   };
   await view("home");

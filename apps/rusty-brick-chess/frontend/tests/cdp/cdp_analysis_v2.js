@@ -5,7 +5,7 @@
 // window size scrolls the page sideways.
 const { withBrowser, waitFor } = require("./browser.js");
 
-withBrowser(async ({ command, evaluate, click, clickText, destination, view, screenshot }) => {
+withBrowser(async ({ command, evaluate, click, clickText, view, open, screenshot }) => {
   await view("home");
   const engine = process.env.STOCKFISH_PATH;
   if (!engine) throw new Error("Set STOCKFISH_PATH to a local UCI engine for this suite");
@@ -27,9 +27,7 @@ withBrowser(async ({ command, evaluate, click, clickText, destination, view, scr
   if (!configured) throw new Error("could not configure the engine");
   await evaluate("location.reload(); true");
   await view("home");
-  await destination("workbench");
-  await click('[data-open-view="database"]');
-  await view("database");
+  await open("workbench", "database");
   await waitFor(() => evaluate(`!!document.querySelector('[data-game-id="${game}"]')`), "game not listed");
   await click(`[data-game-id="${game}"]`);
   await view("analysis");

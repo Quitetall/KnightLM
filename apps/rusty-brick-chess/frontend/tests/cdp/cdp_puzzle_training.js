@@ -1,11 +1,9 @@
 // RBCUI-TRAIN-01. Import, filter, play, retry, and verify persisted attempts.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ evaluate, click, clickText, setField, destination, view, clickSquare }) => {
+withBrowser(async ({ evaluate, clickText, setField, view, open, clickSquare }) => {
   await view("home");
-  await destination("train");
-  await click('[data-open-view="puzzles"]');
-  await view("puzzles");
+  await open("train", "puzzles");
   const start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
   const moves = "e2e4 e7e5 g1f3 b8c6";
   const csv = [

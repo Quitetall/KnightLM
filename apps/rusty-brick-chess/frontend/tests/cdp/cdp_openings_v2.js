@@ -5,7 +5,7 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, destination, view, clickSquare, screenshot }) => {
+withBrowser(async ({ command, evaluate, click, view, open, clickSquare, screenshot }) => {
   await view("home");
   const seeded = await evaluate(`(async () => {
     const add = pgn => fetch("/api/games", {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({pgn})}).then(r => r.json());
@@ -15,10 +15,7 @@ withBrowser(async ({ command, evaluate, click, destination, view, clickSquare, s
     return true;
   })()`);
   assert.ok(seeded);
-  await destination("train");
-  await view("train");
-  await click('[data-open-view="openings"]');
-  await view("openings");
+  await open("train", "openings");
   const rows = () => evaluate('[...document.querySelectorAll(".opening .row:not(.head)")].map(r => r.dataset.explorerMove).join(" ")');
   const boardFen = () => evaluate('document.querySelector(".opening-board .fen-line code")?.textContent || ""');
   await waitFor(() => evaluate('!!document.querySelector(".opening-board:not([hidden]) .board")'), "the explorer has no board");

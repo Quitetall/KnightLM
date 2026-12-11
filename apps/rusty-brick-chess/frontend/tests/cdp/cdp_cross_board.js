@@ -2,14 +2,9 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ evaluate, click, clickText, setField, destination, view }) => {
-  const open = async name => {
-    await destination("workbench");
-    await click(`[data-open-view="${name}"]`);
-    await view(name);
-  };
+withBrowser(async ({ evaluate, click, clickText, setField, view, open }) => {
   await view("home");
-  await open("analysis");
+  await open("workbench", "analysis");
   await evaluate(`(() => {
     const original=window.fetch.bind(window);
     window.fetch=async (...args)=>{
@@ -30,10 +25,10 @@ withBrowser(async ({ evaluate, click, clickText, setField, destination, view }) 
     await clickText(".boards button", "New board");
     await waitFor(() => evaluate(`document.querySelectorAll(".board-chip").length === ${before+1}`), "new board did not appear");
   }
-  await open("assistant");
+  await open("workbench", "assistant");
   await clickText("button", "New chat");
   await waitFor(() => evaluate('!!document.querySelector(".dock-tab.active")'), "target session did not appear");
-  await open("analysis");
+  await open("workbench", "analysis");
   assert.ok(await evaluate('document.querySelectorAll(".board-chip").length >= 2'));
   await click(".board-set-target");
   await waitFor(() => evaluate('document.querySelectorAll(".board-chip.target").length === 1'), "target marker missing");

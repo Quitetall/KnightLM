@@ -1,7 +1,7 @@
 // RBCUI-AN-03. Verify node-scoped annotations using actual board gestures.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, clickText, setField, destination, view, drag }) => {
+withBrowser(async ({ command, evaluate, click, clickText, setField, view, open, drag }) => {
   await view("home");
   const game = await evaluate(`(async () => {
     const pgn = '[White "Annotated"]\\n[Black "Opponent"]\\n[Result "*"]\\n\\n1. e4 (1. d4 d5) e5 *';
@@ -11,9 +11,7 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
     return (await response.json()).imported?.[0];
   })()`);
   if (!game) throw new Error("could not seed annotation fixture");
-  await destination("workbench");
-  await click('[data-open-view="database"]');
-  await view("database");
+  await open("workbench", "database");
   await click(".lib-search button");
   await waitFor(() => evaluate(`!!document.querySelector('[data-game-id="${game}"]')`), "annotation game missing");
   await click(`[data-game-id="${game}"]`);

@@ -1,7 +1,7 @@
 // RBCUI-TRAIN-04. Exercise both sources, legal wrong moves, reveal and reset.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ evaluate, click, clickText, setField, destination, view, clickSquare }) => {
+withBrowser(async ({ evaluate, click, clickText, setField, view, open, clickSquare }) => {
   await view("home");
   const seed = (name, moves) => evaluate(`(async () => {
     const pgn = '[White "${name}"]\\n[Black "Opponent"]\\n[Result "*"]\\n\\n${moves} *';
@@ -14,9 +14,7 @@ withBrowser(async ({ evaluate, click, clickText, setField, destination, view, cl
   const alternate = await seed("Analysis source", "1. c4 e5");
   if (!primary || !alternate) throw new Error("could not seed practice fixtures");
   const practice = async () => {
-    await destination("train");
-    await click('[data-open-view="practice"]');
-    await view("practice");
+    await open("train", "practice");
     await clickText(".practice button", "Guess the move");
   };
   const stats = () => evaluate('document.querySelector(".practice .engine-body")?.textContent');
@@ -40,9 +38,7 @@ withBrowser(async ({ evaluate, click, clickText, setField, destination, view, cl
   await clickText(".practice .engine-body button", "Restart");
   await waitFor(async () => (await stats())?.includes("0 correct · 0 missed") && (await stats())?.includes("Move 1 / 2") && await fen() === start, "restart did not reset the drill");
 
-  await destination("workbench");
-  await click('[data-open-view="database"]');
-  await view("database");
+  await open("workbench", "database");
   await click(".lib-search button");
   await waitFor(() => evaluate(`!!document.querySelector('[data-game-id="${alternate}"]')`), "second game not listed");
   await click(`[data-game-id="${alternate}"]`);

@@ -2,11 +2,9 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, clickText, setField, destination, view, clickSquare, drag }) => {
+withBrowser(async ({ command, evaluate, click, clickText, setField, destination, view, open, clickSquare, drag }) => {
   await view("home");
-  await destination("workbench");
-  await click('[data-open-view="analysis"]');
-  await view("analysis");
+  await open("workbench", "analysis");
   await click('[data-analysis-view="detailed"]');
   const board = ".recorded-board";
   const fen = () => evaluate(`document.querySelector("${board} .fen-line code")?.textContent`);

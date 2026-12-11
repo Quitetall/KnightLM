@@ -1,13 +1,11 @@
 // RBCUI-TRAIN-05. Use an actual engine and play from each side.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ evaluate, click, clickText, setField, destination, view, clickSquare }) => {
+withBrowser(async ({ evaluate, click, clickText, setField, view, open, clickSquare }) => {
   await view("home");
   if (!process.env.STOCKFISH_PATH) throw new Error("Set STOCKFISH_PATH for sparring verification");
   // Engine games on Play are their own screen; sparring from a position lives in Train > Practice.
-  await destination("train");
-  await click('[data-open-view="practice"]');
-  await view("practice");
+  await open("train", "practice");
   await clickText(".practice button.mode", "Sparring");
   const fen = () => evaluate('document.querySelector(".practice .fen-line code")?.textContent');
   const status = () => evaluate('document.querySelector(".practice .engine-body .best")?.textContent');
@@ -23,9 +21,7 @@ withBrowser(async ({ evaluate, click, clickText, setField, destination, view, cl
   await waitFor(async () => (await fen())?.includes(" b ") && (await fen())?.endsWith(" 2") && (await status())?.includes("Your move"), "Black move did not receive an engine reply");
 
   const mate = "7k/6pp/5KQ1/8/8/8/8/8 w - - 0 1";
-  await destination("workbench");
-  await click('[data-open-view="analysis"]');
-  await view("analysis");
+  await open("workbench", "analysis");
   await click('[data-analysis-view="detailed"]');
   await setField(".recorded-board .load input", mate);
   await click(".recorded-board .load button");

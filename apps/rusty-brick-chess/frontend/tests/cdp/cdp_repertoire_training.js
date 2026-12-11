@@ -1,13 +1,11 @@
 // RBCUI-TRAIN-03. Create and import from the Library, then review from Train.
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ command, evaluate, click, clickText, destination, setField, view, clickSquare }) => {
+withBrowser(async ({ command, evaluate, clickText, setField, view, open, clickSquare }) => {
   const list = () => evaluate('fetch("/api/repertoires").then(r => r.json())');
   const due = id => evaluate(`fetch("/api/repertoires/${id}/next").then(r => r.json())`);
   await view("home");
-  await destination("workbench");
-  await click('[data-open-view="database"]');
-  await view("database");
+  await open("workbench", "database");
   await clickText("main button", "Repertoires");
   await view("openings");
 
@@ -28,9 +26,7 @@ withBrowser(async ({ command, evaluate, click, clickText, destination, setField,
   await clickText(".opening-shell .pgn-box button", "Import into selected repertoire");
   await waitFor(async () => (await list()).some(rep => rep.id === white.id && rep.cards === 4 && rep.due === 4), "branch did not import four White cards");
 
-  await destination("train");
-  await click('[data-open-view="openings"]');
-  await view("openings");
+  await open("train", "openings");
   await clickText(".opening-shell button", "Repertoires");
   await evaluate(`(() => {
     const original = window.fetch.bind(window);
