@@ -97,9 +97,9 @@ fn plan_check_accepts_both_recipes() {
 
         // The check reads the arguments: one it does not know is refused.
         let mut wrong = plan.clone();
-        wrong["nodes"][1]["args"]["trainable_onyl"] = true.into();
+        wrong["nodes"][1]["args"]["only_trainable"] = true.into();
         let refused = plan_check(td.path(), &wrong).unwrap_err();
-        assert!(refused.contains("trainable_onyl"), "{refused}");
+        assert!(refused.contains("only_trainable"), "{refused}");
     }
 }
 

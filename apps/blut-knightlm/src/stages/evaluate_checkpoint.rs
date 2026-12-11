@@ -177,3 +177,25 @@ impl Stage for EvaluateCheckpoint {
         Ok(input)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_layout_places_the_adapter_and_the_head() {
+        let at = |p: &str| Some(PathBuf::from(p));
+        for (layout, adapter, head) in [
+            (Layout::Adapter, at("/c"), None),
+            (Layout::ExportedAdapter, at("/c/export"), None),
+            (
+                Layout::ExportedHead,
+                at("/c/export/adapter"),
+                at("/c/export/head"),
+            ),
+            (Layout::ExportedHeadOnly, None, at("/c/export/head")),
+        ] {
+            assert_eq!(layout.dirs(Path::new("/c")), (adapter, head));
+        }
+    }
+}
