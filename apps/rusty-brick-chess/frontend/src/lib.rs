@@ -869,7 +869,7 @@ pub fn App() -> impl IntoView {
         view! { <views::study::StudyView language=language message=status open_in_analysis=views::app_ctx::view_callback(open_study_board) /> }
     };
     let compare_view = move || {
-        view! { <views::compare::CompareView language=language message=status ctx=app_ctx /> }
+        view! { <views::compare::CompareView ctx=app_ctx /> }
     };
 
     let opening_view = move || views::opening::opening(app_ctx);
