@@ -19,6 +19,8 @@ use serde_json::Value;
 
 use rbc_db::Db;
 
+use crate::game::{pgn_movetext, pgn_setup_tags};
+
 /// Which of the two sides an entry belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -609,6 +611,16 @@ fn diff_board(pair: BoardPair<'_>) -> BoardDiff {
         ),
         (None, None) => (Change::Unchanged, String::new()),
     };
+    let left_content = pair.left.map(|board| content_of(&board.content_json));
+    let right_content = pair.right.map(|board| content_of(&board.content_json));
+    let moves_of = |content: &Option<Value>| {
+        content
+            .as_ref()
+            .map(|content| string_list(content, "moves"))
+            .unwrap_or_default()
+    };
+    let left_moves = moves_of(&left_content);
+    let right_moves = moves_of(&right_content);
     let mut diff = BoardDiff {
         change,
         title,
@@ -623,17 +635,18 @@ fn diff_board(pair: BoardPair<'_>) -> BoardDiff {
         annotations_right_only: Vec::new(),
         fields: Vec::new(),
         notes: None,
-        left_pgn: pair.left.map(board_pgn_of).unwrap_or_default(),
-        right_pgn: pair.right.map(board_pgn_of).unwrap_or_default(),
+        left_pgn: pair
+            .left
+            .map(|board| board_pgn_of(board, &left_moves))
+            .unwrap_or_default(),
+        right_pgn: pair
+            .right
+            .map(|board| board_pgn_of(board, &right_moves))
+            .unwrap_or_default(),
     };
-
-    let left_content = pair.left.map(|board| content_of(&board.content_json));
-    let right_content = pair.right.map(|board| content_of(&board.content_json));
 
     if let (Some(left), Some(right)) = (&left_content, &right_content) {
         // Move tree: the common prefix is the same game, the rest is the change.
-        let left_moves = string_list(left, "moves");
-        let right_moves = string_list(right, "moves");
         let common = left_moves
             .iter()
             .zip(right_moves.iter())
@@ -734,26 +747,12 @@ fn diff_board(pair: BoardPair<'_>) -> BoardDiff {
 
 /// A board as PGN text: the start position when it is not the standard one, then
 /// the movetext, which is what the board component parses.
-fn board_pgn_of(board: &rbc_db::Board) -> String {
-    let content = content_of(&board.content_json);
-    let moves = string_list(&content, "moves");
-    let mut pgn = String::new();
-    const STANDARD: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-    if board.start_fen.trim() != STANDARD {
-        pgn.push_str(&format!(
-            "[SetUp \"1\"]\n[FEN \"{}\"]\n\n",
-            board.start_fen.trim()
-        ));
+fn board_pgn_of(board: &rbc_db::Board, moves: &[String]) -> String {
+    let mut pgn = pgn_setup_tags(&board.start_fen);
+    if !pgn.is_empty() {
+        pgn.push('\n');
     }
-    let mut line = String::new();
-    for (index, mv) in moves.iter().enumerate() {
-        if index % 2 == 0 {
-            line.push_str(&format!("{}. ", index / 2 + 1));
-        }
-        line.push_str(mv);
-        line.push(' ');
-    }
-    pgn.push_str(line.trim_end());
+    pgn.push_str(&pgn_movetext(moves));
     pgn
 }
 

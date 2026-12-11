@@ -4,7 +4,7 @@
 //! No I/O and no model calls happen here.
 
 use anyhow::{Context, Result, bail};
-use knightlm_core::state::parse_chess;
+use knightlm_core::state::{START_FEN, parse_chess};
 use serde::{Deserialize, Serialize};
 use shakmaty::fen::Fen;
 use shakmaty::san::{San, SanPlus};
@@ -165,14 +165,17 @@ fn default_retries() -> u8 {
     3
 }
 
+/// The only rules a match is played by.
+pub const STANDARD_RULESET: &str = "standard-v1";
+
 fn default_ruleset() -> String {
-    "standard-v1".into()
+    STANDARD_RULESET.into()
 }
 
 impl Default for MatchConfig {
     fn default() -> Self {
         Self {
-            start_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".into(),
+            start_fen: START_FEN.into(),
             white: Player::Human {
                 name: "White".into(),
             },
@@ -183,7 +186,7 @@ impl Default for MatchConfig {
             max_plies: 300,
             max_retries: 3,
             rated: false,
-            ruleset: "standard-v1".into(),
+            ruleset: default_ruleset(),
             time_control: None,
             watch: WatchSettings::default(),
         }
@@ -627,8 +630,8 @@ impl Match {
                 control.increment_ms / 1000
             ));
         }
-        out.push_str(&format!("[White \"{white}\"]\n"));
-        out.push_str(&format!("[Black \"{black}\"]\n"));
+        out.push_str(&pgn_tag("White", &white));
+        out.push_str(&pgn_tag("Black", &black));
         let score = self.result.as_ref().map_or("*", |r| r.score.pgn());
         out.push_str(&format!("[Result \"{score}\"]\n"));
         out.push_str(&format!(
@@ -653,6 +656,35 @@ impl Match {
         out.push('\n');
         out
     }
+}
+
+/// One PGN header line. A quote or a backslash is escaped, and a line break
+/// becomes a space: a blank line would end the headers early.
+pub(crate) fn pgn_tag(name: &str, value: &str) -> String {
+    let value = value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace(['\r', '\n'], " ");
+    format!("[{name} \"{value}\"]\n")
+}
+
+/// The header lines a game needs when it does not start from the standard
+/// position; empty when it does.
+pub(crate) fn pgn_setup_tags(start_fen: &str) -> String {
+    match start_fen.trim() {
+        START_FEN => String::new(),
+        fen => pgn_tag("SetUp", "1") + &pgn_tag("FEN", fen),
+    }
+}
+
+/// Numbered movetext without a result: `1. e4 e5 2. Nf3`.
+pub(crate) fn pgn_movetext(moves: &[String]) -> String {
+    moves
+        .chunks(2)
+        .enumerate()
+        .map(|(index, pair)| format!("{}. {}", index + 1, pair.join(" ")))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(test)]
@@ -688,6 +720,34 @@ mod tests {
         let pgn = Match::new(config).unwrap().pgn();
         assert!(pgn.contains("[White \"Engine (Elo 1600)\"]"), "{pgn}");
         assert!(pgn.contains("[Black \"test/test\"]"), "{pgn}");
+    }
+
+    #[test]
+    fn a_pgn_tag_stays_on_one_well_formed_line() {
+        assert_eq!(pgn_tag("White", "Alex"), "[White \"Alex\"]\n");
+        assert_eq!(
+            pgn_tag("White", "A \"B\" \\\n\n[Event"),
+            "[White \"A \\\"B\\\" \\\\  [Event\"]\n"
+        );
+    }
+
+    #[test]
+    fn only_a_custom_start_needs_setup_tags() {
+        assert_eq!(pgn_setup_tags(START_FEN), "");
+        assert_eq!(
+            pgn_setup_tags("7k/5K2/4Q3/8/8/8/8/8 w - - 0 1"),
+            "[SetUp \"1\"]\n[FEN \"7k/5K2/4Q3/8/8/8/8/8 w - - 0 1\"]\n"
+        );
+    }
+
+    #[test]
+    fn movetext_numbers_each_pair() {
+        let moves = |list: &[&str]| list.iter().map(|m| (*m).to_string()).collect::<Vec<_>>();
+        assert_eq!(pgn_movetext(&[]), "");
+        assert_eq!(
+            pgn_movetext(&moves(&["e4", "e5", "Nf3"])),
+            "1. e4 e5 2. Nf3"
+        );
     }
 
     #[test]

@@ -15,6 +15,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::game::pgn_tag;
+
 /// Which tournament this is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Format {
@@ -923,17 +925,15 @@ impl Running {
 /// combined file can be split back apart by a reader.
 pub fn combined_pgn(name: &str, rounds: &[Round], games_by_round: &[Vec<String>]) -> String {
     let mut out = String::new();
-    let mut index = 0usize;
     for (round_index, round) in rounds.iter().enumerate() {
         let games = games_by_round.get(round_index).cloned().unwrap_or_default();
         for (game_index, game) in round.games.iter().enumerate() {
-            index += 1;
             let result = game.outcome.map_or("*", Outcome::pgn);
-            out.push_str(&format!("[Event \"{name}\"]\n"));
+            out.push_str(&pgn_tag("Event", name));
             out.push_str(&format!("[Round \"{}\"]\n", round.number));
             out.push_str(&format!("[Board \"{}\"]\n", game_index + 1));
-            out.push_str(&format!("[White \"{}\"]\n", game.white));
-            out.push_str(&format!("[Black \"{}\"]\n", game.black));
+            out.push_str(&pgn_tag("White", &game.white));
+            out.push_str(&pgn_tag("Black", &game.black));
             out.push_str(&format!("[Result \"{result}\"]\n\n"));
             if let Some(moves) = games.get(game_index) {
                 out.push_str(moves);
@@ -944,6 +944,5 @@ pub fn combined_pgn(name: &str, rounds: &[Round], games_by_round: &[Vec<String>]
             out.push('\n');
         }
     }
-    let _ = index;
     out
 }

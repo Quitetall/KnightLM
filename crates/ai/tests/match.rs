@@ -280,6 +280,23 @@ fn match_pgn_names_both_players_and_the_result() {
 }
 
 #[test]
+fn match_pgn_keeps_its_movetext_apart_from_any_player_name() {
+    let mut config = untimed();
+    config.white = Player::Human {
+        name: "Alex \"the rook\"\n\n1. h4".into(),
+    };
+    let mut game = Match::new(config).unwrap();
+    game.apply("e4").unwrap();
+    let pgn = game.pgn();
+    assert!(
+        pgn.contains("[White \"Alex \\\"the rook\\\"  1. h4\"]\n"),
+        "{pgn}"
+    );
+    // A tournament's PGN takes the moves from after the first blank line.
+    assert_eq!(pgn.split_once("\n\n").expect("movetext").1, "1. e4 *\n");
+}
+
+#[test]
 fn match_pgn_records_an_unfinished_match_as_open() {
     let game = play(&["e4", "e5"]);
     let pgn = game.pgn();

@@ -29,6 +29,8 @@ use serde_json::{Map, Value, json};
 
 use rbc_db::Db;
 
+use crate::game::{pgn_movetext, pgn_setup_tags, pgn_tag};
+
 /// What this build writes.
 pub const SCHEMA: &str = "rbc-study/1";
 
@@ -164,38 +166,25 @@ pub fn board_pgn(chapter_title: &str, board: &rbc_db::Board) -> String {
                 .collect()
         })
         .unwrap_or_default();
-    let mut pgn = format!(
-        "[Event \"{}\"]\n[Site \"RustyBrickChess study\"]\n[Round \"{}\"]\n[White \"{}\"]\n[Black \"\"]\n[Result \"*\"]\n",
-        escape_header(&board.title),
-        escape_header(chapter_title),
-        escape_header(&board.title),
-    );
-    if board.start_fen.trim() != "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1" {
-        pgn.push_str(&format!(
-            "[SetUp \"1\"]\n[FEN \"{}\"]\n",
-            escape_header(&board.start_fen)
-        ));
-    }
+    let mut pgn: String = [
+        ("Event", board.title.as_str()),
+        ("Site", "RustyBrickChess study"),
+        ("Round", chapter_title),
+        ("White", &board.title),
+        ("Black", ""),
+        ("Result", "*"),
+    ]
+    .into_iter()
+    .map(|(name, value)| pgn_tag(name, value))
+    .collect();
+    pgn.push_str(&pgn_setup_tags(&board.start_fen));
     pgn.push('\n');
-    let mut line = String::new();
-    for (index, mv) in moves.iter().enumerate() {
-        if index % 2 == 0 {
-            line.push_str(&format!("{}. ", index / 2 + 1));
-        }
-        line.push_str(mv);
-        line.push(' ');
-    }
-    pgn.push_str(line.trim_end());
-    if !line.is_empty() {
+    if !moves.is_empty() {
+        pgn.push_str(&pgn_movetext(&moves));
         pgn.push(' ');
     }
     pgn.push_str("*\n");
     pgn
-}
-
-/// Quotes inside a PGN header are escaped by doubling them.
-fn escape_header(text: &str) -> String {
-    text.replace('"', "\"\"")
 }
 
 /// Parse a bundle, keeping what this build does not understand.
