@@ -220,6 +220,7 @@ nav { display: flex; flex-direction: column; gap: .25rem; }
 .chat-input { display: flex; gap: .4rem; }
 .chat-input textarea, .chat-input input { flex: 1; background: var(--sunk); color: var(--ink); border: 1px solid var(--line); border-radius: 7px; padding: .45rem .6rem; font-size: .8rem; }
 .chat-input textarea { min-height: 64px; resize: vertical; }
+.assistant-field { padding: .35rem .5rem; border-radius: var(--radius-s); background: var(--sunk); color: var(--ink); border: 1px solid var(--line); }
 .console-log { flex: 1 1 auto; overflow-y: auto; background: var(--sunk); border: 1px solid var(--line); border-radius: 8px; padding: .55rem; font-family: var(--num); font-size: .72rem; white-space: pre-wrap; margin: 0; }
 
 /* ---- practice ---- */
@@ -296,6 +297,7 @@ nav { display: flex; flex-direction: column; gap: .25rem; }
 .report { display: flex; flex-direction: column; gap: .4rem; margin-top: .5rem; }
 .acc { font-weight: 600; }
 .spark { width: 100%; height: 80px; background: var(--sunk); border-radius: 6px; }
+.spark polyline { stroke: var(--good); }
 .mv-list { display: flex; flex-wrap: wrap; gap: .25rem; max-height: 140px; overflow-y: auto; }
 .mv { font-family: var(--num); font-size: .72rem; padding: .05rem .3rem; border-radius: 4px; background: var(--surface); }
 .mv.best { background: var(--b-best); color: var(--b-ink); }
