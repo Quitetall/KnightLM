@@ -21,6 +21,23 @@ use crate::{Db, Refusal};
 /// k puts its own arrays at depth 3 + 3k.
 const MAX_VARIATION_DEPTH: usize = 41;
 
+/// A NAG is a byte (PGN's `$n`), so a larger one can mark the node a note is
+/// on while an edit moves nodes about: the mark goes wherever its node goes.
+/// The marks come off before the tree is stored.
+const NOTE_MARK: u32 = 256;
+
+/// What a movetext edit starts from.
+enum Start {
+    Stored,
+    /// The stored tree, or just its main line when it cannot be read back.
+    Readable,
+    /// Movetext that replaces the stored tree, notes and all: the Edit moves
+    /// box it comes from is filled by `export_pgn`, which writes each note into
+    /// the text. Keeping the annotation rows as well would store every note
+    /// twice, and bring back one taken out of the text.
+    Replacement(Vec<PgnNode>),
+}
+
 impl Db {
     /// Replace the whole movetext tree from PGN text (variations allowed).
     pub fn update_pgn_tree(&self, id: i64, pgn: &str) -> Result<bool> {
@@ -31,7 +48,7 @@ impl Db {
         check_variation_depth(&parsed.movetext)?;
         let edited = self.edit_movetext(
             id,
-            |_| Ok(parsed.movetext),
+            Start::Replacement(parsed.movetext),
             |nodes, (start, mode)| validate_tree(nodes, start, *mode, true).map(drop),
         )?;
         Ok(edited.is_some())
@@ -39,7 +56,7 @@ impl Db {
 
     /// Remove a node and everything after it in its own line.
     pub fn delete_tree_node(&self, id: i64, path: &str) -> Result<bool> {
-        let edited = self.edit_movetext(id, stored_tree, |nodes, _| {
+        let edited = self.edit_movetext(id, Start::Stored, |nodes, _| {
             let (line, idx) = resolve_tree_path(nodes, path)?;
             let first_variation = line
                 .get_mut(idx)
@@ -56,7 +73,7 @@ impl Db {
 
     /// Promote a variation to the mainline; the old line becomes a variation.
     pub fn promote_variation(&self, id: i64, path: &str) -> Result<bool> {
-        let edited = self.edit_movetext(id, stored_tree, |nodes, _| {
+        let edited = self.edit_movetext(id, Start::Stored, |nodes, _| {
             let (prefix, variation) = path.rsplit_once('~').context("not a variation")?;
             let (j, _) = variation.split_once('.').context("bad variation path")?;
             let j: usize = j.parse().context("bad variation path")?;
@@ -77,8 +94,7 @@ impl Db {
     /// Keep the first `ply` moves of the main line, with the variations,
     /// comments and annotations on them, and drop everything after.
     pub fn truncate_mainline(&self, id: i64, ply: usize) -> Result<bool> {
-        let tree = |game: &Game| Ok(readable_tree(game));
-        let edited = self.edit_movetext(id, tree, |nodes, _| {
+        let edited = self.edit_movetext(id, Start::Readable, |nodes, _| {
             nodes.truncate(ply);
             Ok(())
         })?;
@@ -95,7 +111,7 @@ impl Db {
         san: &str,
         clock: Option<&str>,
     ) -> Result<(Game, String)> {
-        self.edit_movetext(id, stored_tree, |nodes, (start, _)| {
+        self.edit_movetext(id, Start::Stored, |nodes, (start, _)| {
             let position = position_after(nodes, parent_path, start)?;
             let mv = SanPlus::from_ascii(san.as_bytes())?
                 .san
@@ -134,7 +150,7 @@ impl Db {
     /// Change a game's movetext and everything derived from it in one
     /// transaction, so an edit made meanwhile is never overwritten, and return
     /// what `edit` returned with the game as it now is. `None` when there is no
-    /// such game. `tree` says what the edit starts from.
+    /// such game.
     ///
     /// An annotation stays on its move wherever the edit puts it, and goes only
     /// with the move: it names the move by a path, and paths shift when a
@@ -142,26 +158,43 @@ impl Db {
     fn edit_movetext<R>(
         &self,
         id: i64,
-        tree: impl FnOnce(&Game) -> Result<Vec<PgnNode>>,
+        from: Start,
         edit: impl FnOnce(&mut Vec<PgnNode>, &(VariantPosition, CastlingMode)) -> Result<R>,
     ) -> Result<Option<(R, Game)>> {
         self.write(|tx| {
             let Some(mut game) = get_game(tx, id)? else {
                 return Ok(None);
             };
-            let mut nodes = tree(&game)?;
+            let (mut nodes, notes) = match from {
+                Start::Stored => (stored_tree(&game)?, game_annotations(tx, id)?),
+                Start::Readable => (readable_tree(&game), game_annotations(tx, id)?),
+                Start::Replacement(nodes) => {
+                    tx.execute("DELETE FROM annotations WHERE game_id = ?1", [id])?;
+                    (nodes, Vec::new())
+                }
+            };
             let start = variant_start(&game.fen, game.variant.as_deref())?;
-            let notes = game_annotations(tx, id)?;
-            let mut before = Vec::new();
-            if !notes.is_empty() {
-                before = readable_tree(&game);
-                // In the form the edit stores, so a move unchanged by it is
-                // recognised. A move that cannot be played keeps its text.
-                let _ = validate_tree(&mut before, &start.0, start.1, false);
+            // Each note's mark goes with its node; one that names no move of
+            // the tree is left as it is.
+            let mut marked = Vec::new();
+            for note in notes {
+                let path = match note.path.filter(|path| !path.is_empty()) {
+                    Some(path) => path,
+                    // A note with no path names main-line move `ply`.
+                    None => note.ply.to_string(),
+                };
+                if let Ok((line, at)) = resolve_tree_path(&mut nodes, &path) {
+                    line[at].nags.push(NOTE_MARK + marked.len() as u32);
+                    marked.push((note.id, path));
+                }
             }
             // The stored game is sound, so what fails here is what the caller asked for.
             let out = edit(&mut nodes, &start).map_err(invalid)?;
             check_variation_depth(&nodes)?;
+            let mut found = HashMap::new();
+            if !marked.is_empty() {
+                take_marks(&mut nodes, "", 0, &mut found);
+            }
             let (sans, ucis) =
                 validate_tree(&mut nodes, &start.0, start.1, false).map_err(invalid)?;
             game.moves = sans.join(" ");
@@ -178,29 +211,17 @@ impl Db {
                     params![id],
                 )?;
             }
-            if !notes.is_empty() {
-                let after = paths_by_line(&nodes);
-                for note in notes {
-                    // A note with no path names main-line move `ply`.
-                    let path = match note.path.as_deref().filter(|path| !path.is_empty()) {
-                        Some(path) => path.to_owned(),
-                        None => note.ply.to_string(),
-                    };
-                    // One that names no move of the tree is left as it is.
-                    let Some(line) = line_to(&before, &path) else {
-                        continue;
-                    };
-                    match after.get(&line) {
-                        Some(now) if *now == path => {}
-                        Some(now) => {
-                            tx.execute(
-                                "UPDATE annotations SET path = ?2, ply = ?3 WHERE id = ?1",
-                                params![note.id, now, line.len() as i64 - 1],
-                            )?;
-                        }
-                        None => {
-                            tx.execute("DELETE FROM annotations WHERE id = ?1", [note.id])?;
-                        }
+            for (mark, (note, was)) in (NOTE_MARK..).zip(marked) {
+                match found.remove(&mark) {
+                    Some((now, _)) if now == was => {}
+                    Some((now, ply)) => {
+                        tx.execute(
+                            "UPDATE annotations SET path = ?2, ply = ?3 WHERE id = ?1",
+                            params![note, now, ply as i64],
+                        )?;
+                    }
+                    None => {
+                        tx.execute("DELETE FROM annotations WHERE id = ?1", [note])?;
                     }
                 }
             }
@@ -381,47 +402,25 @@ fn position_after(
     Ok(position)
 }
 
-/// The moves that reach the node at `path` and the node's own, as `Vec` of SAN:
-/// what names a move whichever path it is at.
-fn line_to(nodes: &[PgnNode], path: &str) -> Option<Vec<String>> {
-    let (mut idx, variations) = split_tree_path(path).ok()?;
-    let mut line = nodes;
-    let mut moves = Vec::new();
-    for (variation, node) in variations {
-        let owner = line.get(idx)?;
-        moves.extend(line[..idx].iter().map(|node| node.san.clone()));
-        line = owner.variations.get(variation)?;
-        idx = node;
-    }
-    moves.extend(line.get(..=idx)?.iter().map(|node| node.san.clone()));
-    Some(moves)
-}
-
-/// The path of every node, by [`line_to`]. A line found twice (a variation
-/// repeating the move it hangs on) keeps the place nearest the main line.
-fn paths_by_line(nodes: &[PgnNode]) -> HashMap<Vec<String>, String> {
-    fn walk(
-        line: &[PgnNode],
-        before: &[String],
-        prefix: &str,
-        out: &mut HashMap<Vec<String>, String>,
-    ) {
-        let mut moves = before.to_vec();
-        for (i, node) in line.iter().enumerate() {
-            moves.push(node.san.clone());
-            out.entry(moves.clone())
-                .or_insert_with(|| format!("{prefix}{i}"));
-        }
-        for (i, node) in line.iter().enumerate() {
-            let before = &moves[..before.len() + i];
-            for (j, variation) in node.variations.iter().enumerate() {
-                walk(variation, before, &format!("{prefix}{i}~{j}."), out);
+/// Takes the marks [`NOTE_MARK`] put on nodes off again, and finds where
+/// each marked node is now: its path, and how many moves lead to it.
+fn take_marks(
+    line: &mut [PgnNode],
+    prefix: &str,
+    ply: usize,
+    found: &mut HashMap<u32, (String, usize)>,
+) {
+    for (i, node) in line.iter_mut().enumerate() {
+        node.nags.retain(|&nag| {
+            if nag >= NOTE_MARK {
+                found.insert(nag, (format!("{prefix}{i}"), ply + i));
             }
+            nag < NOTE_MARK
+        });
+        for (j, variation) in node.variations.iter_mut().enumerate() {
+            take_marks(variation, &format!("{prefix}{i}~{j}."), ply + i, found);
         }
     }
-    let mut out = HashMap::new();
-    walk(nodes, &[], "", &mut out);
-    out
 }
 
 fn split_tree_path(path: &str) -> Result<(usize, Vec<(usize, usize)>)> {

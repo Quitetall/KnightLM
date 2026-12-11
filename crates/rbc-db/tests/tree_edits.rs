@@ -156,16 +156,72 @@ fn notes_follow_their_moves_through_tree_edits() {
         .find(|a| a.comment.as_deref() == Some("Bb5"))
         .unwrap();
     assert_eq!(moved.ply, 4);
+}
 
-    assert!(db.update_pgn_tree(id, "1. e4 c5 2. Nf3 Nc6 *").unwrap());
+/// The Edit moves box is filled from the export, which writes every note into
+/// the text. Saving it keeps each note once, in the text, and a note taken out
+/// of the text stays out.
+#[test]
+fn saving_the_exported_moves_keeps_each_note_once() {
+    let db = Db::open_memory().unwrap();
+    let id = game(&db, "1. e4 e5");
+    db.add_annotation(&AnnotationInput {
+        game_id: id,
+        ply: 0,
+        path: Some("0".into()),
+        comment: Some("Good".into()),
+        nag: Some(1),
+        shapes: Some(r#"[{"kind":"arrow","from":"e2","to":"e4","color":"green"}]"#.into()),
+    })
+    .unwrap();
+    let exported = db.export_pgn(id).unwrap().unwrap();
+    assert!(db.update_pgn_tree(id, &exported).unwrap());
+    let again = db.export_pgn(id).unwrap().unwrap();
+    for once in ["Good", "$1", "[%cal Ge2e4]"] {
+        assert_eq!(again.matches(once).count(), 1, "{once} in {again}");
+    }
+
+    assert!(db.update_pgn_tree(id, "1. e4 e5 *").unwrap());
+    let cleared = db.export_pgn(id).unwrap().unwrap();
+    assert!(!cleared.contains("Good"), "{cleared}");
+}
+
+/// Playing a move that is already a variation adds it again, so a game can
+/// hold two copies of one line. Each copy keeps its own note.
+#[test]
+fn each_copy_of_a_repeated_variation_keeps_its_own_note() {
+    let db = Db::open_memory().unwrap();
+    let id = game(&db, "1. e4 e5 (1... c5)");
+    assert_eq!(db.add_tree_move(id, "0", "c5", None).unwrap().1, "1~1.0");
+    note(&db, id, 1, Some("1~0.0"), "first");
+    note(&db, id, 1, Some("1~1.0"), "second");
+
+    db.add_tree_move(id, "1~1.0", "Nf3", None).unwrap();
     assert_eq!(
         placed(&db, id),
         [
-            ("Sicilian Nf3".into(), "2".into()),
-            ("e4".into(), "0".into()),
-            ("nowhere".into(), "9".into()),
+            ("first".into(), "1~0.0".into()),
+            ("second".into(), "1~1.0".into())
         ]
     );
+
+    assert!(db.promote_variation(id, "1~1.0").unwrap());
+    assert_eq!(db.get(id).unwrap().unwrap().moves, "e4 c5 Nf3");
+    assert_eq!(
+        placed(&db, id),
+        [
+            ("first".into(), "1~0.0~0.0".into()),
+            ("second".into(), "1".into())
+        ]
+    );
+    let stored = db.get(id).unwrap().unwrap().movetext.unwrap();
+    assert!(!stored.contains("\"nags\":[2"), "{stored}");
+
+    let id = game(&db, "1. e4 e5 (1... c5) (1... c5)");
+    note(&db, id, 1, Some("1~0.0"), "first");
+    note(&db, id, 1, Some("1~1.0"), "second");
+    assert!(db.delete_tree_node(id, "1~0.0").unwrap());
+    assert_eq!(placed(&db, id), [("second".into(), "1~0.0".into())]);
 }
 
 /// A game is stored as it was written (here without the mate sign) until an
