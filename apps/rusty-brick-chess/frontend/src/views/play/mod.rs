@@ -298,11 +298,11 @@ impl Models {
     }
 
     /// The seat for an AI key, starting or loading the model if it needs it.
-    async fn seat_for(self, key: &str, default_model: &str) -> Result<Value, String> {
+    async fn seat_for(self, key: &str, default_model: &str, lang: &str) -> Result<Value, String> {
         match key {
             "bot" => Ok(model_seat(BOT_PROVIDER, BOT_MODEL)),
             "knightlm" => {
-                let provider = self.runtime.start().await?;
+                let provider = self.runtime.start(lang).await?;
                 Ok(model_seat(&provider, "knightlm"))
             }
             "lamu" => {
@@ -557,12 +557,13 @@ impl Play {
             Opponent::Ai => {
                 let key = self.setup.ai.get_untracked();
                 let default_model = self.ctx.state.settings_model.get_untracked();
+                let lang = self.language.get_untracked();
                 self.busy.set(true);
                 self.message.set(String::new());
                 // Outlives the view: "Use the test bot" starts a game and is removed by its own
                 // click, which would cancel the start and leave Play busy for good.
                 spawn_local(async move {
-                    let seat = self.models.seat_for(&key, &default_model).await;
+                    let seat = self.models.seat_for(&key, &default_model, &lang).await;
                     if !self.alive.current() {
                         return;
                     }
@@ -586,13 +587,14 @@ impl Play {
         }
         let key = self.setup.ai.get_untracked();
         let default_model = self.ctx.state.settings_model.get_untracked();
+        let lang = self.language.get_untracked();
         self.busy.set(true);
         self.message.set(String::new());
         // Outlives the view: as in `start`, the setup panel that holds the
         // button may be rebuilt while the model starts, which would cancel this
         // and leave Play busy for good.
         spawn_local(async move {
-            let seat = self.models.seat_for(&key, &default_model).await;
+            let seat = self.models.seat_for(&key, &default_model, &lang).await;
             if !self.alive.current() {
                 return;
             }
