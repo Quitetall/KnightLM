@@ -3,6 +3,7 @@ use crate::latest::spawn_in_view;
 use crate::model::*;
 use crate::views::AppCtx;
 use crate::views::AppState;
+use crate::views::number_input::{on_number_commit, on_number_input};
 use leptos::prelude::*;
 
 /// What each destination on a hub is for, under its name, and the icon it shows.
@@ -316,10 +317,8 @@ pub fn home(ctx: AppCtx) -> impl IntoView {
                             min="1"
                             max="500"
                             prop:value=move || account_import_max.get().to_string()
-                            on:input=move |ev| {
-                                account_import_max
-                                    .set(event_target_value(&ev).parse().unwrap_or(20))
-                            }
+                            on:input=on_number_input(account_import_max)
+                            on:change=on_number_commit(account_import_max, 1, 500)
                         />
                     </label>
                     <span class="muted">{move || account_msg.get()}</span>

@@ -9,6 +9,7 @@ pub mod database;
 pub mod home;
 pub mod icons;
 pub mod newtab;
+pub mod number_input;
 pub mod opening;
 pub mod play;
 pub mod practice;

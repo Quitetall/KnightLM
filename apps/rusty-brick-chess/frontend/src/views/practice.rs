@@ -3,6 +3,7 @@ use crate::i18n;
 use crate::model::*;
 use crate::views::AppCtx;
 use crate::views::AppState;
+use crate::views::number_input::{on_number_commit, on_number_input};
 use leptos::prelude::*;
 
 pub fn practice(ctx: AppCtx) -> impl IntoView {
@@ -207,10 +208,8 @@ pub fn practice(ctx: AppCtx) -> impl IntoView {
                                     title=move || i18n::t(&language.get(), "settings.depth_label")
                                     style="max-width:6rem"
                                     prop:value=move || match_depth.get().to_string()
-                                    on:input=move |ev| {
-                                        match_depth
-                                            .set(event_target_value(&ev).parse().unwrap_or(10))
-                                    }
+                                    on:input=on_number_input(match_depth)
+                                    on:change=on_number_commit(match_depth, 1, 30)
                                 />
                                 <input
                                     type="text"

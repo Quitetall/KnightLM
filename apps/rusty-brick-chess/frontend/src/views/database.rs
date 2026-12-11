@@ -4,6 +4,7 @@ use crate::i18n;
 use crate::model::Tab;
 use crate::views::AppCtx;
 use crate::views::AppState;
+use crate::views::number_input::{on_number_commit, on_number_input};
 use leptos::prelude::*;
 
 pub fn database(ctx: AppCtx) -> impl IntoView {
@@ -407,7 +408,8 @@ pub fn database(ctx: AppCtx) -> impl IntoView {
                     max="200"
                     style="max-width:6rem"
                     prop:value=move || online_max.get().to_string()
-                    on:input=move |ev| online_max.set(event_target_value(&ev).parse().unwrap_or(30))
+                    on:input=on_number_input(online_max)
+                    on:change=on_number_commit(online_max, 1, 200)
                 />
                 <button on:click=import_online>{move || i18n::t(&language.get(), "db.import_online")}</button>
             </div>

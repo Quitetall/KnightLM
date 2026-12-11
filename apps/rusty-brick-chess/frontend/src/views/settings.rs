@@ -4,6 +4,7 @@ use crate::i18n;
 use crate::latest::spawn_in_view;
 use crate::views::AppCtx;
 use crate::views::AppState;
+use crate::views::number_input::{on_number_commit, on_number_input};
 use gloo_timers::callback::Timeout;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -497,9 +498,8 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                             min="1"
                             max="30"
                             prop:value=move || settings_depth.get().to_string()
-                            on:input=move |ev| {
-                                settings_depth.set(event_target_value(&ev).parse().unwrap_or(15))
-                            }
+                            on:input=on_number_input(settings_depth)
+                            on:change=on_number_commit(settings_depth, 1, 30)
                         />
                     </label>
                     <div class="settings-row">
@@ -510,9 +510,8 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                 min="0"
                                 max="256"
                                 prop:value=move || settings_threads.get().to_string()
-                                on:input=move |ev| {
-                                    settings_threads.set(event_target_value(&ev).parse().unwrap_or(0))
-                                }
+                                on:input=on_number_input(settings_threads)
+                                on:change=on_number_commit(settings_threads, 0, 256)
                             />
                         </label>
                         <label>
@@ -522,9 +521,8 @@ pub fn settings(ctx: AppCtx) -> impl IntoView {
                                 min="0"
                                 max="65536"
                                 prop:value=move || settings_hash.get().to_string()
-                                on:input=move |ev| {
-                                    settings_hash.set(event_target_value(&ev).parse().unwrap_or(0))
-                                }
+                                on:input=on_number_input(settings_hash)
+                                on:change=on_number_commit(settings_hash, 0, 65536)
                             />
                         </label>
                     </div>

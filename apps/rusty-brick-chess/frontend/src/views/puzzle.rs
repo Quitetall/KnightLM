@@ -6,6 +6,7 @@ use crate::model::*;
 use crate::review;
 use crate::views::AppCtx;
 use crate::views::AppState;
+use crate::views::number_input::{on_number_commit, on_number_input};
 use crate::views::you::{Solved, number, played, read_solved, save_solved, side};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -319,9 +320,8 @@ pub fn puzzle(ctx: AppCtx) -> impl IntoView {
                         style="width:5.5rem"
                         aria-label=move || tr("puzzles.rating")
                         prop:value=move || puzzle_rating.get().to_string()
-                        on:input=move |ev| {
-                            puzzle_rating.set(event_target_value(&ev).parse().unwrap_or(1500))
-                        }
+                        on:input=on_number_input(puzzle_rating)
+                        on:change=on_number_commit(puzzle_rating, 400, 3000)
                     />
                     <button class="primary" on:click=load>{move || tr("puzzles.next")}</button>
                 </div>
