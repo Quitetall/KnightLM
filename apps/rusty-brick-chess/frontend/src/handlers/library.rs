@@ -124,7 +124,8 @@ pub(crate) fn add_collection_clicked(s: AppState) -> impl Fn(MouseEvent) + Copy 
 /// After the server opened another database file. Game ids are SQLite rowids,
 /// so the same number names a different game in the new file: no tab or
 /// selection may keep one, or an edit or Delete would hit that other game.
-/// Tabs keep their moves, so a game tab becomes an unsaved analysis line.
+/// Tabs keep their moves, the active one too, so a game tab becomes an unsaved
+/// analysis line.
 fn forget_old_database(s: AppState) {
     s.game_load.cancel();
     s.workspaces
@@ -133,7 +134,6 @@ fn forget_old_database(s: AppState) {
     s.active_collection.set(None);
     s.event_filter.set(None);
     s.selected_game_id.set(None);
-    s.selected_pgn.set(String::new());
     s.game_detail.set(None);
     s.clock_game.set(None);
     s.edit_moves_for.set(None);
