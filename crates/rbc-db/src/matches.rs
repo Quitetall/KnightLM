@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::refusal::not_found;
 use crate::{Db, NOW};
-use rbc_wire::AiMatch;
+use rbc_wire::{AiMatch, MatchConfig};
 
 fn ai_match_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AiMatch> {
     Ok(AiMatch {
@@ -32,6 +32,16 @@ fn json_column<T: DeserializeOwned>(
     column: usize,
 ) -> rusqlite::Result<Option<T>> {
     Ok(serde_json::from_str(&row.get::<_, String>(column)?).ok())
+}
+
+/// A match's seats and config as their columns hold them. The seats are
+/// taken from the config, so a row's seats cannot disagree with it.
+fn stored_config(config: &MatchConfig) -> Result<[String; 3]> {
+    Ok([
+        serde_json::to_string(&config.white)?,
+        serde_json::to_string(&config.black)?,
+        serde_json::to_string(config)?,
+    ])
 }
 
 const AI_MATCH_COLUMNS: &str = "id, session_id, white_json, black_json, config_json, state_json, \
@@ -83,13 +93,12 @@ impl Db {
     pub fn create_ai_match(
         &self,
         session_id: Option<&str>,
-        white_json: &str,
-        black_json: &str,
-        config_json: &str,
+        config: &MatchConfig,
         state_json: &str,
         pgn: &str,
     ) -> Result<AiMatch> {
         let id = Uuid::new_v4().to_string();
+        let [white_json, black_json, config_json] = stored_config(config)?;
         self.write(|tx| {
             tx.execute(
                 &format!(
@@ -116,12 +125,11 @@ impl Db {
     pub fn ensure_tournament_match(
         &self,
         id: &str,
-        white_json: &str,
-        black_json: &str,
-        config_json: &str,
+        config: &MatchConfig,
         state_json: &str,
         pgn: &str,
     ) -> Result<bool> {
+        let [white_json, black_json, config_json] = stored_config(config)?;
         self.write(|tx| {
             let inserted = tx.execute(
                 &format!(

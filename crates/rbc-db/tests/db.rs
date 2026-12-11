@@ -896,17 +896,18 @@ fn ai_matches_save_state_and_pgn() {
     let session = db
         .create_ai_session("Match", "play", None, None, SessionProfile::default())
         .unwrap();
+    let config = rbc_wire::MatchConfig::default();
     let game = db
-        .create_ai_match(
-            Some(&session.id),
-            r#"{"kind":"human","name":"A"}"#,
-            r#"{"kind":"model","provider":"p","model":"m"}"#,
-            r#"{"max_plies":300}"#,
-            r#"{"state":"playing"}"#,
-            "",
-        )
+        .create_ai_match(Some(&session.id), &config, r#"{"state":"playing"}"#, "")
         .unwrap();
     assert_eq!(game.state_json, r#"{"state":"playing"}"#);
+    assert_eq!(game.config.as_ref(), Some(&config));
+    assert_eq!(
+        game.white.as_ref(),
+        Some(&config.white),
+        "seats come from the config"
+    );
+    assert_eq!(game.black.as_ref(), Some(&config.black));
     assert!(game.ended.is_none());
     let saved = db
         .save_ai_match(
@@ -1035,9 +1036,7 @@ fn an_ai_match_save_from_a_stale_read_is_refused() {
     let game = db
         .create_ai_match(
             None,
-            r#"{"kind":"human","name":"A"}"#,
-            r#"{"kind":"human","name":"B"}"#,
-            r#"{"max_plies":300}"#,
+            &rbc_wire::MatchConfig::default(),
             r#"{"state":"playing"}"#,
             "",
         )
