@@ -184,7 +184,10 @@ async fn upload_routes_take_what_their_handlers_accept() {
     )
     .await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
-    assert!(body["error"].as_str().unwrap().contains("too large"), "{body}");
+    assert!(
+        body["error"].as_str().unwrap().contains("too large"),
+        "{body}"
+    );
 
     // A saved session is JSON in a JSON string: its quotes double on the wire.
     let client = "client-0123456789";
@@ -215,7 +218,10 @@ async fn upload_routes_take_what_their_handlers_accept() {
     )
     .await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
-    assert!(body["error"].as_str().unwrap().contains("too large"), "{body}");
+    assert!(
+        body["error"].as_str().unwrap().contains("too large"),
+        "{body}"
+    );
 }
 
 #[tokio::test]
@@ -306,4 +312,72 @@ async fn a_tablebase_probe_checks_the_position_first() {
     )
     .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+}
+
+/// Mistakes the database refuses keep their status and text through the API,
+/// and never show SQLite's text or a path on disk.
+#[tokio::test]
+async fn database_refusals_reach_the_caller_as_4xx() {
+    let state = state();
+    let ids = state
+        .db
+        .import_pgn("[White \"A\"]\n[Black \"B\"]\n\n1. e4 *\n", None)
+        .unwrap();
+    let (status, _) = call(
+        &state,
+        "POST",
+        "/api/collections",
+        Some(json!({"name": "Club"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let data_dir = state.data_dir.display().to_string();
+    let game = format!("/api/games/{}", ids[0]);
+    for (method, path, body, expected) in [
+        (
+            "POST",
+            "/api/collections",
+            Some(json!({"name": " Club "})),
+            StatusCode::CONFLICT,
+        ),
+        (
+            "POST",
+            "/api/collections/999/games/999",
+            None,
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "POST",
+            "/api/repertoires/review",
+            Some(json!({"card_id": 999999, "correct": true})),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "GET",
+            "/api/pieces/nosuch/K.svg",
+            None,
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "PATCH",
+            game.as_str(),
+            Some(json!({"result": "abc"})),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "PUT",
+            &format!("{game}/tree"),
+            Some(json!({"pgn": "1. e5 *"})),
+            StatusCode::BAD_REQUEST,
+        ),
+        ("GET", "/api/positions?fen=x", None, StatusCode::BAD_REQUEST),
+    ] {
+        let (status, reply) = call(&state, method, path, body).await;
+        assert_eq!(status, expected, "{method} {path}: {reply}");
+        let text = reply.to_string();
+        assert!(
+            !text.contains("UNIQUE") && !text.contains(&data_dir),
+            "{path}: {text}"
+        );
+    }
 }

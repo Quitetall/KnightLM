@@ -114,7 +114,14 @@ impl IntoResponse for ApiError {
             ApiError::Unavailable(m) => (StatusCode::SERVICE_UNAVAILABLE, m.to_owned()),
             ApiError::Upstream(m) => (StatusCode::BAD_GATEWAY, m),
             ApiError::Conflict(m) => (StatusCode::CONFLICT, m),
-            ApiError::Internal(e) => (internal_status(&e), e.to_string()),
+            ApiError::Internal(e) => {
+                let status = internal_status(&e);
+                if status == StatusCode::INTERNAL_SERVER_ERROR {
+                    // The client sees the outermost message; the log keeps the causes.
+                    eprintln!("rbc: internal error: {e:#}");
+                }
+                (status, e.to_string())
+            }
         };
         (status, Json(serde_json::json!({ "error": message }))).into_response()
     }
@@ -371,7 +378,9 @@ async fn run_engine<T: Send + 'static>(
 /// (an optional slot, a map) stays valid through a panic, and a poisoned lock
 /// must not turn every later request into one.
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// The bytes of a base64 data URL (`data:<type>;base64,<payload>`) or of bare
