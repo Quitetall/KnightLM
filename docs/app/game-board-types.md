@@ -13,7 +13,7 @@ Do not add a new struct that holds `initial_fen` plus a move list.
 | Type | Where | Class | Why it stays |
 |---|---|---|---|
 | `GameRecord` | core `state.rs` | canonical | UCI moves from an initial FEN; the model/packet input |
-| `rbc_db::Game` | rbc-db `lib.rs` | DB row + API DTO | `games` table row: SAN movetext string, tags, elo, `movetext` tree, `added_at`, serialized straight to the HTTP API and frontend |
+| `rbc_wire::Game` | rbc-wire `games.rs` | DB row + API DTO | `games` table row: SAN movetext string, tags, elo, `movetext` tree, `added_at`; rbc-db reads it, the server sends it as is and the frontend reads it as `api::Game` |
 | `rbc_db::ArchiveGame` | rbc-db `lib.rs` | ingest input | the pre-insert form of `Game` (no id, ply count, timestamp); different lifecycle stage, not a copy |
 | `PgnGame` | notation `pgn.rs` | parse tree | PGN tags plus a variation tree; `reader.rs`/`uci.rs` already convert it to `GameRecord` at the edge |
 | `context::DatabaseGame` | context `evidence.rs` | wire DTO | evidence canonical bytes (`normalized()`, `#[serde(default)]`); changing it changes evidence digests |
@@ -23,7 +23,6 @@ Do not add a new struct that holds `initial_fen` plus a move list.
 | `ai::ratings::RatingGame` | ai `ratings.rs` | staging input | period, colours, kind, score for the pool |
 | `rbc_db::rating::RatedGame` | rbc-db `rating.rs` | DB row | per-competitor ledger row |
 | `brick_chess_analysis::GameReport` | brick-chess-analysis | report | analysis output |
-| frontend `GameSummary`/`GameDetail` | apps/.../frontend `api.rs` | wire mirror | client-side mirror of `rbc_db::Game`'s JSON; wasm crate cannot depend on rbc-db (excluded from workspace) |
 
 The rating/tournament family (`tournament::Game`, `glicko::Game`, `RatingGame`, `RatedGame`) share a name but
 describe results from different viewpoints, not move lists. Unifying them is a separate design question and
@@ -33,9 +32,9 @@ would touch stored rows.
 
 | Type | Where | Class | Why it stays |
 |---|---|---|---|
-| `rbc_db::Board` | rbc-db `boards.rs` | DB row + API DTO | `boards` table row: parent, revision, mutability, lifecycle, `content_json` |
+| `rbc_wire::Board` | rbc-wire `boards.rs` | DB row + API DTO | `boards` table row: parent, revision, mutability, lifecycle, `content_json`; the frontend reads it as `api::Board` |
 | `ai::board::BoardContent` | ai `board.rs` | stored JSON body | the parsed form of `Board.content_json`; preserves unknown fields via `#[serde(flatten)]` |
-| frontend `BoardInfo`/`BoardRef` | apps/.../frontend | wire mirror | mirrors `Board`'s JSON for the wasm client |
+| frontend `BoardRef` | frontend `model.rs` | session copy | a tab's copy of a `Board`, saved with the tab in the browser session |
 | `context::BoardSummary` | context `evidence.rs` | wire DTO | compact sibling reference inside evidence canonical bytes |
 | `ai::study_bundle::BundleBoard` | ai `study_bundle.rs` | import/export | study bundle schema |
 | `BoardObservation` | core `state.rs` | image input | placement field only; vision contract |
@@ -44,10 +43,8 @@ would touch stored rows.
 
 ## Left as is, and what would be needed to change it
 
-- Collapsing `rbc_db::Game` onto `GameRecord` would change the HTTP API, the `games` schema and the frontend
-  mirror (SAN string vs UCI list, tags, ids). Not done.
-- Sharing `Game`/`Board` with the wasm frontend needs the frontend to depend on rbc-db or a new wire-types crate;
-  the app crates are outside the workspace on purpose. Not done.
+- Collapsing `rbc_wire::Game` onto `GameRecord` would change the HTTP API, the `games` schema and the frontend
+  (SAN string vs UCI list, tags, ids). Not done.
 - `context::DatabaseGame` and `ai::reads::GameSample` overlap in four fields, but the first is digest-bearing.
   A `From<GameSample>` at the edge is the right link if one is wanted; no behaviour change is made here.
 - The start-position `GameRecord { .. }` literal is repeated (cli/play `uci.rs`, `match_driver.rs`, `score.rs`,
