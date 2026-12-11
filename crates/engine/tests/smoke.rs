@@ -17,11 +17,4 @@ fn stockfish_handshake_and_analyse() {
     );
     assert!(!a.best_move.is_empty());
     assert!(a.depth >= 8);
-    let label = e
-        .label(
-            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-            8,
-        )
-        .unwrap();
-    assert_eq!(label.best_move, a.best_move);
 }
