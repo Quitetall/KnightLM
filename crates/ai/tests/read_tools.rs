@@ -5,39 +5,23 @@
 //! the tools promise is the *shape* of the answer and the fact that an
 //! unconfigured service says so instead of inventing an empty result.
 
+#[path = "common/board.rs"]
+mod fixture;
+
 use std::cell::RefCell;
 
+use fixture::call;
 use rbc_ai::agent::ToolHost;
-use rbc_ai::protocol::{ToolCall, result_code};
+use rbc_ai::protocol::result_code;
 use rbc_ai::reads::{
     Engine, EngineLine, GameSample, Games, OpeningMove, Openings, ReadHost, Tablebase,
     TablebaseEntry,
 };
 use rbc_db::{Board, Db};
 
-const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-
+/// A board on which `moves` were played.
 fn setup(moves: &[&str]) -> (Db, Board) {
-    let db = Db::open_memory().expect("in-memory database");
-    let workspace = db
-        .create_workspace("Analysis", "analysis")
-        .expect("workspace");
-    let content = serde_json::json!({ "moves": moves }).to_string();
-    let board = db
-        .create_board(
-            "workspace",
-            &workspace.id,
-            "analysis",
-            "Board 1",
-            START,
-            &content,
-        )
-        .expect("board");
-    (db, board)
-}
-
-fn call(name: &str, arguments: serde_json::Value) -> ToolCall {
-    ToolCall::new("call_1", name, arguments)
+    fixture::setup(&serde_json::json!({ "moves": moves }).to_string())
 }
 
 fn on_board(board: &Board) -> serde_json::Value {
