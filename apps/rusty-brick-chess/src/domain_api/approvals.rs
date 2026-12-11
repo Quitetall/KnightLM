@@ -2,14 +2,6 @@ use super::*;
 
 // --- session permissions ---------------------------------------------------
 
-/// The scopes an in-app session may take without asking. MCP's grants are the
-/// app-wide `mcp_auto_approve` setting, not a session's.
-#[derive(Deserialize)]
-pub struct SetPermissions {
-    #[serde(default)]
-    pub in_app: Vec<rbc_ai::policy::PermissionScope>,
-}
-
 /// `PUT /api/ai/sessions/{id}/permissions`
 ///
 /// The scopes this session may take without asking. Naming a scope the policy
@@ -18,7 +10,7 @@ pub struct SetPermissions {
 pub async fn set_ai_permissions(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    Json(body): Json<SetPermissions>,
+    Json(body): Json<rbc_wire::SetPermissions>,
 ) -> Result<Json<rbc_db::AiSession>, ApiError> {
     let profile = rbc_ai::policy::PermissionProfile {
         in_app: body.in_app,
@@ -132,7 +124,7 @@ fn execute_approved(
 pub async fn cancel_ai_turn(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<rbc_wire::Cancelled>, ApiError> {
     let cancel = crate::api::lock(&state.turn_cancels).get(&id).cloned();
     let cancelled = match cancel {
         Some(cancel) => {
@@ -141,8 +133,8 @@ pub async fn cancel_ai_turn(
         }
         None => false,
     };
-    Ok(Json(serde_json::json!({
-        "session_id": id,
-        "cancelled": cancelled,
-    })))
+    Ok(Json(rbc_wire::Cancelled {
+        session_id: id,
+        cancelled,
+    }))
 }

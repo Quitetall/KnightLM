@@ -4,6 +4,80 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// The interaction mode of an assistant session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionMode {
+    /// Free-form analysis and authoring. Writes go through the approval policy.
+    #[default]
+    Chat,
+    /// The assistant plays one side of a game.
+    Play,
+    /// The assistant drives both sides while the user observes.
+    Watch,
+}
+
+impl SessionMode {
+    /// Stable wire/database spelling.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Chat => "chat",
+            Self::Play => "play",
+            Self::Watch => "watch",
+        }
+    }
+
+    /// The mode a stored spelling names, if this build knows it.
+    pub fn parse(spelling: &str) -> Option<Self> {
+        [Self::Chat, Self::Play, Self::Watch]
+            .into_iter()
+            .find(|mode| mode.as_str() == spelling)
+    }
+}
+
+impl std::fmt::Display for SessionMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Auto-approve class. Scopes are independent: granting one never grants another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PermissionScope {
+    /// In-game board content: moves, shapes, annotations and notes.
+    BoardWrite,
+    /// Study structure and study prose.
+    StudyContent,
+    /// Deletes, imports and other irreversible operations. There is intentionally
+    /// no built-in tool in this class in R1, but the policy supports it.
+    Destructive,
+}
+
+impl PermissionScope {
+    /// Stable wire/database spelling.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::BoardWrite => "board-write",
+            Self::StudyContent => "study-content",
+            Self::Destructive => "destructive",
+        }
+    }
+
+    /// The scope a spelling names, if there is one.
+    pub fn parse(spelling: &str) -> Option<Self> {
+        [Self::BoardWrite, Self::StudyContent, Self::Destructive]
+            .into_iter()
+            .find(|scope| scope.as_str() == spelling)
+    }
+}
+
+impl std::fmt::Display for PermissionScope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiSession {
     /// Absent means this session has no ceiling of its own.
@@ -171,4 +245,68 @@ pub struct ApprovalRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApprovalQueue {
     pub pending: Vec<ApprovalRequest>,
+}
+
+/// `POST /api/ai/sessions`. Its scopes are granted through `PUT /permissions`
+/// and its board through `POST /target`, where they are checked.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateAiSession {
+    pub title: String,
+    #[serde(default)]
+    pub mode: SessionMode,
+}
+
+/// `POST /api/ai/sessions/{id}/rename`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RenameAiSession {
+    pub title: String,
+}
+
+/// `POST /api/ai/sessions/{id}/target`: the board the session works on, or none.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetAiTarget {
+    pub board_id: Option<String>,
+}
+
+/// `POST /api/ai/sessions/{id}/send`: one message of a session.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SendAiTurn {
+    pub message: String,
+    pub fen: Option<String>,
+    pub depth: Option<u32>,
+    /// Sampling temperature for this turn. Absent means the session's default.
+    pub temperature: Option<f32>,
+    /// Model id for this turn. Absent means the session's configured model.
+    pub model: Option<String>,
+}
+
+/// `POST /api/ai/context/compile`: the context a message would be sent with.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompileContext {
+    pub fen: Option<String>,
+    #[serde(default)]
+    pub history: Vec<String>,
+    /// Absent or null is chat.
+    pub mode: Option<SessionMode>,
+    pub side: Option<crate::Side>,
+    pub variant: Option<String>,
+    pub preset: Option<String>,
+    pub token_budget: Option<u32>,
+}
+
+/// `PUT /api/ai/sessions/{id}/permissions`: the scopes an in-app session may
+/// take without asking. MCP's grants are the app-wide `mcp_auto_approve`
+/// setting, not a session's.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SetPermissions {
+    #[serde(default)]
+    pub in_app: Vec<PermissionScope>,
+}
+
+/// `POST /api/ai/sessions/{id}/cancel`: whether a running turn was stopped.
+/// Cancelling a session with nothing running is a no-op, not an error.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Cancelled {
+    pub session_id: String,
+    pub cancelled: bool,
 }

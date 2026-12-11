@@ -1,32 +1,7 @@
 use super::*;
-
-#[derive(serde::Deserialize)]
-pub struct ModelMoveOptions {
-    #[serde(default)]
-    thinking: bool,
-    knightlm_samples: Option<u8>,
-    knightlm_temperature: Option<f32>,
-    /// Chat on: a coach turn. Off: the competition (play) harness. Absent uses
-    /// the stored seats setting, then the match (casual chats, rated never does).
-    #[serde(default)]
-    chat: Option<bool>,
-    /// The model for a coach turn; defaults to the stored coach seat, then the
-    /// seat that is playing.
-    #[serde(default)]
-    coach: Option<crate::provider_api::SeatRef>,
-    /// The chat so far: a rolling summary and the messages since.
-    #[serde(default)]
-    summary: Option<String>,
-    #[serde(default)]
-    history: Vec<ChatEntry>,
-}
-
-/// One chat message as the client keeps it.
-#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
-pub struct ChatEntry {
-    pub role: String,
-    pub text: String,
-}
+use rbc_wire::{
+    ChatEntry, CoachTools, MatchChatReply, ModelMoveOptions, ModelMoveReply, RolledChat, TakenBack,
+};
 
 fn to_lines(entries: &[ChatEntry]) -> Vec<rbc_ai::model_turn::ChatLine> {
     use rbc_ai::model_turn::ChatRole;
@@ -62,14 +37,17 @@ fn rolled(
     rbc_ai::model_turn::roll_chat(summary.as_deref(), &to_lines(entries))
 }
 
-fn rolled_json(
-    summary: &Option<String>,
-    recent: &[rbc_ai::model_turn::ChatLine],
-) -> serde_json::Value {
-    serde_json::json!({
-        "summary": summary,
-        "recent": recent.iter().map(|line| serde_json::json!({"role": line.role.as_str(), "text": line.text})).collect::<Vec<_>>(),
-    })
+fn rolled_chat(summary: Option<String>, recent: &[rbc_ai::model_turn::ChatLine]) -> RolledChat {
+    RolledChat {
+        summary,
+        recent: recent
+            .iter()
+            .map(|line| ChatEntry {
+                role: line.role.as_str().to_owned(),
+                text: line.text.clone(),
+            })
+            .collect(),
+    }
 }
 
 /// The endpoint and key of a seat that names a registered provider
@@ -137,7 +115,7 @@ pub async fn model_match_move(
     State(state): State<AppState>,
     Path(id): Path<String>,
     options: Option<Json<ModelMoveOptions>>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<ModelMoveReply>, ApiError> {
     let settings = crate::api::effective(&state).await?;
     let (row, mut game) = interactive_match(&state, &id).await?;
     let mut policy = play_policy(&game);
@@ -267,24 +245,24 @@ pub async fn model_match_move(
                 text: reply,
             });
             let (summary, recent) = rolled(summary_in.as_deref(), &history);
-            rolled_json(&summary, &recent)
+            rolled_chat(summary, &recent)
         });
-    Ok(Json(serde_json::json!({
-        "chat": chat,
-        "chat_on": chat_on,
-        "match": match_payload(&id, &game),
-        "move": played.mv,
-        "reasoning": played.reasoning,
-        "attempts": played.attempts,
-        "knightlm_vote": vote,
-        "tools": harness_report.as_ref().map(|h| serde_json::json!({
-            "fallback": h.fallback,
-            "rejected": h.rejected,
-            "reply": h.reply,
-            "marks": h.marks,
-            "ui": h.ui,
-        })),
-    })))
+    Ok(Json(ModelMoveReply {
+        chat,
+        chat_on,
+        view: match_payload(&id, &game),
+        mv: played.mv,
+        reasoning: played.reasoning,
+        attempts: played.attempts,
+        knightlm_vote: vote,
+        tools: harness_report.map(|h| CoachTools {
+            fallback: h.fallback,
+            rejected: h.rejected,
+            reply: h.reply,
+            marks: h.marks,
+            ui: h.ui,
+        }),
+    }))
 }
 
 /// `POST /api/ai/matches/{id}/takeback`
@@ -293,20 +271,20 @@ pub async fn model_match_move(
 pub async fn takeback_match_move(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<TakenBack>, ApiError> {
     let (row, mut game) = interactive_match(&state, &id).await?;
     let policy = play_policy(&game);
     if let Some(refusal) = policy.check(rbc_ai::play::PlayAction::Takeback) {
         return Err(ApiError::BadRequest(refusal.message));
     }
-    let taken = game
+    let taken_back = game
         .takeback()
         .ok_or_else(|| ApiError::BadRequest("there is no move to take back".to_string()))?;
     save_match_after(&state, &id, &row.state_json, &game).await?;
-    Ok(Json(serde_json::json!({
-        "match": match_payload(&id, &game),
-        "taken_back": taken,
-    })))
+    Ok(Json(TakenBack {
+        view: match_payload(&id, &game),
+        taken_back,
+    }))
 }
 
 /// `POST /api/ai/matches/{id}/chat`
@@ -316,8 +294,8 @@ pub async fn takeback_match_move(
 pub async fn chat_match(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    Json(body): Json<MatchChatBody>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+    Json(body): Json<rbc_wire::MatchChat>,
+) -> Result<Json<MatchChatReply>, ApiError> {
     let settings = crate::api::effective(&state).await?;
     let row = stored_match(&state, &id).await?;
     let game = stored_game(&row)?;
@@ -387,8 +365,8 @@ pub async fn chat_match(
         text: reply.clone(),
     });
     let (summary, recent) = rolled(body.summary.as_deref(), &history);
-    Ok(Json(serde_json::json!({
-        "reply": reply,
-        "chat": rolled_json(&summary, &recent),
-    })))
+    Ok(Json(MatchChatReply {
+        reply,
+        chat: rolled_chat(summary, &recent),
+    }))
 }

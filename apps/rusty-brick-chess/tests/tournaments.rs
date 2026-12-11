@@ -125,7 +125,7 @@ async fn reset_clears_the_ended_marker_when_a_match_reopens() {
     let reset = domain_api::watch_reset(State(state.clone()), Path(id.clone()))
         .await
         .unwrap();
-    assert!(reset.0["match"]["moves"].as_array().unwrap().is_empty());
+    assert!(reset.0.view.moves.is_empty());
     let row = state.db.ai_match(&id).unwrap().unwrap();
     assert!(row.ended.is_none());
     assert!(row.result_json.is_none());

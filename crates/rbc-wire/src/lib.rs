@@ -19,7 +19,11 @@ mod studies;
 mod training;
 
 pub use accounts::{AccountImport, AccountImported, LinkAccount, UnlinkAccount};
-pub use ai::{AiMatch, AiSession, AiTurn, ApprovalQueue, ApprovalRequest, ApprovalStatus, Origin};
+pub use ai::{
+    AiMatch, AiSession, AiTurn, ApprovalQueue, ApprovalRequest, ApprovalStatus, Cancelled,
+    CompileContext, CreateAiSession, Origin, PermissionScope, RenameAiSession, SendAiTurn,
+    SessionMode, SetAiTarget, SetPermissions,
+};
 pub use analysis::{
     AnalyzeBody, AnalyzeReply, ConsoleCommand, ConsoleOutput, ConsoleStart, ConsoleStarted,
     EngineAnalysis, EngineLine, EngineTest, Engines, GameOver, TablebaseReply,
@@ -35,9 +39,12 @@ pub use games::{
     PlayerRow, Profile, QueryResponse, Stats, TreeMoveAdded, TreePath, TruncateMoves,
 };
 pub use play::{
-    ClockState, ENGINE_ELO_MAX, ENGINE_ELO_MIN, LAMU_KNIGHTLM_MODEL, LAMU_PROVIDER, MatchConfig,
-    MatchMove, MatchResult, MatchState, MatchView, Outcome, Player, STANDARD_RULESET, Side,
-    TEST_BOT_MODEL, TEST_BOT_PROVIDER, TimeControl, WatchSettings,
+    ChatEntry, ClockState, CoachTools, CreateMatch, ENGINE_ELO_MAX, ENGINE_ELO_MIN, KnightLmVote,
+    LAMU_KNIGHTLM_MODEL, LAMU_PROVIDER, Mark, MarkColor, MatchChat, MatchChatReply, MatchConfig,
+    MatchMove, MatchResult, MatchState, MatchView, ModelMoveOptions, ModelMoveReply, ModelSeats,
+    Outcome, PlayMove, Player, Resign, RolledChat, STANDARD_RULESET, SeatRef, Side, TEST_BOT_MODEL,
+    TEST_BOT_PROVIDER, TakenBack, TimeControl, UiEffect, WatchPaused, WatchReset, WatchRun,
+    WatchSettings, WatchStep, WatchStepped,
 };
 pub use runtime::{BaseModel, Code, Phase, PythonInfo, RuntimeMode, RuntimeStatus};
 pub use settings::{

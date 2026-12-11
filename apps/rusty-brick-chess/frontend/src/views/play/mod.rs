@@ -11,10 +11,13 @@ pub mod seats;
 
 use crate::latest::{Tasks, spawn_detached};
 use leptos::prelude::*;
-use rbc_wire::{AiMatch, MatchConfig, MatchState, MatchView, Player, Side};
+use rbc_wire::{
+    AiMatch, CoachTools, KnightLmVote, MatchChat, MatchConfig, MatchState, MatchView,
+    ModelMoveOptions, Player, RolledChat, SeatRef, Side,
+};
 use serde_json::{Value, json};
 
-use crate::ai_api;
+use crate::ai_api::{self, MatchAction};
 use crate::api as db_api;
 use crate::board::Board;
 use crate::i18n;
@@ -259,16 +262,22 @@ impl Models {
     }
 
     /// The options a model turn sends with it.
-    fn turn_options(self, chat: &(Option<String>, Vec<Value>)) -> Value {
-        json!({
-            "thinking": self.thinking.get_untracked(),
-            "knightlm_samples": self.samples.get_untracked(),
-            "knightlm_temperature": self.temperature.get_untracked(),
-            "chat": self.chat_on.get_untracked(),
-            "coach": self.coach_seat().map(|(provider, model)| json!({"provider": provider, "model": model})),
-            "summary": chat.0,
-            "history": chat.1,
-        })
+    fn turn_options(self, chat: RolledChat) -> ModelMoveOptions {
+        ModelMoveOptions {
+            thinking: self.thinking.get_untracked(),
+            knightlm_samples: Some(self.samples.get_untracked()),
+            knightlm_temperature: Some(self.temperature.get_untracked()),
+            chat: Some(self.chat_on.get_untracked()),
+            coach: self.coach_ref(),
+            summary: chat.summary,
+            history: chat.recent,
+        }
+    }
+
+    /// `coach_seat` as a turn names it.
+    fn coach_ref(self) -> Option<SeatRef> {
+        self.coach_seat()
+            .map(|(provider, model)| SeatRef { provider, model })
     }
 
     fn manage_lamu(self, action: &'static str) {
@@ -340,10 +349,10 @@ struct Play {
     /// The config of the game on the board, for a rematch.
     last_config: RwSignal<Option<MatchConfig>>,
     replay_ply: RwSignal<Option<usize>>,
-    vote: RwSignal<Option<Value>>,
+    vote: RwSignal<Option<KnightLmVote>>,
     chat_log: RwSignal<Vec<(String, String)>>,
     /// The chat as the server rolled it: the summary and the recent messages.
-    chat_ctx: RwSignal<(Option<String>, Vec<Value>)>,
+    chat_ctx: RwSignal<RolledChat>,
     chat_input: RwSignal<String>,
     coach_marks: RwSignal<Vec<brick_chess::Shape>>,
     coach_ply: RwSignal<Option<(usize, String)>>,
@@ -413,7 +422,7 @@ impl Play {
         self.marks.set(Vec::new());
         self.vote.set(None);
         self.chat_log.set(Vec::new());
-        self.chat_ctx.set((None, Vec::new()));
+        self.chat_ctx.set(RolledChat::default());
         self.coach_marks.set(Vec::new());
         self.coach_ply.set(None);
         self.saved.set(false);
@@ -422,35 +431,32 @@ impl Play {
         self.offer_bot.set(false);
     }
 
-    fn set_chat(self, chat: &Value) {
-        if chat.is_null() {
-            return;
-        }
-        self.chat_ctx.set((
-            chat["summary"].as_str().map(str::to_owned),
-            chat["recent"].as_array().cloned().unwrap_or_default(),
-        ));
-    }
-
     /// What a model turn brings back: the marks and pointer the coach drew,
-    /// its remark for the chat, and the chat as the server rolled it.
-    fn apply_turn(self, reply: &Value) {
-        let tools = &reply["tools"];
+    /// its remark for the chat, the chat as the server rolled it, and the vote
+    /// of a sampled turn. A turn without them clears what the last one drew.
+    fn apply_turn(
+        self,
+        tools: Option<&CoachTools>,
+        chat: Option<RolledChat>,
+        vote: Option<KnightLmVote>,
+    ) {
+        let (marks, ui) = tools.map_or((&[][..], &[][..]), |tools| {
+            (&tools.marks[..], &tools.ui[..])
+        });
         self.coach_marks
-            .set(crate::board::shapes_from_coach_marks(&tools["marks"]));
-        self.coach_ply
-            .set(crate::board::coach_pointer(&tools["ui"]));
-        if let Some(text) = tools["reply"].as_str().filter(|t| !t.trim().is_empty()) {
+            .set(crate::board::shapes_from_coach_marks(marks));
+        self.coach_ply.set(crate::board::coach_pointer(ui));
+        if let Some(text) = tools
+            .and_then(|tools| tools.reply.as_deref())
+            .filter(|t| !t.trim().is_empty())
+        {
             self.chat_log
                 .update(|log| log.push(("assistant".into(), text.to_string())));
         }
-        self.set_chat(&reply["chat"]);
-        self.vote.set(
-            reply
-                .get("knightlm_vote")
-                .filter(|vote| !vote.is_null())
-                .cloned(),
-        );
+        if let Some(chat) = chat {
+            self.chat_ctx.set(chat);
+        }
+        self.vote.set(vote);
     }
 
     /// Play the machine's moves while it is a machine's turn in a game against
@@ -470,12 +476,16 @@ impl Play {
                 return;
             };
             self.busy.set(true);
-            let body = if route == "model-move" {
-                self.models.turn_options(&self.chat_ctx.get_untracked())
+            let reply = if route == "model-move" {
+                let options = self.models.turn_options(self.chat_ctx.get_untracked());
+                ai_api::model_match_move(&id, &options)
+                    .await
+                    .map(|turn| (turn.view.clone(), Some(turn)))
             } else {
-                json!({})
+                ai_api::engine_match_move(&id)
+                    .await
+                    .map(|view| (view, None))
             };
-            let reply = ai_api::match_action(&id, route, body).await;
             if !self.alive.current() {
                 return;
             }
@@ -485,13 +495,10 @@ impl Play {
                 return;
             }
             match reply {
-                Ok(reply) => {
-                    if route == "model-move" {
-                        self.apply_turn(&reply);
+                Ok((next, turn)) => {
+                    if let Some(turn) = turn {
+                        self.apply_turn(turn.tools.as_ref(), turn.chat, turn.knightlm_vote);
                     }
-                    let Some(next) = ai_api::match_in(&reply) else {
-                        return;
-                    };
                     self.show(&id, next);
                 }
                 Err(error) => {
@@ -601,17 +608,15 @@ impl Play {
         self.message.set(String::new());
         // Outlives the view: a write is finished even if the view closes.
         spawn_detached(async move {
-            let reply = ai_api::match_action(&id, "move", json!({"mv": uci})).await;
+            let reply = ai_api::play_match_move(&id, &uci).await;
             if !self.alive.current() {
                 return;
             }
             self.sending.set(None);
             self.busy.set(false);
             match reply {
-                Ok(value) => {
-                    if let Some(next) = ai_api::match_in(&value) {
-                        self.show(&id, next);
-                    }
+                Ok(next) => {
+                    self.show(&id, next);
                     self.reload_list();
                     self.drive(id).await;
                 }
@@ -624,7 +629,7 @@ impl Play {
     }
 
     /// An action that changes the game: resign, draw, watch steps.
-    fn act(self, action: &'static str, body: Value) {
+    fn act(self, action: MatchAction) {
         let Some(id) = self.id() else { return };
         if self.busy.get_untracked() {
             return;
@@ -633,18 +638,18 @@ impl Play {
         self.message.set(String::new());
         // Outlives the view: a write is finished even if the view closes.
         spawn_detached(async move {
-            let reply = ai_api::match_action(&id, action, body).await;
+            let reply = ai_api::match_action(&id, action).await;
             if !self.alive.current() {
                 return;
             }
             self.busy.set(false);
             let current = self.on_board(&id);
             match reply {
-                Ok(value) => {
-                    if action == "watch/step" && current {
-                        self.apply_turn(&value);
+                Ok(next) => {
+                    if matches!(action, MatchAction::Step(_)) && current {
+                        self.apply_turn(None, None, None);
                     }
-                    match ai_api::match_in(&value) {
+                    match next {
                         Some(next) => self.show(&id, next),
                         None => self.load_detail(id),
                     }
@@ -674,12 +679,12 @@ impl Play {
         spawn_detached(async move {
             let mut last = None;
             for _ in 0..if twice { 2 } else { 1 } {
-                let reply = ai_api::match_action(&id, "takeback", json!({})).await;
+                let reply = ai_api::take_back(&id).await;
                 if !self.alive.current() {
                     return;
                 }
                 match reply {
-                    Ok(value) => last = ai_api::match_in(&value),
+                    Ok(taken) => last = Some(taken.view),
                     Err(error) => {
                         self.message.set(plain(&error));
                         break;
@@ -698,8 +703,8 @@ impl Play {
         let Some(payload) = self.detail.get_untracked() else {
             return;
         };
-        let color = your_color(&payload).unwrap_or(payload.turn.as_str());
-        self.act("resign", json!({ "color": color }));
+        let color = your_side(&payload).unwrap_or(payload.turn);
+        self.act(MatchAction::Resign(color));
     }
 
     /// The same opponent again. Against a machine, colours swap.
@@ -795,15 +800,16 @@ impl Play {
         self.chat_log
             .update(|log| log.push(("user".into(), text.clone())));
         self.busy.set(true);
-        let (summary, history) = self.chat_ctx.get_untracked();
-        let coach = self
-            .models
-            .coach_seat()
-            .map(|(provider, model)| json!({"provider": provider, "model": model}));
-        let body = json!({"message": text, "coach": coach, "summary": summary, "history": history});
+        let chat = self.chat_ctx.get_untracked();
+        let body = MatchChat {
+            message: text,
+            coach: self.models.coach_ref(),
+            summary: chat.summary,
+            history: chat.recent,
+        };
         // Outlives the view: a write is finished even if the view closes.
         spawn_detached(async move {
-            let reply = ai_api::match_action(&id, "chat", body).await;
+            let reply = ai_api::match_chat(&id, &body).await;
             if !self.alive.current() {
                 return;
             }
@@ -812,12 +818,10 @@ impl Play {
                 return;
             }
             match reply {
-                Ok(value) => {
-                    if let Some(reply) = value["reply"].as_str() {
-                        self.chat_log
-                            .update(|log| log.push(("assistant".into(), reply.to_string())));
-                    }
-                    self.set_chat(&value["chat"]);
+                Ok(answer) => {
+                    self.chat_log
+                        .update(|log| log.push(("assistant".into(), answer.reply)));
+                    self.chat_ctx.set(answer.chat);
                 }
                 Err(error) => self.message.set(plain(&error)),
             }
@@ -853,13 +857,11 @@ impl Play {
         self.flagged.set(Some((id.clone(), plies, i64::MAX)));
         // Outlives the view: a write is finished even if the view closes.
         spawn_detached(async move {
-            let reply = ai_api::match_action(&id, "tick", json!({}))
-                .await
-                .map(|value| ai_api::match_in(&value));
+            let reply = ai_api::tick_match(&id).await;
             if !self.alive.current() {
                 return;
             }
-            let over = matches!(&reply, Ok(Some(next)) if next.result.is_some());
+            let over = matches!(&reply, Ok(next) if next.result.is_some());
             if !over {
                 // Again in a second: the report failed, or the server's clock
                 // still had time left.
@@ -872,9 +874,7 @@ impl Play {
                     if over && self.on_board(&id) {
                         self.message.set(String::new());
                     }
-                    if let Some(next) = next {
-                        self.show(&id, next);
-                    }
+                    self.show(&id, next);
                     self.reload_list();
                 }
                 Err(error) => {
@@ -908,7 +908,7 @@ pub fn play(ctx: AppCtx) -> impl IntoView {
         replay_ply: RwSignal::new(None),
         vote: RwSignal::new(None),
         chat_log: RwSignal::new(Vec::new()),
-        chat_ctx: RwSignal::new((None, Vec::new())),
+        chat_ctx: RwSignal::new(RolledChat::default()),
         chat_input: RwSignal::new(String::new()),
         coach_marks: RwSignal::new(Vec::new()),
         coach_ply: RwSignal::new(None),
@@ -1849,10 +1849,10 @@ fn game_panel(play: Play, payload: MatchView) -> impl IntoView {
             <div class="match-status" role="status">{status}</div>
             {move || play.vote.get().map(|vote| {
                 let summary = i18n::tf(&language.get(), "play.knightlm_vote", &[
-                    ("votes", vote["winning_votes"].to_string()),
-                    ("legal", vote["legal_samples"].to_string()),
-                    ("samples", vote["samples"].to_string()),
-                    ("direct", vote["direct_move"].as_str().unwrap_or("").to_string()),
+                    ("votes", vote.winning_votes.to_string()),
+                    ("legal", vote.legal_samples.to_string()),
+                    ("samples", vote.samples.to_string()),
+                    ("direct", vote.direct_move),
                 ]);
                 view! { <p class="hint">{summary}</p> }
             })}
@@ -1882,7 +1882,7 @@ fn game_panel(play: Play, payload: MatchView) -> impl IntoView {
                 })}
                 {(local && !tournament).then(|| view! {
                     <button type="button" class="btn match-draw" disabled=move || play.busy.get()
-                        on:click=move |_| play.act("draw", json!({}))>{t("play.draw")}</button>
+                        on:click=move |_| play.act(MatchAction::Draw)>{t("play.draw")}</button>
                 })}
                 {(!watching && !tournament).then(|| view! {
                     <button type="button" class="btn match-resign" disabled=move || play.busy.get()
@@ -1890,15 +1890,15 @@ fn game_panel(play: Play, payload: MatchView) -> impl IntoView {
                 })}
                 {(watching && !tournament).then(|| view! {
                     <button type="button" class="btn match-step" disabled=move || play.busy.get()
-                        on:click=move |_| play.act("watch/step", json!({"plies": 1}))>{t("play.step")}</button>
+                        on:click=move |_| play.act(MatchAction::Step(1))>{t("play.step")}</button>
                     <button type="button" class="btn match-step-5" disabled=move || play.busy.get()
-                        on:click=move |_| play.act("watch/step", json!({"plies": 5}))>{t("play.step5")}</button>
+                        on:click=move |_| play.act(MatchAction::Step(5))>{t("play.step5")}</button>
                     <button type="button" class="btn match-pause"
-                        on:click=move |_| play.act("watch/pause", json!({}))>{t("common.pause")}</button>
+                        on:click=move |_| play.act(MatchAction::Pause)>{t("common.pause")}</button>
                     <button type="button" class="btn match-resume"
-                        on:click=move |_| play.act("watch/resume", json!({}))>{t("play.resume")}</button>
+                        on:click=move |_| play.act(MatchAction::Resume)>{t("play.resume")}</button>
                     <button type="button" class="btn match-reset"
-                        on:click=move |_| play.act("watch/reset", json!({}))>{t("common.reset")}</button>
+                        on:click=move |_| play.act(MatchAction::Reset)>{t("common.reset")}</button>
                 })}
             </div>
             {(has_model && !watching).then(|| chat_box(play))}

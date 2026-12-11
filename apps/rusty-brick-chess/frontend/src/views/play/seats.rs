@@ -226,15 +226,19 @@ pub fn is_local(payload: &MatchView) -> bool {
     is_person(&payload.white) && is_person(&payload.black)
 }
 
-/// The one person's colour in a game against a machine, if there is one.
-pub fn your_color(payload: &MatchView) -> Option<&'static str> {
+/// The one person's side in a game against a machine, if there is one.
+pub fn your_side(payload: &MatchView) -> Option<Side> {
     if is_local(payload) {
         return None;
     }
     [Side::White, Side::Black]
         .into_iter()
         .find(|side| is_person(payload.seat(*side)))
-        .map(Side::as_str)
+}
+
+/// `your_side` as the board and the markup name it.
+pub fn your_color(payload: &MatchView) -> Option<&'static str> {
+    your_side(payload).map(Side::as_str)
 }
 
 /// Time left on each clock at `now_ms`. The side to move is charged for the

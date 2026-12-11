@@ -7,7 +7,7 @@
 
 use axum::Json;
 use axum::extract::{Path, State};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::api::blocking;
@@ -16,6 +16,7 @@ use crate::providers::{
     LOCAL_CANDIDATES, LocalEndpoint, ModelCard, ProbeError, Probed, acceptable_base_url,
     capabilities_of, probe_endpoint_models, resolve_secret, validate_key_ref,
 };
+use rbc_wire::{ModelSeats, SeatRef};
 
 #[derive(Deserialize)]
 pub struct NewProvider {
@@ -376,30 +377,6 @@ async fn registered(state: &AppState, id: &str) -> Result<rbc_db::ProviderRow, A
 /// checkpoint) keep their existing meaning.
 pub const REGISTERED_PREFIX: &str = "provider:";
 
-/// One model seat: which provider, which model name.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SeatRef {
-    pub provider: String,
-    pub model: String,
-}
-
-/// Which model holds each seat, and whether chat is on. Stored in the settings
-/// table, so it survives a restart; a match carries its own seats and these are
-/// what a new match and a coach turn start from.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ModelSeats {
-    #[serde(default)]
-    pub white: Option<SeatRef>,
-    #[serde(default)]
-    pub black: Option<SeatRef>,
-    #[serde(default)]
-    pub coach: Option<SeatRef>,
-    /// Chat on: a coach turn. Off: the competition (play) harness. Unset follows
-    /// the match (a casual game chats, a rated one never does).
-    #[serde(default)]
-    pub chat: Option<bool>,
-}
-
 const SEATS_KEY: &str = "model_seats";
 
 fn store_seats(db: &rbc_db::Db, seats: &ModelSeats) -> anyhow::Result<()> {
@@ -450,14 +427,14 @@ fn check_seat(db: &rbc_db::Db, name: &str, seat: &SeatRef) -> Result<(), ApiErro
     Ok(())
 }
 
-pub async fn get_seats(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
-    Ok(Json(json!(stored_seats(&state).await?)))
+pub async fn get_seats(State(state): State<AppState>) -> Result<Json<ModelSeats>, ApiError> {
+    Ok(Json(stored_seats(&state).await?))
 }
 
 pub async fn put_seats(
     State(state): State<AppState>,
     Json(seats): Json<ModelSeats>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Json<ModelSeats>, ApiError> {
     let db = state.db.clone();
     blocking(move || {
         for (name, seat) in [
@@ -470,7 +447,7 @@ pub async fn put_seats(
             }
         }
         store_seats(&db, &seats)?;
-        Ok(Json(json!(seats)))
+        Ok(Json(seats))
     })
     .await?
 }

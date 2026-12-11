@@ -1,6 +1,7 @@
 //! Model providers and chat seats.
 
 use super::*;
+use rbc_wire::{ModelSeats, SeatRef};
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ProviderModel {
@@ -59,30 +60,26 @@ pub async fn add_provider_preset(preset: &str) -> Result<ProviderInfo, String> {
     Ok(row)
 }
 
-async fn model_seats() -> Result<serde_json::Map<String, Value>, String> {
+async fn model_seats() -> Result<ModelSeats, String> {
     get("/api/model-seats").json().await
 }
 
 /// Remember the chat toggle and the coach seat (`provider`, `model`) so the next
 /// session starts where this one stopped. The other seats are left as they are.
 pub async fn save_chat_seats(chat: bool, coach: Option<(String, String)>) -> Result<(), String> {
-    let mut seats = model_seats().await?;
-    let coach = coach.map(|(provider, model)| json!({ "provider": provider, "model": model }));
-    seats.insert("chat".into(), json!(chat));
-    seats.insert("coach".into(), json!(coach));
+    let seats = ModelSeats {
+        chat: Some(chat),
+        coach: coach.map(|(provider, model)| SeatRef { provider, model }),
+        ..model_seats().await?
+    };
     put("/api/model-seats", &seats).done().await
 }
 
 /// The stored chat toggle and coach seat, for a view that starts up.
 pub async fn load_chat_seats() -> Result<(Option<bool>, Option<(String, String)>), String> {
     let seats = model_seats().await?;
-    let coach = seats.get("coach").and_then(|coach| {
-        Some((
-            coach.get("provider")?.as_str()?.to_string(),
-            coach.get("model")?.as_str()?.to_string(),
-        ))
-    });
-    Ok((seats.get("chat").and_then(|chat| chat.as_bool()), coach))
+    let coach = seats.coach.map(|coach| (coach.provider, coach.model));
+    Ok((seats.chat, coach))
 }
 
 pub async fn delete_provider(id: &str) -> Result<(), String> {

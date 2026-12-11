@@ -18,6 +18,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use shakmaty::Square;
 
+pub use rbc_wire::{Mark, MarkColor, UiEffect};
+
 use crate::tools::{ModelCall, ModelCallError, TOOL_CALL_CLOSE, TOOL_CALL_OPEN, parse_model_call};
 
 /// Coach tool calls one turn may spend, bad requests included.
@@ -26,16 +28,6 @@ pub const COACH_CALL_BUDGET: usize = 32;
 pub const MAX_MARKS: usize = 16;
 /// Plies `scratch_step` takes in one call.
 pub const MAX_STEP_MOVES: usize = 8;
-
-/// Mark colours, the `color` enum of the tool schemas. Green when omitted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum MarkColor {
-    Green,
-    Red,
-    Blue,
-    Yellow,
-}
 
 /// The coach tools, named as `tools::model_tool_specs(ModelMode::Coach)` names them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -46,33 +38,6 @@ enum CoachTool {
     ShowGameMove,
     MarkArrow,
     MarkSquare,
-    ClearMarks,
-}
-
-/// One thing the model drew on the board.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Mark {
-    Arrow {
-        from: String,
-        to: String,
-        color: MarkColor,
-    },
-    Square {
-        square: String,
-        color: MarkColor,
-    },
-}
-
-/// What the app should do on screen. Structured data, never rendered here.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "effect", rename_all = "snake_case")]
-pub enum UiEffect {
-    /// Point at a ply of the real game (0 is the start, n is after n moves).
-    ShowPly { ply: usize, fen: String },
-    /// A mark was added (or replaced an identical one).
-    AddMark { mark: Mark },
-    /// Every mark the model drew was removed.
     ClearMarks,
 }
 

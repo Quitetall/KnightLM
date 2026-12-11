@@ -35,44 +35,7 @@ use serde::{Deserialize, Serialize};
 use crate::tools::{ToolEffect, ToolSpec};
 
 pub use crate::protocol::SessionMode as Mode;
-pub use rbc_wire::Origin;
-
-/// Auto-approve class. Scopes are independent: granting one never grants another.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum PermissionScope {
-    /// In-game board content: moves, shapes, annotations and notes.
-    BoardWrite,
-    /// Study structure and study prose.
-    StudyContent,
-    /// Deletes, imports and other irreversible operations. There is intentionally
-    /// no built-in tool in this class in R1, but the policy supports it.
-    Destructive,
-}
-
-impl PermissionScope {
-    /// Stable wire/database spelling.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::BoardWrite => "board-write",
-            Self::StudyContent => "study-content",
-            Self::Destructive => "destructive",
-        }
-    }
-
-    /// The scope a spelling names, if there is one.
-    pub fn parse(spelling: &str) -> Option<Self> {
-        [Self::BoardWrite, Self::StudyContent, Self::Destructive]
-            .into_iter()
-            .find(|scope| scope.as_str() == spelling)
-    }
-}
-
-impl std::fmt::Display for PermissionScope {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
+pub use rbc_wire::{Origin, PermissionScope};
 
 /// The policy decision for one tool call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -6,44 +6,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use rbc_wire::{ApprovalRequest, ApprovalStatus};
-
-/// The interaction mode of an assistant session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum SessionMode {
-    /// Free-form analysis and authoring. Writes go through the approval policy.
-    #[default]
-    Chat,
-    /// The assistant plays one side of a game.
-    Play,
-    /// The assistant drives both sides while the user observes.
-    Watch,
-}
-
-impl SessionMode {
-    /// Stable wire/database spelling.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Chat => "chat",
-            Self::Play => "play",
-            Self::Watch => "watch",
-        }
-    }
-
-    /// The mode a stored spelling names, if this build knows it.
-    pub fn parse(spelling: &str) -> Option<Self> {
-        [Self::Chat, Self::Play, Self::Watch]
-            .into_iter()
-            .find(|mode| mode.as_str() == spelling)
-    }
-}
-
-impl std::fmt::Display for SessionMode {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
+pub use rbc_wire::{ApprovalRequest, ApprovalStatus, SessionMode};
 
 /// Who produced a turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

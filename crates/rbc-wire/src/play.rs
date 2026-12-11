@@ -319,9 +319,252 @@ impl MatchView {
     }
 }
 
+/// Mark colours, the `color` enum of the tool schemas. Green when omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MarkColor {
+    Green,
+    Red,
+    Blue,
+    Yellow,
+}
+
+impl MarkColor {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Green => "green",
+            Self::Red => "red",
+            Self::Blue => "blue",
+            Self::Yellow => "yellow",
+        }
+    }
+}
+
+/// One thing the model drew on the board.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Mark {
+    Arrow {
+        from: String,
+        to: String,
+        color: MarkColor,
+    },
+    Square {
+        square: String,
+        color: MarkColor,
+    },
+}
+
+/// What the app should do on screen: structured data the frontend draws.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "effect", rename_all = "snake_case")]
+pub enum UiEffect {
+    /// Point at a ply of the real game (0 is the start, n is after n moves).
+    ShowPly { ply: usize, fen: String },
+    /// A mark was added (or replaced an identical one).
+    AddMark { mark: Mark },
+    /// Every mark the model drew was removed.
+    ClearMarks,
+}
+
+/// Evidence for comparing a sampled turn against the pilot's direct reply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnightLmVote {
+    pub samples: u8,
+    pub legal_samples: u8,
+    pub winning_votes: u8,
+    pub direct_move: String,
+}
+
+/// One ply of a watched game.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WatchStep {
+    pub mv: MatchMove,
+    pub reasoning: Option<String>,
+    pub attempts: u32,
+    /// Whether the reasoning was written into the PGN as a comment.
+    pub annotated: bool,
+}
+
+// --- requests and answers of the match routes -------------------------------
+
+/// `POST /api/ai/matches`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateMatch {
+    pub config: MatchConfig,
+    pub session_id: Option<String>,
+}
+
+/// `POST /api/ai/matches/{id}/move`: a person's move, in UCI.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlayMove {
+    pub mv: String,
+}
+
+/// `POST /api/ai/matches/{id}/resign`: the side that gives up.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct Resign {
+    pub color: Side,
+}
+
+/// One model seat: which provider, which model name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeatRef {
+    pub provider: String,
+    pub model: String,
+}
+
+/// Which model holds each seat, and whether chat is on (`/api/model-seats`).
+/// Stored in the settings table, so it survives a restart; a match carries its
+/// own seats and these are what a new match and a coach turn start from.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelSeats {
+    #[serde(default)]
+    pub white: Option<SeatRef>,
+    #[serde(default)]
+    pub black: Option<SeatRef>,
+    #[serde(default)]
+    pub coach: Option<SeatRef>,
+    /// Chat on: a coach turn. Off: the competition (play) harness. Unset follows
+    /// the match (a casual game chats, a rated one never does).
+    #[serde(default)]
+    pub chat: Option<bool>,
+}
+
+/// One chat message as the client keeps it: `role` is `user` or `assistant`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatEntry {
+    pub role: String,
+    pub text: String,
+}
+
+/// The chat about a game as the server rolled it: a summary of what scrolled
+/// away and the messages since. The client sends it back with the next turn.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RolledChat {
+    pub summary: Option<String>,
+    pub recent: Vec<ChatEntry>,
+}
+
+/// `POST /api/ai/matches/{id}/model-move`: how the model seat should answer.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ModelMoveOptions {
+    #[serde(default)]
+    pub thinking: bool,
+    pub knightlm_samples: Option<u8>,
+    pub knightlm_temperature: Option<f32>,
+    /// Chat on: a coach turn. Off: the competition (play) harness. Absent uses
+    /// the stored seats setting, then the match (casual chats, rated never does).
+    #[serde(default)]
+    pub chat: Option<bool>,
+    /// The model for a coach turn; defaults to the stored coach seat, then the
+    /// seat that is playing.
+    #[serde(default)]
+    pub coach: Option<SeatRef>,
+    /// The chat so far: a rolling summary and the messages since.
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub history: Vec<ChatEntry>,
+}
+
+/// What the coach harness did on a model turn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CoachTools {
+    /// The constrained-decoding fallback chose the move.
+    pub fallback: bool,
+    /// Attempts the gate refused.
+    pub rejected: u32,
+    /// The coach's remark, once the move is legal and committed.
+    pub reply: Option<String>,
+    /// The marks on the board when the turn ended.
+    pub marks: Vec<Mark>,
+    /// UI effects of the coach tools, in call order.
+    pub ui: Vec<UiEffect>,
+}
+
+/// What `model-move` answers: the match after the model's move and how it came.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelMoveReply {
+    /// The chat after this turn, when the coach said something.
+    pub chat: Option<RolledChat>,
+    pub chat_on: bool,
+    #[serde(rename = "match")]
+    pub view: MatchView,
+    #[serde(rename = "move")]
+    pub mv: MatchMove,
+    pub reasoning: Option<String>,
+    pub attempts: u32,
+    /// A sampled KnightLM turn's vote.
+    pub knightlm_vote: Option<KnightLmVote>,
+    /// Absent unless a tools harness answered.
+    pub tools: Option<CoachTools>,
+}
+
+/// What `takeback` answers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TakenBack {
+    #[serde(rename = "match")]
+    pub view: MatchView,
+    pub taken_back: MatchMove,
+}
+
+/// `POST /api/ai/matches/{id}/chat`: a message about the game.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MatchChat {
+    pub message: String,
+    /// The coach model for this message; defaults to the stored coach seat, then
+    /// the seat that is playing.
+    #[serde(default)]
+    pub coach: Option<SeatRef>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub history: Vec<ChatEntry>,
+}
+
+/// What `chat` answers: the reply, and the chat rolled with it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatchChatReply {
+    pub reply: String,
+    pub chat: RolledChat,
+}
+
+/// `POST /api/ai/matches/{id}/watch/step`: how many plies to play; one when absent.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WatchRun {
+    #[serde(default)]
+    pub plies: Option<u32>,
+}
+
+/// What `watch/step` answers: the match and the plies just played.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WatchStepped {
+    #[serde(rename = "match")]
+    pub view: MatchView,
+    pub steps: Vec<WatchStep>,
+}
+
+/// What `watch/pause` and `watch/resume` answer; `resume` also names the state
+/// the game went back to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WatchPaused {
+    pub paused: bool,
+    pub changed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<MatchState>,
+}
+
+/// What `watch/reset` answers: the new game.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WatchReset {
+    #[serde(rename = "match")]
+    pub view: MatchView,
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{MatchView, Player, Side};
+    use super::{MatchView, ModelMoveReply, Player, Side, WatchPaused};
     use serde_json::json;
 
     #[test]
@@ -358,5 +601,47 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn a_model_turn_reads_as_the_server_sends_it() {
+        let reply: ModelMoveReply = serde_json::from_value(json!({
+            "chat": {"summary": null, "recent": [{"role": "assistant", "text": "Nf3 develops."}]},
+            "chat_on": true,
+            "match": {
+                "id": "m1", "tournament": false, "state": "awaiting_white",
+                "white": {"kind": "human", "name": "You"},
+                "black": {"kind": "model", "provider": "local:rbc-test-bot", "model": "rbc-test-bot"},
+                "fen": "f", "turn": "white", "moves": [], "legal_moves": [],
+                "result": null, "clock": null, "pgn": "*",
+            },
+            "move": {"ply": 2, "color": "black", "san": "Nf6", "uci": "g8f6", "fen": "f", "attempts": 1},
+            "reasoning": null,
+            "attempts": 1,
+            "knightlm_vote": {"samples": 5, "legal_samples": 4, "winning_votes": 3, "direct_move": "g8f6"},
+            "tools": {
+                "fallback": false, "rejected": 0, "reply": "Nf3 develops.",
+                "marks": [{"kind": "arrow", "from": "g1", "to": "f3", "color": "green"}],
+                "ui": [{"effect": "show_ply", "ply": 1, "fen": "f"}, {"effect": "clear_marks"}],
+            },
+        }))
+        .unwrap();
+        assert_eq!(reply.view.id, "m1");
+        assert_eq!(reply.mv.uci, "g8f6");
+        assert_eq!(reply.knightlm_vote.unwrap().winning_votes, 3);
+        assert_eq!(reply.tools.unwrap().marks.len(), 1);
+    }
+
+    #[test]
+    fn a_pause_answer_names_no_state() {
+        let paused = WatchPaused {
+            paused: true,
+            changed: true,
+            state: None,
+        };
+        assert_eq!(
+            serde_json::to_value(paused).unwrap(),
+            json!({"paused": true, "changed": true})
+        );
     }
 }
