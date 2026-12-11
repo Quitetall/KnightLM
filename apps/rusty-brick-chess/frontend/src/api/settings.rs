@@ -1,6 +1,7 @@
 //! Settings, profile, vision, sounds, piece sets and sessions.
 
 use super::*;
+use std::cell::Cell;
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct EngineEntry {
@@ -12,9 +13,7 @@ pub struct EngineEntry {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Settings {
-    #[serde(serialize_with = "unset_is_blank")]
     pub engine_path: Option<String>,
-    #[serde(serialize_with = "unset_is_blank")]
     pub model_url: Option<String>,
     pub depth: u32,
     pub theme: String,
@@ -28,9 +27,7 @@ pub struct Settings {
     pub language: String,
     pub threads: u32,
     pub hash_mb: u32,
-    #[serde(serialize_with = "unset_is_blank")]
     pub syzygy_path: Option<String>,
-    #[serde(serialize_with = "unset_is_blank")]
     pub variant_engine_path: Option<String>,
     pub animate_last_move: bool,
     pub sound_enabled: bool,
@@ -41,16 +38,46 @@ pub struct Settings {
     #[serde(skip_serializing)]
     pub puzzle_rating: i32,
     pub profile_name: String,
-    #[serde(serialize_with = "unset_is_blank")]
     pub profile_player: Option<String>,
     pub keybinds: String,
     pub engines: Vec<EngineEntry>,
 }
 
-/// To the server null means "leave this setting alone" and "" means "unset",
-/// so a field that was cleared is sent as "".
-fn unset_is_blank<S: serde::Serializer>(value: &Option<String>, to: S) -> Result<S::Ok, S::Error> {
-    to.serialize_str(value.as_deref().unwrap_or_default())
+impl Settings {
+    /// The settings a person can unset.
+    fn optional(&mut self) -> [&mut Option<String>; 5] {
+        [
+            &mut self.engine_path,
+            &mut self.model_url,
+            &mut self.syzygy_path,
+            &mut self.variant_engine_path,
+            &mut self.profile_player,
+        ]
+    }
+
+    /// Which of `optional` have a value.
+    fn held(&self) -> [bool; 5] {
+        self.clone().optional().map(|setting| setting.is_some())
+    }
+
+    /// What to send, given which optional settings this page held a value for.
+    /// To the server null means "leave this setting alone" and "" means
+    /// "unset". Only a setting this page held can have been cleared here: one it
+    /// never had may have been set since, in the desktop menu or another window.
+    fn to_send(&self, held: [bool; 5]) -> Self {
+        let mut sent = self.clone();
+        for (setting, held) in sent.optional().into_iter().zip(held) {
+            if held && setting.is_none() {
+                *setting = Some(String::new());
+            }
+        }
+        sent
+    }
+}
+
+thread_local! {
+    /// The settings this page had a value for when it last loaded or saved them.
+    static HELD: Cell<[bool; 5]> = const { Cell::new([false; 5]) };
 }
 
 fn default_look() -> String {
@@ -65,11 +92,18 @@ pub async fn save_ui_look(look: &str) -> Result<(), String> {
 }
 
 pub async fn get_settings() -> Result<Settings, String> {
-    get("/api/settings").json().await
+    let settings: Settings = get("/api/settings").json().await?;
+    HELD.set(settings.held());
+    Ok(settings)
 }
 
 pub async fn save_settings(settings: &Settings) -> Result<Settings, String> {
-    put("/api/settings", settings).json().await
+    let saved = put("/api/settings", &settings.to_send(HELD.get()))
+        .json()
+        .await?;
+    // Not what the answer holds: it can have a value this page does not show.
+    HELD.set(settings.held());
+    Ok(saved)
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -185,7 +219,7 @@ mod tests {
     use super::Settings;
 
     #[test]
-    fn a_cleared_setting_is_sent_as_blank_and_the_rating_is_not_sent() {
+    fn only_a_setting_this_page_held_is_sent_as_cleared() {
         let mut settings: Settings = serde_json::from_value(serde_json::json!({
             "engine_path": "/usr/bin/stockfish", "model_url": null, "depth": 15,
             "theme": "look", "pieces": "cburnett", "board_light": "#eeeed2",
@@ -197,16 +231,13 @@ mod tests {
             "engines": [],
         }))
         .expect("the server's settings");
+        let held = settings.held();
         settings.profile_player = None;
-        let sent = serde_json::to_value(&settings).expect("the settings to save");
+        let sent = serde_json::to_value(settings.to_send(held)).expect("the settings to save");
         assert_eq!(sent["engine_path"], "/usr/bin/stockfish");
-        for cleared in [
-            "model_url",
-            "syzygy_path",
-            "variant_engine_path",
-            "profile_player",
-        ] {
-            assert_eq!(sent[cleared], "", "{cleared}");
+        assert_eq!(sent["profile_player"], "");
+        for never_held in ["model_url", "syzygy_path", "variant_engine_path"] {
+            assert!(sent[never_held].is_null(), "{never_held}");
         }
         assert!(sent.get("puzzle_rating").is_none());
     }
