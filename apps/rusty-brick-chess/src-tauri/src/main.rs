@@ -299,8 +299,8 @@ fn build_window(
         app,
         label,
         WebviewUrl::External(
-            url.parse()
-                .map_err(|error: url::ParseError| tauri::Error::Anyhow(error.into()))?,
+            url.parse::<tauri::Url>()
+                .map_err(|error| tauri::Error::Anyhow(error.into()))?,
         ),
     )
     .title("RustyBrickChess")

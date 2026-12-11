@@ -10,13 +10,12 @@ description = "The full KnightLM chess app: Leptos/BrickChess frontend, En-Crois
 [dependencies]
 anyhow = "1"
 axum = "0.8"
-tokio = { version = "1", features = ["full"] }
+tokio = { version = "1", features = ["macros", "net", "process", "rt-multi-thread", "sync", "time"] }
 tokio-stream = "0.1"
-tower-http = { version = "0.6", features = ["fs", "trace"] }
+tower-http = { version = "0.6", features = ["catch-panic", "fs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rusqlite = { version = "0.43", features = ["bundled"] }
-ureq = { version = "3", features = ["json"] }
+ureq = { version = "3.5", features = ["json"] }
 brick-chess-analysis = { path = "../../crates/brick-chess-analysis" }
 rbc-db = { path = "../../crates/rbc-db" }
 rbc-context = { path = "../../crates/context" }
@@ -24,12 +23,14 @@ rbc-ai = { path = "../../crates/ai", features = ["core", "host"] }
 shakmaty = "=0.30.2"
 shakmaty-syzygy = "0.28"
 knightlm-core = { path = "../../crates/core" }
-base64 = "0.22"
-zstd = "0.13"
-parquet = { version = "60", features = ["arrow", "snap", "flate2"] }
-arrow = "60"
+base64 = "0.23"
+zstd = "0.14"
+parquet = { version = "60", default-features = false, features = ["arrow", "flate2-zlib-rs", "snap", "zstd"] }
+arrow-array = "60"
+arrow-schema = "60"
 tract-onnx = "0.23"
 sha2 = "0.11"
+getrandom = { version = "0.4", features = ["std"] }
 tar = "0.4"
 flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
