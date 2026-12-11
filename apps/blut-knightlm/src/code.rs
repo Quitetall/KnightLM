@@ -9,8 +9,9 @@
 //!
 //! The copy is made when the recipe compiles, because the hash is a stage
 //! argument. It is named by its content (`<run_dir>/code/<sha16>`): compiling
-//! the same code again reuses it, and edits made to the checkout later do not
-//! reach a run that is queued or resumed.
+//! the same code again reuses it, and an edit to the checkout does not reach a
+//! run that is already queued or training. Compiling after an edit makes another
+//! copy with another hash, so that training starts over instead of resuming.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};

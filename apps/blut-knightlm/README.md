@@ -1,8 +1,17 @@
 # blut-knightlm
 
-The KnightLM cookbook for [BLUT](https://github.com/Quitetall/blut): one recipe,
-`knightlm_lora`, from an audited `knightlm-lichess-v2` corpus to an evaluated,
-registered image-text LoRA adapter. The binary is `blut-knightlm`.
+The KnightLM cookbook for [BLUT](https://github.com/Quitetall/blut). The binary is
+`blut-knightlm`. Its recipes:
+
+| recipe | trains | trainer |
+|---|---|---|
+| `knightlm_lora` | an image-text LoRA, evaluated and registered | `hf_sft_train` |
+| `knightlm_head` | the human-only move head (arm S1), with an adapter or on the frozen base | `train_model` |
+| `knightlm_board` | an image-text LoRA on the corpus's own prompts and loss spans | `train_model` |
+
+## `knightlm_lora`
+
+From an audited `knightlm-lichess-v2` corpus to an evaluated, registered adapter.
 
 ```
 materialize_corpus -> register_corpus -> claim_run -> hf_sft_train -> evaluate_checkpoint -> register_run
@@ -20,6 +29,43 @@ materialize_corpus -> register_corpus -> claim_run -> hf_sft_train -> evaluate_c
 Everything for a run lives in `/mnt/4tb/artifacts/KnightLM/expire/runs/<run>/`:
 `ledger.jsonl` (append-only), `state.json`, `checkpoints/`, `adapter/`,
 `run-manifest.json`.
+
+## `knightlm_head` and `knightlm_board`
+
+```
+materialize_corpus -> train_model -> evaluate_checkpoint
+```
+
+Both train through blut-cookbooks' generic `train_model` stage, with AdamW
+(weight decay 0.01), a warmup and decay schedule that moves every optimizer step,
+and step checkpoints that hold the trained weights only. Run the same command again
+to resume a killed run from its last checkpoint.
+
+* `knightlm_head` needs a reasoning corpus (default: `run1-reasoning-2026-09-a`);
+  `"mode": "head-only"` freezes the base and also takes the plain corpus. The head
+  trains at `head_lr_mult` (10) times `lr`. The checkpoint's `export/` holds the
+  `adapter/` and `head/` directories the server loads, and the evaluation scores
+  them with the `play-head` prompt and the move-head axis.
+* `knightlm_board` keeps a row's loss spans, so a corpus with tool results
+  (reasoning v2, variant b) trains on the calls and not on the results. Its
+  `export/` is the adapter. It is scored on the prompt kind the corpus was written
+  with; `play-reads` is not scored, because the serving predictor cannot answer it.
+* `min_vram_mib` is the free memory a GPU must have before the engine starts
+  training: 12 GiB for the head (an estimate) and 21 GiB for the board (the
+  [training gate](../../docs/model/training-gate.md)'s figure at batch 4).
+* The trainer imports its code from a hashed directory. Compiling either recipe, a
+  `plan inspect` or a dry run included, copies `model/`, the tool schemas,
+  `knightlm_blut` and the pinned `blut_core` into `<run>/code/<hash>` (about 2.5 MB).
+  An edit to the checkout does not reach a run that is already queued or training.
+  After one, the same command starts training over instead of resuming, because the
+  hash is part of what identifies the training.
+
+```sh
+target/release/blut-knightlm recipe run knightlm_head --args '{"run":"head-a"}'
+target/release/blut-knightlm recipe run knightlm_board --args '{"run":"board-a","max_steps":100}'
+```
+
+Neither registers its result; `knightlm_lora` does.
 
 ## Use
 
@@ -47,7 +93,10 @@ overrides the LoRA targets. A finished run is never extended: retry under a new
   SmolVLM image processor: a venv built from the profile alone fails with
   "Unrecognized image processor". Add `torchvision` (until PR #3 does).
 * The binary points the standard trainer at its `hf_trainer_runner.py` from the
-  cargo checkout of the pinned rev (`BLUT_HF_TRAINER_RUNNER` overrides).
+  cargo checkout of the pinned rev (`BLUT_HF_TRAINER_RUNNER` overrides), and the
+  generic trainer at the image-text venv's Python when there is one (`BLUT_PYTHON`
+  overrides). `blut_core` comes from the same checkout (`BLUT_CORE_PYTHON_DIR`
+  overrides).
 * `KNIGHTLM_REPO`, `KNIGHTLM_BLUT_PAYLOAD`, `KNIGHTLM_PYTHON` (materializer's
   interpreter, default `python3`) and `KNIGHTLM_EVAL_PYTHON` (evaluation's, default
   the image-text venv) override locations.
@@ -73,12 +122,13 @@ touched this crate, the repository's `model/` package or the tool schemas its
 prompts read, and a digest of uncommitted changes there), which the binary
 folds into every stage cache key.
 
-## Move-head training through `train_model`
+## The move head's ingredients
 
 `python/knightlm_blut/joint.py` holds the ingredients that run the move-head loop
 (arm S1, `model.policy_head.joint`) under the standard `train_model` stage: the
-model, loss, step and collate, built on `model/blut_train`, with a stock `adamw`
-(the head's `lr_mult`) and the `per_step` scheduler. `train_model_args` turns the
+model, loss, step, collate and export, built on `model/blut_train`, with a stock
+`adamw` (the head's `lr_mult`) and the `per_step` scheduler. `knightlm_head` names
+them. `train_model_args` turns the
 loop's config into the stage's arguments. `model.blut_train.test_parity` checks
 that the trainer trains as the loop does, step for step, and `tests/parity.rs`
 does it through the stage itself (it needs a Python with torch, transformers and
