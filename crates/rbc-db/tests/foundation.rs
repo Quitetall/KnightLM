@@ -1,12 +1,31 @@
-//! Foundation fixtures: a v3 database opened by this build, and the board and
-//! study repositories driven end to end.
+//! Databases on disk: one an older build left behind, and one opened twice.
 //!
-//! These are fixtures rather than unit tests: each one builds the state a real
-//! installation would have (an older schema on disk, a workspace with several
-//! boards, a study with chapters and versions) and asserts what a person would
-//! notice after the upgrade or after the first session.
+//! Each fixture builds the state a real installation would have and asserts what
+//! a person would notice after the upgrade or after a restart.
 
 use rbc_db::{Db, SessionProfile};
+
+/// A folder of its own for one test, removed even when the test fails.
+struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("rbc-fixture-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        Self(dir)
+    }
+
+    fn file(&self, name: &str) -> String {
+        self.0.join(name).to_str().expect("utf8 path").to_owned()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 /// A database left behind by the previous release: a session row and a game,
 /// stamped at version 3.
@@ -37,14 +56,12 @@ fn write_v3_database(path: &str) {
 
 #[test]
 fn fixture_a_v3_database_upgrades_and_keeps_its_games() {
-    let dir = std::env::temp_dir().join(format!("rbc-fixture-v3-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("dir");
-    let path = dir.join("v3.db");
-    write_v3_database(path.to_str().expect("utf8 path"));
+    let scratch = Scratch::new("v3");
+    let path = scratch.file("v3.db");
+    write_v3_database(&path);
 
     // Opening the file is the migration.
-    let db = Db::open(path.to_str().expect("utf8 path")).expect("open v3 database");
+    let db = Db::open(&path).expect("open v3 database");
     assert_eq!(
         db.schema_version().expect("version"),
         rbc_db::SCHEMA_VERSION,
@@ -70,145 +87,15 @@ fn fixture_a_v3_database_upgrades_and_keeps_its_games() {
         None,
         "and clears the live table, so the notice has something to say"
     );
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn fixture_a_workspace_holds_several_boards_and_the_revision_wall_holds() {
-    let db = Db::open_memory().expect("db");
-    let workspace = db
-        .create_workspace("Study of the Ruy Lopez", "analysis")
-        .expect("workspace");
-    let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-
-    let first = db
-        .create_board(
-            "workspace",
-            &workspace.id,
-            "analysis",
-            "Main line",
-            start,
-            "",
-        )
-        .expect("board one");
-    let second = db
-        .create_board(
-            "workspace",
-            &workspace.id,
-            "analysis",
-            "Sideline",
-            start,
-            "",
-        )
-        .expect("board two");
-
-    let boards = db.boards("workspace", &workspace.id).expect("list");
-    assert_eq!(boards.len(), 2, "a workspace holds both boards");
-    assert_eq!(first.revision, 1);
-    assert_eq!(second.revision, 1, "each board counts its own revisions");
-
-    // A write with the revision it saw succeeds and increments.
-    let updated = db
-        .update_board_content(&first.id, 1, r#"{"moves":["e4"]}"#, Some("test"))
-        .expect("write at revision 1");
-    assert_eq!(updated.revision, 2);
-
-    // The same revision again is a conflict, not an overwrite.
-    let conflict = db
-        .update_board_content(&first.id, 1, r#"{"moves":["d4"]}"#, Some("test"))
-        .expect_err("a stale revision is refused");
-    assert!(
-        format!("{conflict}").contains("2"),
-        "the refusal names the current revision: {conflict}"
-    );
-    let after = db.board(&first.id).expect("read").expect("present");
-    assert_eq!(after.revision, 2, "and the refused write changed nothing");
-}
-
-#[test]
-fn fixture_a_locked_board_requires_a_copy_before_it_moves() {
-    let db = Db::open_memory().expect("db");
-    let workspace = db.create_workspace("Locked", "analysis").expect("ws");
-    let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-    let board = db
-        .create_board(
-            "workspace",
-            &workspace.id,
-            "analysis",
-            "Original",
-            start,
-            "",
-        )
-        .expect("board");
-
-    db.set_board_mutability(&board.id, "locked").expect("lock");
-
-    let refused = db
-        .update_board_content(&board.id, 1, r#"{"moves":["e4"]}"#, Some("test"))
-        .expect_err("a locked board refuses the write");
-    assert!(
-        format!("{refused}").to_lowercase().contains("copy"),
-        "and it offers a copy: {refused}"
-    );
-
-    // Copying is the way forward, and the copy is written in, not locked.
-    let copy = db
-        .copy_board(&board.id, None, None, Some("Copy of Original"))
-        .expect("copy");
-    assert_eq!(copy.mutability, "mutable");
-    assert_eq!(copy.revision, 1);
-    assert_ne!(copy.id, board.id);
-    db.update_board_content(&copy.id, 1, r#"{"moves":["e4"]}"#, Some("test"))
-        .expect("the copy takes the write");
-}
-
-#[test]
-fn fixture_a_study_keeps_chapters_versions_and_progress_apart() {
-    let db = Db::open_memory().expect("db");
-    let study = db.create_study("Openings", "a study").expect("study");
-
-    let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-    let (first, _) = db
-        .add_chapter(&study.id, "Italian", start, "")
-        .expect("chapter one");
-    let (second, _) = db
-        .add_chapter(&study.id, "Sicilian", start, "")
-        .expect("chapter two");
-
-    let chapters = db.chapters(&study.id).expect("chapters");
-    assert_eq!(chapters.len(), 2, "both chapters are there");
-    assert_eq!(chapters[0].id, first.id, "in the order they were added");
-
-    // Reordering is its own operation and does not lose a chapter.
-    db.reorder_chapters(&study.id, &[second.id.clone(), first.id.clone()])
-        .expect("reorder");
-    let reordered = db.chapters(&study.id).expect("chapters");
-    assert_eq!(reordered[0].id, second.id, "the reorder took effect");
-
-    // A version is a snapshot; publishing marks the study, not the chapter.
-    let version = db.publish_study(&study.id, 1).expect("publish");
-    assert!(!version.id.is_empty());
-    let published = db.study(&study.id).expect("read").expect("present");
-    assert_eq!(published.current_version, 2, "publishing bumps the version");
-
-    // Progress is per chapter and survives a reload.
-    db.set_study_progress(&study.id, &first.id, "", "you", true, 1, None, 0, None)
-        .expect("progress");
-    let progress = db.study_progress(&study.id, "you").expect("progress list");
-    assert_eq!(progress.len(), 1, "one chapter recorded as done");
-    assert!(progress[0].completed);
 }
 
 #[test]
 fn fixture_a_session_and_its_turns_survive_a_reopen() {
-    let dir = std::env::temp_dir().join(format!("rbc-fixture-session-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("dir");
-    let path = dir.join("sessions.db");
+    let scratch = Scratch::new("session");
+    let path = scratch.file("sessions.db");
 
     let session_id = {
-        let db = Db::open(path.to_str().expect("utf8 path")).expect("db");
+        let db = Db::open(&path).expect("db");
         let session = db
             .create_ai_session(
                 "Ruy Lopez",
@@ -237,11 +124,9 @@ fn fixture_a_session_and_its_turns_survive_a_reopen() {
     };
 
     // Reopen: the session and its transcript are still there.
-    let db = Db::open(path.to_str().expect("utf8 path")).expect("reopen");
+    let db = Db::open(&path).expect("reopen");
     let turns = db.ai_turns(&session_id).expect("turns");
     assert_eq!(turns.len(), 1);
     assert_eq!(turns[0].content, "what should I play?");
     assert_eq!(turns[0].seq, 1);
-
-    let _ = std::fs::remove_dir_all(&dir);
 }

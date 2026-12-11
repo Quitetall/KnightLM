@@ -531,6 +531,9 @@ fn workspaces_hold_boards_and_revisions() {
         db.update_board_content(&b1.id, 1, "{}", None).unwrap_err(),
         rbc_db::BoardWriteError::Conflict { current: 2 }
     );
+    let after = db.board(&b1.id).unwrap().expect("board");
+    assert_eq!(after.revision, 2, "the refused write changed nothing");
+    assert_eq!(after.content_json, updated.content_json);
 
     let copy = db.copy_board(&b1.id, None, None, Some("Copy")).unwrap();
     assert_ne!(copy.id, b1.id);
