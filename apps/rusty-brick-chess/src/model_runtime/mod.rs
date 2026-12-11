@@ -47,12 +47,10 @@ mod python;
 mod python_env;
 mod server;
 
-pub(crate) use download::hex;
 pub use download::{sha256_file, verify_file};
 pub use extract::extract_adapter;
 pub(crate) use http::{get_status, post_install, post_start, post_stop};
 pub use manifest::{AdapterSet, BaseSet, FileSpec, Manifest, PythonBuild};
-pub(crate) use python::output_within;
 pub use python::{PythonInfo, host_target};
 
 /// How a runtime is set up. `from_env` is what the app uses; tests build their own.

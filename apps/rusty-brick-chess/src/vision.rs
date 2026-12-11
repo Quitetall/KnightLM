@@ -62,7 +62,7 @@ pub fn download(data_dir: &Path) -> Result<ModelStatus> {
         .read_to_vec()
         .context("read vision model")?;
     ensure!(bytes.len() as u64 == SIZE, "unexpected model size");
-    let digest = crate::model_runtime::hex(&Sha256::digest(&bytes));
+    let digest = hex::encode(Sha256::digest(&bytes));
     ensure!(digest == SHA256, "model SHA-256 mismatch");
     let path = model_path(data_dir);
     if let Some(parent) = path.parent() {
