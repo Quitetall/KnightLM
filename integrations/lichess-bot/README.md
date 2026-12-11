@@ -25,7 +25,8 @@ RBC_REPO="$PWD"
 # 2. Get a Lichess OAuth token
 #    https://lichess.org/account/oauth/token
 #    Enable: "Play the bot" + "Challenge anyone".
-#    Paste it into config.knightlm.yml (token: "...").
+#    Put it in the environment, never in config.knightlm.yml: git tracks that file.
+read -rs LICHESS_BOT_TOKEN && export LICHESS_BOT_TOKEN      # paste it, then press Enter
 
 # 3. Install lichess-bot (a git install, not on PyPI)
 git clone https://github.com/lichess-bot-devs/lichess-bot.git
@@ -33,17 +34,16 @@ cd lichess-bot
 pip install -r requirements.txt   # add --break-system-packages if PEP 668 blocks
 
 # 4. Run it
-python lichess-bot.py "$RBC_REPO/integrations/lichess-bot/config.knightlm.yml"
+python lichess-bot.py --config "$RBC_REPO/integrations/lichess-bot/config.knightlm.yml"
 ```
 
-The token stays in `config.knightlm.yml`, which is gitignored-adjacent (human-
-written, never touched by the engine build). `setup.sh` rebuilds the binary and
-re-points `engine.dir` at it; it never touches the token.
+lichess-bot reads `LICHESS_BOT_TOKEN` and uses it instead of the placeholder in the config. `setup.sh`
+rebuilds the binary and writes its path on your machine into `engine.dir`; don't commit that change.
 
 ## Files
 
 - `config.knightlm.yml` — the wired config (engine = `knightlm-uci`, protocol `uci`).
-- `setup.sh` — build + re-point `engine.dir`; leaves the token alone.
+- `setup.sh` — build + re-point `engine.dir`.
 
 ## No auto-download
 

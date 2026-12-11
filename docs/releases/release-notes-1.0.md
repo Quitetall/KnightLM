@@ -1,5 +1,8 @@
 # RustyBrickChess 1.0.0 — release notes
 
+**Version 1.0.0 was never published.** These are draft notes from November 2026, kept as a record. What has
+actually shipped is on the [releases page](https://github.com/Quitetall/KnightLM/releases), as `0.1.0` pre-releases.
+
 The first release with the Assistant: a chess workstation where a model can read
 the board you are looking at, work through positions with you, and write studies
 it has to ask permission for.
@@ -58,4 +61,5 @@ search 170 ms, the explorer 1.3 s. The explorer is the known slow spot.
   second button labelled "Step"; both panels keep the label because a person
   reading the screen wants it, and the check now goes by class.
 - At the time of this note no Tauri installer had been built. Pre-release installers have since been published; see the [releases page](https://github.com/Quitetall/KnightLM/releases) and [releasing](../app/releasing.md).
-- Variants are parsed and rejected honestly rather than half-supported.
+- Variants were parsed and rejected at the time of this note. They are playable now
+  ([app reference](../../apps/rusty-brick-chess/README.md)).

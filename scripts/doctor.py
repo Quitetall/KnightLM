@@ -154,9 +154,11 @@ def main():
             print(f"\n{name}")
             group = name
         print(f"  {'ok ' if ok else '-- '} {label}" + ("" if ok else f"\n       fix: {fix}"))
+    if shutil.which("mise") and not shutil.which("ruff"):  # mise installs ruff, so its tools are not on PATH
+        print("\nmise is here: after `mise install`, activate it in your shell or run `mise exec -- just check`.")
     core_missing = [label for name, label, ok, _ in rows if name == "Everyone" and not ok]
     print(
-        "\nNext: just sample-corpus   (builds and audits a small real corpus in seconds)"
+        "\nNext: just sample-corpus   (builds and audits a small real corpus; the first run compiles for a few minutes)"
         "\n      just check           (the fast checks CI runs)"
     )
     return 1 if core_missing else 0

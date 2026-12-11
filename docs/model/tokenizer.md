@@ -1,9 +1,8 @@
 # Chess tokenizer (`ctok/1`)
 
-Status: specification and Python reference library (`model/tokenizer/`). Nothing
-trains on it and no prompt, corpus or evaluation path uses it yet; wiring it into
-prompts is the follow-up for arms T1 and T3 of the approved plan. `model/prompt.py`
-and its goldens are unchanged.
+Status: specification and Python reference library (`model/tokenizer/`), with prompts, rules-question corpora and
+an extended base model built on it. Nothing has trained on it. Arms T1 and T3, described below, are dropped. The
+[current design](one-model.md) builds on it instead: `ctok/2` will add win-chance and unknown-clock tokens.
 
 ## Why
 
@@ -370,7 +369,7 @@ manifest hash in `crates/contract/schemas/`, so the Rust server could tokenize
 without calling Python and constrained decoding could mask move tokens natively.
 This PR ships Python only, because the training and evaluation code is Python and
 the format is not yet stable (no arm has used it). Moving it to Rust should wait
-until T1 or T3 is chosen for the served model. The Python tests already pin the
+until a model that uses it is served. The Python tests already pin the
 manifest hash, which the Rust port would reuse as its golden.
 
 The only Rust change here is a test-data command, `knightlm playouts` (deterministic

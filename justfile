@@ -14,6 +14,7 @@ brief area="":
 
 # Training experiments (arms/README.md): `just arm list`, `just arm show NAME`, `just arm check`,
 # `just arm new NAME [--from PARENT]`. Prints commands; runs no training.
+[no-exit-message]
 arm *args:
     @python3 scripts/arm.py {{args}}
 
@@ -22,10 +23,12 @@ arms:
     @python3 scripts/arm_tui.py
 
 # What this machine can do already, and the command that fixes each gap. Changes nothing.
+[no-exit-message]
 doctor:
-    python3 scripts/doctor.py
+    @python3 scripts/doctor.py
 
-# Build and audit a real corpus from the bundled Lichess sample (seconds, no GPU). Optional: a new output dir.
+# Build and audit a real corpus from the bundled Lichess sample (no GPU; the first run also builds the rules binary, a few
+# minutes). Optional: a new output dir.
 sample-corpus out="":
     #!/usr/bin/env bash
     set -euo pipefail

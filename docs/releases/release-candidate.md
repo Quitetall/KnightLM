@@ -47,7 +47,7 @@ port 8095), not against the development build:
 | browser suites | **16 of 17** pass |
 
 The one red is `cdp_ai_approvals`, and the reason is written down in
-`docs/tickets/t-4158.md`: the approval is queued and the API serves it, but the
+[t-4158](../work/t-4158/t-4158-full-rust-and-cdp-suite-warning-free-builds.md): the approval is queued and the API serves it, but the
 panel does not refresh. It is a frontend defect, not a queue defect.
 
 ## Known limits at this commit

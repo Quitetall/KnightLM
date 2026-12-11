@@ -101,7 +101,7 @@ this game, save to library, export PGN, new game). The opponent is one of three:
 - **An AI model**: KnightLM, the test bot, the endpoint from Settings ("Default model"), a model
   found on this computer, or a registered provider. Games against a model have no clock, because
   the model's turn refuses one (the pilot plays untimed chess). Chat with the coach is on by
-  default; the coach can be a different model. "Watch it play itself" seats the chosen model on
+  default; the coach can be a different model. **Watch two models** seats models on
   both sides, stepped by hand.
 
 Timed games: the clocks count down in the browser between moves; when the side to move reaches

@@ -6,9 +6,10 @@
 # Setup (human steps, per no-auto-download + OAuth policy):
 #   1. cargo build --release -p knightlm-cli --bin knightlm-uci
 #   2. Get an OAuth token from https://lichess.org/account/oauth/token
-#      (enable "Play the bot" + "Challenge anyone"), paste it below.
+#      (enable "Play the bot" + "Challenge anyone") and export it as LICHESS_BOT_TOKEN.
+#      Leave the placeholder below: git tracks this file.
 #   3. pip install -r requirements.txt  (inside a clone of lichess-bot)
-#   4. python lichess-bot.py config.knightlm.yml
+#   4. python lichess-bot.py --config config.knightlm.yml
 #
 # The engine dir points at the built binary (absolute). For a --release build,
 # change dir to target/release. setup.sh rebuilds and re-points this for you.

@@ -94,7 +94,7 @@ jobs:
             - Windows: run the `.exe` (or the `.msi`).
             - Linux: `chmod +x` the `.AppImage` and run it, or install the `.deb` / `.rpm`.
 
-            Then open the app, choose **Play AI**, pick a colour and press **Start**.
+            Then open the app, choose **Play**, then **An AI model**, pick a colour and press **Play**.
             The built-in test bot (random moves, no model) works immediately. The installers
             include the official Stockfish 19 (GPL-3.0) for analysis; no setup is needed.
 

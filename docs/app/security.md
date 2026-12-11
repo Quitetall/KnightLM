@@ -22,8 +22,9 @@ error, because that is what a log actually writes.
 drives a real HTTP request at the in-process mock server and asserts the header
 is `Bearer <key>` and the JSON body does not contain it.
 
-Human accounts (Lichess, chess.com) take a token per request and report only
-`has_token` back; the token itself is not stored.
+Human accounts (Lichess, chess.com) take a token *reference*, as providers do: the name of an
+environment variable or a `keyring:<service>/<account>` entry. A raw token is refused, only the
+reference is stored, and the API reports only `has_token` back.
 
 ## SQL
 

@@ -2,7 +2,8 @@
 
 - `common`: what every loop does. The step plan, the optimizer's parameter groups, the per-step scheduler, reading
   micro-batches and accumulation windows off a row stream, and the clipped optimizer step.
-- `head`: the move-head (arm S1) micro and window steps of `model.policy_head.joint.train_loop`.
+- `head`: the move-head (arm S1, dropped 2026-12-10) micro and window steps of `model.policy_head.joint.train_loop`.
+- `task`: the micro and window steps of `model.encoder.task.train_loop`, whose text-only form `model.train.masked` runs.
 - `lm`: the language-model pieces of the reference trainer `model.train.harness`.
 
 The standalone loops (`joint.train_loop`, `harness.train`) and the plan of `model.train.run` call these functions,

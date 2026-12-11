@@ -7,9 +7,10 @@ providers are optional.
 
 ## Install a release
 
-Download an installer from the [Releases page](https://github.com/Quitetall/KnightLM/releases).
-The latest, `v0.1.0-prealpha.4`, has a Linux `.AppImage`, `.deb` and `.rpm` and a Windows
-`-setup.exe` and `.msi`. There is no macOS build (GitHub assigned no macOS runner); build from
+Download an installer from the newest **RustyBrickChess** entry on the
+[Releases page](https://github.com/Quitetall/KnightLM/releases) (the entry marked "Latest" is a model, not the app).
+Each has a Linux `.AppImage`, `.deb` and `.rpm`, a Windows `-setup.exe` and `.msi`, and
+`rusty-brick-chess-web-linux-x64.tar.gz`, the web server without the desktop window. There is no macOS build (GitHub assigned no macOS runner); build from
 source on a Mac. The installers are not code-signed (Windows SmartScreen warns: "More info > Run
 anyway"). Only Linux has been run by hand. Linux: `chmod +x` the AppImage and run it, or install
 the `.deb`/`.rpm`. How releases are made: [releasing](releasing.md).
@@ -144,7 +145,7 @@ All optional.
 | `STOCKFISH_PATH` | engine to use. Unset: the Stockfish bundled with the desktop installers (`engine/stockfish`), then `stockfish` on `PATH` (desktop shell only); with none, analysis answers "No chess engine found" and the rest of the app works. A path saved in Settings or chosen from the File menu overrides all of these. |
 | `MODEL_URL` | optional default chat endpoint; a provider configured in Settings can also supply the Assistant model |
 | `RBC_KNIGHTLM_PYTHON` | the model's Python: used as is (3.10 or newer), nothing downloaded; see [Playing an AI](models.md#playing-an-ai-one-click-opponent) |
-| `RBC_KNIGHTLM_SERVE_URL` | endpoint the KnightLM server preset points at (default `http://127.0.0.1:8000/v1`) |
+| `RBC_KNIGHTLM_SERVE_URL` | endpoint the KnightLM server preset points at (default `http://127.0.0.1:8000/v1/move`) |
 | `RBC_MODEL_CODE` | where the model server's Python code is found |
 | `RBC_LAMU_BIN`, `RBC_LAMU_PORT` | optional LAMU integration, below |
 
@@ -154,15 +155,15 @@ More switches (test bot seed, fake model server, desktop token and port) are lis
 
 ## Play a local model through LAMU
 
-RBC serves the chess UI with the AI runtime offline. Open **Play**, choose an
-**Opponent model**, and click **Start game**. You play White. Drag a piece or
+RBC serves the chess UI with the AI runtime offline. Open **Play**, choose
+**An AI model** and then a model, pick a colour and press **Play**. Drag a piece or
 click its source and destination squares. RBC asks the model for a reply and
 checks it against the current position before adding it to the game.
 
-KnightLM is available in the picker immediately. Play discovers other local
-models when it opens. **Play a game** in Assistant opens this same screen.
+KnightLM is in the list immediately. **Find local models** adds the others on this
+computer. **Play a game** in Assistant opens this same screen.
 
-For LAMU opponents, **Start game** loads the selected model and waits until
+For LAMU opponents, **Play** loads the selected model and waits until
 it is ready. You can also use **Load model** and **Unload model** directly from
 Play on the machine running RBC. An explicit load may evict other models
 from the same LAMU service to make room. RBC asks for an 8,192-token context
@@ -195,7 +196,7 @@ shortcut or selecting KnightLM in Play. [KnightLM model map](../model/README.md)
 ## The tabs
 
 The sidebar has Home, Play, Train, Workbench and Settings (`frontend/src/model.rs`). Train opens
-Puzzles, Openings, Study and Practice; Workbench opens Analysis, Database (shown as Library),
+Puzzles, Openings, Study and Practice; Workbench opens Game review, Analysis, Database (shown as Library),
 Engines, Tournaments, Assistant, Compare and Stats. A few things that are easy to miss:
 
 - **Keyboard.** `/` or Ctrl+K opens the command bar: go to a page, change the look, or type a

@@ -1,15 +1,18 @@
 # Documentation
 
-RustyBrickChess (RBC) is the open-source chess workstation. KnightLM is the ML path: corpus,
-tokenizer, encoder, training, evaluation and serving. They meet at [the seam](model/seam.md).
+RustyBrickChess (RBC) is the open-source chess workstation. KnightLM is one
+small language model that learns to play chess and to talk about it. They meet at [the seam](model/seam.md).
 
 | I want to… | Start here |
 | --- | --- |
 | Install RBC or open the app | [Running RBC](app/running.md) |
 | Contribute: set up, pick a path, find work, open a pull request | [CONTRIBUTING](../CONTRIBUTING.md) |
 | See what comes next | [App and model roadmap](../apps/rusty-brick-chess/ROADMAP.md) |
-| Learn how KnightLM fits together | [Model map and reading order](model/README.md), [glossary](model/training-glossary.md) |
-| Train, evaluate or serve KnightLM | [training gate](model/training-gate.md), [serving](model/serving.md), [scorecard](model/scorecard.md) |
+| Understand KnightLM and where it is going | [One model](model/one-model.md), then the [glossary](model/training-glossary.md) |
+| Add a training experiment | [Add an experiment](../CONTRIBUTING.md#add-an-experiment), [arms](../arms/README.md) |
+| Find a model package or command | [Model map and reading order](model/README.md) |
+| Evaluate or serve a checkpoint | [scorecard](model/scorecard.md), [serving](model/serving.md) |
+| See what trained before, and what it cost | [training gate](model/training-gate.md) |
 
 ## App reference
 
@@ -25,6 +28,9 @@ tokenizer, encoder, training, evaluation and serving. They meet at [the seam](mo
 - [Burn and SmolVLM study](model/trackb-smolvlm-study.md) tracks backend parity. [Scaffold verification](model/history/verification.md) records the original fixture checks.
 
 ## OpenWarrant records
+
+You can ignore these folders unless you work on a ticket or a signed decision. [`ROADMAP.md`](ROADMAP.md) in this folder is
+their generated index, not the project roadmap.
 
 | Path | Contents |
 | --- | --- |

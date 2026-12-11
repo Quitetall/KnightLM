@@ -6,6 +6,9 @@ those govern. The implemented parts are marked **Implemented**; the rest is
 **Spec only**. The owner's decisions on the former open questions are recorded
 in section 8 and applied below.
 
+Since 2026-12-10 the owner also wants the app to be able to pass engine lines to the model in coach mode, as data
+([one model](one-model.md)). That is not implemented or specified here yet.
+
 ## 1. Context rule
 
 The chess state is always one fresh `ContextPacket` (contracts.md). There is no

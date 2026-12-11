@@ -1,5 +1,7 @@
 # Track B — SmolVLM architecture study (Burn-native admission)
 
+History: a study of running SmolVLM in Rust (Burn). It is not part of the [current design](one-model.md).
+
 ## Pinned reference
 
 - Base model: `HuggingFaceTB/SmolVLM-500M-Instruct` (revision pinned by the
