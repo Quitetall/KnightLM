@@ -2,6 +2,23 @@
 
 use rbc_db::Db;
 
+/// A directory of this test's own, removed when the test ends however it ends.
+struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("rbc-db-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[test]
 fn a_strict_import_with_one_illegal_game_stores_nothing() {
     let db = Db::open_memory().expect("db");
@@ -30,12 +47,8 @@ fn a_lenient_import_keeps_the_legal_games() {
 
 #[test]
 fn migrations_reach_the_current_version_and_reopening_runs_none_again() {
-    let dir = std::path::PathBuf::from(format!(
-        "/tmp/knightlm-rbcdb-test/migrate-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("m.db");
+    let scratch = Scratch::new("migrate");
+    let path = scratch.0.join("m.db");
     let path = path.to_str().unwrap();
     {
         let db = Db::open(path).expect("first open");
@@ -53,8 +66,6 @@ fn migrations_reach_the_current_version_and_reopening_runs_none_again() {
         )
         .unwrap();
     assert_eq!(version, rbc_db::SCHEMA_VERSION.to_string());
-    drop(db);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -121,6 +132,39 @@ fn a_failed_annotation_replace_keeps_the_old_annotation() {
     let kept = db.annotations(id).unwrap();
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].comment.as_deref(), Some("first"));
+}
+
+/// A file that cannot be made ready must not become the open database.
+#[test]
+fn a_failed_switch_keeps_the_open_database() {
+    let scratch = Scratch::new("switch");
+    let path = scratch.0.join("other.db");
+    {
+        let other = Db::open(path.to_str().unwrap()).unwrap();
+        other
+            .connection_for_test()
+            .execute_batch(
+                "DELETE FROM puzzles;
+                 CREATE TRIGGER refuse BEFORE INSERT ON puzzles
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+            )
+            .unwrap();
+    }
+    let db = Db::open_memory().unwrap();
+    db.set_setting("here", "yes").unwrap();
+    assert!(db.switch_to(&path).is_err());
+    assert_eq!(db.setting("here").unwrap().as_deref(), Some("yes"));
+    assert_eq!(db.path(), "");
+
+    let good = scratch.0.join("good.db");
+    let clone = db.clone();
+    db.switch_to(&good).unwrap();
+    assert_eq!(clone.setting("here").unwrap(), None);
+    assert_eq!(
+        std::fs::canonicalize(clone.path()).unwrap(),
+        std::fs::canonicalize(&good).unwrap()
+    );
+    assert!(clone.next_puzzle(None, None).unwrap().is_some());
 }
 
 /// A function in this crate that writes more than once does it in one

@@ -51,7 +51,7 @@ pub use repertoire::{Repertoire, RepertoireCard};
 
 use migrate::*;
 use positions::*;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use tree::*;
 
 const SCHEMA: &str = r#"
@@ -346,32 +346,26 @@ pub struct AnnotationInput {
 #[derive(Clone)]
 pub struct Db {
     conn: Arc<Mutex<Connection>>,
-    path: Arc<Mutex<std::path::PathBuf>>,
 }
 
 impl Db {
     pub fn open(path: &str) -> Result<Self> {
-        let conn = Connection::open(path).with_context(|| format!("open {path}"))?;
+        Self::open_file(std::path::Path::new(path))
+    }
+
+    fn open_file(path: &std::path::Path) -> Result<Self> {
+        let conn = Connection::open(path).with_context(|| format!("open {}", path.display()))?;
         conn.execute_batch(SCHEMA).context("create schema")?;
         migrate(&conn)?;
         let db = Self {
             conn: Arc::new(Mutex::new(conn)),
-            path: Arc::new(Mutex::new(std::path::PathBuf::from(path))),
         };
         db.seed_puzzles()?;
         Ok(db)
     }
 
     pub fn open_memory() -> Result<Self> {
-        let conn = Connection::open_in_memory()?;
-        conn.execute_batch(SCHEMA)?;
-        migrate(&conn)?;
-        let db = Self {
-            conn: Arc::new(Mutex::new(conn)),
-            path: Arc::new(Mutex::new(std::path::PathBuf::from(":memory:"))),
-        };
-        db.seed_puzzles()?;
-        Ok(db)
+        Self::open(":memory:")
     }
 
     /// The connection, and the only place that locks it.
@@ -394,24 +388,18 @@ impl Db {
         })
     }
 
-    /// The database file this handle currently points at.
+    /// The database file this handle currently points at, or nothing for one
+    /// held in memory.
     pub fn path(&self) -> String {
-        self.path
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .display()
-            .to_string()
+        self.conn().path().unwrap_or_default().to_owned()
     }
 
     /// Switch this handle (and every clone of it) to another SQLite file,
-    /// creating and migrating it when needed.
+    /// creating and migrating it when needed. A file that cannot be made ready
+    /// leaves the handle where it was.
     pub fn switch_to(&self, path: &std::path::Path) -> Result<()> {
-        let conn = Connection::open(path).with_context(|| format!("open {}", path.display()))?;
-        conn.execute_batch(SCHEMA).context("create schema")?;
-        migrate(&conn)?;
-        *self.conn() = conn;
-        *self.path.lock().unwrap_or_else(PoisonError::into_inner) = path.to_path_buf();
-        self.seed_puzzles()?;
+        let ready = Self::open_file(path)?;
+        std::mem::swap(&mut *self.conn(), &mut *ready.conn());
         Ok(())
     }
 
