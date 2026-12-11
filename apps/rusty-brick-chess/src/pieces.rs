@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 
 pub const CODES: [&str; 12] = ["K", "Q", "R", "B", "N", "P", "k", "q", "r", "b", "n", "p"];
 const MAX_SVG: usize = 512 * 1024;
+/// The request body limit of a piece-set upload: every piece at its largest,
+/// doubled for the escaping of SVG text in JSON.
+pub const UPLOAD_BODY_LIMIT: usize = 2 * CODES.len() * MAX_SVG + 64 * 1024;
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct PieceSet {

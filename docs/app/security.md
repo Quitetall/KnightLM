@@ -10,8 +10,8 @@ unverified rather than as done.
 memory, is used only to build the `Authorization` header, and is never written
 through `set_setting`, never stored in a table, and never placed in a stored
 turn. Audited by reading every `set_setting` call site and every table that
-could hold one; the only `token` in `rbc-db` is an SAN token in
-`update_moves`.
+could hold one; the only `token` in `rbc-db` is a move token in the puzzle
+import.
 
 **A key does not leak through errors.** The provider's error type carries a
 code, a message, a retryable flag and the provider's own code — never the key.

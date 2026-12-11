@@ -303,7 +303,7 @@ async fn run_ai_turn(
             session.token_budget.unwrap_or(0)
         )));
     }
-    let settings = crate::api::effective(&state);
+    let settings = crate::api::effective(&state).await?;
     let mut model: ModelRef = serde_json::from_str(&session.model_json)
         .unwrap_or_else(|_| ModelRef::new("openai_compatible", "knightlm"));
     if let Some(id) = body

@@ -168,3 +168,20 @@ async fn mistakes_are_your_moves_from_kept_reviews() {
             .starts_with("rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w")
     );
 }
+
+/// Openings and recent games come from your newest games, but the record
+/// counts every one.
+#[tokio::test]
+async fn your_record_counts_every_game() {
+    let state = state();
+    let game = |result: &str| {
+        format!("[White \"You\"]\n[Black \"Bob\"]\n[Result \"{result}\"]\n\n1. e4 e5 {result}\n\n")
+    };
+    let pgn = game("1-0").repeat(400) + &game("0-1").repeat(200);
+    assert_eq!(state.db.import_pgn(&pgn, None).unwrap().len(), 600);
+    let got = you(&state).await;
+    assert_eq!(
+        (&got["wins"], &got["draws"], &got["losses"]),
+        (&json!(400), &json!(0), &json!(200))
+    );
+}

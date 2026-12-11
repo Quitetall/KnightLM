@@ -556,9 +556,9 @@ fn open_pgn(app: &AppHandle) {
     }
 }
 
-/// The largest request the import route reads. The server drops the connection
-/// on a longer one, so the file is refused here, where it can be explained.
-const PGN_IMPORT_LIMIT: u64 = 2 * 1024 * 1024;
+/// The largest request the import route reads. The server refuses a longer
+/// one, so the file is refused here, where it can be explained.
+const PGN_IMPORT_LIMIT: u64 = rusty_brick_chess::api::PGN_IMPORT_LIMIT as u64;
 
 /// The import request for a PGN file. What counts against the limit is the
 /// request, where each quote and line break of the file takes two bytes.
@@ -623,8 +623,7 @@ fn database_target(db_dir: &Path, picked: &Path) -> Result<(String, PathBuf), St
         .and_then(|stem| stem.to_str())
         .map(str::trim)
         .unwrap_or_default();
-    let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ' ');
-    if name.is_empty() || !name.chars().all(allowed) {
+    if !rusty_brick_chess::api::database_name_ok(name) {
         return Err("database names may use letters, digits, spaces, '-' and '_'".into());
     }
     Ok((name.to_owned(), db_dir.join(format!("{name}.db"))))
