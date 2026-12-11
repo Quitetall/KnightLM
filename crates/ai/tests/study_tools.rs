@@ -4,6 +4,7 @@
 use rbc_ai::agent::ToolHost;
 use rbc_ai::board::BoardWriteHost;
 use rbc_ai::protocol::{ToolCall, ToolResult, result_code};
+use rbc_ai::reads::ReadHost;
 
 const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
@@ -31,7 +32,7 @@ fn a_study_is_authored_end_to_end_over_the_tools() {
     let first = call(
         &mut host,
         "add_chapter",
-        serde_json::json!({"study_id": study_id, "title": "Morphy", "start_fen": START}),
+        serde_json::json!({"study_id": study_id, "title": "Morphy", "fen": START}),
     );
     assert!(first.ok, "{}", first.summary);
     let first_chapter = data(&first)["chapter_id"]
@@ -42,7 +43,7 @@ fn a_study_is_authored_end_to_end_over_the_tools() {
     let second = call(
         &mut host,
         "add_chapter",
-        serde_json::json!({"study_id": study_id, "title": "Berlin", "start_fen": START}),
+        serde_json::json!({"study_id": study_id, "title": "Berlin", "fen": START}),
     );
     assert!(second.ok, "{}", second.summary);
 
@@ -122,7 +123,7 @@ fn publishing_a_study_closes_it_to_further_writes() {
     call(
         &mut host,
         "add_chapter",
-        serde_json::json!({"study_id": study_id, "title": "One", "start_fen": START}),
+        serde_json::json!({"study_id": study_id, "title": "One", "fen": START}),
     );
 
     let published = call(
@@ -137,7 +138,7 @@ fn publishing_a_study_closes_it_to_further_writes() {
     for (name, arguments) in [
         (
             "add_chapter",
-            serde_json::json!({"study_id": study_id, "title": "Two", "start_fen": START}),
+            serde_json::json!({"study_id": study_id, "title": "Two", "fen": START}),
         ),
         (
             "write_study_text",
@@ -147,7 +148,10 @@ fn publishing_a_study_closes_it_to_further_writes() {
             "reorder_chapters",
             serde_json::json!({"study_id": study_id, "chapter_ids": []}),
         ),
-        ("publish_study", serde_json::json!({"study_id": study_id})),
+        (
+            "publish_study",
+            serde_json::json!({"study_id": study_id, "expected_version": 2}),
+        ),
     ] {
         let refusal = call(&mut host, name, arguments);
         assert!(!refusal.ok, "{name} must be refused on a published study");
@@ -180,27 +184,103 @@ fn a_study_write_needs_an_id_and_a_title() {
 }
 
 #[test]
-fn every_study_tool_the_registry_advertises_is_implemented() {
-    // A tool in tools/list that answers "no tool called" is worse than one that
-    // is absent: a client has no way to tell before it tries.
+fn every_advertised_tool_is_answered_and_takes_what_its_schema_declares() {
+    // A tool in tools/list that answers "no tool called", or that does not know
+    // one of its own arguments, is worse than one that is absent: a client has
+    // no way to tell before it tries.
     let db = rbc_db::Db::open_memory().expect("db");
-    let mut host = BoardWriteHost::new(&db, "test");
-    let registry = rbc_ai::tools::ToolRegistry::builtin();
-    for spec in registry.iter() {
-        if !matches!(spec.effects, rbc_ai::tools::ToolEffect::SessionWrite) {
+    let mut boards = BoardWriteHost::new(&db, "test");
+    let mut reads = ReadHost::new(&db);
+    for spec in rbc_ai::tools::ToolRegistry::builtin().iter() {
+        // The app answers this one itself, from its approval queue.
+        if spec.name == "approval_status" {
             continue;
         }
-        let result = ToolHost::call(
-            &mut host,
-            &ToolCall::new("c1", spec.name.clone(), serde_json::json!({})),
-        );
-        assert_ne!(
-            result.code,
-            result_code::NOT_FOUND,
-            "{} is advertised but unimplemented",
-            spec.name
-        );
+        let every_argument: serde_json::Map<String, serde_json::Value> =
+            spec.parameters["properties"]
+                .as_object()
+                .expect("properties")
+                .iter()
+                .map(|(name, property)| {
+                    let sample = match property["type"].as_str() {
+                        Some("integer") => serde_json::json!(1),
+                        Some("array") => serde_json::json!(["x"]),
+                        _ => serde_json::json!("x"),
+                    };
+                    (name.clone(), sample)
+                })
+                .collect();
+        let call = ToolCall::new("c1", spec.name.clone(), every_argument.into());
+        let result = if boards.serves(&spec.name) {
+            boards.call(&call)
+        } else {
+            reads.call(&call)
+        };
+        for broken in ["no tool called", "invalid arguments"] {
+            assert!(
+                !result.summary.starts_with(broken),
+                "{}: {}",
+                spec.name,
+                result.summary
+            );
+        }
     }
+}
+
+#[test]
+fn a_chapter_starts_from_the_position_it_was_given() {
+    let db = rbc_db::Db::open_memory().expect("db");
+    let mut host = BoardWriteHost::new(&db, "test");
+    let created = call(
+        &mut host,
+        "create_study",
+        serde_json::json!({"title": "Endgames"}),
+    );
+    let study_id = data(&created)["study_id"].as_str().expect("id").to_string();
+    let mut add = |fen: &str| {
+        call(
+            &mut host,
+            "add_chapter",
+            serde_json::json!({"study_id": study_id, "title": "One", "fen": fen}),
+        )
+    };
+    let start_of = |result: &ToolResult| {
+        let board = data(result)["board_id"]
+            .as_str()
+            .expect("board")
+            .to_string();
+        db.board(&board).expect("board").expect("row").start_fen
+    };
+
+    let endgame = "8/8/8/4k3/8/8/4P3/4K3 w - - 0 1";
+    assert_eq!(start_of(&add(endgame)), endgame);
+    assert_eq!(start_of(&add("")), START, "an empty fen is no fen");
+    let refused = add("not a position");
+    assert_eq!(refused.code, result_code::INVALID_ARGUMENTS);
+    assert_eq!(db.chapters(&study_id).expect("chapters").len(), 2);
+}
+
+#[test]
+fn publishing_a_version_that_moved_on_is_a_conflict() {
+    let db = rbc_db::Db::open_memory().expect("db");
+    let mut host = BoardWriteHost::new(&db, "test");
+    let created = call(
+        &mut host,
+        "create_study",
+        serde_json::json!({"title": "Draft"}),
+    );
+    let study_id = data(&created)["study_id"].as_str().expect("id").to_string();
+    let listed = call(&mut host, "list_studies", serde_json::json!({}));
+    assert_eq!(data(&listed)[0]["current_version"], serde_json::json!(1));
+
+    let stale = call(
+        &mut host,
+        "publish_study",
+        serde_json::json!({"study_id": study_id, "expected_version": 7}),
+    );
+    assert_eq!(stale.code, result_code::CONFLICT, "{}", stale.summary);
+    let study = db.study(&study_id).expect("study").expect("row");
+    assert_eq!(study.lifecycle, "draft", "nothing was published");
 }
 
 #[test]
@@ -220,7 +300,7 @@ fn a_locked_study_refuses_a_tool_write() {
     let refusal = call(
         &mut host,
         "add_chapter",
-        serde_json::json!({"study_id": study_id, "title": "Nope", "start_fen": START}),
+        serde_json::json!({"study_id": study_id, "title": "Nope", "fen": START}),
     );
     assert!(!refusal.ok, "a locked study takes no new chapter");
     assert_eq!(refusal.code, result_code::CONFLICT);
@@ -235,7 +315,7 @@ fn a_locked_study_refuses_a_tool_write() {
     let allowed = call(
         &mut host,
         "add_chapter",
-        serde_json::json!({"study_id": study_id, "title": "Now yes", "start_fen": START}),
+        serde_json::json!({"study_id": study_id, "title": "Now yes", "fen": START}),
     );
     assert!(allowed.ok, "{}", allowed.summary);
 }

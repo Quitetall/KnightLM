@@ -108,7 +108,7 @@ fn an_approved_study_write_then_applies() {
         &ToolCall::new(
             "c2",
             "add_chapter",
-            serde_json::json!({"study_id": study_id, "title": "From an approval", "start_fen": START}),
+            serde_json::json!({"study_id": study_id, "title": "From an approval", "fen": START}),
         ),
     );
     assert!(chapter.ok, "{}", chapter.summary);

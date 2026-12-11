@@ -242,6 +242,39 @@ fn write_tools_annotate_replaces_the_same_ply() {
 }
 
 #[test]
+fn write_tools_refuse_numbers_that_do_not_fit_instead_of_wrapping_them() {
+    let (db, board) = setup();
+    let mut host = BoardWriteHost::new(&db, "test");
+    let first = host.call(&call(
+        "annotate",
+        edit_args(&board, serde_json::json!({"ply": 0, "comment": "first"})),
+    ));
+    assert!(first.ok, "{first:?}");
+    let board = fresh(&db, &board);
+
+    // 2^32 would wrap to the first move and replace its note.
+    let wrapped = host.call(&call(
+        "annotate",
+        edit_args(
+            &board,
+            serde_json::json!({"ply": 4_294_967_296_u64, "comment": "wrapped"}),
+        ),
+    ));
+    assert_eq!(wrapped.code, result_code::INVALID_ARGUMENTS);
+
+    // An unreadable revision must not mean "whatever is current".
+    let mut args = move_args(&board, "e4");
+    args["expected_revision"] = serde_json::json!(u64::MAX);
+    let unpinned = host.call(&call("play_move", args));
+    assert_eq!(unpinned.code, result_code::INVALID_ARGUMENTS);
+
+    let content = content_of(&db, &board);
+    assert_eq!(content.annotations.len(), 1);
+    assert_eq!(content.annotations[0].comment.as_deref(), Some("first"));
+    assert_eq!(fresh(&db, &board).revision, board.revision);
+}
+
+#[test]
 fn write_tools_annotate_needs_a_nag_or_a_comment() {
     let (db, board) = setup();
     let mut host = BoardWriteHost::new(&db, "test");
@@ -387,15 +420,64 @@ fn write_tools_get_board_reports_revision_and_mutability() {
 }
 
 #[test]
+fn write_tools_get_board_reads_the_position_and_the_content() {
+    let (db, board) = setup();
+    let mut host = BoardWriteHost::new(&db, "test");
+    host.call(&call("play_move", move_args(&board, "e4")));
+    let board = fresh(&db, &board);
+    host.call(&call(
+        "draw_arrow",
+        edit_args(&board, serde_json::json!({"from": "e7", "to": "e5"})),
+    ));
+    let board = fresh(&db, &board);
+    host.call(&call(
+        "write_note",
+        edit_args(&board, serde_json::json!({"markdown": "a plan"})),
+    ));
+
+    let result = host.call(&call(
+        "get_board",
+        serde_json::json!({"board_id": board.id}),
+    ));
+    let data = result.data.as_ref().expect("data");
+    assert_eq!(
+        data["fen"],
+        "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"
+    );
+    assert_eq!(data["turn"], "black");
+    assert_eq!(data["moves"], serde_json::json!(["e4"]));
+    assert_eq!(
+        data["arrows"],
+        serde_json::json!([{"from": "e7", "to": "e5", "color": "green"}])
+    );
+    assert_eq!(data["notes_md"], "a plan");
+}
+
+#[test]
+fn write_tools_do_not_blame_the_move_for_a_board_that_cannot_be_read() {
+    let (db, board) = setup();
+    db.update_board_content(&board.id, 1, r#"{"moves":["Qh9"]}"#, None)
+        .expect("a corrupt list");
+    let board = fresh(&db, &board);
+    let mut host = BoardWriteHost::new(&db, "test");
+
+    let result = host.call(&call("play_move", move_args(&board, "e4")));
+
+    assert_eq!(result.code, result_code::INTERNAL, "{}", result.summary);
+}
+
+#[test]
 fn write_tools_refuse_an_unknown_board_and_an_unknown_tool() {
     let (db, _board) = setup();
     let mut host = BoardWriteHost::new(&db, "test");
 
-    let missing = host.call(&call(
-        "get_board",
-        serde_json::json!({"board_id": "no-such-board"}),
-    ));
-    assert_eq!(missing.code, result_code::NOT_FOUND);
+    for tool in ["get_board", "copy_board", "lock_board"] {
+        let missing = host.call(&call(
+            tool,
+            serde_json::json!({"board_id": "no-such-board"}),
+        ));
+        assert_eq!(missing.code, result_code::NOT_FOUND, "{tool}");
+    }
 
     let unknown = host.call(&call("summon_dragon", serde_json::json!({})));
     assert_eq!(unknown.code, result_code::NOT_FOUND);
