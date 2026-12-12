@@ -84,8 +84,8 @@ pub use studies::{
 };
 pub use tournaments::{
     CreateTournament, LeaderboardRow, ModelMetrics, ScheduledTournament, StandingRow, StartedGame,
-    TournamentDetail, TournamentGame, TournamentRound, TournamentRow, TournamentSchedule,
-    TournamentStep,
+    TournamentBudget, TournamentDetail, TournamentEntrant, TournamentGame, TournamentMatch,
+    TournamentRound, TournamentRow, TournamentSchedule, TournamentStep,
 };
 pub use training::{
     AttemptsQuery, CardReview, Imported, NewRepertoire, Puzzle, PuzzleAttempt, PuzzleCsv,

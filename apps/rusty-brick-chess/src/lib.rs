@@ -234,6 +234,7 @@ pub fn router(state: api::AppState) -> Router {
             get(domain_api::list_matches).post(domain_api::create_match),
         )
         .route("/api/ai/ratings", get(domain_api::list_ratings))
+        .route("/api/ai/ratings/rebuild", post(domain_api::rebuild_ratings))
         .route("/api/ai/metrics", get(domain_api::list_metrics))
         .route(
             "/api/ai/tournaments",

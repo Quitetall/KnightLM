@@ -214,17 +214,28 @@ pub fn tournaments(ctx: AppState) -> impl IntoView {
                                     let name = tour_name.get_untracked();
                                     let name = if name.trim().is_empty() { "Tournament".to_string() } else { name };
                                     let format = tour_format.get_untracked();
-                                    let competitors: Vec<String> = tour_competitors
+                                    let competitors: Vec<rbc_wire::SeatRef> = tour_competitors
                                         .get_untracked()
                                         .split(',')
                                         .map(str::trim)
                                         .filter(|c| !c.is_empty())
-                                        .map(str::to_string)
+                                        .map(|c| {
+                                            let (provider, model) = c.rsplit_once('/').unwrap_or(("local", c));
+                                            rbc_wire::SeatRef { provider: provider.into(), model: model.into() }
+                                        })
                                         .collect();
                                     let log = tour_log;
+                                    let body = rbc_wire::CreateTournament {
+                                        name: name.clone(),
+                                        format: format.clone(),
+                                        rounds: None,
+                                        competitors,
+                                        concurrency: None,
+                                        max_tokens: None,
+                                    };
                                     // Outlives the view: a write is finished even if the view closes.
                                     spawn_detached(async move {
-                                        match ai_api::create_tournament(&name, &format, &competitors).await {
+                                        match ai_api::create_tournament(&body).await {
                                             Ok(created) => {
                                                 reload_tournaments();
                                                 tournament_id.set(Some(created.id));

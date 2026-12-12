@@ -268,19 +268,8 @@ pub async fn list_tournaments() -> Result<Vec<TournamentRow>, String> {
     get("/api/ai/tournaments").json().await
 }
 
-pub async fn create_tournament(
-    name: &str,
-    format: &str,
-    competitors: &[String],
-) -> Result<TournamentRow, String> {
-    let body = CreateTournament {
-        name: name.into(),
-        format: format.into(),
-        rounds: None,
-        competitors: competitors.to_vec(),
-        concurrency: None,
-    };
-    post("/api/ai/tournaments", &body).json().await
+pub async fn create_tournament(body: &CreateTournament) -> Result<TournamentRow, String> {
+    post("/api/ai/tournaments", body).json().await
 }
 
 /// Post to a tournament sub-route: `step`, `pause` or `resume`.
