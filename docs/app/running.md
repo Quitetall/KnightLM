@@ -211,6 +211,17 @@ Engines, Tournaments, Assistant, Compare and Stats. A few things that are easy t
   their position. **Practise this line** asks you for the study's moves.
 - **Colours.** Settings → Highlight and arrow colours changes the last-move, selection, premove
   and check highlights and the four arrow brushes for every look.
+- **Tournaments.** Tick at least two models (the list Play offers: the test bot, KnightLM,
+  LAMU, the default endpoint, local and registered models), pick a format, and optionally Swiss
+  rounds, games at once and a token cap. **Run** plays it on the server, with the window closed
+  too; **Pause** stops it at the next move, and **Step** then plays one move per game by hand.
+  A model that gives no legal move loses its game; one whose provider fails forfeits it, and that
+  game is not rated. The tournament pauses when it reaches its token cap, and after a restart it
+  comes back paused. Each pairing opens its game in Play.
+- **Leaderboard.** When a round ends its games are rated (Glicko-2). The leaderboard shows rating,
+  RD, the change of the last period, games, legal-move rate, retried moves, errors, latency and
+  time, lists models that played without a rating, exports CSV or JSON, and **Recompute ratings**
+  works every rating out again from the rated games.
 
 ## Other commands
 

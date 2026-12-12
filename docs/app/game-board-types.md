@@ -20,7 +20,7 @@ Do not add a new struct that holds `initial_fen` plus a move list.
 | `ai::reads::GameSample` | ai `reads.rs` | trait result | read-seam result type with `year` and moves; not serialized |
 | `ai::tournament::Game` | ai `tournament.rs` | pairing | white/black/outcome inside a `Round`; serialized in tournament storage |
 | `ai::glicko::Game` | ai `glicko.rs` | rating input | one game from one player's side (opponent rating, score) |
-| `ai::ratings::RatingGame` | ai `ratings.rs` | staging input | period, colours, kind, score for the pool |
+| `ai::ratings::RatingGame` | ai `ratings.rs` | staging input | colours, kind, score for the pool; the period is given where it is staged |
 | `rbc_db::rating::RatedGame` | rbc-db `rating.rs` | DB row | per-competitor ledger row |
 | `brick_chess_analysis::GameReport` | brick-chess-analysis | report | analysis output |
 
