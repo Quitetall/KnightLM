@@ -1,13 +1,15 @@
 // Compare: pick two studies, see the scope chip, read and filter the diff rows,
-// step both boards, export, see a completed chapter's badge, hand the
-// comparison to the Assistant, and clear it.
+// open a chapter to read what changed in it, step both boards, export Markdown
+// and JSON, see a completed chapter's badge, open a row from the keyboard, hand
+// the comparison to the Assistant, and clear it.
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-withBrowser(async ({ evaluate, click, clickText, view, open }) => {
-  // One chapter each with different moves, so the first diff row has two real
-  // positions and the ply control has somewhere to go. The titles carry a
-  // timestamp because a run may add to a database that holds earlier pairs.
+withBrowser(async ({ command, evaluate, click, clickText, view, open }) => {
+  // One chapter each with different moves, notes and comments, so the first
+  // diff row has two real positions, the ply control has somewhere to go and
+  // the open chapter has something to say. The titles carry a timestamp
+  // because a run may add to a database that holds earlier pairs.
   const stamp = Date.now().toString().slice(-6);
   const left = "Left " + stamp;
   const right = "Right " + stamp;
@@ -16,15 +18,16 @@ withBrowser(async ({ evaluate, click, clickText, view, open }) => {
   await view("home");
   assert.ok(await evaluate(`(async () => {
     const post = async (path, body) => (await fetch(path, {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)})).json();
-    const seed = async (title, moves) => {
+    const seed = async (title, moves, notes_md, annotations) => {
       const study = await post("/api/studies", {title});
-      const chapter = await post("/api/studies/" + study.id + "/chapters", {title: "Openings"});
+      const chapter = await post("/api/studies/" + study.id + "/chapters", {title: "Openings", notes_md});
       const board = await (await fetch("/api/boards/" + chapter.board.id)).json();
       const put = await fetch("/api/boards/" + chapter.board.id, {method: "PUT", headers: {"content-type": "application/json"},
-        body: JSON.stringify({expected_revision: board.revision, content_json: JSON.stringify({moves, arrows: [], circles: [], notes_md: ""})})});
+        body: JSON.stringify({expected_revision: board.revision, content_json: JSON.stringify({moves, annotations, arrows: [], circles: [], notes_md: ""})})});
       return put.ok;
     };
-    return await seed(${JSON.stringify(left)}, ["e4", "e5"]) && await seed(${JSON.stringify(right)}, ["e4", "e5", "Nf3"]);
+    return await seed(${JSON.stringify(left)}, ["e4", "e5"], "Old plan", [])
+      && await seed(${JSON.stringify(right)}, ["e4", "e5", "Nf3"], "New plan", [{ply: 2, comment: "Develops the knight."}]);
   })()`), "the studies were not seeded");
 
   await open("workbench", "compare");
@@ -59,6 +62,20 @@ withBrowser(async ({ evaluate, click, clickText, view, open }) => {
     (rows.find(row => row.querySelector(".diff-change").textContent.trim() === "added") || rows[0]).click();
   })()`);
   await waitFor(async () => await evaluate('document.querySelectorAll(".compare-boards .compare-side").length === 2') && !!(await plyLabel()), "the two boards did not fill");
+
+  // The open chapter says what changed in it: its notes line by line, the
+  // moves after the boards part, and a comment only the right-hand side has.
+  const details = () => evaluate(`(() => {
+    const details = document.querySelector(".diff-details");
+    if (!details) return null;
+    const text = selector => [...details.querySelectorAll(selector)].map(item => item.textContent).join("\\n");
+    return {removed: text(".line-removed"), added: text(".line-added"), moves: text(".moves-added"), board: text(".diff-board-changes")};
+  })()`);
+  await waitFor(async () => {
+    const shown = await details();
+    return !!shown && shown.removed.includes("Old plan") && shown.added.includes("New plan")
+      && shown.moves.includes("Nf3") && shown.board.includes("Develops the knight.");
+  }, "the open chapter does not show its changed note, moves and added comment");
   const ply = await plyLabel();
   await waitFor(() => evaluate('document.querySelector(".ply-back")?.disabled === false'), "the boards cannot step back");
   await click(".ply-back");
@@ -73,8 +90,16 @@ withBrowser(async ({ evaluate, click, clickText, view, open }) => {
   })()`);
   await click(".compare-export");
   await waitFor(() => evaluate('window.exportedName === "diff.md" && typeof window.exported === "string"'), "Export did not save diff.md");
-  const markdown = await evaluate('(() => { HTMLAnchorElement.prototype.click = window.realClick; return window.exported; })()');
+  const markdown = await evaluate('(() => { const text = window.exported; window.exported = undefined; window.exportedName = undefined; return text; })()');
   assert.ok(markdown.includes(left) && markdown.includes(right), "the export does not name both studies");
+
+  // Export JSON beside it saves diff.json, the same comparison as data.
+  await click(".compare-export-json");
+  await waitFor(() => evaluate('window.exportedName === "diff.json" && typeof window.exported === "string"'), "Export JSON did not save diff.json");
+  const json = JSON.parse(await evaluate('(() => { HTMLAnchorElement.prototype.click = window.realClick; return window.exported; })()'));
+  assert.equal(json.left.title, left);
+  assert.equal(json.right.title, right);
+  assert.ok(json.chapters.some(chapter => (chapter.notes?.added || []).includes("New plan")), "the JSON lacks the changed note");
 
   // A completed chapter shows a badge once the comparison runs again.
   assert.ok(await evaluate(`(async () => {
@@ -86,6 +111,13 @@ withBrowser(async ({ evaluate, click, clickText, view, open }) => {
   })()`), "the chapter could not be marked done");
   await click(".compare-run");
   await waitFor(() => evaluate('document.querySelectorAll(".progress-badge").length >= 1'), "a completed chapter shows no badge");
+
+  // A row opens from the keyboard too.
+  await waitFor(() => evaluate('!document.querySelector(".diff-details")'), "the new comparison kept the old open chapter");
+  await evaluate('document.querySelector(".diff-row").focus()');
+  await command("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  await command("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  await waitFor(() => evaluate('!!document.querySelector(".diff-row.focused") && !!document.querySelector(".diff-details")'), "Enter on a row did not open it");
 
   // Ask hands the comparison to the Assistant with a question naming both studies.
   await click(".compare-ask");
