@@ -71,18 +71,34 @@ pub struct Turn {
     pub content: String,
 }
 
+/// The board a conversation reads and writes: what a write names it by.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TargetBoard {
+    pub id: String,
+    pub title: String,
+    /// The revision a write must name as `expected_revision`.
+    pub revision: i64,
+    /// `mutable`, or `locked` when writes are refused until it is copied.
+    pub mutability: String,
+}
+
 /// Everything the compiler needs.
 ///
-/// `history` is SAN from the standard initial position. When `fen` is present
-/// with a non-empty history, the FEN must match the replayed history; the
-/// position is authoritative only when no history is supplied.
+/// `history` is SAN from `start_fen`, the standard initial position when that
+/// is absent. When `fen` is present with a non-empty history, the FEN must
+/// match the replayed history; the position is authoritative only when no
+/// history is supplied.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ContextInput {
     /// Current position. `None` starts from the standard initial position and
     /// replays `history`.
     pub fen: Option<String>,
-    /// SAN moves from the standard initial position.
+    /// Where `history` starts, when not from the standard initial position.
+    /// `variant` applies to it.
+    pub start_fen: Option<String>,
+    /// SAN moves from `start_fen`.
     pub history: Vec<String>,
     /// Annotations attached to this input. Evidence annotations are merged in.
     pub annotations: Annotations,
@@ -91,8 +107,11 @@ pub struct ContextInput {
     pub mode: Mode,
     /// Seat the assistant is playing or watching, when known.
     pub side: Option<Side>,
-    /// Variant name for a FEN-only input (`standard` by default).
+    /// Variant name for a FEN-only input or a `start_fen` (`standard` by
+    /// default).
     pub variant: Option<String>,
+    /// The board the conversation works on, when it has one.
+    pub board: Option<TargetBoard>,
     pub evidence: Evidence,
 }
 

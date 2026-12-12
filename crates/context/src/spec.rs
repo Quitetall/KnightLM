@@ -20,6 +20,7 @@ pub const TOKENIZER_ESTIMATE_V1: &str = "estimate-v1";
 #[serde(rename_all = "snake_case")]
 pub enum SectionId {
     System,
+    Board,
     Position,
     Ascii,
     LegalMoves,
@@ -36,8 +37,9 @@ pub enum SectionId {
 
 impl SectionId {
     /// Fixed canonical order. No other order is ever used.
-    pub const ALL: [SectionId; 13] = [
+    pub const ALL: [SectionId; 14] = [
         SectionId::System,
+        SectionId::Board,
         SectionId::Position,
         SectionId::Ascii,
         SectionId::LegalMoves,
@@ -56,6 +58,7 @@ impl SectionId {
     pub const fn as_str(self) -> &'static str {
         match self {
             SectionId::System => "system",
+            SectionId::Board => "board",
             SectionId::Position => "position",
             SectionId::Ascii => "ascii",
             SectionId::LegalMoves => "legal_moves",
@@ -75,6 +78,7 @@ impl SectionId {
     pub const fn priority(self) -> u8 {
         match self {
             SectionId::System => 10,
+            SectionId::Board => 20,
             SectionId::Position => 30,
             SectionId::Ascii => 40,
             SectionId::LegalMoves => 50,
@@ -166,6 +170,21 @@ impl ContextSpec {
         }
     }
 
+    /// Chat as the Assistant compiles it: chat-v1 plus the board the
+    /// conversation works on and the studies being compared. A new preset
+    /// rather than a new version of chat-v1, so a turn stored under chat-v1
+    /// rebuilds under exactly the spec it was sent with.
+    pub fn chat_v2() -> Self {
+        let mut sections = Self::chat_v1().sections;
+        sections.extend([SectionId::Board, SectionId::Compare]);
+        Self {
+            id: "chat-v2".to_owned(),
+            sections,
+            compare: true,
+            ..Self::chat_v1()
+        }
+    }
+
     /// Play preset: 16k budget, legal moves required.
     pub fn play_v1() -> Self {
         Self {
@@ -225,6 +244,7 @@ impl ContextSpec {
     pub fn preset(name: &str) -> Option<Self> {
         match name {
             "chat-v1" => Some(Self::chat_v1()),
+            "chat-v2" => Some(Self::chat_v2()),
             "play-v1" => Some(Self::play_v1()),
             "rated-standard-v1" => Some(Self::rated_standard_v1()),
             "training-v1" => Some(Self::training_v1()),
