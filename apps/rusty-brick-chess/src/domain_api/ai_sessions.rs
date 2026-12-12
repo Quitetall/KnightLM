@@ -2,7 +2,7 @@ use super::*;
 use crate::api::lock;
 use rbc_wire::{
     AiSessionsQuery, AiTurnReplayed, AiTurnSent, CompileContext, ContextQuery, ContextSummary,
-    CreateAiSession, RenameAiSession, SendAiTurn, SetAiTarget,
+    CreateAiSession, RenameAiSession, SendAiTurn, SetAiBudget, SetAiTarget,
 };
 
 fn default_json_object() -> String {
@@ -71,6 +71,25 @@ pub async fn set_ai_target(
     Ok(Json(
         state
             .with_db(move |db| db.set_ai_session_target(&id, body.board_id.as_deref()))
+            .await?,
+    ))
+}
+
+/// `PUT /api/ai/sessions/{id}/budget`: the session's own token ceiling, or
+/// none.
+pub async fn set_ai_budget(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<SetAiBudget>,
+) -> Result<Json<rbc_db::AiSession>, ApiError> {
+    if body.tokens.is_some_and(|tokens| tokens <= 0) {
+        return Err(ApiError::BadRequest(
+            "a ceiling is a number of tokens above zero".into(),
+        ));
+    }
+    Ok(Json(
+        state
+            .with_db(move |db| db.set_ai_session_budget(&id, body.tokens))
             .await?,
     ))
 }
@@ -269,8 +288,9 @@ async fn run_ai_turn(
     // A session can carry its own ceiling. A spent budget refuses the turn with
     // a reason instead of half-running it.
     if !session.has_budget() {
-        return Err(ApiError::BadRequest(format!(
-            "this session has spent its {} token budget",
+        return Err(ApiError::Conflict(format!(
+            "this conversation has used {} of its {}-token ceiling; raise or clear the ceiling to send more",
+            session.tokens_used,
             session.token_budget.unwrap_or(0)
         )));
     }

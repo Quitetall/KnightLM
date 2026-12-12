@@ -36,8 +36,8 @@ pub use ai::{
     AiEvent, AiEventPayload, AiMatch, AiSession, AiSessionsQuery, AiTurn, AiTurnReplayed,
     AiTurnSent, ApprovalQueue, ApprovalRequest, ApprovalResolved, ApprovalStatus, Cancelled,
     CompileContext, ContextQuery, CreateAiSession, ErrorInfo, Origin, PermissionScope,
-    RenameAiSession, SendAiTurn, SessionMode, SetAiTarget, SetPermissions, StopReason, ToolResult,
-    Usage,
+    RenameAiSession, SendAiTurn, SessionMode, SetAiBudget, SetAiTarget, SetPermissions, StopReason,
+    ToolResult, Usage,
 };
 pub use analysis::{
     AnalyzeBody, AnalyzeReply, CloudQuery, ConsoleCommand, ConsoleOutput, ConsoleStart,

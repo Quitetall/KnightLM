@@ -165,6 +165,12 @@ impl Turn {
             in_flight.set(None);
             // The turn may have queued a write while the panel stayed open.
             approvals.refresh();
+            // What it spent counts toward the conversation's ceiling.
+            if let Ok(session) = ai_api::get_ai_session(&id).await
+                && alive.current()
+            {
+                chat.update_session(session);
+            }
             source.with_value(|held| {
                 if let Some(stream) = held {
                     stream.close();

@@ -385,3 +385,47 @@ async fn an_archived_conversation_is_listed_and_restored() {
     let (status, _) = call(&state, "POST", "/api/ai/sessions/nope/restore", None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+/// A ceiling a person sets stops a conversation that has spent it, with a
+/// reason, and clearing it lets the conversation go on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_spent_ceiling_refuses_a_send_until_it_is_cleared() {
+    let (base, _fake) = serve_fake().await;
+    let mut state = state();
+    state.model_url = Some(format!("{base}/chat/completions"));
+    let id = new_session(&state).await;
+    let budget = format!("/api/ai/sessions/{id}/budget");
+    let send = format!("/api/ai/sessions/{id}/send");
+    let message = json!({"message": "hello"});
+
+    let (status, _) = call(&state, "PUT", &budget, Some(json!({"tokens": 0}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    state.db.add_ai_session_tokens(&id, 40).unwrap();
+    let set = ok(&state, "PUT", &budget, json!({"tokens": 40})).await;
+    assert_eq!(
+        (set["token_budget"].as_i64(), set["tokens_used"].as_i64()),
+        (Some(40), Some(40))
+    );
+
+    let (status, refused) = call(&state, "POST", &send, Some(message.clone())).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(
+        refused
+            .to_string()
+            .contains("used 40 of its 40-token ceiling"),
+        "{refused}"
+    );
+    let turns = ok(
+        &state,
+        "GET",
+        &format!("/api/ai/sessions/{id}/turns"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(turns, json!([]), "a refused send stores nothing");
+
+    let cleared = ok(&state, "PUT", &budget, json!({"tokens": null})).await;
+    assert!(cleared["token_budget"].is_null());
+    let sent = ok(&state, "POST", &send, message).await;
+    assert_eq!(sent["reply"], "ok");
+}

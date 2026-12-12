@@ -451,6 +451,13 @@ pub struct SetAiTarget {
     pub board_id: Option<String>,
 }
 
+/// `PUT /api/ai/sessions/{id}/budget`: the most tokens the session may spend,
+/// or null for no ceiling of its own.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetAiBudget {
+    pub tokens: Option<i64>,
+}
+
 /// `POST /api/ai/sessions/{id}/send`: one message of a session.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SendAiTurn {

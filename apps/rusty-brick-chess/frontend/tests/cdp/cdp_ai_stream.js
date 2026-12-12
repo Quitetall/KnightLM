@@ -1,6 +1,6 @@
-// Streaming, Stop, tool cards, reasoning, Regenerate and the composer's own
-// settings. The model is scripted here, on RBC_CDP_PROVIDER_PORT (8100 by
-// default); the app's MODEL_URL must point at it.
+// Streaming, Stop, tool cards, reasoning, Regenerate, the composer's own
+// settings and the conversation's token ceiling. The model is scripted here, on
+// RBC_CDP_PROVIDER_PORT (8100 by default); the app's MODEL_URL must point at it.
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 const { withProvider, plainTurn } = require("./mock_provider");
@@ -86,6 +86,23 @@ withProvider(Number(process.env.RBC_CDP_PROVIDER_PORT || 8100), reply, () => wit
   await waitFor(done(before + 2), "Enter did not send");
   const [sent] = await fetched(sendRoute);
   assert.ok(sent?.request.model === "fixture-custom" && sent.request.temperature === 0.7, "composer settings were not sent: " + JSON.stringify(sent));
+
+  // A ceiling at what the conversation has spent stops the next send and says
+  // why; lifting it lets the conversation go on.
+  const used = await evaluate('fetch("/api/ai/sessions/" + localStorage.getItem("rbc.ai.session")).then(r => r.json()).then(s => s.tokens_used)');
+  assert.ok(used > 0, "the turns spent no tokens: " + used);
+  await waitFor(() => evaluate(`document.querySelector(".token-used")?.textContent.includes(${JSON.stringify(String(used))})`), "the tokens used are not shown");
+  await setField(".ceiling-input", String(used));
+  await press(".composer-budget button", "Set ceiling");
+  await waitFor(() => evaluate(`document.querySelector(".token-used")?.textContent.includes("of ${used}")`), "the ceiling is not shown");
+  const sends = (await fetched(sendRoute)).length;
+  await setField(".chat-input textarea", "over the ceiling");
+  await press(".chat-input button", "Send");
+  await waitFor(() => evaluate('/ceiling/.test(document.querySelector(".chat-msg.error")?.textContent || "")'), "a spent ceiling did not say why nothing was sent");
+  assert.equal((await fetched(sendRoute)).length, sends, "a message went out over the ceiling");
+  await press(".composer-budget button", "No ceiling");
+  await waitFor(() => evaluate('!/ of /.test(document.querySelector(".token-used")?.textContent || " of ")'), "lifting the ceiling did not show");
+  await setField(".chat-input textarea", "");
 
   await evaluate('document.querySelector(".composer-knightlm").click()');
   await waitFor(() => evaluate('document.querySelector(".model-override").value === "knightlm-smolvlm-500m" && document.querySelector(".composer-knightlm").getAttribute("aria-pressed") === "true"'), "the KnightLM shortcut did not choose the model");

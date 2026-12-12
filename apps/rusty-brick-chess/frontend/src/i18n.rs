@@ -2311,6 +2311,29 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Trabaja en: {title}",
     ),
     (
+        "assistant.tokens_used",
+        "Tokens used: {used}",
+        "Tokens usados: {used}",
+    ),
+    (
+        "assistant.tokens_of",
+        "Tokens used: {used} of {ceiling}",
+        "Tokens usados: {used} de {ceiling}",
+    ),
+    ("assistant.ceiling", "Token ceiling", "Límite de tokens"),
+    ("assistant.ceiling_set", "Set ceiling", "Fijar límite"),
+    ("assistant.ceiling_clear", "No ceiling", "Sin límite"),
+    (
+        "assistant.ceiling_invalid",
+        "A ceiling is a whole number of tokens above zero.",
+        "El límite es un número entero de tokens mayor que cero.",
+    ),
+    (
+        "assistant.ceiling_reached",
+        "This conversation has used {used} of its {ceiling}-token ceiling. Raise or clear the ceiling to send more.",
+        "Esta conversación ha usado {used} de su límite de {ceiling} tokens. Sube o quita el límite para seguir.",
+    ),
+    (
         "assistant.no_target",
         "Showing the Analysis position. Use “Set as AI target” on a board to let the assistant work on it.",
         "Muestra la posición de Análisis. Usa «Fijar como objetivo de la IA» en un tablero para que el asistente trabaje en él.",

@@ -44,6 +44,14 @@ pub async fn archive_ai_session(id: &str) -> Result<(), String> {
     delete(&format!("/api/ai/sessions/{id}")).done().await
 }
 
+/// Cap what a session may spend, or with `None` lift its cap.
+pub async fn set_ai_budget(id: &str, tokens: Option<i64>) -> Result<AiSession, String> {
+    let body = rbc_wire::SetAiBudget { tokens };
+    put(&format!("/api/ai/sessions/{id}/budget"), &body)
+        .json()
+        .await
+}
+
 pub async fn list_archived_ai_sessions() -> Result<Vec<AiSession>, String> {
     let query = rbc_wire::AiSessionsQuery { archived: true };
     get_with("/api/ai/sessions", &query).json().await

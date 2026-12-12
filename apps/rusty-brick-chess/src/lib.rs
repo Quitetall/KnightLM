@@ -196,6 +196,10 @@ pub fn router(state: api::AppState) -> Router {
             post(domain_api::restore_ai_session),
         )
         .route(
+            "/api/ai/sessions/{id}/budget",
+            axum::routing::put(domain_api::set_ai_budget),
+        )
+        .route(
             "/api/ai/sessions/{id}/target",
             post(domain_api::set_ai_target),
         )

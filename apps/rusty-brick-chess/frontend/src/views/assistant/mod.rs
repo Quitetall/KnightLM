@@ -52,6 +52,22 @@ impl Chat {
         self.in_flight
             .with(|running| running.is_some() && *running == self.selected.get())
     }
+
+    /// The conversation on screen, as last read.
+    fn open_session(self) -> Option<AiSession> {
+        let id = self.selected.get()?;
+        self.sessions
+            .with(|list| list.iter().find(|session| session.id == id).cloned())
+    }
+
+    /// Show `session` as the server now has it, in place of the row shown.
+    fn update_session(self, session: AiSession) {
+        self.sessions.update(|list| {
+            if let Some(row) = list.iter_mut().find(|row| row.id == session.id) {
+                *row = session;
+            }
+        });
+    }
 }
 
 fn sha8(sha: &str) -> String {
