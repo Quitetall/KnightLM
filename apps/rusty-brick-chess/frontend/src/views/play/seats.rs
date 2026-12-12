@@ -2,7 +2,9 @@
 //! named, how clocks read, and what a finished game says. No signals, no I/O,
 //! so all of it is unit-tested on the host.
 
-use rbc_wire::{MatchConfig, MatchView, Outcome, Player, Side, TimeControl, WatchSettings};
+use rbc_wire::{
+    MatchConfig, MatchView, Outcome, Player, SeatRef, Side, TimeControl, WatchSettings,
+};
 
 use crate::sound::SoundEvent;
 
@@ -124,6 +126,46 @@ pub fn match_config(
         time_control: time_control(time_label),
         watch: WatchSettings::both(),
         ..MatchConfig::default()
+    }
+}
+
+/// The seat a model key (`Models::ai_options`) stands for, when a seat can
+/// name it. `knightlm` is the managed runtime's provider (`provider:<id>`),
+/// known once it is registered. Settings' default model has no seat: a seat
+/// names `provider:<id>` or `local:<name>`, and it is `local/assistant`.
+pub fn seat_for_key(key: &str, knightlm: Option<&str>) -> Option<SeatRef> {
+    let seat = |provider: &str, model: &str| SeatRef {
+        provider: provider.into(),
+        model: model.into(),
+    };
+    match key {
+        "bot" => Some(seat(TEST_BOT_PROVIDER, TEST_BOT_MODEL)),
+        "lamu" => Some(seat(LAMU_PROVIDER, LAMU_KNIGHTLM_MODEL)),
+        "knightlm" => knightlm.map(|provider| seat(provider, "knightlm")),
+        other => {
+            let (provider, model) = other
+                .strip_prefix("reg:")
+                .unwrap_or(other)
+                .split_once('|')?;
+            (provider.starts_with("local:") || provider.starts_with("provider:"))
+                .then(|| seat(provider, model))
+        }
+    }
+}
+
+/// The model key a stored seat stands for; `seat_for_key` the other way.
+pub fn key_for_seat(seat: &SeatRef, knightlm: Option<&str>) -> String {
+    let SeatRef { provider, model } = seat;
+    if provider == TEST_BOT_PROVIDER {
+        "bot".into()
+    } else if provider == LAMU_PROVIDER && model == LAMU_KNIGHTLM_MODEL {
+        "lamu".into()
+    } else if knightlm == Some(provider.as_str()) && model == "knightlm" {
+        "knightlm".into()
+    } else if provider.starts_with("local:") {
+        format!("{provider}|{model}")
+    } else {
+        format!("reg:{provider}|{model}")
     }
 }
 
@@ -493,6 +535,35 @@ mod tests {
         assert_eq!(config.time_control, None);
         assert_eq!(config.watch, only_white);
         assert_eq!(Opponent::from_key(Opponent::Watch.key()), Some(Opponent::Watch));
+    }
+
+    #[test]
+    fn a_model_choice_is_remembered_as_a_seat_and_read_back() {
+        let runtime = Some("provider:p7");
+        for key in [
+            "bot",
+            "lamu",
+            "knightlm",
+            "local:Ollama|qwen3:8b",
+            "reg:provider:p2|gpt-x",
+        ] {
+            let seat = seat_for_key(key, runtime).expect(key);
+            assert_eq!(key_for_seat(&seat, runtime), key);
+        }
+        assert_eq!(
+            seat_for_key("reg:provider:p2|gpt-x", None),
+            Some(SeatRef {
+                provider: "provider:p2".into(),
+                model: "gpt-x".into()
+            })
+        );
+        // No seat can name these, so the browser's own memory keeps them.
+        assert_eq!(seat_for_key("default", runtime), None);
+        assert_eq!(seat_for_key("knightlm", None), None);
+        assert_eq!(seat_for_key("nonsense", runtime), None);
+        // KnightLM from another runtime is a registered provider like any other.
+        let other = seat_for_key("knightlm", Some("provider:old")).unwrap();
+        assert_eq!(key_for_seat(&other, runtime), "reg:provider:old|knightlm");
     }
 
     #[test]

@@ -117,15 +117,20 @@ impl Runtime {
         });
     }
 
+    /// The provider reference a seat names the registered model by.
+    pub fn provider(status: &RuntimeStatus) -> Option<String> {
+        status
+            .provider_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .map(|id| format!("provider:{id}"))
+    }
+
     /// Start the model and return the provider reference its seat uses.
     pub async fn start(self, lang: &str) -> Result<String, String> {
         match api::start_knightlm_runtime().await {
             Ok(status) => {
-                let provider = status
-                    .provider_id
-                    .as_deref()
-                    .filter(|id| !id.is_empty())
-                    .map(|id| format!("provider:{id}"));
+                let provider = Self::provider(&status);
                 self.status.set(Some(status));
                 provider.ok_or_else(|| i18n::t(lang, "playai.not_registered").to_string())
             }

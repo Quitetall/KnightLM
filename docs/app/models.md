@@ -45,6 +45,12 @@ registered provider; the existing `local:<name>` seats keep working. A third sea
 not scan for, is a 400). Deleting a provider clears a stored seat that names it. A model move or chat
 request may carry its own `coach` and `chat`, which win over the stored values.
 
+Play keeps its model choices in `white` and `black`, so they follow you to another browser: the
+model you play against (and Black when two models play) is `black`, and White's model when two
+models play is `white`. Picking one stores it; opening Play reads them, and they win over what
+the browser remembered, which stands in while a seat is empty. A choice no seat can name (the
+Settings model, `local/assistant`, or KnightLM before it is first registered) empties the seat.
+
 The chat toggle sits with the play controls on the Play tab.
 
 | Chat | What the model gets | What comes back |

@@ -436,7 +436,9 @@ pub struct SeatRef {
 
 /// Which model holds each seat, and whether chat is on (`/api/model-seats`).
 /// Stored in the settings table, so it survives a restart; a match carries its
-/// own seats and these are what a new match and a coach turn start from.
+/// own seats and these are what a new match and a coach turn start from. Play
+/// keeps the model you play against in `black`, and White's model when two
+/// models play in `white`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelSeats {
     #[serde(default)]

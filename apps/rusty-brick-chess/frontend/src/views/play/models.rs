@@ -7,7 +7,7 @@ use rbc_wire::{LamuAction, ModelMoveOptions, Player, RolledChat, SeatRef, Side};
 
 use super::controller::Play;
 use super::knightlm::{Runtime, plain};
-use super::setup::chips;
+use super::setup::{Setup, chips};
 use super::seats::*;
 use crate::ai_api;
 use crate::api as db_api;
@@ -32,6 +32,8 @@ pub(super) struct Models {
     samples: RwSignal<u8>,
     temperature: RwSignal<f32>,
     lamu_status: RwSignal<String>,
+    /// A write of the stored seats is in flight.
+    seat_writing: RwSignal<bool>,
 }
 
 impl Models {
@@ -49,6 +51,7 @@ impl Models {
             samples: RwSignal::new(5),
             temperature: RwSignal::new(0.6),
             lamu_status: RwSignal::new(String::new()),
+            seat_writing: RwSignal::new(false),
         }
     }
 
@@ -77,7 +80,10 @@ impl Models {
         });
     }
 
-    pub(super) fn load(self) {
+    /// The models on offer, and the stored seats: the coach and chat toggle,
+    /// and Play's Black and White models, which win over what this browser
+    /// remembered unless the person picks one while they load.
+    pub(super) fn load(self, setup: Setup) {
         self.scan();
         self.tasks.spawn(async move {
             if let Ok(list) = db_api::list_providers().await {
@@ -94,14 +100,51 @@ impl Models {
                         .collect(),
                 );
             }
-            if let Ok((chat, coach)) = db_api::load_chat_seats().await {
-                if let Some(chat) = chat {
+            if let Ok(seats) = db_api::model_seats().await {
+                if let Some(chat) = seats.chat {
                     self.chat_on.set(chat);
                 }
                 // A pick made while the seats loaded wins.
                 if self.coach.get_untracked().is_none() {
-                    self.coach.set(coach);
+                    self.coach
+                        .set(seats.coach.map(|coach| (coach.provider, coach.model)));
                 }
+                let knightlm = db_api::knightlm_runtime()
+                    .await
+                    .ok()
+                    .as_ref()
+                    .and_then(Runtime::provider);
+                if !setup.picked.get_untracked() {
+                    if let Some(black) = &seats.black {
+                        setup.ai.set(key_for_seat(black, knightlm.as_deref()));
+                        setup.ai_chosen.set(true);
+                    }
+                    if let Some(white) = &seats.white {
+                        setup.watch_white.set(key_for_seat(white, knightlm.as_deref()));
+                    }
+                }
+            }
+        });
+    }
+
+    /// Remember a model picked for Play's White or Black seat on the server,
+    /// so it follows the person to another browser. A pick no seat can name
+    /// empties the seat, and this browser's memory stands in.
+    pub(super) fn remember_seat(self, side: Side, key: &str) {
+        let knightlm = self
+            .runtime
+            .status
+            .get_untracked()
+            .as_ref()
+            .and_then(Runtime::provider);
+        let seat = seat_for_key(key, knightlm.as_deref());
+        // Outlives the view: a write is finished even if the view closes.
+        spawn_detached(async move {
+            self.seat_turn().await;
+            let saved = db_api::save_play_seat(side, seat).await;
+            let _ = self.seat_writing.try_set(false);
+            if let Err(error) = saved {
+                let _ = self.lamu_status.try_set(plain(&error));
             }
         });
     }
@@ -161,11 +204,24 @@ impl Models {
             .filter(|coach| self.coach_options().contains(coach))
     }
 
+    /// Wait for this page's seat write in flight, then take the turn. Each
+    /// write reads the stored seats and puts them back changed, so two at once
+    /// would undo one another.
+    async fn seat_turn(self) {
+        while self.seat_writing.try_get_untracked().unwrap_or(false) {
+            gloo_timers::future::TimeoutFuture::new(50).await;
+        }
+        let _ = self.seat_writing.try_set(true);
+    }
+
     fn save_chat(self) {
         let (chat, coach) = (self.chat_on.get_untracked(), self.coach.get_untracked());
         // Outlives the view: a write is finished even if the view closes.
         spawn_detached(async move {
-            if let Err(error) = db_api::save_chat_seats(chat, coach).await {
+            self.seat_turn().await;
+            let saved = db_api::save_chat_seats(chat, coach).await;
+            let _ = self.seat_writing.try_set(false);
+            if let Err(error) = saved {
                 let _ = self.lamu_status.try_set(plain(&error));
             }
         });
@@ -230,18 +286,9 @@ impl Models {
                 Ok(model_seat(LAMU_PROVIDER, LAMU_KNIGHTLM_MODEL))
             }
             "default" if !default_model.trim().is_empty() => Ok(model_seat("local", "assistant")),
-            other => {
-                let (provider, model) = if let Some(rest) = other.strip_prefix("local:") {
-                    let (label, model) = rest.split_once('|').ok_or("unknown model")?;
-                    (format!("local:{label}"), model.to_string())
-                } else if let Some(rest) = other.strip_prefix("reg:") {
-                    let (reference, model) = rest.split_once('|').ok_or("unknown model")?;
-                    (reference.to_string(), model.to_string())
-                } else {
-                    return Err("Choose a model first.".into());
-                };
-                Ok(model_seat(&provider, &model))
-            }
+            other => seat_for_key(other, None)
+                .map(|seat| model_seat(&seat.provider, &seat.model))
+                .ok_or_else(|| "Choose a model first.".into()),
         }
     }
 }
@@ -266,8 +313,11 @@ pub(super) fn ai_fields(play: Play) -> impl IntoView {
             <select id="play-ai-model" class="play-ai-model"
                 prop:value=move || setup.ai.get()
                 on:change=move |event| {
-                    setup.ai.set(event_target_value(&event));
+                    let key = event_target_value(&event);
+                    models.remember_seat(Side::Black, &key);
+                    setup.ai.set(key);
                     setup.ai_chosen.set(true);
+                    setup.picked.set(true);
                     setup.save();
                     models.runtime.poll();
                 }>
@@ -405,10 +455,13 @@ fn watch_side(
             <select id=id class=class
                 prop:value=move || choice.get()
                 on:change=move |event| {
-                    choice.set(event_target_value(&event));
+                    let key = event_target_value(&event);
+                    models.remember_seat(side, &key);
+                    choice.set(key);
                     if side == Side::Black {
                         setup.ai_chosen.set(true);
                     }
+                    setup.picked.set(true);
                     setup.save();
                     models.runtime.poll();
                 }>

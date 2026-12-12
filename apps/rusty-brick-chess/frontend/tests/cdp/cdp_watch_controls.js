@@ -65,6 +65,31 @@ withBrowser(async (ctx) => {
   if (!moves[0].comment?.includes("controls the centre") || moves[1].comment) {
     throw new Error("the reasoning toggles were not kept per side: " + JSON.stringify(moves));
   }
+
+  // Play's White and Black models are stored on the server. Settings' default
+  // model has no seat, so choosing it on both sides left both seats empty.
+  const seats = await evaluate('fetch("/api/model-seats").then(r => r.json())');
+  if (seats.white || seats.black) throw new Error("the default model was stored as a seat: " + JSON.stringify(seats));
+  // Stored seats win over what this browser remembers ("default" on both sides) ...
+  const put = body => evaluate(`fetch("/api/model-seats", {method: "PUT", headers: {"content-type": "application/json"},
+    body: ${JSON.stringify(JSON.stringify(body))}}).then(r => r.status)`);
+  const bot = { provider: "local:rbc-test-bot", model: "rbc-test-bot" };
+  if (await put({ white: bot, black: bot }) !== 200) throw new Error("the seats were not stored");
+  const shown = () => evaluate('[document.querySelector(".play-watch-white")?.value, document.querySelector(".play-watch-black")?.value].join(",")');
+  await openSetup();
+  await click('[data-opponent="watch"]');
+  await waitFor(async () => (await shown()) === "bot,bot", "the stored seats did not win over this browser's choice");
+  // ... and a pick here is stored for the next browser.
+  await chooseWatch("default", "bot");
+  await waitFor(async () => {
+    const now = await evaluate('fetch("/api/model-seats").then(r => r.json())');
+    return !now.white && now.black?.provider === "local:rbc-test-bot";
+  }, "the picks were not stored as seats");
+  // With the seats empty, this browser's memory stands in.
+  if (await put({}) !== 200) throw new Error("the seats were not cleared");
+  await openSetup();
+  await click('[data-opponent="watch"]');
+  await waitFor(async () => (await shown()) === "default,bot", "empty seats did not fall back to this browser's choice");
   console.log("RBC_WATCH_CONTROLS_PASS");
 }).catch(error => {
   console.error(error);

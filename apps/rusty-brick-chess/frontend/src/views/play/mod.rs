@@ -37,7 +37,7 @@ pub fn play(ctx: AppState) -> impl IntoView {
     let tasks = Tasks::new();
     let alive = crate::latest::alive();
     let play = Play::new(ctx, tasks, alive);
-    play.models.load();
+    play.models.load(play.setup);
     play.reload_list();
     // The first queued premove plays as soon as it is your turn, if it is still
     // legal there; if it is not, the whole queue goes, as on Chess.com.

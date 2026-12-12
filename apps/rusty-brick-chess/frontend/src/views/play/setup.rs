@@ -26,6 +26,8 @@ pub(super) struct Setup {
     pub(super) ai: RwSignal<String>,
     /// The AI model was chosen by the person (not defaulted).
     pub(super) ai_chosen: RwSignal<bool>,
+    /// A model was picked on this visit: the stored seats, loading, leave it.
+    pub(super) picked: RwSignal<bool>,
     /// A game against a model: "casual" or "competitive".
     pub(super) mode: RwSignal<&'static str>,
     /// White's model when two models play, a key like `ai`; Black's is `ai`.
@@ -66,6 +68,7 @@ impl Setup {
             turn_board: RwSignal::new(stored["turn_board"].as_bool().unwrap_or(false)),
             ai: RwSignal::new(stored["ai"].as_str().unwrap_or("bot").to_string()),
             ai_chosen: RwSignal::new(stored["ai"].is_string()),
+            picked: RwSignal::new(false),
             mode: RwSignal::new(match stored["mode"].as_str() {
                 Some("competitive") => "competitive",
                 _ => "casual",
