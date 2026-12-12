@@ -26,7 +26,8 @@ pub(super) struct Setup {
     pub(super) ai: RwSignal<String>,
     /// The AI model was chosen by the person (not defaulted).
     pub(super) ai_chosen: RwSignal<bool>,
-    /// A model was picked on this visit: the stored seats, loading, leave it.
+    /// A model was picked on this visit, so the stored seats, arriving after
+    /// it, do not replace it.
     pub(super) picked: RwSignal<bool>,
     /// A game against a model: "casual" or "competitive".
     pub(super) mode: RwSignal<&'static str>,

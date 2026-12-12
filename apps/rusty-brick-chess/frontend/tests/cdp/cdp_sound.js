@@ -125,6 +125,8 @@ withBrowser(async (ctx) => {
     await clear();
     await playing.openCard(timed);
     await waitFor(async () => (await lowTimes()).length === 1, "White's low clock did not warn", 15000);
+    await waitFor(async () => (await lowTimes()).every(p => p.ok !== null), "play() outcome unknown");
+    await settle();
     assertAudible(await lowTimes(), /\/sounds\/sfx\/LowTime\.ogg$/, 0.7);
     await new Promise(done => setTimeout(done, 1500));
     assert.equal((await lowTimes()).length, 1, "a low clock warned more than once");
