@@ -6,6 +6,7 @@ use rbc_wire::{
     MatchConfig, MatchView, Outcome, Player, SeatRef, Side, TimeControl, WatchSettings,
 };
 
+use crate::i18n;
 use crate::sound::SoundEvent;
 
 pub use crate::model::START_FEN;
@@ -190,10 +191,16 @@ pub fn move_label(ply: usize, san: &str) -> String {
     format!("{}{dots} {san}", ply.div_ceil(2))
 }
 
-/// A seat's name on a player bar.
-pub fn seat_name(seat: &Player) -> String {
+/// A seat's name on a player bar, in `lang`. The names Play gives people
+/// ("You", "White", "Black") are translated; other names are as written.
+pub fn seat_name(lang: &str, seat: &Player) -> String {
     match seat {
-        Player::Human { name } => name.clone(),
+        Player::Human { name } => match name.as_str() {
+            "You" => i18n::t(lang, "you.you").into(),
+            "White" => i18n::side(lang, true).into(),
+            "Black" => i18n::side(lang, false).into(),
+            _ => name.clone(),
+        },
         Player::Engine { engine, .. } if engine.trim().is_empty() => "Stockfish".into(),
         Player::Engine { engine, .. } => engine.clone(),
         Player::Model { provider, model }
@@ -201,11 +208,13 @@ pub fn seat_name(seat: &Player) -> String {
         {
             "KnightLM".into()
         }
-        Player::Model { provider, .. } if provider == TEST_BOT_PROVIDER => "Test bot".into(),
+        Player::Model { provider, .. } if provider == TEST_BOT_PROVIDER => {
+            i18n::t(lang, "play.test_bot").into()
+        }
         Player::Model { model, .. } if model == "knightlm" => "KnightLM".into(),
         // The endpoint set in Settings is addressed as local/assistant.
         Player::Model { provider, model } if provider == "local" && model == "assistant" => {
-            "Default model".into()
+            i18n::t(lang, "play.default_model").into()
         }
         Player::Model { model, .. } => model.clone(),
     }
@@ -213,7 +222,7 @@ pub fn seat_name(seat: &Player) -> String {
 
 /// The game's PGN with its White and Black tags set to the names the Play page
 /// shows ("Test bot", "KnightLM"), instead of the provider ids the server writes.
-pub fn named_pgn(payload: &MatchView) -> String {
+pub fn named_pgn(lang: &str, payload: &MatchView) -> String {
     let tag = |side: &str, name: String| {
         let name = name.replace(['"', '\\'], "");
         format!("[{side} \"{name}\"]")
@@ -223,9 +232,9 @@ pub fn named_pgn(payload: &MatchView) -> String {
         .lines()
         .map(|line| {
             if line.starts_with("[White \"") {
-                tag("White", seat_name(&payload.white))
+                tag("White", seat_name(lang, &payload.white))
             } else if line.starts_with("[Black \"") {
-                tag("Black", seat_name(&payload.black))
+                tag("Black", seat_name(lang, &payload.black))
             } else {
                 line.to_string()
             }
@@ -235,12 +244,14 @@ pub fn named_pgn(payload: &MatchView) -> String {
 }
 
 /// The line under a seat's name: the engine's strength, the model's provider.
-pub fn seat_detail(seat: &Player) -> String {
+pub fn seat_detail(lang: &str, seat: &Player) -> String {
     match seat {
-        Player::Engine { elo: Some(elo), .. } => format!("Engine, about {elo} Elo"),
-        Player::Engine { elo: None, .. } => "Engine, full strength".into(),
+        Player::Engine { elo: Some(elo), .. } => {
+            i18n::tf(lang, "play.engine_elo", &[("elo", elo.to_string())])
+        }
+        Player::Engine { elo: None, .. } => i18n::t(lang, "play.engine_full").into(),
         Player::Model { provider, .. } if provider == TEST_BOT_PROVIDER => {
-            "Random legal moves".into()
+            i18n::t(lang, "play.random_moves").into()
         }
         Player::Model { provider, .. } => {
             let provider = provider
@@ -248,9 +259,9 @@ pub fn seat_detail(seat: &Player) -> String {
                 .or_else(|| provider.strip_prefix("provider:"))
                 .unwrap_or(provider);
             if provider.is_empty() {
-                "AI model".into()
+                i18n::t(lang, "play.ai_model").into()
             } else {
-                format!("AI model, {provider}")
+                i18n::tf(lang, "play.ai_model_at", &[("provider", provider.into())])
             }
         }
         Player::Human { .. } => String::new(),
@@ -602,35 +613,38 @@ mod tests {
 
     #[test]
     fn seats_have_names_people_recognise() {
-        assert_eq!(seat_name(&engine_seat(1500)), "Stockfish");
-        assert_eq!(seat_detail(&engine_seat(1500)), "Engine, about 1500 Elo");
+        let name = |seat: Player| seat_name("en", &seat);
+        let detail = |seat: Player| seat_detail("en", &seat);
+        assert_eq!(name(engine_seat(1500)), "Stockfish");
+        assert_eq!(detail(engine_seat(1500)), "Engine, about 1500 Elo");
+        assert_eq!(name(model_seat(TEST_BOT_PROVIDER, TEST_BOT_MODEL)), "Test bot");
+        assert_eq!(name(model_seat(LAMU_PROVIDER, LAMU_KNIGHTLM_MODEL)), "KnightLM");
+        assert_eq!(name(model_seat("provider:p1", "knightlm")), "KnightLM");
         assert_eq!(
-            seat_name(&model_seat(TEST_BOT_PROVIDER, TEST_BOT_MODEL)),
-            "Test bot"
-        );
-        assert_eq!(
-            seat_name(&model_seat(LAMU_PROVIDER, LAMU_KNIGHTLM_MODEL)),
-            "KnightLM"
-        );
-        assert_eq!(
-            seat_name(&model_seat("provider:p1", "knightlm")),
-            "KnightLM"
-        );
-        assert_eq!(
-            seat_detail(&model_seat("provider:openrouter", "gpt")),
+            detail(model_seat("provider:openrouter", "gpt")),
             "AI model, openrouter"
         );
-        assert_eq!(seat_name(&person("Black")), "Black");
-        assert_eq!(
-            seat_name(&model_seat("local", "assistant")),
-            "Default model"
-        );
-        assert_eq!(
-            seat_name(&model_seat("local:Ollama", "assistant")),
-            "assistant"
-        );
+        assert_eq!(name(person("Black")), "Black");
+        assert_eq!(name(person("Alex")), "Alex");
+        assert_eq!(name(model_seat("local", "assistant")), "Default model");
+        assert_eq!(name(model_seat("local:Ollama", "assistant")), "assistant");
         assert_eq!(seat_piece(&engine_seat(1500), Side::Black), "bR");
         assert_eq!(seat_piece(&person("You"), Side::White), "wK");
+    }
+
+    #[test]
+    fn seats_are_named_in_the_page_language() {
+        assert_eq!(seat_name("es", &person("You")), "Tú");
+        assert_eq!(seat_name("es", &person("White")), "Blancas");
+        assert_eq!(
+            seat_name("es", &model_seat(TEST_BOT_PROVIDER, TEST_BOT_MODEL)),
+            "Bot de prueba"
+        );
+        assert_eq!(
+            seat_detail("es", &engine_seat(1600)),
+            "Motor, unos 1600 Elo"
+        );
+        assert_eq!(seat_detail("es", &model_seat("", "x")), "Modelo de IA");
     }
 
     #[test]
@@ -800,7 +814,7 @@ mod tests {
         let pgn = "[Event \"Assistant match\"]\n[White \"You\"]\n[Black \"local:rbc-test-bot/rbc-test-bot\"]\n[Result \"0-1\"]\n\n1. e4 e5 0-1";
         let mut game = payload(person("You"), model_seat(TEST_BOT_PROVIDER, TEST_BOT_MODEL));
         game.pgn = pgn.into();
-        let named = named_pgn(&game);
+        let named = named_pgn("en", &game);
         assert!(named.contains("[White \"You\"]"));
         assert!(named.contains("[Black \"Test bot\"]"));
         assert!(!named.contains("rbc-test-bot"));

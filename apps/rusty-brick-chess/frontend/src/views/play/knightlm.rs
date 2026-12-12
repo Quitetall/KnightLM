@@ -10,10 +10,10 @@ use crate::api::{self, Phase, RuntimeMode, RuntimeStatus};
 use crate::i18n;
 
 /// A failure as a sentence: a body that is JSON (or empty) never reaches the screen.
-pub fn plain(error: &str) -> String {
+pub fn plain(lang: &str, error: &str) -> String {
     let text = error.trim();
     if text.is_empty() || text.starts_with('{') || text.starts_with('[') || text.starts_with('<') {
-        "Something went wrong. Please try again.".to_string()
+        i18n::t(lang, "play.went_wrong").to_string()
     } else {
         text.to_string()
     }
@@ -27,15 +27,17 @@ fn mb(bytes: u64) -> String {
 #[derive(Clone, Copy)]
 pub struct Runtime {
     tasks: Tasks,
+    language: RwSignal<String>,
     pub status: RwSignal<Option<RuntimeStatus>>,
     polling: RwSignal<bool>,
     pub error: RwSignal<String>,
 }
 
 impl Runtime {
-    pub fn new(tasks: Tasks) -> Self {
+    pub fn new(tasks: Tasks, language: RwSignal<String>) -> Self {
         let runtime = Self {
             tasks,
+            language,
             status: RwSignal::new(None),
             polling: RwSignal::new(false),
             error: RwSignal::new(String::new()),
@@ -95,7 +97,7 @@ impl Runtime {
         self.tasks.spawn(async move {
             match api::install_knightlm_runtime().await {
                 Ok(status) => self.status.set(Some(status)),
-                Err(error) => self.error.set(plain(&error)),
+                Err(error) => self.error.set(plain(&self.language.get_untracked(), &error)),
             }
             self.poll();
         });
@@ -111,7 +113,8 @@ impl Runtime {
                     let _ = self.status.try_set(Some(status));
                 }
                 Err(error) => {
-                    let _ = self.error.try_set(plain(&error));
+                    let lang = self.language.try_get_untracked().unwrap_or_default();
+                    let _ = self.error.try_set(plain(&lang, &error));
                 }
             }
         });
@@ -136,7 +139,7 @@ impl Runtime {
             }
             Err(error) => {
                 self.poll();
-                Err(plain(&error))
+                Err(plain(lang, &error))
             }
         }
     }
@@ -186,7 +189,7 @@ impl Runtime {
                     can_stop = true;
                 }
                 Some((Phase::Error { message, .. }, _)) => {
-                    lines.push(plain(message));
+                    lines.push(plain(&lang, message));
                     can_get = true;
                 }
                 None => lines.push(i18n::t(&lang, "playai.checking").to_string()),

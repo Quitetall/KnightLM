@@ -109,7 +109,8 @@ pub(super) fn game_panel(play: Play, payload: MatchView) -> impl IntoView {
     let local = is_local(&payload);
     let watching = !is_person(&payload.white) && !is_person(&payload.black);
     let tournament = payload.tournament;
-    let opponent_name = your_side(&payload).map(|you| seat_name(payload.seat(you.other())));
+    let opponent_name =
+        your_side(&payload).map(|you| seat_name(&lang, payload.seat(you.other())));
     let has_model = [&payload.white, &payload.black]
         .into_iter()
         .any(|seat| matches!(seat, Player::Model { .. }));
@@ -117,10 +118,13 @@ pub(super) fn game_panel(play: Play, payload: MatchView) -> impl IntoView {
     let title = match (&opponent_name, local) {
         (_, true) => i18n::t(&lang, "play.over_the_board").to_string(),
         (Some(name), _) => i18n::tf(&lang, "play.versus", &[("name", name.clone())]),
-        _ => format!(
-            "{} vs {}",
-            seat_name(&payload.white),
-            seat_name(&payload.black)
+        _ => i18n::tf(
+            &lang,
+            "db.vs",
+            &[
+                ("white", seat_name(&lang, &payload.white)),
+                ("black", seat_name(&lang, &payload.black)),
+            ],
         ),
     };
     let name = opponent_name.unwrap_or_default();
@@ -261,7 +265,7 @@ pub(super) fn result_panel(play: Play, payload: MatchView) -> impl IntoView {
     let (head, why) = result_keys(&payload).unwrap_or(("play.result_over", "play.game_over"));
     let plies = payload.moves.len();
     // The names the screen shows, as in the Library copy.
-    let pgn = named_pgn(&payload);
+    let pgn = named_pgn(&language.get_untracked(), &payload);
     let tournament = payload.tournament;
     view! {
         <div class="play-result">

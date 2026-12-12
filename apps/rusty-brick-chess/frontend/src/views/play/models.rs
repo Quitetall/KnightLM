@@ -17,6 +17,7 @@ use crate::i18n;
 #[derive(Clone, Copy)]
 pub(super) struct Models {
     tasks: Tasks,
+    language: RwSignal<String>,
     /// Models of responding local endpoints: (endpoint label, model).
     local: RwSignal<Vec<(String, String)>>,
     /// Models of registered providers: (provider reference, provider label, model).
@@ -37,14 +38,15 @@ pub(super) struct Models {
 }
 
 impl Models {
-    pub(super) fn new(tasks: Tasks) -> Self {
+    pub(super) fn new(tasks: Tasks, language: RwSignal<String>) -> Self {
         Self {
             tasks,
+            language,
             local: RwSignal::new(Vec::new()),
             registered: RwSignal::new(Vec::new()),
             lamu_up: RwSignal::new(false),
             scanning: RwSignal::new(false),
-            runtime: Runtime::new(tasks),
+            runtime: Runtime::new(tasks, language),
             chat_on: RwSignal::new(true),
             coach: RwSignal::new(None),
             thinking: RwSignal::new(false),
@@ -144,24 +146,33 @@ impl Models {
             let saved = db_api::save_play_seat(side, seat).await;
             let _ = self.seat_writing.try_set(false);
             if let Err(error) = saved {
-                let _ = self.lamu_status.try_set(plain(&error));
+                let lang = self.language.try_get_untracked().unwrap_or_default();
+                let _ = self.lamu_status.try_set(plain(&lang, &error));
             }
         });
     }
 
     /// The AI opponents on offer: (key, label).
     fn ai_options(self, default_model: &str) -> Vec<(String, String)> {
+        let lang = self.language.get();
         let mut options = vec![
             ("knightlm".to_string(), "KnightLM".to_string()),
-            ("bot".to_string(), "Test bot (random moves)".to_string()),
+            (
+                "bot".to_string(),
+                i18n::t(&lang, "play.test_bot_option").to_string(),
+            ),
         ];
         if self.lamu_up.get() {
-            options.push(("lamu".into(), "KnightLM on LAMU".into()));
+            options.push(("lamu".into(), i18n::t(&lang, "play.lamu_option").into()));
         }
         if !default_model.trim().is_empty() {
             options.push((
                 "default".into(),
-                format!("{} (default)", default_model.trim()),
+                i18n::tf(
+                    &lang,
+                    "play.default_option",
+                    &[("model", default_model.trim().to_string())],
+                ),
             ));
         }
         for (label, model) in self.local.get() {
@@ -222,7 +233,8 @@ impl Models {
             let saved = db_api::save_chat_seats(chat, coach).await;
             let _ = self.seat_writing.try_set(false);
             if let Err(error) = saved {
-                let _ = self.lamu_status.try_set(plain(&error));
+                let lang = self.language.try_get_untracked().unwrap_or_default();
+                let _ = self.lamu_status.try_set(plain(&lang, &error));
             }
         });
     }
@@ -247,23 +259,25 @@ impl Models {
     }
 
     fn manage_lamu(self, action: LamuAction) {
-        self.lamu_status.set(if action == LamuAction::Load {
-            format!("Loading {LAMU_KNIGHTLM_MODEL}…")
+        let lang = self.language.get_untracked();
+        let say = move |key: &str| {
+            i18n::tf(&lang, key, &[("model", LAMU_KNIGHTLM_MODEL.to_string())])
+        };
+        self.lamu_status.set(say(if action == LamuAction::Load {
+            "play.lamu_loading"
         } else {
-            format!("Unloading {LAMU_KNIGHTLM_MODEL}…")
-        });
+            "play.lamu_unloading"
+        }));
         // Outlives the view: a write is finished even if the view closes.
         spawn_detached(async move {
+            let lang = self.language.get_untracked();
             match ai_api::manage_lamu_model(action, LAMU_KNIGHTLM_MODEL).await {
                 Ok(()) if action == LamuAction::Load => {
-                    self.lamu_status
-                        .set(format!("{LAMU_KNIGHTLM_MODEL} is loaded"));
+                    self.lamu_status.set(say("play.lamu_loaded"));
                     self.scan();
                 }
-                Ok(()) => self
-                    .lamu_status
-                    .set(format!("{LAMU_KNIGHTLM_MODEL} is unloaded")),
-                Err(error) => self.lamu_status.set(plain(&error)),
+                Ok(()) => self.lamu_status.set(say("play.lamu_unloaded")),
+                Err(error) => self.lamu_status.set(plain(&lang, &error)),
             }
         });
     }
@@ -288,7 +302,7 @@ impl Models {
             "default" if !default_model.trim().is_empty() => Ok(model_seat("local", "assistant")),
             other => seat_for_key(other, None)
                 .map(|seat| model_seat(&seat.provider, &seat.model))
-                .ok_or_else(|| "Choose a model first.".into()),
+                .ok_or_else(|| i18n::t(lang, "play.choose_model").into()),
         }
     }
 }

@@ -292,11 +292,15 @@ fn recent_games(play: Play) -> impl IntoView {
                     if rows.is_empty() {
                         return view! { <li class="hint">{move || i18n::t(&language.get(), "play.empty")}</li> }.into_any();
                     }
+                    let lang = language.get();
                     rows.into_iter().take(12).map(|row| {
                         let seat = |seat: &Option<Player>| {
-                            seat.as_ref().map(seat_name).unwrap_or_default()
+                            seat.as_ref().map(|seat| seat_name(&lang, seat)).unwrap_or_default()
                         };
-                        let label = format!("{} vs {}", seat(&row.white), seat(&row.black));
+                        let label = i18n::tf(&lang, "db.vs", &[
+                            ("white", seat(&row.white)),
+                            ("black", seat(&row.black)),
+                        ]);
                         let ended = row.ended.is_some();
                         let id = row.id;
                         let open = id.clone();
