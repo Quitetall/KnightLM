@@ -11,6 +11,7 @@ use uuid::Uuid;
 use crate::boards::{insert_board, read_board, read_boards, store_content};
 use crate::compare::end_comparison_with;
 use crate::refusal::not_found;
+use crate::study_pgn::board_game;
 use crate::{Db, NOW, Refusal};
 use rbc_wire::Board;
 use rbc_wire::{Chapter, PracticeRun, Study, StudyProgress, StudyVersion, StudyVersionSummary};
@@ -865,6 +866,36 @@ impl Db {
         Ok(stmt
             .query_map(params![study_id], version_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// The study as one PGN game per chapter board, the chapter's primary
+    /// first, with comments, NAGs, shapes and notes, and the study and
+    /// chapter named in each game's tags as a Lichess study export names them.
+    pub fn study_pgn(&self, study_id: &str) -> Result<String> {
+        let conn = self.conn();
+        let study = read_study(&conn, study_id)?.ok_or_else(|| not_found("study", study_id))?;
+        let mut games = Vec::new();
+        for chapter in read_chapters(&conn, study_id)? {
+            let mut boards = read_chapter_boards(&conn, &chapter)?;
+            boards.sort_by_key(|board| board.id != chapter.primary_board_id);
+            for board in &boards {
+                let name = if board.id == chapter.primary_board_id {
+                    chapter.title.clone()
+                } else {
+                    format!("{}: {}", chapter.title, board.title)
+                };
+                let event = format!("{}: {name}", study.title);
+                let tags = [
+                    ("Event", event.as_str()),
+                    ("Site", "RustyBrickChess"),
+                    ("Result", "*"),
+                    ("StudyName", study.title.as_str()),
+                    ("ChapterName", name.as_str()),
+                ];
+                games.push(board_game(&tags, board));
+            }
+        }
+        Ok(games.join("\n"))
     }
 
     /// A study's published versions, oldest first, without what each froze.

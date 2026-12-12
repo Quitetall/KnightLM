@@ -1,4 +1,5 @@
-//! Study boards as PGN: a game read into the boards of a study chapter.
+//! Study boards as PGN: a game read into the boards of a study chapter, and a
+//! board written out as a game.
 //!
 //! A board keeps a move's comment and mark as `annotations` and what is drawn
 //! at a position as `ply_shapes` ([`PlyAnnotation`], [`PlyShape`]). PGN keeps
@@ -22,7 +23,7 @@ use crate::Refusal;
 use crate::positions::normalize_variant;
 use crate::studies::{NewBoard, NewChapter, NewStudy, study_variant};
 use crate::tree::{check_variation_depth, variant_start};
-use rbc_wire::{Arrow, Circle, PlyAnnotation, PlyShape};
+use rbc_wire::{Arrow, Board, Circle, PlyAnnotation, PlyShape};
 
 /// The marks the study editor shows for PGN's NAGs. Any other NAG is kept as
 /// `$n`, which reads back as the same NAG.
@@ -54,6 +55,15 @@ fn mark(nag: u32) -> String {
         .iter()
         .find(|(number, _)| *number == nag)
         .map_or_else(|| format!("${nag}"), |(_, mark)| (*mark).to_owned())
+}
+
+/// The NAG a mark stands for: one the editor writes, or `$n`.
+fn nag(mark: &str) -> Option<u32> {
+    MARKS
+        .iter()
+        .find(|(_, known)| *known == mark)
+        .map(|(number, _)| *number)
+        .or_else(|| mark.strip_prefix('$')?.parse().ok())
 }
 
 fn square(name: &str) -> bool {
@@ -120,6 +130,132 @@ fn read_comment(comment: &str) -> (String, Vec<PlyShape>) {
         .filter(|piece| !piece.is_empty())
         .collect();
     (text.join(" "), shapes)
+}
+
+/// A comment holding `text` and the arrows and circles drawn with it. A shape
+/// in a colour PGN has no letter for is left out.
+fn write_comment(text: &str, shapes: &[PlyShape]) -> Option<String> {
+    let code = |color: &str| {
+        COLORS
+            .iter()
+            .find(|(_, name)| *name == color)
+            .map(|(code, _)| *code)
+    };
+    let arrows: Vec<String> = (shapes.iter())
+        .filter_map(|shape| match shape {
+            PlyShape::Arrow(arrow) => {
+                Some(format!("{}{}{}", code(&arrow.color)?, arrow.from, arrow.to))
+            }
+            PlyShape::Circle(_) => None,
+        })
+        .collect();
+    let circles: Vec<String> = (shapes.iter())
+        .filter_map(|shape| match shape {
+            PlyShape::Circle(circle) => Some(format!("{}{}", code(&circle.color)?, circle.square)),
+            PlyShape::Arrow(_) => None,
+        })
+        .collect();
+    // A brace would end the comment early.
+    let text = text.trim().replace('{', "(").replace('}', ")");
+    let parts: Vec<String> = [
+        (!text.is_empty()).then_some(text),
+        (!arrows.is_empty()).then(|| format!("[%cal {}]", arrows.join(","))),
+        (!circles.is_empty()).then(|| format!("[%csl {}]", circles.join(","))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!parts.is_empty()).then(|| format!("{{{}}}", parts.join(" ")))
+}
+
+fn tag(name: &str, value: &str) -> String {
+    let value = (value.replace('\\', "\\\\").replace('"', "\\\"")).replace(['\r', '\n'], " ");
+    format!("[{name} \"{value}\"]\n")
+}
+
+/// A study board as one PGN game, `tags` first: its moves with each one's
+/// comment and NAGs, its shapes as `[%cal]` and `[%csl]` after the move that
+/// reaches their position, and its notes before the first move, with the
+/// shapes it still keeps for the whole board.
+pub(crate) fn board_game(tags: &[(&str, &str)], board: &Board) -> String {
+    let content: Value = serde_json::from_str(&board.content_json).unwrap_or(Value::Null);
+    let list = |key: &str| content[key].as_array().cloned().unwrap_or_default();
+    let moves: Vec<String> = list("moves")
+        .iter()
+        .filter_map(|san| san.as_str().map(str::to_owned))
+        .collect();
+    let annotations: Vec<PlyAnnotation> =
+        serde_json::from_value(content["annotations"].clone()).unwrap_or_default();
+    let shapes_at = |position: usize| -> Vec<PlyShape> {
+        let drawn = content["ply_shapes"][position.to_string().as_str()]
+            .as_array()
+            .cloned();
+        drawn
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|shape| serde_json::from_value(shape.clone()).ok())
+            .collect()
+    };
+    let mut start: Vec<PlyShape> = (list("arrows").into_iter())
+        .filter_map(|arrow| serde_json::from_value(arrow).ok().map(PlyShape::Arrow))
+        .chain(
+            (list("circles").into_iter())
+                .filter_map(|circle| serde_json::from_value(circle).ok().map(PlyShape::Circle)),
+        )
+        .collect();
+    start.extend(shapes_at(0));
+
+    let mut out: String = tags.iter().map(|(name, value)| tag(name, value)).collect();
+    if board.variant == "chess960" {
+        out.push_str(&tag("Variant", "Chess960"));
+    }
+    let fen = board.start_fen.trim();
+    if fen != START_FEN {
+        out.push_str(&tag("SetUp", "1"));
+        out.push_str(&tag("FEN", fen));
+    }
+    out.push('\n');
+    let (mut number, mut white) = variant_start(fen, Some(&board.variant))
+        .map(|(position, _)| (position.fullmoves().get(), position.turn().is_white()))
+        .unwrap_or((1, true));
+    let mut text: Vec<String> =
+        write_comment(content["notes_md"].as_str().unwrap_or_default(), &start)
+            .into_iter()
+            .collect();
+    // Black's first move, and one after a comment, carries its number.
+    let mut numbered = true;
+    for (index, san) in moves.iter().enumerate() {
+        if white {
+            text.push(format!("{number}."));
+        } else if numbered {
+            text.push(format!("{number}..."));
+        }
+        text.push(san.clone());
+        let note = annotations.iter().find(|note| note.ply as usize == index);
+        let marks = note
+            .and_then(|note| note.nag.as_deref())
+            .unwrap_or_default();
+        text.extend(
+            marks
+                .split_whitespace()
+                .filter_map(nag)
+                .map(|nag| format!("${nag}")),
+        );
+        let comment = note
+            .and_then(|note| note.comment.as_deref())
+            .unwrap_or_default();
+        let comment = write_comment(comment, &shapes_at(index + 1));
+        numbered = comment.is_some();
+        text.extend(comment);
+        if !white {
+            number += 1;
+        }
+        white = !white;
+    }
+    text.push("*".to_owned());
+    out.push_str(&text.join(" "));
+    out.push('\n');
+    out
 }
 
 /// What one line of moves says about each of its moves and positions.
@@ -469,6 +605,67 @@ mod tests {
                 "game 2: move 2 (Ke6) is not legal".into()
             ))
         );
+    }
+
+    #[test]
+    fn a_board_is_written_as_a_game_that_reads_back_as_the_same_board() {
+        let content = json!({
+            "moves": ["e4", "e5", "Nf3"],
+            "annotations": [
+                {"ply": 0, "nag": "! +=", "comment": "Best {really}"},
+                {"ply": 2, "nag": "$22"},
+            ],
+            "ply_shapes": {
+                "0": [{"kind": "circle", "square": "e4", "color": "green"}],
+                "2": [
+                    {"kind": "arrow", "from": "g1", "to": "f3", "color": "red"},
+                    {"kind": "highlight", "squares": ["a1"], "color": "blue"},
+                ],
+            },
+            "arrows": [{"from": "e2", "to": "e4", "color": "green"}],
+            "notes_md": "Intro",
+        });
+        let board = Board {
+            variant: "standard".into(),
+            start_fen: START_FEN.into(),
+            content_json: content.to_string(),
+            ..Board::default()
+        };
+        let pgn = board_game(&[("Event", "Study: \"One\"")], &board);
+        assert_eq!(
+            pgn,
+            "[Event \"Study: \\\"One\\\"\"]\n\n{Intro [%cal Ge2e4] [%csl Ge4]} 1. e4 $1 $14 \
+             {Best (really)} 1... e5 {[%cal Rg1f3]} 2. Nf3 $22 *\n"
+        );
+        let read = study_board_from_pgn(&pgn, None, None).unwrap();
+        let read: Value = serde_json::from_str(&read.content_json).unwrap();
+        assert_eq!(read["moves"], content["moves"]);
+        assert_eq!(
+            read["annotations"],
+            json!([
+                {"ply": 0, "nag": "! +=", "comment": "Best (really)"},
+                {"ply": 2, "nag": "⨀"},
+            ])
+        );
+        assert_eq!(
+            read["ply_shapes"],
+            json!({
+                "0": [
+                    {"kind": "arrow", "from": "e2", "to": "e4", "color": "green"},
+                    {"kind": "circle", "square": "e4", "color": "green"},
+                ],
+                "2": [{"kind": "arrow", "from": "g1", "to": "f3", "color": "red"}],
+            }),
+            "the old whole-board arrow is drawn at the start"
+        );
+
+        let black = Board {
+            variant: "standard".into(),
+            start_fen: "4k3/8/8/8/8/8/4P3/4K3 b - - 0 40".into(),
+            content_json: json!({"moves": ["Kd7", "e4"]}).to_string(),
+            ..Board::default()
+        };
+        assert!(board_game(&[], &black).ends_with("\n\n40... Kd7 41. e4 *\n"));
     }
 
     #[test]

@@ -318,6 +318,25 @@ pub async fn export_study_bundle(
     Ok(response)
 }
 
+/// `GET /api/studies/{id}/pgn` — the study as PGN, one game per chapter board.
+pub async fn export_study_pgn(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<axum::response::Response, ApiError> {
+    let pgn = state.with_db(move |db| db.study_pgn(&id)).await?;
+    let mut response = axum::response::IntoResponse::into_response(pgn);
+    let headers = response.headers_mut();
+    headers.insert(
+        axum::http::header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("application/x-chess-pgn"),
+    );
+    headers.insert(
+        axum::http::header::CONTENT_DISPOSITION,
+        axum::http::HeaderValue::from_static("attachment; filename=\"study.pgn\""),
+    );
+    Ok(response)
+}
+
 /// `POST /api/studies/import` — create a study from a `.rbcstudy` document.
 pub async fn import_study_bundle(
     State(state): State<AppState>,

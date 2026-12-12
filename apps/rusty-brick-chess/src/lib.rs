@@ -148,6 +148,7 @@ pub fn router(state: api::AppState) -> Router {
             "/api/studies/{id}/bundle",
             get(domain_api::export_study_bundle),
         )
+        .route("/api/studies/{id}/pgn", get(domain_api::export_study_pgn))
         .route("/api/compare", get(domain_api::compare_studies))
         .route(
             "/api/compare/scope",

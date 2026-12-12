@@ -458,3 +458,69 @@ async fn a_practice_run_gives_compare_a_score() {
     let (status, body) = call(&state, "POST", &path, Some(wrong)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 }
+
+/// A study exports as PGN, one game per chapter board with its commentary,
+/// and that PGN imports again with the commentary on its boards.
+#[tokio::test]
+async fn a_study_exports_as_pgn_that_imports_again() {
+    let state = state();
+    let start = knightlm_core::state::START_FEN;
+    let id = state.db.create_study("Openings", "").unwrap().id;
+    let (chapter, main) = state.db.add_chapter(&id, "Italian", start, "").unwrap();
+    let content = json!({
+        "moves": ["e4", "e5", "Nf3"],
+        "annotations": [{"ply": 2, "nag": "!", "comment": "Develops."}],
+        "ply_shapes": {"3": [{"kind": "arrow", "from": "f3", "to": "e5", "color": "red"}]},
+    });
+    state
+        .db
+        .update_board_content(&main.id, 1, &content.to_string(), None)
+        .unwrap();
+    state
+        .db
+        .add_board_to_chapter(
+            &id,
+            &chapter.id,
+            "Petrov",
+            start,
+            r#"{"moves":["e4","e5","Nf3","Nf6"]}"#,
+        )
+        .unwrap();
+    state.db.add_chapter(&id, "Empty", start, "").unwrap();
+
+    let (status, body) = call(&state, "GET", &format!("/api/studies/{id}/pgn"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let pgn = body.as_str().unwrap().to_owned();
+    assert!(pgn.contains("[Event \"Openings: Italian\"]"), "{pgn}");
+    assert!(pgn.contains("[ChapterName \"Italian: Petrov\"]"), "{pgn}");
+    assert!(
+        pgn.contains("1. e4 e5 2. Nf3 $1 {Develops. [%cal Rf3e5]} *"),
+        "{pgn}"
+    );
+
+    let (status, body) = call(
+        &state,
+        "POST",
+        "/api/studies/import-pgn",
+        Some(json!({ "pgn": pgn })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let imported: rbc_wire::StudyImported = serde_json::from_value(body).unwrap();
+    assert_eq!(
+        (imported.title.as_str(), imported.chapters),
+        ("Openings", 3)
+    );
+    let chapters = state.db.chapters(&imported.study_id).unwrap();
+    let titles: Vec<&str> = chapters
+        .iter()
+        .map(|chapter| chapter.title.as_str())
+        .collect();
+    assert_eq!(titles, ["Italian", "Italian: Petrov", "Empty"]);
+    let board = &state.db.chapter_boards(&chapters[0]).unwrap()[0];
+    let read: serde_json::Value = serde_json::from_str(&board.content_json).unwrap();
+    assert_eq!(read, content);
+
+    let (status, _) = call(&state, "GET", "/api/studies/gone/pgn", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
