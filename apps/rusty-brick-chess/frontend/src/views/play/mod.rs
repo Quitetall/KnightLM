@@ -89,6 +89,7 @@ pub fn play(ctx: AppState) -> impl IntoView {
             });
             if timed {
                 play.now.set(now_ms());
+                play.check_low_time();
                 play.check_flag();
             }
         },

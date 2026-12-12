@@ -14,6 +14,7 @@ use super::seats::*;
 use super::setup::Setup;
 use crate::ai_api::{self, MatchAction};
 use crate::api as db_api;
+use crate::sound::{self, SoundEvent};
 use crate::views::AppState;
 
 /// The game on the board, and everything that changes it. Which game is on
@@ -65,6 +66,10 @@ pub(super) struct Play {
     /// The game this page last showed in progress. Only a game seen to finish
     /// here is saved by itself; reopening an old one does not import it again.
     live: RwSignal<Option<String>>,
+    /// The game whose end this page sounded, so it sounds once.
+    ended: RwSignal<Option<String>>,
+    /// The clocks (game, side) whose running low this page sounded.
+    low_sounded: RwSignal<Vec<(String, Side)>>,
     /// Wall-clock time, refreshed while a timed game runs.
     pub(super) now: RwSignal<i64>,
     /// The game and ply a timeout was reported for, and the time (ms) before
@@ -109,6 +114,8 @@ impl Play {
             saved_id: RwSignal::new(None),
             saving: RwSignal::new(false),
             live: RwSignal::new(None),
+            ended: RwSignal::new(None),
+            low_sounded: RwSignal::new(Vec::new()),
             now: RwSignal::new(now_ms()),
             flagged: RwSignal::new(None),
         }
@@ -464,7 +471,10 @@ impl Play {
             }
             self.busy.set(false);
             match last {
-                Some(next) => self.show(&id, next),
+                Some(next) => {
+                    sound::play(SoundEvent::Confirmation);
+                    self.show(&id, next);
+                }
                 None => self.load_detail(id),
             }
         });
@@ -515,8 +525,8 @@ impl Play {
     }
 
     /// The panel shows `payload`. A game in progress is marked as seen live;
-    /// one seen live goes to the Library by itself when it ends. Tournament
-    /// games are kept by the tournament.
+    /// one seen live sounds its end once, and goes to the Library by itself.
+    /// Tournament games are kept by the tournament.
     pub(super) fn shown(self, payload: &MatchView) {
         if payload.result.is_none() {
             self.live.set(self.selected.get_untracked());
@@ -524,6 +534,12 @@ impl Play {
         }
         let seen_live = self.live.get_untracked().is_some()
             && self.live.get_untracked() == self.selected.get_untracked();
+        if seen_live && self.ended.get_untracked().as_ref() != Some(&payload.id) {
+            self.ended.set(Some(payload.id.clone()));
+            if let Some(end) = end_sound(payload) {
+                sound::play(end);
+            }
+        }
         if !payload.tournament
             && !payload.moves.is_empty()
             && seen_live
@@ -624,6 +640,22 @@ impl Play {
                 Err(error) => self.message.set(plain(&error)),
             }
         });
+    }
+
+    /// Called as the clocks run: a person's clock that runs low warns once.
+    pub(super) fn check_low_time(self) {
+        let Some(payload) = self.detail.get_untracked() else {
+            return;
+        };
+        let Some(side) = low_clock(&payload, now_ms()) else {
+            return;
+        };
+        let clock = (payload.id, side);
+        if self.low_sounded.with_untracked(|done| done.contains(&clock)) {
+            return;
+        }
+        self.low_sounded.update(|done| done.push(clock));
+        sound::play(SoundEvent::LowTime);
     }
 
     /// Called as the clocks run: report a flag once, so the server ends the game.

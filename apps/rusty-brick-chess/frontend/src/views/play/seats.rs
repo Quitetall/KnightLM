@@ -4,6 +4,8 @@
 
 use rbc_wire::{MatchConfig, MatchView, Outcome, Player, Side, TimeControl, WatchSettings};
 
+use crate::sound::SoundEvent;
+
 pub use crate::model::START_FEN;
 pub use rbc_wire::{
     ENGINE_ELO_MAX, ENGINE_ELO_MIN, LAMU_KNIGHTLM_MODEL, LAMU_PROVIDER, TEST_BOT_MODEL,
@@ -276,6 +278,37 @@ pub fn live_clocks(payload: &MatchView, now_ms: i64) -> Option<(i64, i64)> {
         }
     }
     Some((white, black))
+}
+
+/// A running clock under this much is low: it turns red and warns once.
+pub const LOW_TIME_MS: i64 = 20_000;
+
+/// The side whose clock runs low at `now_ms`, when a person sits there.
+pub fn low_clock(payload: &MatchView, now_ms: i64) -> Option<Side> {
+    if payload.result.is_some() {
+        return None;
+    }
+    let (white, black) = live_clocks(payload, now_ms)?;
+    let left = match payload.turn {
+        Side::White => white,
+        Side::Black => black,
+    };
+    (left < LOW_TIME_MS && is_person(payload.seat(payload.turn))).then_some(payload.turn)
+}
+
+/// The sound a finished game ends on, from where you sit: a win or a loss
+/// against a machine, and any decisive end between two people or two models
+/// as a win.
+pub fn end_sound(payload: &MatchView) -> Option<SoundEvent> {
+    let winner = match payload.result.as_ref()?.score {
+        Outcome::White => Side::White,
+        Outcome::Black => Side::Black,
+        Outcome::Draw => return Some(SoundEvent::Draw),
+    };
+    Some(match your_side(payload) {
+        Some(you) if you != winner => SoundEvent::Defeat,
+        _ => SoundEvent::Victory,
+    })
 }
 
 /// Whether a flag at `plies` in game `id` is to be reported at `now`: not
@@ -569,6 +602,53 @@ mod tests {
         );
         game.clock = None;
         assert_eq!(live_clocks(&game, 0), None);
+    }
+
+    #[test]
+    fn a_game_ends_on_the_sound_of_your_result() {
+        let mut game = payload(person("You"), engine_seat(1500));
+        assert_eq!(end_sound(&game), None);
+        game.result = result(Outcome::Black, "checkmate");
+        assert_eq!(end_sound(&game), Some(SoundEvent::Defeat));
+        game.result = result(Outcome::White, "resignation");
+        assert_eq!(end_sound(&game), Some(SoundEvent::Victory));
+        let mut game = payload(engine_seat(1500), person("You"));
+        game.result = result(Outcome::White, "timeout");
+        assert_eq!(end_sound(&game), Some(SoundEvent::Defeat));
+        game.result = result(Outcome::Draw, "stalemate");
+        assert_eq!(end_sound(&game), Some(SoundEvent::Draw));
+        let mut game = payload(person("White"), person("Black"));
+        game.result = result(Outcome::Black, "resignation");
+        assert_eq!(end_sound(&game), Some(SoundEvent::Victory));
+    }
+
+    #[test]
+    fn a_persons_running_clock_runs_low_under_twenty_seconds() {
+        let mut game = payload(person("You"), engine_seat(1500));
+        game.clock = Some(ClockState {
+            white_ms: 25_000,
+            black_ms: 5_000,
+            last_at: Some(0),
+        });
+        assert_eq!(low_clock(&game, 5_000), None);
+        assert_eq!(low_clock(&game, 5_001), Some(Side::White));
+        // The engine's clock is low too, but no person needs warning.
+        game.turn = Side::Black;
+        assert_eq!(low_clock(&game, 0), None);
+        let mut game = payload(person("White"), person("Black"));
+        game.turn = Side::Black;
+        game.clock = Some(ClockState {
+            white_ms: 5_000,
+            black_ms: 60_000,
+            last_at: Some(0),
+        });
+        assert_eq!(low_clock(&game, 0), None, "only the running clock");
+        assert_eq!(low_clock(&game, 40_001), Some(Side::Black));
+        game.result = result(Outcome::White, "timeout");
+        assert_eq!(low_clock(&game, 40_001), None);
+        game.clock = None;
+        game.result = None;
+        assert_eq!(low_clock(&game, 0), None);
     }
 
     #[test]

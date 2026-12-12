@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use wasm_bindgen::JsCast;
 use web_sys::HtmlAudioElement;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SoundEvent {
     Move,
     Capture,
@@ -14,8 +14,13 @@ pub enum SoundEvent {
     Checkmate,
     Error,
     Victory,
+    Defeat,
     Draw,
     Select,
+    /// A clock in a game you play has run low.
+    LowTime,
+    /// A request you made went through (a move taken back).
+    Confirmation,
 }
 
 impl SoundEvent {
@@ -27,8 +32,11 @@ impl SoundEvent {
             SoundEvent::Checkmate => "Checkmate",
             SoundEvent::Error => "Error",
             SoundEvent::Victory => "Victory",
+            SoundEvent::Defeat => "Defeat",
             SoundEvent::Draw => "Draw",
             SoundEvent::Select => "Select",
+            SoundEvent::LowTime => "LowTime",
+            SoundEvent::Confirmation => "Confirmation",
         }
     }
 }

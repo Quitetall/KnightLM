@@ -172,8 +172,11 @@ and accuracy.
   thinks; your next move clears them. ← → step through the game, Home and End
   jump to its ends.
 - **Sounds**: Lichess AGPL theme packs (`sfx`, `piano`, `nes`, `futuristic`)
-  for move/capture/check/checkmate/error/victory/draw/select, with
-  enable/theme/volume settings and a **custom sound upload** (files named
+  for move/capture/check/checkmate/error/draw/select on every board; in Play,
+  victory or defeat at the end of a game you played (from your side), a
+  low-time warning once per clock when your clock drops under 20 seconds, and
+  a confirmation when a move is taken back. Settings has enable, theme and
+  volume, and a **custom sound upload** (files named
   `Move.ogg`, `Capture.ogg`, … served from the data directory). Chess.com
   sounds are not bundled.
 - **Image import (optional vision)**: Settings shows the NAKST YOLOv8m chess

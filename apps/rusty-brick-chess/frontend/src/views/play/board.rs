@@ -60,7 +60,7 @@ fn bar_seat(play: Play, top: bool) -> (Player, Side, Option<i64>, bool) {
 pub(super) fn player_bar(play: Play, top: bool) -> impl IntoView {
     let (seat, side, clock, running) = bar_seat(play, top);
     let piece = seat_piece(&seat, side);
-    let low = clock.is_some_and(|ms| ms < 20_000);
+    let low = clock.is_some_and(|ms| ms < LOW_TIME_MS);
     let clock_class = match (running, low) {
         (true, true) => "play-clock run low",
         (true, false) => "play-clock run",
