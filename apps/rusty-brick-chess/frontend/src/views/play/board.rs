@@ -218,13 +218,12 @@ fn board_state(play: Play) -> Option<BoardState> {
 pub(super) fn board(play: Play) -> impl IntoView {
     let language = play.language;
     if play.detail.with_untracked(Option::is_none) {
-        let facing = play.setup.facing();
         return view! {
             <div class="play-board">
                 <Board
                     pgn=Signal::derive(String::new)
                     load_fen=Signal::derive(move || Some((START_FEN.to_string(), "standard".into())))
-                    orientation=Signal::derive(move || facing.as_str().to_string())
+                    orientation=Signal::derive(move || play.setup.facing().as_str().to_string())
                     board_only=true
                     resize_key="play"
                     read_only=true
