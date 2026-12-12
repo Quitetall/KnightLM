@@ -10,21 +10,27 @@ use crate::board::Board;
 use crate::i18n;
 
 /// The scoresheet: numbered rows, each move a button that shows its position.
+/// A move with reasoning kept for it is marked.
 fn scoresheet(play: Play, payload: &MatchView) -> impl IntoView + use<> {
-    let moves: Vec<String> = payload.moves.iter().map(|mv| mv.san.clone()).collect();
+    let moves: Vec<(String, bool)> = payload
+        .moves
+        .iter()
+        .map(|mv| (mv.san.clone(), mv.comment.is_some()))
+        .collect();
     let total = moves.len();
     let language = play.language;
-    let cell = move |ply: usize, san: Option<String>| match san {
-        Some(san) => view! {
+    let cell = move |ply: usize, san: Option<(String, bool)>| match san {
+        Some((san, noted)) => view! {
             <button type="button" data-match-ply=ply
                 class=move || {
                     let shown = play.replay_ply.get().unwrap_or(total);
                     let pointed = play.coach_ply.get().is_some_and(|(p, _)| p == ply);
-                    match (shown == ply, pointed) {
+                    let state = match (shown == ply, pointed) {
                         (true, _) => "ply cur",
                         (false, true) => "ply pointed",
                         _ => "ply",
-                    }
+                    };
+                    if noted { format!("{state} noted") } else { state.to_string() }
                 }
                 aria-pressed=move || (play.replay_ply.get().unwrap_or(total) == ply).to_string()
                 on:click=move |_| play.replay_ply.set(if ply == total { None } else { Some(ply) })>
@@ -34,7 +40,7 @@ fn scoresheet(play: Play, payload: &MatchView) -> impl IntoView + use<> {
         .into_any(),
         None => view! { <span></span> }.into_any(),
     };
-    let rows: Vec<(usize, Option<String>, Option<String>)> = moves
+    let rows: Vec<_> = moves
         .chunks(2)
         .enumerate()
         .map(|(row, pair)| (row, pair.first().cloned(), pair.get(1).cloned()))
@@ -62,6 +68,39 @@ fn scoresheet(play: Play, payload: &MatchView) -> impl IntoView + use<> {
     }
 }
 
+/// The reasoning kept for the move on the board: the latest, or the one picked
+/// in the scoresheet. Shown once any move has some.
+fn reasoning_box(play: Play, payload: &MatchView) -> impl IntoView + use<> {
+    let notes: Vec<(String, Option<String>)> = payload
+        .moves
+        .iter()
+        .map(|mv| (mv.san.clone(), mv.comment.clone()))
+        .collect();
+    let total = notes.len();
+    let language = play.language;
+    notes.iter().any(|(_, note)| note.is_some()).then(move || view! {
+        <section class="ply-reasoning" aria-live="polite">
+            {move || {
+                let lang = language.get();
+                let ply = play.replay_ply.get().unwrap_or(total);
+                let shown = ply.checked_sub(1).and_then(|at| notes.get(at));
+                let head = shown.map(|(san, _)| {
+                    i18n::tf(&lang, "play.reasoning_for", &[("move", move_label(ply, san))])
+                });
+                let text = shown.and_then(|(_, note)| note.clone());
+                let none = i18n::t(&lang, "play.no_reasoning");
+                view! {
+                    {head.map(|head| view! { <h3>{head}</h3> })}
+                    {match text {
+                        Some(text) => view! { <p>{text}</p> }.into_any(),
+                        None => view! { <p class="hint">{none}</p> }.into_any(),
+                    }}
+                }
+            }}
+        </section>
+    })
+}
+
 pub(super) fn game_panel(play: Play, payload: MatchView) -> impl IntoView {
     let language = play.language;
     let t = move |key: &'static str| move || i18n::t(&language.get(), key);
@@ -85,12 +124,7 @@ pub(super) fn game_panel(play: Play, payload: MatchView) -> impl IntoView {
         ),
     };
     let name = opponent_name.unwrap_or_default();
-    let state = match payload.state {
-        MatchState::AwaitingWhite => "awaiting white",
-        MatchState::AwaitingBlack => "awaiting black",
-        MatchState::Finished => "finished",
-        MatchState::Paused => "paused",
-    };
+    let paused = payload.state == MatchState::Paused;
     let status = move || {
         let lang = language.get();
         let side_turn = || {
@@ -99,9 +133,9 @@ pub(super) fn game_panel(play: Play, payload: MatchView) -> impl IntoView {
         };
         if tournament {
             i18n::t(&lang, "play.tournament_step_hint").to_string()
-        } else if watching {
-            format!("{state} · {}", side_turn())
-        } else if local {
+        } else if watching && paused {
+            format!("{} · {}", i18n::t(&lang, "play.paused"), side_turn())
+        } else if watching || local {
             side_turn()
         } else if !machine_turn {
             i18n::t(&lang, "play.your_turn").to_string()
@@ -127,6 +161,7 @@ pub(super) fn game_panel(play: Play, payload: MatchView) -> impl IntoView {
                 view! { <p class="hint">{summary}</p> }
             })}
             {scoresheet(play, &payload)}
+            {reasoning_box(play, &payload)}
             <p class="match-error" role="alert">{move || play.message.get()}</p>
             {move || play.offer_bot.get().then(|| view! {
                 <button type="button" class="btn playai-use-bot" on:click=move |_| {
@@ -250,6 +285,7 @@ pub(super) fn result_panel(play: Play, payload: MatchView) -> impl IntoView {
             </div>
             <p class="match-error" role="alert">{move || play.message.get()}</p>
             {scoresheet(play, &payload)}
+            {reasoning_box(play, &payload)}
         </div>
     }
 }

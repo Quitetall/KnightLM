@@ -322,29 +322,33 @@ impl Play {
                     }
                 });
             }
+            Opponent::Watch => self.watch(),
         }
     }
 
-    /// Two models play each other; the game is stepped by hand.
-    pub(super) fn watch(self) {
-        if self.busy.get_untracked() {
-            return;
-        }
-        let key = self.setup.ai.get_untracked();
+    /// Two models play each other, White's and Black's as the setup chose
+    /// them; the game is stepped by hand.
+    fn watch(self) {
+        let (white, black) = (
+            self.setup.watch_white.get_untracked(),
+            self.setup.ai.get_untracked(),
+        );
+        let watch = self.setup.watch_settings();
         let default_model = self.ctx.settings.settings_model.get_untracked();
         let lang = self.language.get_untracked();
         self.busy.set(true);
         self.message.set(String::new());
         self.tasks.spawn(async move {
-            let seat = self.models.seat_for(&key, &default_model, &lang).await;
+            let seats = async {
+                let white = self.models.seat_for(&white, &default_model, &lang).await?;
+                let black = self.models.seat_for(&black, &default_model, &lang).await?;
+                Ok::<_, String>((white, black))
+            }
+            .await;
             // Back to idle first: `create` does nothing while Play is busy.
             self.busy.set(false);
-            match seat {
-                Ok(seat) => {
-                    let mut config = match_config(Opponent::Ai, seat.clone(), Side::White, "none");
-                    config.white = seat;
-                    self.create(config);
-                }
+            match seats {
+                Ok((white, black)) => self.create(watch_config(white, black, watch)),
                 Err(error) => self.message.set(plain(&error)),
             }
         });

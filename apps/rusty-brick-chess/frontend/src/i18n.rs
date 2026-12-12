@@ -297,7 +297,6 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("play.who", "Who are you playing?", "¿Contra quién juegas?"),
     ("play.you_play", "You play", "Juegas con"),
     ("play.resign", "Resign", "Abandonar"),
-    ("play.new_watch", "Watch two models", "Ver a dos modelos"),
     ("play.empty", "No matches yet", "Aún no hay partidas"),
     ("play.live", "live", "en vivo"),
     ("play.ended", "ended", "terminada"),
@@ -543,6 +542,35 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "By fivefold repetition",
         "Por quíntuple repetición",
     ),
+    ("play.opp_watch", "Two models", "Dos modelos"),
+    (
+        "play.opp_watch_note",
+        "Watch them play and read why they move",
+        "Míralos jugar y lee por qué mueven",
+    ),
+    ("play.watch_start", "Watch", "Ver"),
+    (
+        "play.watch_note",
+        "Models play without a clock. Step through the game; the reasoning each side keeps shows under the moves.",
+        "Los modelos juegan sin reloj. Avanza la partida paso a paso; el razonamiento que guarda cada bando aparece bajo las jugadas.",
+    ),
+    (
+        "play.keep_white_reasoning",
+        "Show White's reasoning",
+        "Mostrar el razonamiento de las blancas",
+    ),
+    (
+        "play.keep_black_reasoning",
+        "Show Black's reasoning",
+        "Mostrar el razonamiento de las negras",
+    ),
+    ("play.reasoning_for", "Reasoning for {move}", "Razonamiento de {move}"),
+    (
+        "play.no_reasoning",
+        "No reasoning was kept for this move.",
+        "No se guardó razonamiento para esta jugada.",
+    ),
+    ("play.paused", "Paused", "En pausa"),
     ("nav.settings", "Settings", "Ajustes"),
     ("top.search", "Search", "Buscar"),
     (

@@ -175,3 +175,45 @@ async fn tick_leaves_a_game_with_time_left_running() {
     assert_eq!(status, StatusCode::OK, "{game}");
     assert!(game["result"].is_null(), "{game}");
 }
+
+fn test_bot(model: &str) -> Value {
+    json!({"kind": "model", "provider": rbc_wire::TEST_BOT_PROVIDER, "model": model})
+}
+
+/// What Play's "Two models" sends: two different seats, rated, White's reasoning
+/// kept and Black's not. The row keeps what the rating pool reads.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_watched_game_keeps_both_seats_its_reasoning_and_its_result() {
+    let state = state();
+    let id = new_match(
+        &state,
+        json!({
+            "white": test_bot("bot-a"), "black": test_bot("bot-b"),
+            "rated": true, "max_plies": 4,
+            "watch": {"white_reasoning": true, "black_reasoning": false},
+        }),
+    )
+    .await;
+    let path = format!("/api/ai/matches/{id}/watch/step");
+    let (status, stepped) = call(&state, "POST", &path, Some(json!({"plies": 4}))).await;
+    assert_eq!(status, StatusCode::OK, "{stepped}");
+    let game = &stepped["match"];
+    assert_eq!(game["white"]["model"], "bot-a");
+    assert_eq!(game["black"]["model"], "bot-b");
+    let moves = game["moves"].as_array().unwrap();
+    assert!(moves[0]["comment"].as_str().is_some_and(|text| !text.is_empty()), "{game}");
+    assert!(moves[1]["comment"].is_null(), "{game}");
+    assert!(game["result"]["termination"].is_string(), "{game}");
+
+    let row = state.db.ai_match(&id).unwrap().unwrap();
+    let config = row.config.expect("stored config");
+    assert!(config.rated);
+    assert_eq!(row.white, Some(config.white.clone()));
+    assert_eq!(row.black, Some(config.black.clone()));
+    assert!(row.ended.is_some());
+    assert_eq!(
+        row.termination.as_deref(),
+        game["result"]["termination"].as_str()
+    );
+    assert!(row.result_json.is_some());
+}

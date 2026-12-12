@@ -5,15 +5,14 @@ const { playHelpers } = require("./play");
 
 withBrowser(async (ctx) => {
   const { evaluate, click, view } = ctx;
-  const { text, status, current, game, openSetup, opponent, chooseAi, choose, start, move, openCard } = playHelpers(ctx);
+  const { text, status, current, game, openSetup, opponent, chooseWatch, start, move, openCard } = playHelpers(ctx);
   const plies = () => evaluate('document.querySelectorAll(".scoresheet .ply").length');
   await view("home");
 
   // Watch the configured model play itself, two steps through the UI.
   await openSetup();
-  await chooseAi("default");
-  await evaluate('document.querySelector(".play-ai-more").open = true');
-  await click(".play-watch");
+  await chooseWatch("default", "default");
+  await start();
   await waitFor(async () => !!(await current()) && await evaluate('!!document.querySelector(".match-step")'), "watch game did not open");
   if (!(await text(".play-game h2"))?.includes(" vs ")) throw new Error("watch title does not name both seats");
   await click(".match-step");
@@ -91,7 +90,7 @@ withBrowser(async (ctx) => {
   await click(".match-rematch");
   await waitFor(async () => { const id = await current(); return id && id !== shortMatch.id && await plies() === 0; }, "rematch did not open a fresh game");
   await click(".match-pause");
-  await waitFor(async () => (await status())?.includes("paused"), "pause did not reach the status");
+  await waitFor(async () => /paused/i.test(await status()), "pause did not reach the status");
 
   // Two people at one board.
   await openSetup();

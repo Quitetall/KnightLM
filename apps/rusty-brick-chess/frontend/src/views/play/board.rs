@@ -28,21 +28,27 @@ fn bar_seat(play: Play, top: bool) -> (Player, Side, Option<i64>, bool) {
         None => {
             let you = play.setup.facing();
             let side = if top { you.other() } else { you };
+            // A model chosen by its key, before the seat behind it is resolved.
+            let model = |key: String| match key.as_str() {
+                "bot" => model_seat(TEST_BOT_PROVIDER, TEST_BOT_MODEL),
+                "knightlm" | "lamu" => model_seat("", "knightlm"),
+                _ => model_seat("", "AI model"),
+            };
             let seat = match play.setup.opponent.get() {
                 Opponent::Person => person(match side {
                     Side::White => "White",
                     Side::Black => "Black",
                 }),
+                Opponent::Watch => model(match side {
+                    Side::White => play.setup.watch_white.get(),
+                    Side::Black => play.setup.ai.get(),
+                }),
                 _ if side == you => person("You"),
                 Opponent::Engine => engine_seat(play.setup.elo.get()),
-                Opponent::Ai => match play.setup.ai.get().as_str() {
-                    "bot" => model_seat(TEST_BOT_PROVIDER, TEST_BOT_MODEL),
-                    "knightlm" | "lamu" => model_seat("", "knightlm"),
-                    _ => model_seat("", "AI model"),
-                },
+                Opponent::Ai => model(play.setup.ai.get()),
             };
             let clock = match play.setup.opponent.get() {
-                Opponent::Ai => None,
+                Opponent::Ai | Opponent::Watch => None,
                 _ => time_control(play.setup.time.get())
                     .and_then(|control| i64::try_from(control.initial_ms).ok()),
             };

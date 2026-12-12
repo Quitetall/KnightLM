@@ -20,6 +20,8 @@ pub enum Opponent {
     Engine,
     /// A language model, which may talk about the game.
     Ai,
+    /// Nobody: two models play each other and you watch.
+    Watch,
 }
 
 impl Opponent {
@@ -28,6 +30,7 @@ impl Opponent {
             Opponent::Person => "person",
             Opponent::Engine => "engine",
             Opponent::Ai => "ai",
+            Opponent::Watch => "watch",
         }
     }
 
@@ -36,6 +39,7 @@ impl Opponent {
             "person" => Some(Opponent::Person),
             "engine" => Some(Opponent::Engine),
             "ai" => Some(Opponent::Ai),
+            "watch" => Some(Opponent::Watch),
             _ => None,
         }
     }
@@ -66,12 +70,11 @@ pub fn time_control(label: &str) -> Option<TimeControl> {
 }
 
 /// The time control a game really gets: a model's turn refuses a clock (the
-/// KnightLM pilot plays untimed chess), so an AI game has none.
+/// KnightLM pilot plays untimed chess), so a game with a model has none.
 pub fn time_for(opponent: Opponent, label: &'static str) -> &'static str {
-    if opponent == Opponent::Ai {
-        "none"
-    } else {
-        label
+    match opponent {
+        Opponent::Ai | Opponent::Watch => "none",
+        Opponent::Person | Opponent::Engine => label,
     }
 }
 
@@ -117,6 +120,27 @@ pub fn match_config(
         watch: WatchSettings::both(),
         ..MatchConfig::default()
     }
+}
+
+/// Two models playing each other, each side keeping its reasoning if asked.
+/// Games between models are rated.
+pub fn watch_config(white: Player, black: Player, watch: WatchSettings) -> MatchConfig {
+    MatchConfig {
+        start_fen: START_FEN.into(),
+        white,
+        black,
+        max_plies: 300,
+        rated: true,
+        time_control: None,
+        watch,
+        ..MatchConfig::default()
+    }
+}
+
+/// A ply as the scoresheet numbers it: `1. e4`, `1... e5`.
+pub fn move_label(ply: usize, san: &str) -> String {
+    let dots = if ply % 2 == 1 { "." } else { "..." };
+    format!("{}{dots} {san}", ply.div_ceil(2))
 }
 
 /// A seat's name on a player bar.
@@ -414,7 +438,31 @@ mod tests {
     }
 
     #[test]
+    fn two_models_play_a_rated_untimed_game_with_their_own_reasoning() {
+        let white = model_seat(TEST_BOT_PROVIDER, TEST_BOT_MODEL);
+        let black = model_seat("local", "assistant");
+        let only_white = WatchSettings {
+            white_reasoning: true,
+            black_reasoning: false,
+        };
+        let config = watch_config(white.clone(), black.clone(), only_white);
+        assert_eq!((config.white, config.black), (white, black));
+        assert!(config.rated);
+        assert_eq!(config.time_control, None);
+        assert_eq!(config.watch, only_white);
+        assert_eq!(Opponent::from_key(Opponent::Watch.key()), Some(Opponent::Watch));
+    }
+
+    #[test]
+    fn plies_are_labelled_as_the_scoresheet_numbers_them() {
+        assert_eq!(move_label(1, "e4"), "1. e4");
+        assert_eq!(move_label(2, "e5"), "1... e5");
+        assert_eq!(move_label(13, "Nf3"), "7. Nf3");
+    }
+
+    #[test]
     fn a_game_against_a_model_has_no_clock() {
+        assert_eq!(time_for(Opponent::Watch, "5+3"), "none");
         assert_eq!(time_for(Opponent::Ai, "5+3"), "none");
         assert_eq!(time_for(Opponent::Engine, "5+3"), "5+3");
         assert_eq!(time_for(Opponent::Person, "1+0"), "1+0");

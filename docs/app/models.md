@@ -92,7 +92,7 @@ on the Play screen.
 Play (`frontend/src/views/play/`) is one screen: the board with a player bar above and below it
 (name, what the seat is, clock), and a side panel that is the game setup until a game starts,
 the game (scoresheet, actions, chat) while it runs, and the result afterwards (rematch, analyse
-this game, save to library, export PGN, new game). The opponent is one of three:
+this game, save to library, export PGN, new game). The setup offers four choices:
 
 - **A person**, on this device: both seats are human; an option turns the board after each move.
   Two people can agree a draw (`POST /api/ai/matches/{id}/draw`, refused if either seat is not
@@ -101,8 +101,13 @@ this game, save to library, export PGN, new game). The opponent is one of three:
 - **An AI model**: KnightLM, the test bot, the endpoint from Settings ("Default model"), a model
   found on this computer, or a registered provider. Games against a model have no clock, because
   the model's turn refuses one (the pilot plays untimed chess). Chat with the coach is on by
-  default; the coach can be a different model. **Watch two models** seats models on
-  both sides, stepped by hand.
+  default; the coach can be a different model.
+- **Two models**: you watch. A White and a Black model are chosen from the same list, each with
+  its own **Show reasoning** toggle (`watch.white_reasoning`, `watch.black_reasoning`); the game
+  is untimed and rated (`rated: true`), and is stepped by hand (Step, 5 plies, Pause, Resume,
+  Reset; `POST .../watch/step|pause|resume|reset`). The reasoning a side keeps is the comment on
+  its ply: a dot marks those plies on the scoresheet, and the panel under it shows the reasoning
+  for the move on the board (the latest, or the one picked).
 
 Repetition: a position that stands for the fifth time ends any game as a draw. A position that
 stands for the third time ends a game between two models as a draw; in a game with a person the

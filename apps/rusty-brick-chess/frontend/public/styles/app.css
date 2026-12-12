@@ -562,6 +562,10 @@ html, body { height: 100%; }
 .scoresheet .ply:hover { background: var(--raised); }
 .scoresheet .ply.cur { background: var(--raised); color: var(--live); }
 .scoresheet .ply.pointed { outline: 2px solid var(--live); }
+.scoresheet .ply.noted::after { content: "•"; margin-left: 4px; color: var(--live); }
+.ply-reasoning { margin: 10px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--bg); overflow-wrap: anywhere; font-size: .92rem; }
+.ply-reasoning h3 { margin: 0 0 6px; color: var(--muted); font-size: .85rem; }
+.ply-reasoning p { margin: 0; }
 .scoresheet-empty { grid-column: 1 / -1; }
 .replay-note { color: var(--muted); font-size: .88rem; }
 .match-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0; }

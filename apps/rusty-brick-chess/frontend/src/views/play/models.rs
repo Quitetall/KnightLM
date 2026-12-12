@@ -3,7 +3,7 @@
 
 use crate::latest::{Tasks, spawn_detached};
 use leptos::prelude::*;
-use rbc_wire::{LamuAction, ModelMoveOptions, Player, RolledChat, SeatRef};
+use rbc_wire::{LamuAction, ModelMoveOptions, Player, RolledChat, SeatRef, Side};
 
 use super::controller::Play;
 use super::knightlm::{Runtime, plain};
@@ -344,9 +344,67 @@ pub(super) fn ai_fields(play: Play) -> impl IntoView {
             <div class="play-row">
                 <button type="button" class="btn quiet play-scan-models" disabled=move || models.scanning.get()
                     on:click=move |_| models.scan()>{t("play.scan_models")}</button>
-                <button type="button" class="btn quiet play-watch" disabled=move || play.busy.get()
-                    on:click=move |_| play.watch()>{t("play.new_watch")}</button>
             </div>
         </details>
+    }
+}
+
+/// "Two models": a model for each side, each with its own reasoning toggle.
+/// Black's model is the one Play's AI opponent uses.
+pub(super) fn watch_fields(play: Play) -> impl IntoView {
+    let language = play.language;
+    let setup = play.setup;
+    let models = play.models;
+    let knightlm = move || setup.ai.get() == "knightlm" || setup.watch_white.get() == "knightlm";
+    view! {
+        {watch_side(play, Side::White, setup.watch_white, setup.white_reasoning)}
+        {watch_side(play, Side::Black, setup.ai, setup.black_reasoning)}
+        <p class="hint">{move || i18n::t(&language.get(), "play.watch_note")}</p>
+        {move || knightlm().then(|| models.runtime.panel(language.into()))}
+    }
+}
+
+fn watch_side(
+    play: Play,
+    side: Side,
+    choice: RwSignal<String>,
+    keep: RwSignal<bool>,
+) -> impl IntoView {
+    let language = play.language;
+    let t = move |key: &'static str| move || i18n::t(&language.get(), key);
+    let setup = play.setup;
+    let models = play.models;
+    let default_model = play.ctx.settings.settings_model;
+    let (name, keep_label) = match side {
+        Side::White => ("common.white", "play.keep_white_reasoning"),
+        Side::Black => ("common.black", "play.keep_black_reasoning"),
+    };
+    let id = format!("play-watch-{}", side.as_str());
+    let (label_for, class) = (id.clone(), id.clone());
+    view! {
+        <div class="field">
+            <label class="lab" for=label_for>{t(name)}</label>
+            <select id=id class=class
+                prop:value=move || choice.get()
+                on:change=move |event| {
+                    choice.set(event_target_value(&event));
+                    if side == Side::Black {
+                        setup.ai_chosen.set(true);
+                    }
+                    setup.save();
+                    models.runtime.poll();
+                }>
+                {move || models.ai_options(&default_model.get()).into_iter().map(|(key, label)| {
+                    let selected = choice.get_untracked() == key;
+                    view! { <option value=key selected=selected>{label}</option> }
+                }).collect_view()}
+            </select>
+            <label class="check">
+                <input type="checkbox" class=format!("play-reasoning-{}", side.as_str())
+                    prop:checked=move || keep.get()
+                    on:change=move |event| { keep.set(event_target_checked(&event)); setup.save(); } />
+                {t(keep_label)}
+            </label>
+        </div>
     }
 }
