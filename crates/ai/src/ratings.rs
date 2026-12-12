@@ -11,7 +11,10 @@ use std::collections::BTreeMap;
 use anyhow::Result;
 use rbc_db::rating::{CurrentRating, LedgerRow, PeriodOpening, RatedGame};
 
-use crate::glicko::{Game, GameKind, GlickoConfig, Rating, is_rateable, unrateable_reason};
+use crate::game::{Match, MatchConfig, MatchResult, Player};
+use crate::glicko::{
+    Game, GameKind, GlickoConfig, Rating, is_rateable, seat_competitor, unrateable_reason,
+};
 
 /// One pool per ruleset; only `standard-v1` exists today.
 pub const RATED_RULESET: &str = "standard-v1";
@@ -24,6 +27,50 @@ pub struct RatingGame {
     pub kind: GameKind,
     /// `1.0` white wins, `0.5` draw, `0.0` black wins.
     pub score: f64,
+}
+
+impl RatingGame {
+    /// A finished match as the pool sees it, or `None` while it is played. A
+    /// stand-alone game (a watched one) is closed as a period of its own with
+    /// [`close_period`].
+    pub fn of_match(game: &Match) -> Option<Self> {
+        let result = game.result()?;
+        let config = game.config();
+        let id = |player: &Player| match player {
+            Player::Model { provider, model } => seat_competitor(provider, model),
+            Player::Human { name } => format!("human:{name}"),
+            Player::Engine { engine, .. } => format!("engine:{engine}"),
+        };
+        Some(Self {
+            white: id(&config.white),
+            black: id(&config.black),
+            kind: match_kind(config, result),
+            score: result.score.white_score(),
+        })
+    }
+}
+
+/// How a finished match counts for the pool: by its seats, whether it was
+/// played rated, and how it ended.
+pub fn match_kind(config: &MatchConfig, result: &MatchResult) -> GameKind {
+    let seats = [&config.white, &config.black];
+    if seats
+        .iter()
+        .any(|seat| matches!(seat, Player::Human { .. }))
+    {
+        GameKind::Human
+    } else if seats
+        .iter()
+        .any(|seat| matches!(seat, Player::Engine { .. }))
+    {
+        GameKind::ToolAssisted
+    } else if result.termination == crate::play::PROVIDER_FAILURE {
+        GameKind::ProviderFailed
+    } else if !config.rated || config.ruleset != RATED_RULESET {
+        GameKind::Casual
+    } else {
+        GameKind::ModelVsModel
+    }
 }
 
 /// The staged rows for the rateable `games`: both sides, each from its own

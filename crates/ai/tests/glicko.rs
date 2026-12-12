@@ -407,6 +407,52 @@ mod pool {
     }
 
     #[test]
+    fn pool_a_finished_watched_game_is_a_period_of_its_own() {
+        use rbc_ai::game::{Match, MatchConfig, Player};
+        let model = |name: &str| Player::Model {
+            provider: "local:Ollama".into(),
+            model: name.into(),
+        };
+        let played = |white: Player, rated: bool| {
+            let mut game = Match::new(MatchConfig {
+                white,
+                black: model("b"),
+                rated,
+                ..MatchConfig::default()
+            })
+            .expect("match");
+            for mv in ["f3", "e5", "g4", "Qh4#"] {
+                game.apply(mv).expect("legal");
+            }
+            game
+        };
+        assert_eq!(
+            RatingGame::of_match(&Match::new(MatchConfig::default()).unwrap()),
+            None
+        );
+        let human = Player::Human { name: "Ann".into() };
+        assert_eq!(
+            RatingGame::of_match(&played(human, true)).unwrap().kind,
+            GameKind::Human
+        );
+        assert_eq!(
+            RatingGame::of_match(&played(model("a"), false))
+                .unwrap()
+                .kind,
+            GameKind::Casual
+        );
+
+        let watched = RatingGame::of_match(&played(model("a"), true)).expect("finished");
+        assert_eq!(
+            (watched.white.as_str(), watched.kind, watched.score),
+            ("llm:local:Ollama:a", GameKind::ModelVsModel, 0.0)
+        );
+        let db = rbc_db::Db::open_memory().expect("db");
+        assert_eq!(close_period(&db, &[watched]).expect("rated").len(), 2);
+        assert!(db.rating_of("llm:local:Ollama:b").expect("read").is_some());
+    }
+
+    #[test]
     fn pool_rating_is_per_ruleset_and_only_standard_is_rated() {
         let db = rbc_db::Db::open_memory().expect("db");
         // A non-standard ruleset has no pool at all.
