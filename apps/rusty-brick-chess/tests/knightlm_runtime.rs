@@ -728,6 +728,16 @@ async fn the_routes_drive_the_whole_flow() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["phase"]["state"], "running");
     assert!(body["provider_id"].is_string());
+    let provider = body["provider_id"].clone();
+    // Play's Stop: the model's memory is freed and a later game starts it again,
+    // under the same provider its seats name.
+    let (status, body) = call("POST", "/api/knightlm/runtime/stop").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["phase"]["state"], "ready");
+    let (status, body) = call("POST", "/api/knightlm/runtime/start").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["phase"]["state"], "running");
+    assert_eq!(body["provider_id"], provider);
     let (_, body) = call("POST", "/api/knightlm/runtime/stop").await;
     assert_eq!(body["phase"]["state"], "ready");
 }

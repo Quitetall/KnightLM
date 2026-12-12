@@ -2424,6 +2424,12 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "KnightLM started, but it is not registered as a model provider. Please try again.",
         "KnightLM se inició, pero no está registrado como proveedor de modelos. Inténtalo de nuevo.",
     ),
+    ("playai.stop", "Stop the model", "Detener el modelo"),
+    (
+        "playai.stop_hint",
+        "Frees the memory it uses. The next game starts it again.",
+        "Libera la memoria que usa. La próxima partida lo vuelve a iniciar.",
+    ),
 ];
 
 /// Like [`t`], but substitutes `{name}` placeholders. Used for messages that

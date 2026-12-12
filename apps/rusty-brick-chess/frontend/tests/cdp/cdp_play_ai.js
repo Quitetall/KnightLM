@@ -1,5 +1,6 @@
 // Playing an AI on the Play screen, offline: the test bot, then the "model" through the managed runtime in its
-// fake mode (a stand-in server, a manifest that points at local files), then a corrupt download. No network, no GPU.
+// fake mode (a stand-in server, a manifest that points at local files), stopped and started again, then a corrupt
+// download. No network, no GPU.
 //
 // The manifest is fixed when a server starts, so this runs two app servers of its own (RBC_BIN, serving
 // RBC_STATIC). Needs google-chrome, python3 with fastapi and uvicorn (RBC_KNIGHTLM_PYTHON names it), and tar.
@@ -87,6 +88,18 @@ server(false, good => server(true, bad => withBrowser(async (ctx) => {
   await waitFor(playing("KnightLM"), "the model game did not start", 60000);
   await waitFor(() => assistantSaid(["Fake coach"]), "the model did not move and talk");
   await noRawJson("raw JSON is on screen");
+
+  // Stop frees the model's memory; the next game starts it again.
+  await openSetup();
+  await chooseAi("knightlm");
+  await waitFor(() => evaluate('!!document.querySelector(".playai-stop")'), "the running model offers no Stop");
+  await click(".playai-stop");
+  await waitFor(() => evaluate('document.querySelector(".playai-model")?.textContent.includes("ready") && !document.querySelector(".playai-stop")'), "Stop did not return the model to ready");
+  const stopped = await evaluate('fetch("/api/knightlm/runtime").then(r => r.json())');
+  assert.equal(stopped.phase.state, "ready", "the runtime still runs after Stop");
+  await waitFor(() => evaluate('!document.querySelector(".play-start").disabled'), "Start did not enable after Stop");
+  await click(".play-start");
+  await waitFor(playing("KnightLM"), "the model did not start again after Stop", 60000);
 
   // 3. A bad download is refused, said in words, and the way out is there.
   await command("Page.navigate", { url: bad });

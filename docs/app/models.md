@@ -143,7 +143,7 @@ its choices need nothing set up:
 | `GET /api/knightlm/runtime` | `phase.state` is `not_installed`, `downloading` (`bytes`, `total`, `file`), `verifying`, `setting_up` (`step`), `ready`, `starting`, `running` (`url`) or `error` (`code`, `message`); also `python`, `python_download_bytes` (what a private Python would add, 0 if a usable one exists), `python_downloadable`, `device_note` (GPU or CPU), `provider_id`, `mode` (`real` or `fake`) |
 | `POST .../install` | starts the download in the background and returns at once |
 | `POST .../start` | starts `python -m model.serve.server`, waits for `/v1/models`, registers or updates the `knightlm` provider row |
-| `POST .../stop` | stops it |
+| `POST .../stop` | stops it (or a start in flight); Play's KnightLM panel shows **Stop the model** while it runs or starts, to free its memory, and the next game starts it again |
 
 What it fetches is pinned in `apps/rusty-brick-chess/src/knightlm_manifest.json`: the nine base
 files of `HuggingFaceTB/SmolVLM-500M-Instruct` at revision `a7da5b986cb59b408707209984f360a5f4ad7e47`

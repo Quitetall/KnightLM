@@ -1,8 +1,9 @@
 //! The managed KnightLM runtime, as the Play screen shows it: whether the model
-//! is on this computer, getting it (about 1.4 GB), and starting it for a game.
+//! is on this computer, getting it (about 1.4 GB), starting it for a game and
+//! stopping it to free its memory.
 //! Talks to `/api/knightlm/runtime/...`; every failure becomes a sentence.
 
-use crate::latest::Tasks;
+use crate::latest::{Tasks, spawn_detached};
 use leptos::prelude::*;
 
 use crate::api::{self, Phase, RuntimeMode, RuntimeStatus};
@@ -100,6 +101,22 @@ impl Runtime {
         });
     }
 
+    /// Stop the model to free its memory; the next game starts it again.
+    pub fn stop(self) {
+        self.error.set(String::new());
+        // Outlives the view: a write is finished even if the view closes.
+        spawn_detached(async move {
+            match api::stop_knightlm_runtime().await {
+                Ok(status) => {
+                    let _ = self.status.try_set(Some(status));
+                }
+                Err(error) => {
+                    let _ = self.error.try_set(plain(&error));
+                }
+            }
+        });
+    }
+
     /// Start the model and return the provider reference its seat uses.
     pub async fn start(self, lang: &str) -> Result<String, String> {
         match api::start_knightlm_runtime().await {
@@ -127,6 +144,7 @@ impl Runtime {
             let mut lines: Vec<String> = Vec::new();
             let mut progress: Option<(u64, u64)> = None;
             let mut can_get = false;
+            let mut can_stop = false;
             match status.as_ref().map(|s| (&s.phase, s)) {
                 Some((Phase::NotInstalled, s)) => {
                     lines.push(i18n::t(&lang, "playai.get_size").to_string());
@@ -155,10 +173,12 @@ impl Runtime {
                 }
                 Some((Phase::Ready, _)) => lines.push(i18n::t(&lang, "playai.ready").to_string()),
                 Some((Phase::Starting, _)) => {
-                    lines.push(i18n::t(&lang, "playai.starting").to_string())
+                    lines.push(i18n::t(&lang, "playai.starting").to_string());
+                    can_stop = true;
                 }
                 Some((Phase::Running { .. }, _)) => {
-                    lines.push(i18n::t(&lang, "playai.running").to_string())
+                    lines.push(i18n::t(&lang, "playai.running").to_string());
+                    can_stop = true;
                 }
                 Some((Phase::Error { message, .. }, _)) => {
                     lines.push(plain(message));
@@ -181,6 +201,13 @@ impl Runtime {
                     {can_get.then(|| view! {
                         <button type="button" class="btn playai-get" on:click=move |_| self.install()>
                             {move || i18n::t(&language.get(), "playai.get_model")}
+                        </button>
+                    })}
+                    {can_stop.then(|| view! {
+                        <button type="button" class="btn playai-stop"
+                            title=move || i18n::t(&language.get(), "playai.stop_hint")
+                            on:click=move |_| self.stop()>
+                            {move || i18n::t(&language.get(), "playai.stop")}
                         </button>
                     })}
                     <p class="playai-error" role="alert">{move || self.error.get()}</p>
