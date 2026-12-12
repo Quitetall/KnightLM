@@ -209,6 +209,10 @@ Engines, Tournaments, Assistant, Compare and Stats. A few things that are easy t
   explain a move or answer a question.
 - **Study.** Each move takes a comment and a mark. Arrows drawn with a right-drag are kept with
   their position. **Practise this line** asks you for the study's moves.
+- **Compare.** Pick one study as A and one as B, then **Compare**. Open a changed chapter (click
+  it, or Enter) to read what changed: note lines, the moves after the two sides part, shapes and
+  comments only one side has. **Show on the boards** steps both boards together. **Export
+  Markdown** and **Export JSON** save the comparison.
 - **Colours.** Settings → Highlight and arrow colours changes the last-move, selection, premove
   and check highlights and the four arrow brushes for every look.
 
