@@ -210,73 +210,93 @@ impl Db {
         Ok(rows)
     }
 
-    /// Plies played per model seat, and how many needed only one attempt.
-    ///
-    /// The attempts live inside each match's state JSON, which is why this walks
-    /// the recent matches rather than aggregating in SQL.
+    /// Plies played per model seat in every stored match, and how many needed
+    /// only one attempt. A ply with no attempts was a person's or replayed.
     pub fn ai_match_attempts(&self) -> Result<Vec<AttemptsRow>> {
         let conn = self.conn();
         let mut statement = conn.prepare(
-            "SELECT white_json, black_json, state_json FROM ai_matches ORDER BY created DESC LIMIT 200",
+            "SELECT model, COUNT(*), SUM(attempts = 1) FROM (
+                 SELECT CASE json_extract(mv.value, '$.color')
+                            WHEN 'white' THEN seat.white ELSE seat.black END AS model,
+                        json_extract(mv.value, '$.attempts') AS attempts
+                 FROM (SELECT
+                           CASE WHEN json_valid(white_json)
+                                THEN json_extract(white_json, '$.model') END AS white,
+                           CASE WHEN json_valid(black_json)
+                                THEN json_extract(black_json, '$.model') END AS black,
+                           CASE WHEN json_valid(state_json) THEN state_json ELSE '{}' END AS state
+                       FROM ai_matches) AS seat,
+                      json_each(seat.state, '$.moves') AS mv
+             )
+             WHERE attempts > 0 AND model IS NOT NULL AND model != ''
+             GROUP BY model
+             ORDER BY model",
         )?;
         let rows = statement
             .query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
+                Ok(AttemptsRow {
+                    model: row.get(0)?,
+                    plies: row.get(1)?,
+                    clean_plies: row.get(2)?,
+                })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        drop(statement);
-        drop(conn);
+        Ok(rows)
+    }
+}
 
-        let mut totals: std::collections::BTreeMap<String, (i64, i64)> =
-            std::collections::BTreeMap::new();
-        for (white_json, black_json, state_json) in rows {
-            let seat = |json: &str| -> String {
-                serde_json::from_str::<serde_json::Value>(json)
-                    .ok()
-                    .and_then(|value| {
-                        value
-                            .get("model")
-                            .and_then(|m| m.as_str())
-                            .map(str::to_string)
-                    })
-                    .unwrap_or_default()
-            };
-            let white = seat(&white_json);
-            let black = seat(&black_json);
-            let Ok(state) = serde_json::from_str::<serde_json::Value>(&state_json) else {
-                continue;
-            };
-            let Some(moves) = state.get("moves").and_then(|m| m.as_array()) else {
-                continue;
-            };
-            for mv in moves {
-                let color = mv.get("color").and_then(|c| c.as_str()).unwrap_or("");
-                let attempts = mv.get("attempts").and_then(|a| a.as_u64()).unwrap_or(0);
-                if attempts == 0 {
-                    continue; // a human or a replayed move
-                }
-                let model = if color == "white" { &white } else { &black };
-                if model.is_empty() {
-                    continue;
-                }
-                let entry = totals.entry(model.clone()).or_insert((0, 0));
-                entry.0 += 1;
-                if attempts == 1 {
-                    entry.1 += 1;
-                }
-            }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attempts_cover_every_stored_match() {
+        let db = Db::open_memory().unwrap();
+        let conn = db.connection_for_test();
+        let insert = |id: &str, created: i64, moves: &str| {
+            conn.execute(
+                "INSERT INTO ai_matches (id, white_json, black_json, state_json, created)
+                 VALUES (?1, '{\"model\":\"Quartz\"}', '{\"model\":\"Zinc\"}', ?2, ?3)",
+                params![id, format!("{{\"moves\":{moves}}}"), created],
+            )
+            .unwrap();
+        };
+        // The oldest match, then more than the 200 the board once read.
+        insert(
+            "old",
+            1,
+            r#"[{"color":"white","attempts":2},{"color":"black","attempts":1}]"#,
+        );
+        for n in 0..201 {
+            insert(
+                &format!("new-{n}"),
+                2 + n,
+                r#"[{"color":"white","attempts":1}]"#,
+            );
         }
-        Ok(totals
-            .into_iter()
-            .map(|(model, (plies, clean))| AttemptsRow {
-                model,
-                plies,
-                clean_plies: clean,
-            })
-            .collect())
+        insert("person", 300, r#"[{"color":"white","attempts":0}]"#);
+        conn.execute(
+            "INSERT INTO ai_matches (id, white_json, black_json, state_json, created)
+             VALUES ('broken', 'not json', '{}', 'not json', 301)",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        let rows = db.ai_match_attempts().unwrap();
+        assert_eq!(
+            rows,
+            [
+                AttemptsRow {
+                    model: "Quartz".into(),
+                    plies: 202,
+                    clean_plies: 201
+                },
+                AttemptsRow {
+                    model: "Zinc".into(),
+                    plies: 1,
+                    clean_plies: 1
+                },
+            ]
+        );
     }
 }
