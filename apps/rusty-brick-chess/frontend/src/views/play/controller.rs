@@ -295,14 +295,21 @@ impl Play {
             return;
         }
         let opponent = self.setup.opponent.get_untracked();
+        let competitive = self.setup.competitive();
         let you = self.setup.your_side();
         let time = time_for(opponent, self.setup.time.get_untracked());
         self.setup.save();
         match opponent {
-            Opponent::Person => self.create(match_config(opponent, person("Black"), you, time)),
+            Opponent::Person => self.create(match_config(
+                opponent,
+                person("Black"),
+                you,
+                time,
+                false,
+            )),
             Opponent::Engine => {
                 let seat = engine_seat(self.setup.elo.get_untracked());
-                self.create(match_config(opponent, seat, you, time));
+                self.create(match_config(opponent, seat, you, time, false));
             }
             Opponent::Ai => {
                 let key = self.setup.ai.get_untracked();
@@ -314,7 +321,9 @@ impl Play {
                     let seat = self.models.seat_for(&key, &default_model, &lang).await;
                     self.busy.set(false);
                     match seat {
-                        Ok(seat) => self.create(match_config(opponent, seat, you, time)),
+                        Ok(seat) => {
+                            self.create(match_config(opponent, seat, you, time, competitive))
+                        }
                         Err(error) => {
                             self.message.set(plain(&error));
                             self.offer_bot.set(key != "bot");

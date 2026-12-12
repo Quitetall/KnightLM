@@ -2,6 +2,19 @@ use super::*;
 use rbc_wire::{CreateMatch, PlayMove, Resign, Side};
 
 pub(super) fn match_payload(id: &str, game: &Match) -> rbc_wire::MatchView {
+    // A competitive game keeps the model's reasoning for after the game.
+    let mut moves = game.moves().to_vec();
+    let pgn = if sealed(game) {
+        let mut quiet = game.clone();
+        for mv in &mut moves {
+            if mv.comment.take().is_some() {
+                quiet.annotate_ply(mv.ply, "");
+            }
+        }
+        quiet.pgn()
+    } else {
+        game.pgn()
+    };
     rbc_wire::MatchView {
         id: id.to_owned(),
         tournament: id.starts_with("tour-"),
@@ -10,13 +23,20 @@ pub(super) fn match_payload(id: &str, game: &Match) -> rbc_wire::MatchView {
         black: game.config().black.clone(),
         fen: game.fen(),
         turn: rbc_ai::game::side(game.turn()),
-        moves: game.moves().to_vec(),
+        moves,
         legal_moves: game.legal_moves(),
         result: game.result().cloned(),
         clock: game.clock().copied(),
-        pgn: game.pgn(),
+        pgn,
         can_claim_draw: game.can_claim_draw(),
+        competitive: play_policy(game).kind == rbc_ai::play::MatchKind::Competitive,
     }
+}
+
+/// Whether the model's reasoning is held back: a competitive game shows it
+/// once it is over.
+pub(super) fn sealed(game: &Match) -> bool {
+    game.config().competitive && game.result().is_none()
 }
 
 pub async fn create_match(
@@ -196,13 +216,23 @@ pub async fn resign_match(
 
 // --- playing a match -------------------------------------------------------
 
-/// Casual games are the unrated ones; a rated match is competitive, so the
-/// moves-only policy follows from the config a match was created with.
+/// Casual games are the rest; a rated or competitive match is moves only, so
+/// the policy follows from the config a match was created with. A competitive
+/// game with a person still asks for the model's reasoning, to show it after
+/// the game.
 pub(super) fn play_policy(game: &Match) -> rbc_ai::play::PlayPolicy {
-    if game.config().rated {
-        rbc_ai::play::PlayPolicy::competitive()
+    use rbc_ai::play::PlayPolicy;
+    let config = game.config();
+    if config.competitive {
+        PlayPolicy {
+            request_reasoning: true,
+            show_reasoning: true,
+            ..PlayPolicy::competitive()
+        }
+    } else if config.rated {
+        PlayPolicy::competitive()
     } else {
-        rbc_ai::play::PlayPolicy::casual()
+        PlayPolicy::casual()
     }
 }
 

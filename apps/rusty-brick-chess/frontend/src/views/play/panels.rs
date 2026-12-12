@@ -147,6 +147,8 @@ pub(super) fn game_panel(play: Play, payload: MatchView) -> impl IntoView {
     };
     let plies = payload.moves.len();
     let claimable = payload.can_claim_draw;
+    // Moves only: no takebacks, no chat, the model's reasoning after the game.
+    let competitive = payload.competitive && !watching;
     view! {
         <div class="play-game">
             <h2>{title}</h2>
@@ -160,6 +162,7 @@ pub(super) fn game_panel(play: Play, payload: MatchView) -> impl IntoView {
                 ]);
                 view! { <p class="hint">{summary}</p> }
             })}
+            {competitive.then(|| view! { <p class="hint match-competitive">{t("play.competitive_game")}</p> })}
             {scoresheet(play, &payload)}
             {reasoning_box(play, &payload)}
             <p class="match-error" role="alert">{move || play.message.get()}</p>
@@ -174,7 +177,7 @@ pub(super) fn game_panel(play: Play, payload: MatchView) -> impl IntoView {
                     <button type="button" class="btn match-model-move" hidden=move || play.busy.get()
                         on:click=move |_| play.ask_move()>{t("play.ask_move")}</button>
                 })}
-                {(!watching && !tournament).then(|| view! {
+                {(!watching && !competitive && !tournament).then(|| view! {
                     <button type="button" class="btn match-takeback"
                         disabled=move || play.busy.get() || plies == 0
                         on:click=move |_| play.takeback()>{t("play.takeback")}</button>
@@ -204,7 +207,7 @@ pub(super) fn game_panel(play: Play, payload: MatchView) -> impl IntoView {
                         on:click=move |_| play.act(MatchAction::Reset)>{t("common.reset")}</button>
                 })}
             </div>
-            {(has_model && !watching).then(|| chat_box(play))}
+            {(has_model && !watching && !competitive).then(|| chat_box(play))}
             <button type="button" class="btn quiet play-leave" on:click=move |_| play.new_game()>
                 {t("play.leave")}
             </button>

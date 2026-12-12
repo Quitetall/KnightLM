@@ -26,6 +26,8 @@ pub(super) struct Setup {
     pub(super) ai: RwSignal<String>,
     /// The AI model was chosen by the person (not defaulted).
     pub(super) ai_chosen: RwSignal<bool>,
+    /// A game against a model: "casual" or "competitive".
+    pub(super) mode: RwSignal<&'static str>,
     /// White's model when two models play, a key like `ai`; Black's is `ai`.
     pub(super) watch_white: RwSignal<String>,
     /// Keep each side's reasoning when two models play.
@@ -64,6 +66,10 @@ impl Setup {
             turn_board: RwSignal::new(stored["turn_board"].as_bool().unwrap_or(false)),
             ai: RwSignal::new(stored["ai"].as_str().unwrap_or("bot").to_string()),
             ai_chosen: RwSignal::new(stored["ai"].is_string()),
+            mode: RwSignal::new(match stored["mode"].as_str() {
+                Some("competitive") => "competitive",
+                _ => "casual",
+            }),
             watch_white: RwSignal::new(
                 stored["watch_white"]
                     .as_str()
@@ -84,6 +90,7 @@ impl Setup {
             "color": self.color.get_untracked(),
             "turn_board": self.turn_board.get_untracked(),
             "ai": self.ai_chosen.get_untracked().then(|| self.ai.get_untracked()),
+            "mode": self.mode.get_untracked(),
             "watch_white": self.watch_white.get_untracked(),
             "white_reasoning": self.white_reasoning.get_untracked(),
             "black_reasoning": self.black_reasoning.get_untracked(),
@@ -98,6 +105,11 @@ impl Setup {
             "black" => Side::Black,
             _ => Side::White,
         }
+    }
+
+    /// A game against a model is played as a competition.
+    pub(super) fn competitive(self) -> bool {
+        self.mode.get_untracked() == "competitive"
     }
 
     /// Which sides keep their reasoning when two models play.
@@ -120,7 +132,7 @@ impl Setup {
 }
 
 /// A row of choices where one is on.
-fn chips(
+pub(super) fn chips(
     class: &'static str,
     choices: Vec<(&'static str, String)>,
     current: RwSignal<&'static str>,

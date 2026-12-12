@@ -7,6 +7,7 @@ use rbc_wire::{LamuAction, ModelMoveOptions, Player, RolledChat, SeatRef, Side};
 
 use super::controller::Play;
 use super::knightlm::{Runtime, plain};
+use super::setup::chips;
 use super::seats::*;
 use crate::ai_api;
 use crate::api as db_api;
@@ -251,6 +252,14 @@ pub(super) fn ai_fields(play: Play) -> impl IntoView {
     let setup = play.setup;
     let models = play.models;
     let default_model = play.ctx.settings.settings_model;
+    let lang = language.get_untracked();
+    let modes = [
+        ("casual", "play.casual"),
+        ("competitive", "play.competitive"),
+    ]
+    .into_iter()
+    .map(|(value, key)| (value, i18n::t(&lang, key).to_string()))
+    .collect();
     view! {
         <div class="field">
             <label class="lab" for="play-ai-model">{t("play.model")}</label>
@@ -276,6 +285,15 @@ pub(super) fn ai_fields(play: Play) -> impl IntoView {
             {move || (setup.ai.get() == "knightlm").then(|| models.runtime.panel(language.into()))}
         </div>
         <div class="field">
+            <span class="lab">{t("play.game_mode")}</span>
+            {chips("play-mode", modes, setup.mode, move || setup.save())}
+            <p class="hint">{move || i18n::t(&language.get(), if setup.mode.get() == "competitive" {
+                "play.competitive_note"
+            } else {
+                "play.casual_note"
+            })}</p>
+        </div>
+        <div class="field" hidden=move || setup.mode.get() == "competitive">
             <label class="check" title=t("play.chat_hint")>
                 <input type="checkbox" class="play-chat-toggle"
                     prop:checked=move || models.chat_on.get()

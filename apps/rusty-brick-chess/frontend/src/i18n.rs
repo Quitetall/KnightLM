@@ -128,8 +128,8 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     (
         "play.chat_hint",
-        "On: the model answers as a coach and can draw on the board. Off: competition play, moves only. A rated game never chats.",
-        "Activado: el modelo responde como entrenador y puede dibujar en el tablero. Desactivado: partida de competición, solo jugadas. Una partida con rating nunca conversa.",
+        "On: the model answers as a coach and can draw on the board. Off: it plays moves only. A competitive game never chats.",
+        "Activado: el modelo responde como entrenador y puede dibujar en el tablero. Desactivado: solo juega sus jugadas. Una partida competitiva nunca conversa.",
     ),
     ("play.coach_model", "Coach model", "Modelo entrenador"),
     (
@@ -571,6 +571,24 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "No se guardó razonamiento para esta jugada.",
     ),
     ("play.paused", "Paused", "En pausa"),
+    ("play.game_mode", "Game", "Partida"),
+    ("play.casual", "Casual", "Amistosa"),
+    ("play.competitive", "Competitive", "Competitiva"),
+    (
+        "play.casual_note",
+        "Take backs and chat are on.",
+        "Se puede deshacer y charlar.",
+    ),
+    (
+        "play.competitive_note",
+        "No take backs and no chat. The model's reasoning is shown after the game.",
+        "Sin deshacer ni charla. El razonamiento del modelo se muestra al terminar la partida.",
+    ),
+    (
+        "play.competitive_game",
+        "Competitive game: no take backs, no chat. The model's reasoning is shown after the game.",
+        "Partida competitiva: sin deshacer ni charla. El razonamiento del modelo se muestra al terminar.",
+    ),
     ("nav.settings", "Settings", "Ajustes"),
     ("top.search", "Search", "Buscar"),
     (

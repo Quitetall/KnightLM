@@ -217,3 +217,43 @@ async fn a_watched_game_keeps_both_seats_its_reasoning_and_its_result() {
     );
     assert!(row.result_json.is_some());
 }
+
+/// A competitive game against a model: moves only while it runs, and the
+/// model's reasoning, kept all along, shown once it is over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_competitive_game_refuses_takeback_and_chat_and_shows_reasoning_after() {
+    let state = state();
+    let id = new_match(
+        &state,
+        json!({"white": person("You"), "black": test_bot(rbc_wire::TEST_BOT_MODEL), "competitive": true}),
+    )
+    .await;
+    let path = |action: &str| format!("/api/ai/matches/{id}/{action}");
+    let (status, game) = call(&state, "POST", &path("move"), Some(json!({"mv": "e2e4"}))).await;
+    assert_eq!(status, StatusCode::OK, "{game}");
+    assert_eq!(game["competitive"], true);
+    let (status, turn) = call(&state, "POST", &path("model-move"), Some(json!({"chat": true}))).await;
+    assert_eq!(status, StatusCode::OK, "{turn}");
+    assert_eq!(turn["chat_on"], false, "{turn}");
+    assert!(turn["reasoning"].is_null(), "{turn}");
+    let (_, game) = call(&state, "GET", &format!("/api/ai/matches/{id}"), None).await;
+    assert!(game["moves"][1]["comment"].is_null(), "{game}");
+    assert!(!game["pgn"].as_str().unwrap().contains('{'), "{game}");
+    let stored = state.db.ai_match(&id).unwrap().unwrap();
+    assert!(stored.state_json.contains("Test bot"), "the reasoning is kept");
+
+    for (action, body) in [
+        ("takeback", None),
+        ("chat", Some(json!({"message": "hint?"}))),
+    ] {
+        let (status, refusal) = call(&state, "POST", &path(action), body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{action}: {refusal}");
+        assert!(refusal.to_string().contains("competitive"), "{action}: {refusal}");
+    }
+
+    let (status, game) = call(&state, "POST", &path("resign"), Some(json!({"color": "white"}))).await;
+    assert_eq!(status, StatusCode::OK, "{game}");
+    let reasoning = game["moves"][1]["comment"].as_str().unwrap_or_default();
+    assert!(reasoning.contains("Test bot"), "{game}");
+    assert!(game["pgn"].as_str().unwrap().contains("{Test bot"), "{game}");
+}

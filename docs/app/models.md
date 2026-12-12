@@ -101,7 +101,11 @@ this game, save to library, export PGN, new game). The setup offers four choices
 - **An AI model**: KnightLM, the test bot, the endpoint from Settings ("Default model"), a model
   found on this computer, or a registered provider. Games against a model have no clock, because
   the model's turn refuses one (the pilot plays untimed chess). Chat with the coach is on by
-  default; the coach can be a different model.
+  default; the coach can be a different model. The game is **Casual** (take backs and chat) or
+  **Competitive** (`competitive: true`): the server refuses takeback and chat, the panel shows
+  neither, and the model's reasoning is kept on its plies but held back (absent from the match's
+  moves, PGN and the `model-move` answer) until the game is over, when the result panel shows it.
+  A game with a person is never rated.
 - **Two models**: you watch. A White and a Black model are chosen from the same list, each with
   its own **Show reasoning** toggle (`watch.white_reasoning`, `watch.black_reasoning`); the game
   is untimed and rated (`rated: true`), and is stepped by hand (Step, 5 plies, Pause, Resume,

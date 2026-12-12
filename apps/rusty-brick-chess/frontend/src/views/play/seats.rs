@@ -98,12 +98,14 @@ pub fn model_seat(provider: &str, model: &str) -> Player {
 
 /// The match config a setup describes. `you` is the side you play;
 /// `opponent_seat` is the seat across from you (ignored for a person game,
-/// where both seats are people named after their colours).
+/// where both seats are people named after their colours). `competitive`
+/// applies to a game against a model; a game with a person is never rated.
 pub fn match_config(
     opponent: Opponent,
     opponent_seat: Player,
     you: Side,
     time_label: &str,
+    competitive: bool,
 ) -> MatchConfig {
     let (white, black) = match (opponent, you) {
         (Opponent::Person, _) => (person("White"), person("Black")),
@@ -116,6 +118,7 @@ pub fn match_config(
         black,
         max_plies: 300,
         rated: false,
+        competitive: competitive && opponent == Opponent::Ai,
         time_control: time_control(time_label),
         watch: WatchSettings::both(),
         ..MatchConfig::default()
@@ -367,6 +370,7 @@ mod tests {
             clock: None,
             pgn: String::new(),
             can_claim_draw: false,
+            competitive: false,
         }
     }
 
@@ -379,9 +383,10 @@ mod tests {
 
     #[test]
     fn a_person_game_seats_two_people_and_ignores_the_opponent_seat() {
-        let config = match_config(Opponent::Person, engine_seat(2000), Side::Black, "5+3");
+        let config = match_config(Opponent::Person, engine_seat(2000), Side::Black, "5+3", true);
         assert_eq!(config.white, person("White"));
         assert_eq!(config.black, person("Black"));
+        assert!(!config.competitive, "only a game against a model is competitive");
         assert_eq!(
             config.time_control,
             Some(TimeControl {
@@ -393,7 +398,7 @@ mod tests {
 
     #[test]
     fn you_sit_on_the_colour_you_chose() {
-        let config = match_config(Opponent::Engine, engine_seat(1600), Side::Black, "none");
+        let config = match_config(Opponent::Engine, engine_seat(1600), Side::Black, "none", false);
         assert_eq!(
             config.white,
             Player::Engine {
@@ -408,15 +413,18 @@ mod tests {
             model_seat(TEST_BOT_PROVIDER, TEST_BOT_MODEL),
             Side::White,
             "3+2",
+            true,
         );
         assert_eq!(config.white, person("You"));
         assert_eq!(config.black, model_seat(TEST_BOT_PROVIDER, TEST_BOT_MODEL));
+        assert!(config.competitive);
+        assert!(!config.rated, "a game with a person is never rated");
     }
 
     /// The fields the Play page sent when it wrote the config by hand.
     #[test]
     fn a_config_is_sent_as_the_server_reads_it() {
-        let config = match_config(Opponent::Engine, engine_seat(1600), Side::White, "5+3");
+        let config = match_config(Opponent::Engine, engine_seat(1600), Side::White, "5+3", false);
         let sent = serde_json::to_value(&config).unwrap();
         assert_eq!(sent["start_fen"], START_FEN);
         assert_eq!(sent["white"], json!({"kind": "human", "name": "You"}));
@@ -426,6 +434,7 @@ mod tests {
         );
         assert_eq!(sent["max_plies"], 300);
         assert_eq!(sent["rated"], false);
+        assert_eq!(sent["competitive"], false);
         assert_eq!(
             sent["time_control"],
             json!({"initial_ms": 300_000, "increment_ms": 3_000})

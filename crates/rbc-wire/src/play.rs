@@ -136,8 +136,13 @@ pub struct MatchConfig {
     pub max_plies: u32,
     #[serde(default = "default_retries")]
     pub max_retries: u8,
+    /// Feeds the rating pool. Games with a person are never rated.
     #[serde(default)]
     pub rated: bool,
+    /// A game with a person played as a competition: no takebacks, no chat,
+    /// and the model's reasoning kept for after the game.
+    #[serde(default)]
+    pub competitive: bool,
     #[serde(default = "default_ruleset")]
     pub ruleset: String,
     /// Absent means an untimed match.
@@ -198,6 +203,7 @@ impl Default for MatchConfig {
             max_plies: 300,
             max_retries: 3,
             rated: false,
+            competitive: false,
             ruleset: default_ruleset(),
             time_control: None,
             watch: WatchSettings::default(),
@@ -318,6 +324,10 @@ pub struct MatchView {
     /// The position stands for the third time: a person may claim a draw.
     #[serde(default)]
     pub can_claim_draw: bool,
+    /// Played moves only: takebacks and chat are refused (a rated or a
+    /// competitive game).
+    #[serde(default)]
+    pub competitive: bool,
 }
 
 impl MatchView {
