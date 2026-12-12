@@ -474,11 +474,10 @@ pub struct AiTurnSent {
     pub error: Option<String>,
 }
 
-/// `GET /api/ai/sessions/{id}/replay/{seq}`: the position to rebuild the
-/// turn's context for. Left out or blank, it is where the session's board
-/// starts.
+/// `GET /api/ai/sessions/{id}/context` and `/replay/{seq}`: the position on
+/// screen, which a context is built for when its conversation has no board.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ReplayQuery {
+pub struct ContextQuery {
     pub fen: Option<String>,
 }
 

@@ -1,8 +1,8 @@
 use super::*;
 use crate::api::lock;
 use rbc_wire::{
-    AiTurnReplayed, AiTurnSent, CompileContext, ContextSummary, CreateAiSession, RenameAiSession,
-    ReplayQuery, SendAiTurn, SetAiTarget,
+    AiTurnReplayed, AiTurnSent, CompileContext, ContextQuery, ContextSummary, CreateAiSession,
+    RenameAiSession, SendAiTurn, SetAiTarget,
 };
 
 fn default_json_object() -> String {
@@ -289,7 +289,7 @@ async fn run_ai_turn(
     let compiled = {
         let (session, fen) = (session.clone(), body.fen);
         state
-            .with_db(move |db| chat_context(db, session_fen(db, &session, fen)?))
+            .with_db(move |db| session_context(db, &session, fen))
             .await?
     };
     let mut stored_context = compiled.data.clone();
@@ -494,15 +494,19 @@ async fn run_ai_turn(
         assistant_turn,
         reply: Some(reply),
         tools,
-        context: Some(ContextSummary {
-            sha256: compiled.sha256,
-            spec_id: compiled.spec_id,
-            spec_version: compiled.spec_version,
-            tokens: compiled.tokens,
-            sections: compiled.sections,
-        }),
+        context: Some(summary(compiled)),
         error: None,
     }))
+}
+
+fn summary(compiled: rbc_context::CompiledContext) -> ContextSummary {
+    ContextSummary {
+        sha256: compiled.sha256,
+        spec_id: compiled.spec_id,
+        spec_version: compiled.spec_version,
+        tokens: compiled.tokens,
+        sections: compiled.sections,
+    }
 }
 
 async fn append_turn(
@@ -550,7 +554,7 @@ fn history_messages(
 pub async fn replay_ai_turn(
     State(state): State<AppState>,
     Path((id, seq)): Path<(String, i64)>,
-    Query(position): Query<ReplayQuery>,
+    Query(position): Query<ContextQuery>,
 ) -> Result<Json<AiTurnReplayed>, ApiError> {
     let (turn, compiled) = state
         .with_db(move |db| {
@@ -560,7 +564,11 @@ pub async fn replay_ai_turn(
             let Some(turn) = db.ai_turns(&id)?.into_iter().find(|turn| turn.seq == seq) else {
                 return Ok(None);
             };
-            let compiled = chat_context(db, session_fen(db, &session, position.fen)?)?;
+            let compiled = if turn.spec_version == LEGACY_CHAT_SPEC {
+                legacy_context(db, &session, position.fen)?
+            } else {
+                session_context(db, &session, position.fen)?
+            };
             Ok(Some((turn, compiled)))
         })
         .await?
@@ -583,29 +591,130 @@ pub async fn replay_ai_turn(
     }))
 }
 
-/// The position a session turn is about: the FEN sent, else the start of the
-/// session's target or home board, else the standard start.
-fn session_fen(
+/// `GET /api/ai/sessions/{id}/context?fen=`: the context a message sent now
+/// would carry. It is built by the call a send uses, so the inspector's Live
+/// view hashes the same as what was sent until something it reads changes.
+pub async fn live_ai_context(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(position): Query<ContextQuery>,
+) -> Result<Json<ContextSummary>, ApiError> {
+    let compiled = state
+        .with_db(move |db| match db.ai_session(&id)? {
+            Some(session) => session_context(db, &session, position.fen).map(Some),
+            None => Ok(None),
+        })
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    Ok(Json(summary(compiled)))
+}
+
+/// The spec every turn was sent with before turns read their board. Such a
+/// turn is rebuilt by [`legacy_context`], so its hash still matches.
+const LEGACY_CHAT_SPEC: &str = "chat-v1@1";
+
+/// Boards beside the target that a context lists. A workspace can hold many,
+/// and each costs a line of the prompt.
+const MAX_SIBLINGS: usize = 20;
+
+/// The context a turn is sent with; Live and Replay rebuild it with the same
+/// call. A conversation with a board reads that board as it is stored: its
+/// moves, its revision and the boards beside it, so a write can name it and a
+/// question about "this game" sees the game. One without a board reads the
+/// position the person has on screen, `fen`.
+fn session_context(
     db: &rbc_db::Db,
     session: &rbc_db::AiSession,
-    sent: Option<String>,
-) -> anyhow::Result<String> {
-    if let Some(fen) = sent.filter(|fen| !fen.trim().is_empty()) {
-        return Ok(fen);
-    }
+    fen: Option<String>,
+) -> anyhow::Result<rbc_context::CompiledContext> {
+    let mut input = rbc_context::ContextInput::default();
+    input.evidence.compare = compare_directory(db);
     let board_id = session
         .target_board_id
         .as_deref()
         .or(session.home_board_id.as_deref());
-    let start = match board_id {
-        Some(id) => db.board(id)?.map(|board| board.start_fen),
-        None => None,
-    };
-    Ok(start.unwrap_or_else(|| knightlm_core::state::START_FEN.to_owned()))
+    match board_id.map(|id| db.board(id)).transpose()?.flatten() {
+        Some(board) => {
+            let start = start_of(&board);
+            if start != knightlm_core::state::START_FEN || board.variant != "standard" {
+                input.start_fen = Some(start.to_owned());
+                input.variant = Some(board.variant.clone());
+            }
+            input.history = rbc_ai::board::BoardContent::parse(&board.content_json)
+                .unwrap_or_default()
+                .moves;
+            input.evidence.siblings = siblings(db, &board);
+            let locked = board.mutability == "locked" || board.lifecycle == "published";
+            input.board = Some(rbc_context::TargetBoard {
+                id: board.id,
+                title: board.title,
+                revision: board.revision,
+                mutability: if locked { "locked" } else { "mutable" }.to_owned(),
+            });
+        }
+        None => {
+            let fen = fen.filter(|fen| !fen.trim().is_empty());
+            input.fen = Some(fen.unwrap_or_else(|| knightlm_core::state::START_FEN.to_owned()));
+        }
+    }
+    rbc_context::compile(&rbc_context::ContextSpec::chat_v2(), &input)
 }
 
-/// The context a turn is sent with; replay rebuilds it with the same call.
-fn chat_context(db: &rbc_db::Db, fen: String) -> anyhow::Result<rbc_context::CompiledContext> {
+/// Where a board starts; a board stored without a start begins at the
+/// standard position.
+fn start_of(board: &rbc_db::Board) -> &str {
+    if board.start_fen.trim().is_empty() {
+        knightlm_core::state::START_FEN
+    } else {
+        &board.start_fen
+    }
+}
+
+/// The other boards in `board`'s workspace or chapter, each at the position
+/// it has reached.
+fn siblings(db: &rbc_db::Db, board: &rbc_db::Board) -> Vec<rbc_context::BoardSummary> {
+    db.boards(&board.parent_kind, &board.parent_id)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|other| other.id != board.id)
+        .take(MAX_SIBLINGS)
+        .map(|other| {
+            let content =
+                rbc_ai::board::BoardContent::parse(&other.content_json).unwrap_or_default();
+            let start = start_of(&other);
+            rbc_context::BoardSummary {
+                fen: content.fen(start).unwrap_or_else(|_| start.to_owned()),
+                ply: Some(content.moves.len() as u32),
+                id: other.id,
+                title: other.title,
+                note: None,
+            }
+        })
+        .collect()
+}
+
+/// The context of a turn sent under [`LEGACY_CHAT_SPEC`]: the position sent,
+/// else the start of the session's board, and the compare directory, which
+/// that spec leaves out.
+fn legacy_context(
+    db: &rbc_db::Db,
+    session: &rbc_db::AiSession,
+    sent: Option<String>,
+) -> anyhow::Result<rbc_context::CompiledContext> {
+    let fen = match sent.filter(|fen| !fen.trim().is_empty()) {
+        Some(fen) => fen,
+        None => {
+            let board_id = session
+                .target_board_id
+                .as_deref()
+                .or(session.home_board_id.as_deref());
+            let start = match board_id {
+                Some(id) => db.board(id)?.map(|board| board.start_fen),
+                None => None,
+            };
+            start.unwrap_or_else(|| knightlm_core::state::START_FEN.to_owned())
+        }
+    };
     let input = rbc_context::ContextInput {
         fen: Some(fen),
         evidence: rbc_context::Evidence {

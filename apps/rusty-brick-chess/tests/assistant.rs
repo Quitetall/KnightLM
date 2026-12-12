@@ -1,0 +1,278 @@
+//! The Assistant's turns, driven through the real router against a scripted
+//! OpenAI-compatible endpoint on a loopback port: the context a turn is sent
+//! with, the providers it can be answered by, and the controls a person has
+//! over a conversation.
+
+mod common;
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+
+use axum::body::Body;
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use common::{call, state};
+use serde_json::{Value, json};
+
+#[derive(Default)]
+struct Fake {
+    replies: VecDeque<String>,
+    /// Every request: its body and its Authorization header.
+    seen: Vec<(Value, Option<String>)>,
+}
+
+type Shared = Arc<Mutex<Fake>>;
+
+async fn fake_chat(
+    State(fake): State<Shared>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<Value>,
+) -> Response {
+    let authorization = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    let text = {
+        let mut fake = fake.lock().unwrap();
+        fake.seen.push((body.clone(), authorization));
+        fake.replies.pop_front().unwrap_or_else(|| "ok".into())
+    };
+    if body["stream"] == json!(true) {
+        let chunk = |delta: Value, finish: Value| {
+            format!(
+                "data: {}\n\n",
+                json!({"id": "c1", "object": "chat.completion.chunk", "model": "fake-model",
+                       "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
+            )
+        };
+        let payload = format!(
+            "{}{}data: [DONE]\n\n",
+            chunk(json!({"role": "assistant", "content": text}), Value::Null),
+            chunk(json!({}), json!("stop")),
+        );
+        return Response::builder()
+            .header(header::CONTENT_TYPE, "text/event-stream")
+            .body(Body::from(payload))
+            .unwrap();
+    }
+    axum::Json(json!({
+        "id": "c1", "object": "chat.completion", "model": "fake-model",
+        "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+    }))
+    .into_response()
+}
+
+/// A fake model and its base URL (`…/v1`).
+async fn serve_fake() -> (String, Shared) {
+    let fake: Shared = Arc::default();
+    let app = axum::Router::new()
+        .route("/v1/chat/completions", post(fake_chat))
+        .with_state(fake.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (base, fake)
+}
+
+/// The system message of the newest request the fake model received.
+fn last_system(fake: &Shared) -> String {
+    let fake = fake.lock().unwrap();
+    let (body, _) = fake.seen.last().expect("the model was asked");
+    body["messages"][0]["content"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+async fn ok(
+    state: &rusty_brick_chess::api::AppState,
+    method: &str,
+    path: &str,
+    body: Value,
+) -> Value {
+    let body = (method != "GET").then_some(body);
+    let (status, answer) = call(state, method, path, body).await;
+    assert_eq!(status, StatusCode::OK, "{method} {path}: {answer}");
+    answer
+}
+
+async fn new_session(state: &rusty_brick_chess::api::AppState) -> String {
+    let session = ok(state, "POST", "/api/ai/sessions", json!({"title": "Chat"})).await;
+    session["id"].as_str().unwrap().to_owned()
+}
+
+const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+/// A workspace with two boards, the first with `moves` played.
+async fn two_boards(state: &rusty_brick_chess::api::AppState, moves: &[&str]) -> (Value, Value) {
+    let workspace = ok(state, "POST", "/api/workspaces", json!({"title": "Prep"})).await;
+    let mut boards = Vec::new();
+    for title in ["Main line", "Sideline"] {
+        let board = json!({"parent_kind": "workspace", "parent_id": workspace["id"],
+                           "title": title, "start_fen": START});
+        boards.push(ok(state, "POST", "/api/boards", board).await);
+    }
+    let main = &boards[0];
+    let content = json!({"moves": moves}).to_string();
+    let updated = json!({"expected_revision": main["revision"], "content_json": content});
+    let main = ok(
+        state,
+        "PUT",
+        &format!("/api/boards/{}", main["id"].as_str().unwrap()),
+        updated,
+    )
+    .await;
+    (main, boards.remove(1))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_reads_its_target_board_and_live_matches_until_the_board_moves() {
+    let (base, fake) = serve_fake().await;
+    let mut state = state();
+    state.model_url = Some(format!("{base}/chat/completions"));
+    let (main, side) = two_boards(&state, &["e4", "e5", "Nf3"]).await;
+    let main_id = main["id"].as_str().unwrap();
+    let left = ok(
+        &state,
+        "POST",
+        "/api/studies",
+        json!({"title": "Najdorf files"}),
+    )
+    .await;
+    let right = ok(
+        &state,
+        "POST",
+        "/api/studies",
+        json!({"title": "Dragon files"}),
+    )
+    .await;
+    ok(
+        &state,
+        "PUT",
+        "/api/compare/scope",
+        json!({"left": left["id"], "right": right["id"]}),
+    )
+    .await;
+
+    let id = new_session(&state).await;
+    ok(
+        &state,
+        "POST",
+        &format!("/api/ai/sessions/{id}/target"),
+        json!({"board_id": main_id}),
+    )
+    .await;
+    // The position on screen is somewhere else; the target is what counts.
+    let elsewhere = "8/8/8/8/8/2k5/5R2/7K w - - 0 1";
+    let sent = ok(
+        &state,
+        "POST",
+        &format!("/api/ai/sessions/{id}/send"),
+        json!({"message": "find my mistakes", "fen": elsewhere}),
+    )
+    .await;
+    assert!(sent["error"].is_null(), "{sent}");
+
+    let system = last_system(&fake);
+    let revision = main["revision"].as_i64().unwrap();
+    assert!(
+        system.contains(&format!(
+            "[board]\nid: {main_id}\ntitle: Main line\nrevision: {revision}"
+        )),
+        "{system}"
+    );
+    assert!(system.contains("[history]\n1. e4 e5\n2. Nf3"), "{system}");
+    assert!(
+        system.contains(&format!(
+            "- {} | Sideline | {START} | ply 0",
+            side["id"].as_str().unwrap()
+        )),
+        "{system}"
+    );
+    assert!(
+        system.contains("[compare]") && system.contains("Najdorf files"),
+        "{system}"
+    );
+    assert!(
+        !system.contains("2k5"),
+        "the on-screen position leaked in: {system}"
+    );
+    let stored = sent["assistant_turn"]["context_sha256"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(sent["assistant_turn"]["spec_version"], "chat-v2@1");
+
+    // Live is built the way the send was, so it matches until the board moves.
+    let live_path =
+        format!("/api/ai/sessions/{id}/context?fen=8/8/8/8/8/8/8/K6k%20w%20-%20-%200%201");
+    let live = ok(&state, "GET", &live_path, Value::Null).await;
+    assert_eq!(live["sha256"], stored.as_str());
+    let seq = sent["assistant_turn"]["seq"].as_i64().unwrap();
+    let replayed = ok(
+        &state,
+        "GET",
+        &format!("/api/ai/sessions/{id}/replay/{seq}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(replayed["match"], true, "{replayed}");
+
+    let moved = json!({"expected_revision": revision,
+                       "content_json": json!({"moves": ["e4", "e5", "Nf3", "Nc6"]}).to_string()});
+    ok(&state, "PUT", &format!("/api/boards/{main_id}"), moved).await;
+    let live = ok(&state, "GET", &live_path, Value::Null).await;
+    assert_ne!(live["sha256"], stored.as_str());
+
+    let (status, _) = call(&state, "GET", "/api/ai/sessions/nope/context", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// Without a board the turn reads the position on screen, and a turn stored
+/// before turns read their board replays under the spec it was sent with.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_conversation_without_a_board_reads_the_screen_and_old_turns_replay_as_sent() {
+    let (base, fake) = serve_fake().await;
+    let mut state = state();
+    state.model_url = Some(format!("{base}/chat/completions"));
+    let id = new_session(&state).await;
+    let fen = "8/8/8/8/8/2k5/5R2/7K w - - 0 1";
+    ok(
+        &state,
+        "POST",
+        &format!("/api/ai/sessions/{id}/send"),
+        json!({"message": "hi", "fen": fen}),
+    )
+    .await;
+    let system = last_system(&fake);
+    assert!(
+        system.contains(&format!("fen: {fen}")) && !system.contains("[board]"),
+        "{system}"
+    );
+
+    let old = ok(
+        &state,
+        "POST",
+        "/api/ai/context/compile",
+        json!({"fen": fen, "preset": "chat-v1"}),
+    )
+    .await;
+    let turn = json!({"role": "assistant", "content": "older", "context_json": old["data"].to_string(),
+                      "context_sha256": old["sha256"], "spec_version": "chat-v1@1"});
+    let stored = ok(
+        &state,
+        "POST",
+        &format!("/api/ai/sessions/{id}/turns"),
+        turn,
+    )
+    .await;
+    let seq = stored["seq"].as_i64().unwrap();
+    let path =
+        format!("/api/ai/sessions/{id}/replay/{seq}?fen=8/8/8/8/8/2k5/5R2/7K%20w%20-%20-%200%201");
+    let replayed = ok(&state, "GET", &path, Value::Null).await;
+    assert_eq!(replayed["match"], true, "{replayed}");
+    assert_eq!(replayed["rebuilt_spec"], "chat-v1@1");
+}

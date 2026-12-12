@@ -29,7 +29,12 @@ pub(super) struct Inspector {
 
 impl Inspector {
     pub(super) fn new(chat: Chat, fen: RwSignal<String>) -> Self {
-        let Chat { tasks, error, .. } = chat;
+        let Chat {
+            tasks,
+            error,
+            selected,
+            ..
+        } = chat;
         let inspector = Self {
             open: RwSignal::new(false),
             sent: RwSignal::new(None),
@@ -46,24 +51,22 @@ impl Inspector {
             ..
         } = inspector;
 
-        // While the inspector is live, rebuild the context for the current board so
-        // it can be compared with what was actually sent. Only the newest applies.
+        // While the inspector is live, the server builds the context a message
+        // sent now would carry, the way a send builds it, so it can be compared
+        // with what was actually sent. Only the newest applies.
         let live_load = Latest::new();
         Effect::new(move |_| {
             let ticket = live_load.ticket();
             if !context_live.get() || !inspector_open.get() {
                 return;
             }
+            let Some(id) = selected.get() else {
+                live_context.set(None);
+                return;
+            };
             let fen = fen.get();
-            let fen = (!fen.trim().is_empty()).then_some(fen);
             tasks.spawn(async move {
-                let answer = ai_api::compile_context(
-                    fen.as_deref(),
-                    rbc_wire::SessionMode::Chat,
-                    None,
-                    "chat-v1",
-                )
-                .await;
+                let answer = ai_api::live_context(&id, &fen).await;
                 if !ticket.current() {
                     return;
                 }

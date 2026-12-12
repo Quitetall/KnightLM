@@ -9,10 +9,10 @@ pub use rbc_wire::{
 };
 use rbc_wire::{
     AiSession, AiTurn, AiTurnReplayed, AiTurnSent, ApprovalQueue, ApprovalRequest,
-    ApprovalResolved, Cancelled, CompileContext, ContextSummary, CreateAiSession, CreateMatch,
-    CreateTournament, MatchChat, MatchChatReply, MatchConfig, ModelMoveOptions, ModelMoveReply,
-    PermissionScope, PlayMove, RenameAiSession, Resign, SendAiTurn, SessionMode, SetAiTarget,
-    SetPermissions, Side, TakenBack, WatchPaused, WatchReset, WatchRun, WatchStepped,
+    ApprovalResolved, Cancelled, ContextSummary, CreateAiSession, CreateMatch, CreateTournament,
+    MatchChat, MatchChatReply, MatchConfig, ModelMoveOptions, ModelMoveReply, PermissionScope,
+    PlayMove, RenameAiSession, Resign, SendAiTurn, SessionMode, SetAiTarget, SetPermissions, Side,
+    TakenBack, WatchPaused, WatchReset, WatchRun, WatchStepped,
 };
 
 pub async fn list_ai_sessions() -> Result<Vec<AiSession>, String> {
@@ -78,22 +78,15 @@ pub async fn send_ai_message(
         .await
 }
 
-pub async fn compile_context(
-    fen: Option<&str>,
-    mode: SessionMode,
-    side: Option<Side>,
-    preset: &str,
-) -> Result<ContextSummary, String> {
-    let body = CompileContext {
-        fen: fen.map(str::to_owned),
-        history: Vec::new(),
-        mode: Some(mode),
-        side,
-        variant: None,
-        preset: Some(preset.into()),
-        token_budget: None,
+/// The context a message sent now would carry: built for the conversation's
+/// board, or for `fen` when it has none.
+pub async fn live_context(id: &str, fen: &str) -> Result<ContextSummary, String> {
+    let query = rbc_wire::ContextQuery {
+        fen: Some(fen.into()),
     };
-    post("/api/ai/context/compile", &body).json().await
+    get_with(&format!("/api/ai/sessions/{id}/context"), &query)
+        .json()
+        .await
 }
 
 /// Stop the turn running in a session: whether one was running.
@@ -112,7 +105,7 @@ pub fn stream_url(id: &str) -> String {
 
 /// Rebuild a stored turn's context and compare it with what was sent.
 pub async fn replay_ai_turn(id: &str, seq: i64, fen: &str) -> Result<AiTurnReplayed, String> {
-    let query = rbc_wire::ReplayQuery {
+    let query = rbc_wire::ContextQuery {
         fen: Some(fen.into()),
     };
     get_with(&format!("/api/ai/sessions/{id}/replay/{seq}"), &query)

@@ -205,6 +205,10 @@ pub fn router(state: api::AppState) -> Router {
             get(domain_api::replay_ai_turn),
         )
         .route(
+            "/api/ai/sessions/{id}/context",
+            get(domain_api::live_ai_context),
+        )
+        .route(
             "/api/ai/sessions/{id}/stream",
             get(domain_api::stream_ai_session),
         )
