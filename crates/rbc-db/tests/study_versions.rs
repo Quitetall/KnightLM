@@ -161,8 +161,9 @@ fn progress_belongs_to_a_chapter_the_study_has() {
     let (berlin, _) = db.add_chapter(&id, "Berlin", START, "").expect("two");
     let other = study_with_a_chapter(&db);
     let elsewhere = db.chapters(&other).expect("chapters").remove(0).id;
-    let tick =
-        |chapter: &str| db.set_study_progress(&id, chapter, "", "you", true, 1, None, 0, None);
+    let tick = |chapter: &str| {
+        db.set_study_progress(&id, chapter, "", "you", true, Some(1), None, Some(0), None)
+    };
 
     tick(&db.chapters(&id).expect("chapters")[0].id).expect("one");
     tick(&berlin.id).expect("two");

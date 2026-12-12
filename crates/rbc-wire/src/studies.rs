@@ -218,7 +218,8 @@ pub struct ProgressQuery {
     pub user: String,
 }
 
-/// `PUT /api/studies/{id}/progress`: one reader's progress on one board.
+/// `PUT /api/studies/{id}/progress`: one reader's progress on one board. A
+/// field left out keeps what is stored.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SetProgress {
     pub chapter_id: String,
@@ -227,12 +228,30 @@ pub struct SetProgress {
     pub user: String,
     #[serde(default)]
     pub completed: bool,
-    #[serde(default)]
-    pub attempts: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempts: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub score: Option<f64>,
-    #[serde(default)]
-    pub hints: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hints: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mastery: Option<f64>,
+}
+
+/// `POST /api/studies/{id}/practice`: a practice run on one board, finished.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PracticeRun {
+    pub chapter_id: String,
+    pub board_id: String,
+    #[serde(default = "default_reader")]
+    pub user: String,
+    /// The moves the reader had to find.
+    pub moves: u32,
+    /// Of those, the ones not found at the first try.
+    pub missed: u32,
+    /// The hints taken.
+    #[serde(default)]
+    pub hints: u32,
 }
 
 #[cfg(test)]
@@ -246,5 +265,6 @@ mod tests {
             serde_json::from_value(json!({"chapter_id": "c", "board_id": "b"})).unwrap();
         assert_eq!(body.user, DEFAULT_READER);
         assert!(!body.completed);
+        assert_eq!((body.attempts, body.score), (None, None), "absent keeps");
     }
 }

@@ -412,3 +412,49 @@ async fn a_locked_study_is_deleted_only_once_unlocked() {
     assert_eq!((status, body), (StatusCode::OK, json!({"removed": true})));
     assert!(state.db.study(&id).unwrap().is_none());
 }
+
+/// A finished practice run is recorded with the chapter's progress, so
+/// Compare shows a score; ticking the chapter afterwards keeps it.
+#[tokio::test]
+async fn a_practice_run_gives_compare_a_score() {
+    let state = state();
+    let start = knightlm_core::state::START_FEN;
+    let [left, right] = ["Before", "After"].map(|title| {
+        let id = state.db.create_study(title, "").unwrap().id;
+        state.db.add_chapter(&id, "One", start, "").unwrap();
+        id
+    });
+    let chapter = state.db.chapters(&right).unwrap().remove(0);
+    let practice = json!({
+        "chapter_id": chapter.id, "board_id": chapter.primary_board_id,
+        "user": "you", "moves": 5, "missed": 1, "hints": 1,
+    });
+    let path = format!("/api/studies/{right}/practice");
+    let (status, body) = call(&state, "POST", &path, Some(practice)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let row: rbc_wire::StudyProgress = serde_json::from_value(body).unwrap();
+    assert_eq!(
+        (row.completed, row.attempts, row.score, row.hints),
+        (true, 1, Some(0.8), 1)
+    );
+
+    let tick = json!({"chapter_id": chapter.id, "board_id": chapter.primary_board_id, "user": "you", "completed": true});
+    let path = format!("/api/studies/{right}/progress");
+    let (status, body) = call(&state, "PUT", &path, Some(tick)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let path = format!("/api/compare?left={left}&right={right}&user=you");
+    let (status, body) = call(&state, "GET", &path, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let report: rbc_wire::DiffReport = serde_json::from_value(body).unwrap();
+    let progress = report.chapters[0].progress.clone().unwrap();
+    assert_eq!(
+        (progress.left_score, progress.right_score),
+        (None, Some(0.8))
+    );
+
+    let wrong = json!({"chapter_id": chapter.id, "board_id": chapter.primary_board_id, "moves": 1, "missed": 2});
+    let path = format!("/api/studies/{right}/practice");
+    let (status, body) = call(&state, "POST", &path, Some(wrong)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}

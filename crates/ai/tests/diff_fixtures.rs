@@ -216,8 +216,18 @@ fn every_kind_of_change_reaches_the_report() {
         Some("f"),
     )
     .expect("r");
-    db.set_study_progress(&left.id, &lchap.id, "", "you", true, 1, None, 0, None)
-        .expect("progress");
+    db.set_study_progress(
+        &left.id,
+        &lchap.id,
+        "",
+        "you",
+        true,
+        Some(1),
+        None,
+        Some(0),
+        None,
+    )
+    .expect("progress");
 
     let report = diff_studies(&db, &left.id, &right.id, Some("you")).expect("diff");
     let chapter = &report.chapters[0];
@@ -388,15 +398,25 @@ fn a_chapter_is_done_when_any_board_is_and_scores_its_last_practice() {
         &line.id,
         "you",
         false,
-        1,
+        Some(1),
         Some(0.5),
-        0,
+        Some(0),
         None,
     )
     .expect("practised");
     let primary = &chapter.primary_board_id;
-    db.set_study_progress(&right, &chapter.id, primary, "you", true, 0, None, 0, None)
-        .expect("ticked");
+    db.set_study_progress(
+        &right,
+        &chapter.id,
+        primary,
+        "you",
+        true,
+        Some(0),
+        None,
+        Some(0),
+        None,
+    )
+    .expect("ticked");
 
     let report = diff_studies(&db, &left, &right, Some("you")).expect("diff");
     let progress = report.chapters[0].progress.clone().expect("progress");

@@ -13,7 +13,7 @@ use crate::compare::end_comparison_with;
 use crate::refusal::not_found;
 use crate::{Db, NOW, Refusal};
 use rbc_wire::Board;
-use rbc_wire::{Chapter, Study, StudyProgress, StudyVersion, StudyVersionSummary};
+use rbc_wire::{Chapter, PracticeRun, Study, StudyProgress, StudyVersion, StudyVersionSummary};
 
 /// A study as an import brings it, written whole by [`Db::import_study`].
 #[derive(Debug, Clone)]
@@ -102,6 +102,21 @@ fn chapter_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Chapter> {
         board_ids_json: row.get(5)?,
         notes_md: row.get(6)?,
         metadata_json: row.get(7)?,
+    })
+}
+
+fn progress_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StudyProgress> {
+    Ok(StudyProgress {
+        study_id: row.get(0)?,
+        chapter_id: row.get(1)?,
+        board_id: row.get(2)?,
+        user: row.get(3)?,
+        completed: row.get::<_, i64>(4)? != 0,
+        attempts: row.get(5)?,
+        score: row.get(6)?,
+        hints: row.get(7)?,
+        mastery: row.get(8)?,
+        last_seen: row.get(9)?,
     })
 }
 
@@ -891,7 +906,8 @@ impl Db {
     }
 
     /// Record a reader's progress. A published study takes progress too: it is
-    /// the reader's state, not the study's content.
+    /// the reader's state, not the study's content. A `None` keeps what is
+    /// stored, so ticking a chapter does not wipe its practice results.
     #[allow(clippy::too_many_arguments)]
     pub fn set_study_progress(
         &self,
@@ -900,9 +916,9 @@ impl Db {
         board_id: &str,
         user: &str,
         completed: bool,
-        attempts: i64,
+        attempts: Option<i64>,
         score: Option<f64>,
-        hints: i64,
+        hints: Option<i64>,
         mastery: Option<f64>,
     ) -> Result<()> {
         self.write(|tx| {
@@ -912,13 +928,13 @@ impl Db {
                     "INSERT INTO study_progress
                      (study_id, chapter_id, board_id, user, completed, attempts, score, hints,
                       mastery, last_seen)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, {NOW})
+                     VALUES (?1, ?2, ?3, ?4, ?5, COALESCE(?6, 0), ?7, COALESCE(?8, 0), ?9, {NOW})
                      ON CONFLICT(study_id, chapter_id, board_id, user) DO UPDATE SET
                        completed = excluded.completed,
-                       attempts = excluded.attempts,
-                       score = excluded.score,
-                       hints = excluded.hints,
-                       mastery = excluded.mastery,
+                       attempts = COALESCE(?6, attempts),
+                       score = COALESCE(?7, score),
+                       hints = COALESCE(?8, hints),
+                       mastery = COALESCE(?9, mastery),
                        last_seen = excluded.last_seen"
                 ),
                 params![
@@ -927,6 +943,62 @@ impl Db {
                 ],
             )?;
             Ok(())
+        })
+    }
+
+    /// Record a finished practice run on one board of a chapter: the board is
+    /// done, it has one more attempt, and its score is the share of the
+    /// reader's moves found at the first try, with the hints that took.
+    pub fn record_practice(&self, study_id: &str, run: &PracticeRun) -> Result<StudyProgress> {
+        anyhow::ensure!(
+            run.missed <= run.moves,
+            Refusal::Invalid("a practice run cannot miss more moves than it has".into())
+        );
+        let score =
+            (run.moves > 0).then(|| f64::from(run.moves - run.missed) / f64::from(run.moves));
+        self.write(|tx| {
+            let chapter = read_chapter(tx, study_id, &run.chapter_id)?;
+            anyhow::ensure!(
+                read_chapter_boards(tx, &chapter)?
+                    .iter()
+                    .any(|board| board.id == run.board_id),
+                Refusal::Invalid(format!(
+                    "board {} is not in chapter {}",
+                    run.board_id, run.chapter_id
+                ))
+            );
+            tx.execute(
+                &format!(
+                    "INSERT INTO study_progress
+                     (study_id, chapter_id, board_id, user, completed, attempts, score, hints,
+                      mastery, last_seen)
+                     VALUES (?1, ?2, ?3, ?4, 1, 1, ?5, ?6, NULL, {NOW})
+                     ON CONFLICT(study_id, chapter_id, board_id, user) DO UPDATE SET
+                       completed = 1,
+                       attempts = attempts + 1,
+                       score = COALESCE(excluded.score, score),
+                       hints = excluded.hints,
+                       last_seen = excluded.last_seen"
+                ),
+                params![
+                    study_id,
+                    run.chapter_id,
+                    run.board_id,
+                    run.user,
+                    score,
+                    run.hints
+                ],
+            )?;
+            let mut rows = tx.prepare(
+                "SELECT study_id, chapter_id, board_id, user, completed, attempts, score, hints,
+                        mastery, last_seen
+                 FROM study_progress
+                 WHERE study_id = ?1 AND chapter_id = ?2 AND board_id = ?3 AND user = ?4",
+            )?;
+            Ok(rows.query_row(
+                params![study_id, run.chapter_id, run.board_id, run.user],
+                progress_row,
+            )?)
         })
     }
 
@@ -941,20 +1013,7 @@ impl Db {
              ORDER BY chapter_id, board_id",
         )?;
         Ok(stmt
-            .query_map(params![study_id, user], |row| {
-                Ok(StudyProgress {
-                    study_id: row.get(0)?,
-                    chapter_id: row.get(1)?,
-                    board_id: row.get(2)?,
-                    user: row.get(3)?,
-                    completed: row.get::<_, i64>(4)? != 0,
-                    attempts: row.get(5)?,
-                    score: row.get(6)?,
-                    hints: row.get(7)?,
-                    mastery: row.get(8)?,
-                    last_seen: row.get(9)?,
-                })
-            })?
+            .query_map(params![study_id, user], progress_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?)
     }
 }

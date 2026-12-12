@@ -133,6 +133,10 @@ pub fn router(state: api::AppState) -> Router {
             "/api/studies/{id}/progress",
             get(domain_api::get_progress).put(domain_api::put_progress),
         )
+        .route(
+            "/api/studies/{id}/practice",
+            post(domain_api::record_practice),
+        )
         .route("/api/studies/{id}/lock", post(domain_api::lock_study))
         .route("/api/studies/{id}/branch", post(domain_api::branch_study))
         .route("/api/studies/{id}/reopen", post(domain_api::reopen_study))

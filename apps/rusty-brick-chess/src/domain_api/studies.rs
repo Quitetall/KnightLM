@@ -3,8 +3,8 @@ use knightlm_core::state::START_FEN;
 use super::*;
 use rbc_wire::{
     BranchStudy, CreateChapter, CreateStudy, ImportStudyPgn, LockStudy, NewChapterBoard,
-    PrimaryBoard, ProgressQuery, PublishStudy, ReorderChapters, SetProgress, StudyImported,
-    StudyVersionSummary, UpdateChapter, UpdateStudy,
+    PracticeRun, PrimaryBoard, ProgressQuery, PublishStudy, ReorderChapters, SetProgress,
+    StudyImported, StudyVersionSummary, UpdateChapter, UpdateStudy,
 };
 
 pub async fn list_studies(State(state): State<AppState>) -> Result<Json<Vec<Study>>, ApiError> {
@@ -101,6 +101,20 @@ pub async fn put_progress(
         })
         .await?;
     Ok(Json(serde_json::json!({ "saved": true })))
+}
+
+/// `POST /api/studies/{id}/practice` — a finished practice run on one board:
+/// the attempt, the hints taken and the first-try score.
+pub async fn record_practice(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<PracticeRun>,
+) -> Result<Json<StudyProgress>, ApiError> {
+    Ok(Json(
+        state
+            .with_db(move |db| db.record_practice(&id, &body))
+            .await?,
+    ))
 }
 
 // --- studies: editor operations -------------------------------------------

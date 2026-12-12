@@ -79,8 +79,8 @@ pub use settings::{
 };
 pub use studies::{
     BranchStudy, Chapter, CreateChapter, CreateStudy, DEFAULT_READER, ImportStudyPgn, LockStudy,
-    NewChapterBoard, PlyAnnotation, PlyShape, PrimaryBoard, ProgressQuery, PublishStudy,
-    ReorderChapters, SetProgress, Study, StudyImported, StudyProgress, StudyVersion,
+    NewChapterBoard, PlyAnnotation, PlyShape, PracticeRun, PrimaryBoard, ProgressQuery,
+    PublishStudy, ReorderChapters, SetProgress, Study, StudyImported, StudyProgress, StudyVersion,
     StudyVersionSummary, UpdateChapter, UpdateStudy,
 };
 pub use tournaments::{

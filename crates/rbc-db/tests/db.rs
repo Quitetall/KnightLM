@@ -800,9 +800,9 @@ fn studies_copy_chapters_versions_and_progress() {
         &primary.id,
         "local",
         true,
-        1,
+        Some(1),
         Some(1.0),
-        0,
+        Some(0),
         None,
     )
     .unwrap();
