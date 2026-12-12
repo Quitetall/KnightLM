@@ -13,15 +13,20 @@
 //! a model that answers with an illegal move gets [`MatchConfig::max_retries`]
 //! chances, and the match never records a move the rules refuse.
 
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
 use knightlm_contract::openai::KnightlmExt;
 use knightlm_core::state::{GameRecord, GameState, PacketOptions, RuleSession, START_FEN};
+use rbc_wire::Outcome;
 
 pub use rbc_wire::{KnightLmVote, WatchStep};
 
 use crate::coach::{
     CoachSession, Mark, UiEffect, extract_tool_calls, format_coach_result, strip_tool_calls,
 };
-use crate::game::{Match, MatchConfig, MatchMove, Player, STANDARD_RULESET};
+use crate::game::{
+    Match, MatchConfig, MatchMove, MatchResult, MatchState, Player, STANDARD_RULESET,
+};
 use crate::model_turn::{
     ChatLine, ChatRole, ProvisionalTracker, READ_BUDGET, chat_context, coach_prompt, execute_read,
     format_tool_result, play_prompt, strip_provisional_lines,
@@ -528,6 +533,110 @@ pub fn watch_step_with(
         attempts: played.attempts,
         annotated,
     })
+}
+
+/// How a game ends when its model gave no legal move within its retries. It
+/// lost at the board, so the game is rated.
+pub const ILLEGAL_MOVE: &str = "illegal move";
+/// How a game ends when its model's provider, or the way to it, failed.
+/// Nobody's play decided it, so it is never rated.
+pub const PROVIDER_FAILURE: &str = "provider failure";
+
+/// One ply of a game between two models.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelPly {
+    /// The move, or `None` when the side to move forfeited and the game ended.
+    pub step: Option<WatchStep>,
+    /// Why the side to move forfeited.
+    pub failure: Option<ErrorInfo>,
+    /// Tokens the provider reported for the ply, prompt and completion.
+    pub tokens: u64,
+}
+
+/// Play one ply of a game between two models so that no failure can stall it:
+/// a model that gives no legal move within its retries loses by
+/// [`ILLEGAL_MOVE`], and one whose provider fails loses by
+/// [`PROVIDER_FAILURE`]. A cancelled ply, or one refused before the model was
+/// asked, leaves the game as it was and is the error.
+pub fn model_ply(
+    game: &mut Match,
+    provider: &dyn Provider,
+    seats: &WatchSeats,
+    served: bool,
+    cancel: &Cancellation,
+) -> Result<ModelPly, ErrorInfo> {
+    let counted = Counted {
+        inner: provider,
+        tokens: AtomicU64::new(0),
+        answered: AtomicBool::new(false),
+        failed: AtomicBool::new(false),
+    };
+    let played = watch_step_with(game, &counted, seats, served, cancel);
+    let tokens = counted.tokens.load(Ordering::Relaxed);
+    let failure = match played {
+        Ok(step) => {
+            return Ok(ModelPly {
+                step: Some(step),
+                failure: None,
+                tokens,
+            });
+        }
+        Err(failure) => failure,
+    };
+    let termination = if cancel.is_cancelled() {
+        return Err(failure);
+    } else if counted.failed.load(Ordering::Relaxed) {
+        PROVIDER_FAILURE
+    } else if counted.answered.load(Ordering::Relaxed) {
+        ILLEGAL_MOVE
+    } else {
+        return Err(failure);
+    };
+    let mut ended = game.snapshot();
+    ended.state = MatchState::Finished;
+    ended.result = Some(MatchResult {
+        score: if game.turn() == shakmaty::Color::White {
+            Outcome::Black
+        } else {
+            Outcome::White
+        },
+        termination: termination.into(),
+    });
+    *game = Match::from_snapshot(ended).map_err(|e| protocol_error(e.to_string()))?;
+    Ok(ModelPly {
+        step: None,
+        failure: Some(failure),
+        tokens,
+    })
+}
+
+/// A provider that notes what passes through it: the tokens reported, and
+/// whether any call was answered or failed.
+struct Counted<'a> {
+    inner: &'a dyn Provider,
+    tokens: AtomicU64,
+    answered: AtomicBool,
+    failed: AtomicBool,
+}
+
+impl Provider for Counted<'_> {
+    fn complete(
+        &self,
+        request: &CompletionRequest,
+        cancel: &Cancellation,
+        on_event: &mut dyn FnMut(ProviderEvent),
+    ) -> Result<CompletionResponse, ErrorInfo> {
+        let response = self.inner.complete(request, cancel, on_event);
+        match &response {
+            Ok(answer) => {
+                self.answered.store(true, Ordering::Relaxed);
+                let used = u64::from(answer.usage.tokens_in) + u64::from(answer.usage.tokens_out);
+                self.tokens.fetch_add(used, Ordering::Relaxed);
+            }
+            Err(_) => self.failed.store(true, Ordering::Relaxed),
+        }
+        response
+    }
 }
 
 // --- the modes-and-tools harness ---------------------------------------------
