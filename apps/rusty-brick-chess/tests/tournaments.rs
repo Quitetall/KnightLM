@@ -98,6 +98,9 @@ async fn a_new_tournament_waits_and_takes_only_distinct_known_seats() {
         let error = create_from(&state, body(refused.clone())).await;
         assert!(error.is_err(), "{refused}");
     }
+    let mut no_rounds = body(json!([seat("A"), seat("B")]));
+    no_rounds["rounds"] = json!(0);
+    assert!(create_from(&state, no_rounds).await.is_err());
 }
 
 async fn act(state: &AppState, id: &str, action: &str) -> Result<Value, ApiError> {

@@ -121,6 +121,11 @@ fn parse_format(
 ) -> Result<rbc_ai::tournament::Format, ApiError> {
     use rbc_ai::tournament::Format;
     Ok(match name {
+        "swiss" if rounds == Some(0) => {
+            return Err(ApiError::BadRequest(
+                "a Swiss tournament plays at least one round".into(),
+            ));
+        }
         "swiss" => Format::Swiss {
             rounds: rounds.unwrap_or_else(|| Format::swiss_default_rounds(players)),
         },
