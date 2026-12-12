@@ -79,6 +79,15 @@ pub struct StudyVersion {
     pub created: i64,
 }
 
+/// `GET /api/studies/{id}/versions`: one published version, without the
+/// content it froze.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StudyVersionSummary {
+    pub id: String,
+    pub version: i64,
+    pub created: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StudyProgress {
     pub study_id: String,
@@ -113,6 +122,22 @@ pub struct UpdateStudy {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PublishStudy {
     pub expected_version: i64,
+}
+
+/// `POST /api/studies/{id}/lock`: a manual lock, independent of publishing.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LockStudy {
+    /// Absent locks.
+    #[serde(default)]
+    pub locked: Option<bool>,
+}
+
+/// `POST /api/studies/{id}/branch`: a new draft from a published version.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BranchStudy {
+    /// Absent, or not a version number, branches from the latest version.
+    #[serde(default)]
+    pub version: Option<i64>,
 }
 
 /// `POST /api/studies/{id}/chapters`.

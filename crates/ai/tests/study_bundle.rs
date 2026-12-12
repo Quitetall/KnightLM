@@ -161,13 +161,13 @@ fn lineage_travels_in_the_bundle() {
     let db = Db::open_memory().expect("db");
     let id = study_with_content(&db);
     db.publish_study(&id, 1).expect("publish");
-    let branch = db.branch_study_from_version(&id, 2).expect("branch");
+    let branch = db.branch_study_from_version(&id, 1).expect("branch");
 
     let bundle = study_bundle::export(&db, &branch.id).expect("export");
     let parsed = study_bundle::parse(&bundle).expect("parse");
     let lineage = parsed.lineage.expect("lineage");
     assert_eq!(lineage.from, id);
-    assert_eq!(lineage.version, 2);
+    assert_eq!(lineage.version, 1);
 }
 
 /// A bundle without its ids: what must come back the same after an import.

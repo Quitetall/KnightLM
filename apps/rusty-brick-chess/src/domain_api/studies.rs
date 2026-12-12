@@ -2,8 +2,9 @@ use knightlm_core::state::START_FEN;
 
 use super::*;
 use rbc_wire::{
-    CreateChapter, CreateStudy, ImportStudyPgn, NewChapterBoard, PrimaryBoard, ProgressQuery,
-    PublishStudy, ReorderChapters, SetProgress, StudyImported, UpdateChapter, UpdateStudy,
+    BranchStudy, CreateChapter, CreateStudy, ImportStudyPgn, LockStudy, NewChapterBoard,
+    PrimaryBoard, ProgressQuery, PublishStudy, ReorderChapters, SetProgress, StudyImported,
+    StudyVersionSummary, UpdateChapter, UpdateStudy,
 };
 
 pub async fn list_studies(State(state): State<AppState>) -> Result<Json<Vec<Study>>, ApiError> {
@@ -124,7 +125,8 @@ pub async fn update_study(
     ))
 }
 
-/// `DELETE /api/studies/{id}`.
+/// `DELETE /api/studies/{id}` — the study, and the boards that are its alone.
+/// A locked study is refused.
 pub async fn delete_study(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -220,12 +222,6 @@ pub async fn set_chapter_primary(
     ))
 }
 
-#[derive(Deserialize)]
-pub struct LockStudy {
-    /// Absent locks.
-    pub locked: Option<bool>,
-}
-
 /// `POST /api/studies/{id}/lock` — a manual lock, independent of publishing.
 pub async fn lock_study(
     State(state): State<AppState>,
@@ -239,13 +235,17 @@ pub async fn lock_study(
     ))
 }
 
-#[derive(Deserialize)]
-pub struct BranchStudy {
-    /// Absent, or not a version, branches from the latest.
-    pub version: Option<i64>,
+/// `POST /api/studies/{id}/reopen` — a published study back to a draft, to
+/// publish its next version.
+pub async fn reopen_study(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<rbc_db::Study>, ApiError> {
+    Ok(Json(state.with_db(move |db| db.reopen_study(&id)).await?))
 }
 
-/// `POST /api/studies/{id}/branch` — a new draft from a published version.
+/// `POST /api/studies/{id}/branch` — a new draft from a published version,
+/// the latest one unless the body names another.
 pub async fn branch_study(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -256,10 +256,15 @@ pub async fn branch_study(
             .with_db(move |db| {
                 let version = match body.version.filter(|version| *version > 0) {
                     Some(version) => version,
-                    None => db
-                        .study(&id)?
-                        .map(|study| study.current_version)
-                        .unwrap_or(0),
+                    None => {
+                        let latest = db.study_version_list(&id)?.pop();
+                        latest.map(|latest| latest.version).ok_or_else(|| {
+                            rbc_db::Refusal::Invalid(
+                                "this study has no published version to branch from; copy it instead"
+                                    .into(),
+                            )
+                        })?
+                    }
                 };
                 db.branch_study_from_version(&id, version)
             })
@@ -267,23 +272,13 @@ pub async fn branch_study(
     ))
 }
 
-/// `GET /api/studies/{id}/versions` — the versions a study has.
+/// `GET /api/studies/{id}/versions` — the versions a study has published.
 pub async fn list_study_versions(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<serde_json::Value>>, ApiError> {
-    let versions = state.with_db(move |db| db.study_versions(&id)).await?;
+) -> Result<Json<Vec<StudyVersionSummary>>, ApiError> {
     Ok(Json(
-        versions
-            .into_iter()
-            .map(|version| {
-                serde_json::json!({
-                    "id": version.id,
-                    "version": version.version,
-                    "created": version.created,
-                })
-            })
-            .collect(),
+        state.with_db(move |db| db.study_version_list(&id)).await?,
     ))
 }
 

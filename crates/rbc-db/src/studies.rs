@@ -13,7 +13,7 @@ use crate::compare::end_comparison_with;
 use crate::refusal::not_found;
 use crate::{Db, NOW, Refusal};
 use rbc_wire::Board;
-use rbc_wire::{Chapter, Study, StudyProgress, StudyVersion};
+use rbc_wire::{Chapter, Study, StudyProgress, StudyVersion, StudyVersionSummary};
 
 /// A study as an import brings it, written whole by [`Db::import_study`].
 #[derive(Debug, Clone)]
@@ -319,6 +319,34 @@ fn read_chapter(conn: &Connection, study_id: &str, chapter_id: &str) -> Result<C
     .ok_or_else(|| Refusal::NotFound(format!("no chapter {chapter_id} in study {study_id}")).into())
 }
 
+/// Whether `board`, shown by a chapter of `study_id`, is that study's alone: a
+/// chapter of it holds the board, or lists it while the chapter that held it
+/// is gone, and no other study's chapters or versions name it.
+fn only_in_study(conn: &Connection, study_id: &str, board: &Board) -> Result<bool> {
+    if board.parent_kind != "study_chapter" {
+        return Ok(false);
+    }
+    let holder: Option<String> = conn
+        .query_row(
+            "SELECT study_id FROM study_chapters WHERE id = ?1",
+            params![board.parent_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if holder.is_some_and(|holder| holder != study_id) {
+        return Ok(false);
+    }
+    let named_elsewhere: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM study_chapters WHERE study_id != ?1
+                 AND (primary_board_id = ?2 OR instr(board_ids_json, ?2) > 0))
+             OR EXISTS (SELECT 1 FROM study_versions WHERE study_id != ?1
+                 AND instr(bundle_json, ?2) > 0)",
+        params![study_id, board.id],
+        |row| row.get(0),
+    )?;
+    Ok(!named_elsewhere)
+}
+
 /// The study, if it may be edited now. Every write to a study's fields and
 /// chapters asks here under the write's own lock, whoever is writing. Writes to
 /// the boards in its chapters do not.
@@ -539,6 +567,28 @@ impl Db {
         })
     }
 
+    /// Make a published study a draft again, to change it and publish its next
+    /// version. The versions it has stay as they were published. A locked
+    /// study is refused; a draft is left as it is.
+    pub fn reopen_study(&self, id: &str) -> Result<Study> {
+        self.write(|tx| {
+            let study = read_study(tx, id)?.ok_or_else(|| not_found("study", id))?;
+            anyhow::ensure!(
+                !study.locked,
+                Refusal::Invalid("study is locked; unlock it to edit it".into())
+            );
+            if study.lifecycle == "draft" {
+                return Ok(study);
+            }
+            tx.execute(
+                "UPDATE studies SET lifecycle = 'draft',
+                 updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?1",
+                params![id],
+            )?;
+            read_study(tx, id)?.context("study just reopened")
+        })
+    }
+
     /// Branch a new draft study from a published version: its chapters and boards
     /// as the version froze them, and a `branched_from` record in its metadata so
     /// the lineage is a fact in the data rather than a convention.
@@ -571,25 +621,44 @@ impl Db {
         })
     }
 
-    /// Delete a study, its chapters, the versions snapshotted from it, its
-    /// progress, and a Compare scope that names it.
-    ///
-    /// The boards a chapter created are left alone: they may be referenced from
-    /// elsewhere, and deleting chess positions because a document went away is
-    /// the kind of surprise a person does not forgive.
+    /// Delete a study a person asked to delete, draft or published: its
+    /// chapters, the versions published from it, its progress, a Compare
+    /// scope that names it, and the boards that are its alone, with their
+    /// revisions. A board another study's chapters or versions name is kept.
+    /// A locked study is refused: unlocking it first is the confirmation.
     pub fn delete_study(&self, id: &str) -> Result<bool> {
         self.write(|tx| {
-            let changed = tx.execute("DELETE FROM studies WHERE id = ?1", params![id])?;
-            if changed > 0 {
-                for table in ["study_chapters", "study_versions", "study_progress"] {
-                    tx.execute(
-                        &format!("DELETE FROM {table} WHERE study_id = ?1"),
-                        params![id],
-                    )?;
+            let Some(study) = read_study(tx, id)? else {
+                return Ok(false);
+            };
+            anyhow::ensure!(
+                !study.locked,
+                Refusal::Invalid("study is locked; unlock it to delete it".into())
+            );
+            let mut boards = Vec::new();
+            for chapter in read_chapters(tx, id)? {
+                for board in read_chapter_boards(tx, &chapter)? {
+                    if !boards.contains(&board.id) && only_in_study(tx, id, &board)? {
+                        boards.push(board.id);
+                    }
                 }
-                end_comparison_with(tx, id)?;
             }
-            Ok(changed > 0)
+            for table in ["study_chapters", "study_versions", "study_progress"] {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE study_id = ?1"),
+                    params![id],
+                )?;
+            }
+            for board in &boards {
+                tx.execute(
+                    "DELETE FROM board_revisions WHERE board_id = ?1",
+                    params![board],
+                )?;
+                tx.execute("DELETE FROM boards WHERE id = ?1", params![board])?;
+            }
+            tx.execute("DELETE FROM studies WHERE id = ?1", params![id])?;
+            end_comparison_with(tx, id)?;
+            Ok(true)
         })
     }
 
@@ -729,6 +798,8 @@ impl Db {
         })
     }
 
+    /// Publish the study as its next version, one past the highest it has, so
+    /// its first is version 1. It is read-only from then until it is reopened.
     pub fn publish_study(&self, study_id: &str, expected_version: i64) -> Result<StudyVersion> {
         self.write(|tx| {
             let study = editable_study(tx, study_id)?;
@@ -744,7 +815,11 @@ impl Db {
                 "study": study,
                 "chapters": study_content(tx, study_id)?,
             });
-            let version = study.current_version + 1;
+            let version: i64 = tx.query_row(
+                "SELECT COALESCE(MAX(version), 0) + 1 FROM study_versions WHERE study_id = ?1",
+                params![study_id],
+                |row| row.get(0),
+            )?;
             let id = Uuid::new_v4().to_string();
             tx.execute(
                 &format!(
@@ -774,6 +849,23 @@ impl Db {
         ))?;
         Ok(stmt
             .query_map(params![study_id], version_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// A study's published versions, oldest first, without what each froze.
+    pub fn study_version_list(&self, study_id: &str) -> Result<Vec<StudyVersionSummary>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, version, created FROM study_versions WHERE study_id = ?1 ORDER BY version",
+        )?;
+        Ok(stmt
+            .query_map(params![study_id], |row| {
+                Ok(StudyVersionSummary {
+                    id: row.get(0)?,
+                    version: row.get(1)?,
+                    created: row.get(2)?,
+                })
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?)
     }
 

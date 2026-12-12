@@ -344,3 +344,71 @@ async fn a_comparison_needs_two_studies_that_exist() {
     let (_, body) = call(&state, "GET", "/api/compare/scope", None).await;
     assert_eq!(body, json!({"active": false}));
 }
+
+/// Versions are numbered from 1, a study is published again after it is
+/// reopened, a branch takes the latest version, and a draft that never was
+/// published has none to branch from.
+#[tokio::test]
+async fn study_versions_publish_reopen_and_branch_through_the_routes() {
+    let state = state();
+    let id = state.db.create_study("Openings", "").unwrap().id;
+    let route = |tail: &str| format!("/api/studies/{id}/{tail}");
+
+    let (status, body) = call(&state, "POST", &route("branch"), Some(json!({}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["error"].as_str().unwrap().contains("copy it instead"),
+        "{body}"
+    );
+
+    let publish = |expected: i64| json!({"expected_version": expected});
+    let (status, body) = call(&state, "POST", &route("publish"), Some(publish(1))).await;
+    assert_eq!(
+        (status, body["version"].clone()),
+        (StatusCode::OK, json!(1)),
+        "{body}"
+    );
+    let (status, body) = call(&state, "POST", &route("reopen"), Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["lifecycle"], "draft");
+    let (status, body) = call(&state, "POST", &route("publish"), Some(publish(1))).await;
+    assert_eq!(
+        (status, body["version"].clone()),
+        (StatusCode::OK, json!(2)),
+        "{body}"
+    );
+
+    let (status, body) = call(&state, "GET", &route("versions"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let versions: Vec<rbc_wire::StudyVersionSummary> = serde_json::from_value(body).unwrap();
+    let numbers: Vec<i64> = versions.iter().map(|version| version.version).collect();
+    assert_eq!(numbers, [1, 2]);
+
+    let (status, body) = call(&state, "POST", &route("branch"), Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let branch: rbc_wire::Study = serde_json::from_value(body).unwrap();
+    let metadata: serde_json::Value = serde_json::from_str(&branch.metadata_json).unwrap();
+    assert_eq!(metadata["branched_from"]["version"], 2);
+}
+
+/// Deleting a locked study is refused until it is unlocked; a published one is
+/// deleted when asked.
+#[tokio::test]
+async fn a_locked_study_is_deleted_only_once_unlocked() {
+    let state = state();
+    let id = state.db.create_study("Openings", "").unwrap().id;
+    state.db.publish_study(&id, 1).unwrap();
+    let path = format!("/api/studies/{id}");
+    let lock = |locked: bool| json!({ "locked": locked });
+
+    let (status, _) = call(&state, "POST", &format!("{path}/lock"), Some(lock(true))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = call(&state, "DELETE", &path, None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"], "study is locked; unlock it to delete it");
+    let (status, _) = call(&state, "POST", &format!("{path}/lock"), Some(lock(false))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = call(&state, "DELETE", &path, None).await;
+    assert_eq!((status, body), (StatusCode::OK, json!({"removed": true})));
+    assert!(state.db.study(&id).unwrap().is_none());
+}

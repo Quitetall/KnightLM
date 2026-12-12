@@ -135,6 +135,7 @@ pub fn router(state: api::AppState) -> Router {
         )
         .route("/api/studies/{id}/lock", post(domain_api::lock_study))
         .route("/api/studies/{id}/branch", post(domain_api::branch_study))
+        .route("/api/studies/{id}/reopen", post(domain_api::reopen_study))
         .route(
             "/api/studies/{id}/versions",
             get(domain_api::list_study_versions),
