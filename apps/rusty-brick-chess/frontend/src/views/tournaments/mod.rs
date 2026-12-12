@@ -186,7 +186,7 @@ pub fn tournaments(ctx: AppState) -> impl IntoView {
         <section class="panel competition-view">
             <div class="panel-head">
                 <h2>{page.tr("play.tournaments")}</h2>
-                <button on:click=move |_| {
+                <button class="tournament-refresh" on:click=move |_| {
                     board.reload();
                     page.reload_list();
                     if let Some(id) = page.selected.get_untracked() {
