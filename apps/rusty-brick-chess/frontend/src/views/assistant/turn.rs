@@ -116,6 +116,9 @@ impl Turn {
                         AiEventPayload::ToolCall { name, .. } if live => {
                             live_tools.update(|list| list.push(name));
                         }
+                        // Shown as it happens, not when the turn ends.
+                        AiEventPayload::BoardAction { .. } if live => approvals.board_written(),
+                        AiEventPayload::ApprovalRequired { .. } if live => approvals.refresh(),
                         AiEventPayload::TurnDone { .. } if live => {
                             live = false;
                             source.with_value(|held| {
@@ -150,6 +153,12 @@ impl Turn {
         // Outlives the view: a write is finished even if the view closes.
         spawn_detached(async move {
             let result = ai_api::send_turn(&id, &body).await;
+            // Boards outlive this view, and a stream that dropped missed the write.
+            if let Ok(response) = &result
+                && wrote_a_board(&response.assistant_turn.tool_results_json)
+            {
+                approvals.board_written();
+            }
             if !alive.current() {
                 return;
             }
@@ -182,5 +191,32 @@ impl Turn {
                 Err(e) => error.set(e),
             }
         });
+    }
+}
+
+/// Whether a stored turn's tool results include a write that changed a board.
+fn wrote_a_board(tool_results_json: &str) -> bool {
+    serde_json::from_str::<Vec<rbc_wire::ToolResult>>(tool_results_json)
+        .unwrap_or_default()
+        .iter()
+        .any(|result| result.ok && result.revision.is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wrote_a_board;
+
+    #[test]
+    fn only_an_applied_write_with_a_revision_counts_as_a_board_change() {
+        let result = |ok: bool, revision: &str| {
+            format!(
+                r#"[{{"call_id":"c","tool":"play_move","ok":{ok},"code":"applied","summary":"","revision":{revision}}}]"#
+            )
+        };
+        assert!(wrote_a_board(&result(true, "3")));
+        assert!(!wrote_a_board(&result(true, "null")), "a read");
+        assert!(!wrote_a_board(&result(false, "3")), "a refusal");
+        assert!(!wrote_a_board("[]"));
+        assert!(!wrote_a_board("not json"));
     }
 }

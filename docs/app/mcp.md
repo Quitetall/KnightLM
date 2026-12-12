@@ -113,7 +113,9 @@ returns:
 }
 ```
 
-A person sees it in the app's approval queue. Your client polls:
+A person sees it in the app's approval queue: the Assistant's **Approvals**
+button counts the waiting requests, and the app reads the queue every 15
+seconds while it is open. Your client polls:
 
 ```json
 {"name": "approval_status", "arguments": {"approval_id": "…"}}

@@ -2,7 +2,7 @@
 //! session may take without asking.
 
 use leptos::prelude::*;
-use rbc_wire::{ApprovalRequest, PermissionScope};
+use rbc_wire::{ApprovalResolved, PermissionScope};
 
 use super::Chat;
 use crate::ai_api;
@@ -14,7 +14,7 @@ use crate::views::AssistantState;
 #[derive(Clone, Copy)]
 pub(super) struct Approvals {
     open: RwSignal<bool>,
-    pending: RwSignal<Vec<ApprovalRequest>>,
+    assistant: AssistantState,
     message: RwSignal<String>,
     load_error: RwSignal<Option<String>>,
     /// Bumped after requests that can change the pending queue.
@@ -37,15 +37,13 @@ impl Approvals {
         } = assistant;
         let approvals = Self {
             open: RwSignal::new(false),
-            pending: RwSignal::new(Vec::new()),
+            assistant,
             message: RwSignal::new(String::new()),
             load_error: RwSignal::new(None),
             revision: RwSignal::new(0),
             grants: RwSignal::new(None),
         };
         let Self {
-            open: approvals_open,
-            pending,
             load_error: approvals_load_error,
             revision: refresh_approvals,
             grants: in_app_grants,
@@ -77,33 +75,35 @@ impl Approvals {
             });
         });
 
-        // Load on open and after requests that can change the pending queue.
+        // Read the queue when the Assistant opens and after requests that can
+        // change it, open or not: the closed button shows the count.
         Effect::new(move |_| {
-            let revision = refresh_approvals.get();
-            if !approvals_open.get_untracked() {
-                return;
-            }
+            refresh_approvals.track();
             tasks.spawn(async move {
-                let result = ai_api::list_approvals().await;
-                if refresh_approvals.try_get_untracked() != Some(revision) {
-                    return;
-                }
-                match result {
-                    Ok(list) => {
-                        pending.set(list);
-                        approvals_load_error.set(None);
-                    }
-                    Err(error) => approvals_load_error.set(Some(error)),
-                }
+                let result = assistant.reload_approvals().await;
+                approvals_load_error.set(result.err());
             });
         });
         approvals
     }
 
-    /// Read the queue again, if it is open: a request may have changed it.
+    /// Read the queue again: a request may have changed it.
     pub(super) fn refresh(self) {
         self.revision.update(|revision| *revision += 1);
     }
+
+    /// A write was applied to a stored board.
+    pub(super) fn board_written(self) {
+        self.assistant.boards_changed.update(|count| *count += 1);
+    }
+}
+
+/// Whether an approval's answer applied a write to a board.
+fn applied_a_write(resolved: &ApprovalResolved) -> bool {
+    resolved
+        .result
+        .as_ref()
+        .is_some_and(|result| result.ok && result.revision.is_some())
 }
 
 /// The scopes a session's stored permissions grant calls from the app. A scope
@@ -122,12 +122,13 @@ fn granted(permissions_json: &str) -> Vec<PermissionScope> {
 pub(super) fn toggle(approvals: Approvals, language: RwSignal<String>) -> impl IntoView {
     let Approvals {
         open: approvals_open,
-        pending: approvals,
+        assistant,
         message: approvals_msg,
         load_error: approvals_load_error,
         revision: refresh_approvals,
         ..
     } = approvals;
+    let approvals = assistant.pending_approvals;
     view! {
         <button
             aria-expanded=move || if approvals_open.get() { "true" } else { "false" }
@@ -141,9 +142,7 @@ pub(super) fn toggle(approvals: Approvals, language: RwSignal<String>) -> impl I
             }
         >
             {move || {
-                // The count is only known once the queue has been
-                // read; the label stays useful before that.
-                format!("{} ({})", i18n::t(&language.get(), "approvals.title"), approvals.get().len())
+                format!("{} ({})", i18n::t(&language.get(), "approvals.title"), approvals.with(Vec::len))
             }}
         </button>
     }
@@ -155,12 +154,14 @@ pub(super) fn queue(approvals: Approvals, chat: Chat) -> impl IntoView {
     } = chat;
     let Approvals {
         open: approvals_open,
-        pending: approvals,
+        assistant,
         message: approvals_msg,
         load_error: approvals_load_error,
         revision: refresh_approvals,
         grants: in_app_grants,
     } = approvals;
+    let board_written = move || approvals.board_written();
+    let approvals = assistant.pending_approvals;
     view! {
         {move || approvals_open.get().then(|| view! {
             <div class="approval-queue" style="max-height:200px;overflow-y:auto;font-size:.8rem;">
@@ -208,6 +209,9 @@ pub(super) fn queue(approvals: Approvals, chat: Chat) -> impl IntoView {
                                                 Ok(resolved) => {
                                                     approve.update(|list| list.retain(|a| a.id != id));
                                                     refresh_approvals.update(|revision| *revision += 1);
+                                                    if applied_a_write(&resolved) {
+                                                        board_written();
+                                                    }
                                                     let applied = resolved
                                                         .result
                                                         .map(|result| {
@@ -253,8 +257,10 @@ pub(super) fn queue(approvals: Approvals, chat: Chat) -> impl IntoView {
                             spawn_detached(async move {
                                 let mut failed = 0;
                                 for id in ids {
-                                    if ai_api::resolve_approval(&id, true).await.is_err() {
-                                        failed += 1;
+                                    match ai_api::resolve_approval(&id, true).await {
+                                        Ok(resolved) if applied_a_write(&resolved) => board_written(),
+                                        Ok(_) => {}
+                                        Err(_) => failed += 1,
                                     }
                                 }
                                 refresh_approvals.update(|revision| *revision += 1);

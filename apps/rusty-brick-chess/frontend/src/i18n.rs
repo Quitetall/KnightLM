@@ -2299,6 +2299,16 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("assistant.composer", "Message", "Mensaje"),
     ("assistant.provider", "Provider", "Proveedor"),
     (
+        "assistant.target",
+        "Works on: {title}",
+        "Trabaja en: {title}",
+    ),
+    (
+        "assistant.no_target",
+        "Showing the Analysis position. Use “Set as AI target” on a board to let the assistant work on it.",
+        "Muestra la posición de Análisis. Usa «Fijar como objetivo de la IA» en un tablero para que el asistente trabaje en él.",
+    ),
+    (
         "assistant.provider_default",
         "Model URL (Settings)",
         "URL del modelo (Ajustes)",

@@ -20,11 +20,12 @@ mod turn;
 use leptos::prelude::*;
 use rbc_wire::{AiSession, AiTurn};
 
+use crate::api;
 use crate::board::Board;
 use crate::i18n;
-use crate::latest::{Tasks, Ticket};
+use crate::latest::{Latest, Tasks, Ticket};
 use crate::model::{START_FEN, line_pgn};
-use crate::views::{AnalysisState, AppState};
+use crate::views::{AnalysisState, AppState, AssistantState};
 use approvals::Approvals;
 use inspector::Inspector;
 use turn::Turn;
@@ -57,6 +58,23 @@ fn sha8(sha: &str) -> String {
     sha.chars().take(8).collect()
 }
 
+/// Where a stored board starts; one stored without a start is a standard game.
+fn start_of(board: &api::Board) -> &str {
+    if board.start_fen.trim().is_empty() {
+        START_FEN
+    } else {
+        &board.start_fen
+    }
+}
+
+/// A stored board's moves, in SAN from its start.
+fn moves_of(board: &api::Board) -> Vec<String> {
+    serde_json::from_str::<serde_json::Value>(&board.content_json)
+        .ok()
+        .and_then(|content| serde_json::from_value(content["moves"].clone()).ok())
+        .unwrap_or_default()
+}
+
 pub fn assistant(ctx: AppState) -> impl IntoView {
     let tasks = Tasks::new();
     let alive = crate::latest::alive();
@@ -77,14 +95,41 @@ pub fn assistant(ctx: AppState) -> impl IntoView {
     let Chat {
         sessions, selected, ..
     } = chat;
-    let inspector = Inspector::new(chat, fen);
+    let AssistantState {
+        ai_target_board,
+        boards_changed,
+        ..
+    } = ctx.assistant;
+    let inspector = Inspector::new(chat, fen, boards_changed);
     let approvals = Approvals::new(chat, ctx.assistant);
     let turn = Turn::new(chat, inspector, approvals);
 
-    // The board shows the current position the rest of the app is looking at.
-    // With no FEN yet (fresh restore straight into Assistant), fall back to the
-    // selected analysis PGN and finally the start position.
+    // The board the conversation works on, as stored, read again after a write.
+    let target_board = RwSignal::new(None::<api::Board>);
+    let target_load = Latest::new();
+    Effect::new(move |_| {
+        boards_changed.track();
+        let ticket = target_load.ticket();
+        let Some(id) = ai_target_board.get() else {
+            target_board.set(None);
+            return;
+        };
+        tasks.spawn(async move {
+            let board = api::get_board(&id).await.ok();
+            if ticket.current() {
+                target_board.set(board);
+            }
+        });
+    });
+
+    // The board shows the conversation's target board when it has one, else
+    // the position the rest of the app is looking at. With no FEN yet (fresh
+    // restore straight into Assistant), fall back to the selected analysis PGN
+    // and finally the start position.
     let board_pgn = Signal::derive(move || {
+        if let Some(board) = target_board.get() {
+            return line_pgn(start_of(&board), &moves_of(&board), &board.variant);
+        }
         let current = fen.get();
         if !current.trim().is_empty() {
             return line_pgn(&current, &[], "standard");
@@ -118,7 +163,12 @@ pub fn assistant(ctx: AppState) -> impl IntoView {
             >
                 <div class="panel-head">
                     <h2>{move || i18n::t(&language.get(), "assistant.board")}</h2>
-                    <span class="muted">{move || selected_title()}</span>
+                    <span class="muted assistant-target">
+                        {move || match target_board.get() {
+                            Some(board) => i18n::tf(&language.get(), "assistant.target", &[("title", board.title)]),
+                            None => i18n::t(&language.get(), "assistant.no_target").to_owned(),
+                        }}
+                    </span>
                 </div>
                 <Board pgn=board_pgn read_only=true />
             </div>

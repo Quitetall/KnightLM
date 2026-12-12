@@ -28,7 +28,7 @@ pub(super) struct Inspector {
 }
 
 impl Inspector {
-    pub(super) fn new(chat: Chat, fen: RwSignal<String>) -> Self {
+    pub(super) fn new(chat: Chat, fen: RwSignal<String>, boards_changed: RwSignal<u64>) -> Self {
         let Chat {
             tasks,
             error,
@@ -60,6 +60,7 @@ impl Inspector {
             if !context_live.get() || !inspector_open.get() {
                 return;
             }
+            boards_changed.track();
             let Some(id) = selected.get() else {
                 live_context.set(None);
                 return;
