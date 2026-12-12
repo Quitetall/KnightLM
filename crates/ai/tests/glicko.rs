@@ -245,11 +245,10 @@ fn an_engine_anchor_is_pinned_at_its_nominal_strength() {
 
 mod pool {
     use rbc_ai::glicko::GameKind;
-    use rbc_ai::ratings::{RATED_RULESET, RatingGame, apply_period, rebuild, stage};
+    use rbc_ai::ratings::{RATED_RULESET, RatingGame, apply_period, close_period, rebuild, stage};
 
-    fn game(period: i64, white: &str, black: &str, score: f64) -> RatingGame {
+    fn game(white: &str, black: &str, score: f64) -> RatingGame {
         RatingGame {
-            period,
             white: white.to_string(),
             black: black.to_string(),
             kind: GameKind::ModelVsModel,
@@ -260,7 +259,7 @@ mod pool {
     #[test]
     fn pool_one_game_is_one_period_and_the_ledger_says_so() {
         let db = rbc_db::Db::open_memory().expect("db");
-        stage(&db, &game(1, "llm:a:1", "llm:b:1", 1.0)).expect("stage");
+        stage(&db, 1, &game("llm:a:1", "llm:b:1", 1.0)).expect("stage");
         let ledger = apply_period(&db, 1).expect("apply");
 
         assert_eq!(ledger.len(), 2, "one row per side");
@@ -284,9 +283,9 @@ mod pool {
     #[test]
     fn pool_refuses_a_game_that_must_not_be_rated() {
         let db = rbc_db::Db::open_memory().expect("db");
-        let mut casual = game(1, "llm:a:1", "llm:b:1", 1.0);
+        let mut casual = game("llm:a:1", "llm:b:1", 1.0);
         casual.kind = GameKind::Human;
-        let failure = stage(&db, &casual).expect_err("human games are unrated");
+        let failure = stage(&db, 1, &casual).expect_err("human games are unrated");
         assert!(
             failure.to_string().contains("human"),
             "the refusal names the reason: {failure}"
@@ -302,7 +301,7 @@ mod pool {
         let db = rbc_db::Db::open_memory().expect("db");
         db.set_rating_anchor("engine:stockfish", (3000.0, 50.0, 0.06))
             .expect("anchor");
-        stage(&db, &game(1, "llm:a:1", "engine:stockfish", 1.0)).expect("stage");
+        stage(&db, 1, &game("llm:a:1", "engine:stockfish", 1.0)).expect("stage");
         apply_period(&db, 1).expect("apply");
 
         let board = db.current_ratings().expect("leaderboard");
@@ -316,7 +315,7 @@ mod pool {
 
         // Beating 3000 is worth a lot more than beating a newcomer at 1500.
         let even = rbc_db::Db::open_memory().expect("db");
-        stage(&even, &game(1, "llm:a:1", "llm:b:1", 1.0)).expect("stage");
+        stage(&even, 1, &game("llm:a:1", "llm:b:1", 1.0)).expect("stage");
         apply_period(&even, 1).expect("apply");
         let rating = |db: &rbc_db::Db| db.rating_of("llm:a:1").expect("read").expect("row").0;
         assert!(
@@ -333,12 +332,8 @@ mod pool {
         for period in 1..=3 {
             stage(
                 &db,
-                &game(
-                    period,
-                    "llm:a:1",
-                    "llm:b:1",
-                    if period == 2 { 0.0 } else { 1.0 },
-                ),
+                period,
+                &game("llm:a:1", "llm:b:1", if period == 2 { 0.0 } else { 1.0 }),
             )
             .expect("stage");
             apply_period(&db, period).expect("apply");
@@ -372,9 +367,9 @@ mod pool {
     fn pool_a_period_of_many_games_matches_its_own_rebuild() {
         // A tournament: two competitors, several games, one period.
         let db = rbc_db::Db::open_memory().expect("db");
-        stage(&db, &game(1, "llm:a:1", "llm:b:1", 1.0)).expect("one");
-        stage(&db, &game(1, "llm:a:1", "llm:c:1", 0.5)).expect("two");
-        stage(&db, &game(1, "llm:b:1", "llm:c:1", 1.0)).expect("three");
+        stage(&db, 1, &game("llm:a:1", "llm:b:1", 1.0)).expect("one");
+        stage(&db, 1, &game("llm:a:1", "llm:c:1", 0.5)).expect("two");
+        stage(&db, 1, &game("llm:b:1", "llm:c:1", 1.0)).expect("three");
         let ledger = apply_period(&db, 1).expect("apply");
         assert_eq!(ledger.len(), 6, "three games, two rows each");
 
@@ -390,6 +385,25 @@ mod pool {
                 b.rating
             );
         }
+    }
+
+    #[test]
+    fn pool_a_closed_period_rates_what_may_be_rated_and_rebuilds_to_itself() {
+        let db = rbc_db::Db::open_memory().expect("db");
+        let mut failed = game("llm:a:1", "llm:c:1", 1.0);
+        failed.kind = GameKind::ProviderFailed;
+        let round = [game("llm:a:1", "llm:b:1", 1.0), failed];
+        let ledger = close_period(&db, &round).expect("first round");
+        assert_eq!(ledger.len(), 2, "only the played game is rated");
+        assert!(ledger.iter().all(|row| row.period == 1));
+        assert!(db.rating_of("llm:c:1").expect("read").is_none());
+
+        let again = close_period(&db, &[game("llm:b:1", "llm:a:1", 1.0)]).expect("second");
+        assert!(again.iter().all(|row| row.period == 2), "the next period");
+        let direct = db.current_ratings().expect("direct");
+        let replayed = rebuild(&db).expect("rebuild");
+        assert_eq!(direct, replayed, "the closes replay to the same table");
+        assert_eq!(direct.iter().map(|r| r.games).sum::<i64>(), 4);
     }
 
     #[test]
