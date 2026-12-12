@@ -16,7 +16,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::game::pgn_tag;
-pub use rbc_wire::Outcome;
+use crate::glicko::{GameKind, seat_competitor};
+use crate::ratings::RatingGame;
+pub use rbc_wire::{Outcome, SeatRef};
 
 /// Which tournament this is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -49,6 +51,10 @@ pub struct Entrant {
     pub seed: u32,
     /// Competitor id for the rating pool, when this entrant has one.
     pub competitor: Option<String>,
+    /// The model seat it plays from. Tournaments stored before seats were
+    /// kept have none: their id names the seat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat: Option<SeatRef>,
 }
 
 impl Entrant {
@@ -59,6 +65,15 @@ impl Entrant {
             id: competitor.clone(),
             seed,
             competitor: Some(competitor),
+            seat: None,
+        }
+    }
+
+    /// The entrant a model seat makes: named, and rated, as its competitor.
+    pub fn seat(seat: SeatRef, seed: u32) -> Self {
+        Self {
+            seat: Some(seat.clone()),
+            ..Self::model(seat_competitor(&seat.provider, &seat.model), seed)
         }
     }
 }
@@ -202,7 +217,8 @@ impl Tournament {
         }
     }
 
-    /// Record a result. Returns whether the game belonged to the open round.
+    /// Record a result. Returns whether the game belonged to the open round
+    /// and had none yet, so a result is never recorded twice.
     pub fn record(&mut self, white: &str, black: &str, outcome: Outcome) -> bool {
         let Some(round) = self.rounds.last_mut() else {
             return false;
@@ -210,7 +226,7 @@ impl Tournament {
         if let Some(game) = round
             .games
             .iter_mut()
-            .find(|game| game.white == white && game.black == black)
+            .find(|game| game.white == white && game.black == black && game.outcome.is_none())
         {
             game.outcome = Some(outcome);
             return true;
@@ -606,36 +622,37 @@ impl Status {
     }
 }
 
-/// A hard spend limit. Reaching it pauses the tournament; it does not abort the
-/// games already running.
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+/// A token cap. Reaching it pauses the tournament; it does not abort the games
+/// already running.
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Budget {
-    pub max_tokens: u64,
-    pub max_cost: f64,
+    /// `None` is no cap.
+    #[serde(default, deserialize_with = "cap")]
+    pub max_tokens: Option<u64>,
     pub spent_tokens: u64,
-    pub spent_cost: f64,
+}
+
+/// A stored cap. Tournaments stored before a cap could be set hold `u64::MAX`
+/// for none.
+fn cap<'de, D: serde::Deserializer<'de>>(cap: D) -> Result<Option<u64>, D::Error> {
+    let cap: Option<u64> = serde::Deserialize::deserialize(cap)?;
+    Ok(cap.filter(|&cap| cap != u64::MAX))
 }
 
 impl Budget {
     /// A budget with no ceiling, for a local tournament where tokens are free.
     pub fn unlimited() -> Self {
-        Self {
-            max_tokens: u64::MAX,
-            max_cost: f64::MAX,
-            spent_tokens: 0,
-            spent_cost: 0.0,
-        }
+        Self::default()
     }
 
     /// Whether another game may start.
     pub fn allows_more(self) -> bool {
-        self.spent_tokens < self.max_tokens && self.spent_cost < self.max_cost
+        self.max_tokens.is_none_or(|cap| self.spent_tokens < cap)
     }
 
-    /// Record what a finished game cost.
-    pub fn spend(&mut self, tokens: u64, cost: f64) {
+    /// Record the tokens a game used.
+    pub fn spend(&mut self, tokens: u64) {
         self.spent_tokens = self.spent_tokens.saturating_add(tokens);
-        self.spent_cost += cost;
     }
 }
 
@@ -650,6 +667,10 @@ pub struct Running {
     /// hosted ones to 2-4.
     pub concurrency: u32,
     pub budget: Budget,
+    /// Why the server stopped playing it, when something other than a person
+    /// or the budget did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
 }
 
 impl Running {
@@ -671,10 +692,11 @@ impl Running {
             status: Status::Running,
             concurrency,
             budget: Budget::unlimited(),
+            last_error: None,
         }
     }
 
-    /// Pause: no new games start, the ones in flight keep going.
+    /// Pause: the server stops playing it; a person may still step it.
     pub fn pause(&mut self) {
         if self.status == Status::Running {
             self.status = Status::Paused;
@@ -688,17 +710,19 @@ impl Running {
         }
     }
 
-    /// Whether a game can start right now.
+    /// Whether the server may start a game on its own right now.
     pub fn can_start(&self) -> bool {
         self.status == Status::Running && self.budget.allows_more()
     }
 
-    /// The games to start now, honouring concurrency and the budget.
+    /// The games to play now, honouring concurrency and the budget: the open
+    /// round's unfinished games, or the next round's when it is complete.
+    /// Whether to play them is the caller's: a paused tournament still steps.
     ///
     /// The round is opened when nothing is in flight, so a Swiss round never has
     /// two versions of itself: `start_round` refuses while a game is unplayed.
     pub fn next_batch(&mut self) -> Vec<Pairing> {
-        if !self.can_start() {
+        if !self.budget.allows_more() {
             return Vec::new();
         }
         let open = self
@@ -738,23 +762,21 @@ impl Running {
         ready.into_iter().take(limit).collect()
     }
 
-    /// Record a finished game and what it cost.
-    pub fn finish(
-        &mut self,
-        white: &str,
-        black: &str,
-        outcome: Outcome,
-        tokens: u64,
-        cost: f64,
-    ) -> bool {
+    /// Charge tokens to the budget, pausing at the cap. The cap pauses rather
+    /// than kills: games already running still finish.
+    pub fn charge(&mut self, tokens: u64) {
+        self.budget.spend(tokens);
+        if !self.budget.allows_more() {
+            self.pause();
+        }
+    }
+
+    /// Record a finished game and the tokens it used.
+    pub fn finish(&mut self, white: &str, black: &str, outcome: Outcome, tokens: u64) -> bool {
         if !self.schedule.record(white, black, outcome) {
             return false;
         }
-        self.budget.spend(tokens, cost);
-        if !self.budget.allows_more() {
-            // The cap pauses rather than kills: running games still finish.
-            self.status = Status::Paused;
-        }
+        self.charge(tokens);
         if self.schedule.format == Format::Knockout
             && self.schedule.rounds.last().is_some_and(round_is_complete)
         {
@@ -769,6 +791,39 @@ impl Running {
     /// Everything decided so far, for the standings projection.
     pub fn standings(&self) -> Vec<Standing> {
         self.schedule.standings()
+    }
+
+    /// The last round's finished games between rated competitors, as the
+    /// rating pool takes them. `forfeited(board)` says a provider failure
+    /// ended that board's game, which nobody's play decided.
+    pub fn round_ratings(&self, forfeited: impl Fn(usize) -> bool) -> Vec<RatingGame> {
+        let competitor = |id: &str| {
+            self.schedule
+                .entrants
+                .iter()
+                .find(|entrant| entrant.id == id)
+                .and_then(|entrant| entrant.competitor.clone())
+        };
+        let Some(round) = self.schedule.rounds.last() else {
+            return Vec::new();
+        };
+        round
+            .games
+            .iter()
+            .enumerate()
+            .filter_map(|(board, game)| {
+                Some(RatingGame {
+                    white: competitor(&game.white)?,
+                    black: competitor(&game.black)?,
+                    kind: if forfeited(board) {
+                        GameKind::ProviderFailed
+                    } else {
+                        GameKind::ModelVsModel
+                    },
+                    score: game.outcome?.white_score(),
+                })
+            })
+            .collect()
     }
 }
 

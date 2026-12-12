@@ -187,7 +187,11 @@ pub async fn tournament_action(
         "pause" => running.pause(),
         "resume" => running.resume(),
         "step" => {
-            let batch = running.next_batch();
+            let batch = if running.can_start() {
+                running.next_batch()
+            } else {
+                Vec::new()
+            };
             // Persist the round before inserting any match. A retry uses the
             // same round and board IDs even if only some inserts succeeded.
             save_tournament(&state, &running).await?;
@@ -264,7 +268,7 @@ pub async fn tournament_action(
                 }
             }
             for (white, black, outcome) in results {
-                completed += usize::from(running.finish(&white, &black, outcome, 0, 0.0));
+                completed += usize::from(running.finish(&white, &black, outcome, 0));
             }
         }
         other => return Err(ApiError::BadRequest(format!("unknown action {other}"))),

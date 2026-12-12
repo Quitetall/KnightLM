@@ -379,7 +379,7 @@ fn knockout_a_second_draw_advances_by_seed() {
 
 mod running {
     use rbc_ai::tournament::{
-        Budget, Entrant, Format, Outcome, Running, Status, Tournament, combined_pgn,
+        Budget, Entrant, Format, Outcome, Running, SeatRef, Status, Tournament, combined_pgn,
     };
     use rbc_ai::tournament_store;
 
@@ -407,12 +407,11 @@ mod running {
         let mut cup = running(4);
         cup.concurrency = 1;
         cup.pause();
-        assert!(
-            cup.next_batch().is_empty(),
-            "a paused tournament starts nothing"
-        );
+        assert!(!cup.can_start(), "a paused tournament starts nothing");
+        assert_eq!(cup.next_batch().len(), 1, "but a person may step it");
         cup.resume();
-        assert_eq!(cup.next_batch().len(), 1, "and resumes where it stopped");
+        assert!(cup.can_start(), "and it resumes where it stopped");
+        assert_eq!(cup.next_batch().len(), 1, "the same game, not a new one");
     }
 
     #[test]
@@ -423,7 +422,7 @@ mod running {
         for _ in 0..2 {
             let batch = cup.next_batch();
             let pairing = batch.first().expect("a game");
-            assert!(cup.finish(&pairing.white, &pairing.black, Outcome::White, 100, 0.01));
+            assert!(cup.finish(&pairing.white, &pairing.black, Outcome::White, 100));
         }
         assert_eq!(cup.status, Status::Finished, "two games decided the cup");
         assert!(cup.next_batch().is_empty());
@@ -438,10 +437,10 @@ mod running {
         );
         let batch = cup.next_batch();
         assert_eq!(batch.len(), 2);
-        assert!(cup.finish(&batch[0].white, &batch[0].black, Outcome::White, 0, 0.0));
+        assert!(cup.finish(&batch[0].white, &batch[0].black, Outcome::White, 0));
         assert_eq!(cup.status, Status::Running);
         assert_eq!(cup.next_batch(), batch[1..]);
-        assert!(cup.finish(&batch[1].white, &batch[1].black, Outcome::Black, 0, 0.0));
+        assert!(cup.finish(&batch[1].white, &batch[1].black, Outcome::Black, 0));
         assert_eq!(cup.status, Status::Finished);
     }
 
@@ -455,15 +454,15 @@ mod running {
         let initial = cup.next_batch();
         let drawn = &initial[0];
         let decided = &initial[1];
-        assert!(cup.finish(&drawn.white, &drawn.black, Outcome::Draw, 0, 0.0));
-        assert!(cup.finish(&decided.white, &decided.black, Outcome::White, 0, 0.0));
+        assert!(cup.finish(&drawn.white, &drawn.black, Outcome::Draw, 0));
+        assert!(cup.finish(&decided.white, &decided.black, Outcome::White, 0));
         let replay = cup.next_batch();
         assert_eq!(replay.len(), 1);
         assert_eq!(
             (&replay[0].white, &replay[0].black),
             (&drawn.black, &drawn.white)
         );
-        assert!(cup.finish(&replay[0].white, &replay[0].black, Outcome::Draw, 0, 0.0));
+        assert!(cup.finish(&replay[0].white, &replay[0].black, Outcome::Draw, 0));
         let final_game = cup.next_batch();
         assert_eq!(final_game.len(), 1);
         assert_eq!(
@@ -474,8 +473,7 @@ mod running {
             &final_game[0].white,
             &final_game[0].black,
             Outcome::Black,
-            0,
-            0.0
+            0
         ));
         assert_eq!(cup.status, Status::Finished);
     }
@@ -486,17 +484,15 @@ mod running {
         let mut cup = running(4);
         cup.concurrency = 1;
         cup.budget = Budget {
-            max_tokens: 150,
-            max_cost: f64::MAX,
+            max_tokens: Some(150),
             spent_tokens: 0,
-            spent_cost: 0.0,
         };
         let pairing = cup.next_batch().into_iter().next().expect("first game");
-        cup.finish(&pairing.white, &pairing.black, Outcome::White, 100, 0.0);
+        cup.finish(&pairing.white, &pairing.black, Outcome::White, 100);
         assert_eq!(cup.status, Status::Running, "still under the cap");
 
         let pairing = cup.next_batch().into_iter().next().expect("second game");
-        cup.finish(&pairing.white, &pairing.black, Outcome::Draw, 100, 0.0);
+        cup.finish(&pairing.white, &pairing.black, Outcome::Draw, 100);
         assert_eq!(cup.budget.spent_tokens, 200);
         assert_eq!(
             cup.status,
@@ -512,7 +508,7 @@ mod running {
         let mut cup = running(4);
         cup.concurrency = 1;
         let pairing = cup.next_batch().into_iter().next().expect("a game");
-        cup.finish(&pairing.white, &pairing.black, Outcome::White, 50, 0.002);
+        cup.finish(&pairing.white, &pairing.black, Outcome::White, 50);
         tournament_store::save(&db, &cup).expect("saved");
 
         // "Restart": load from storage into a fresh value.
@@ -521,7 +517,6 @@ mod running {
             .expect("present");
         assert_eq!(resumed.schedule.rounds.len(), cup.schedule.rounds.len());
         assert_eq!(resumed.budget.spent_tokens, 50);
-        assert_eq!(resumed.budget.spent_cost, 0.002);
         assert_eq!(resumed.status, Status::Running);
 
         // And it keeps playing from there.
@@ -553,11 +548,14 @@ mod running {
     fn an_unreadable_tournament_does_not_hide_the_others() {
         let db = rbc_db::Db::open_memory().expect("db");
         tournament_store::save(&db, &running(2)).expect("saved");
-        // JSON has no NaN: it is written as null, which is not a cost to read back.
-        let mut broken = running(2);
-        broken.id = "t2".into();
-        broken.budget.spent_cost = f64::NAN;
-        tournament_store::save(&db, &broken).expect("saved");
+        let broken = rbc_db::tournament::TournamentRow {
+            id: "t2".into(),
+            name: "Broken".into(),
+            format: "swiss".into(),
+            status: "running".into(),
+            state_json: "{not json".into(),
+        };
+        db.save_tournament(&broken, &[]).expect("saved");
 
         let listed = tournament_store::all(&db).expect("list");
         assert_eq!(listed.len(), 1);
@@ -571,7 +569,7 @@ mod running {
         let mut cup = running(2);
         cup.concurrency = 1;
         let pairing = cup.next_batch().into_iter().next().expect("a game");
-        cup.finish(&pairing.white, &pairing.black, Outcome::White, 10, 0.0);
+        cup.finish(&pairing.white, &pairing.black, Outcome::White, 10);
         tournament_store::save(&db, &cup).expect("saved");
 
         let rows = tournament_store::standings(&db, "t1").expect("standings");
@@ -582,11 +580,92 @@ mod running {
     }
 
     #[test]
+    fn a_result_is_recorded_once() {
+        let mut cup = running(2);
+        let pairing = cup.next_batch().into_iter().next().expect("a game");
+        assert!(cup.finish(&pairing.white, &pairing.black, Outcome::White, 10));
+        assert!(
+            !cup.finish(&pairing.white, &pairing.black, Outcome::Black, 10),
+            "a second result for the same game is refused"
+        );
+        assert_eq!(cup.budget.spent_tokens, 10, "and not charged");
+        assert_eq!(
+            cup.schedule.rounds[0].games[0].outcome,
+            Some(Outcome::White)
+        );
+    }
+
+    #[test]
+    fn a_seat_entrant_is_its_competitor_and_keeps_its_seat() {
+        let seat = SeatRef {
+            provider: "provider:abc".into(),
+            model: "qwen3:8b".into(),
+        };
+        let entrant = Entrant::seat(seat.clone(), 1);
+        assert_eq!(entrant.id, "llm:provider:abc:qwen3:8b");
+        assert_eq!(entrant.competitor.as_deref(), Some(entrant.id.as_str()));
+        assert_eq!(entrant.seat, Some(seat));
+        // A tournament stored before seats were kept still reads.
+        let old: Entrant =
+            serde_json::from_str(r#"{"id":"llm:m1:v1","seed":1,"competitor":"llm:m1:v1"}"#)
+                .expect("old entrant");
+        assert_eq!(old.seat, None);
+    }
+
+    #[test]
+    fn a_cap_stored_before_caps_could_be_set_reads_as_none() {
+        let old: Budget = serde_json::from_str(
+            r#"{"max_tokens":18446744073709551615,"max_cost":1.7976931348623157e308,"spent_tokens":7,"spent_cost":0.0}"#,
+        )
+        .expect("old budget");
+        assert_eq!(
+            old,
+            Budget {
+                max_tokens: None,
+                spent_tokens: 7
+            }
+        );
+        assert!(old.allows_more());
+    }
+
+    #[test]
+    fn a_closed_round_is_rated_with_its_save_and_a_forfeit_is_not() {
+        let db = rbc_db::Db::open_memory().expect("db");
+        let mut cup = running(4);
+        cup.concurrency = 2;
+        let round = cup.next_batch();
+        for pairing in &round {
+            assert!(cup.finish(&pairing.white, &pairing.black, Outcome::White, 0));
+        }
+        let games = cup.round_ratings(|board| board == 1);
+        assert_eq!(games.len(), 2);
+        assert_eq!(games[1].kind, rbc_ai::glicko::GameKind::ProviderFailed);
+        let ledger = tournament_store::save_closing_round(&db, &cup, &games).expect("saved");
+        assert_eq!(ledger.len(), 2, "only the played game is rated");
+        let rated: Vec<String> = db
+            .current_ratings()
+            .expect("ratings")
+            .into_iter()
+            .map(|row| row.competitor)
+            .collect();
+        let mut expected = vec![round[0].white.clone(), round[0].black.clone()];
+        expected.sort();
+        let mut rated = rated;
+        rated.sort();
+        assert_eq!(rated, expected);
+        assert_eq!(
+            tournament_store::load(&db, "t1").expect("load"),
+            Some(cup),
+            "saved with it"
+        );
+    }
+
+    #[test]
     fn running_combined_pgn_carries_event_round_and_result() {
         let mut cup = running(2);
         cup.concurrency = 1;
         let pairing = cup.next_batch().into_iter().next().expect("a game");
-        cup.finish(&pairing.white, &pairing.black, Outcome::White, 0, 0.0);
+        cup.finish(&pairing.white, &pairing.black, Outcome::White, 0);
 
         let pgn = combined_pgn("Test cup", &cup.schedule.rounds, &[vec!["1. e4 e5".into()]]);
         assert!(pgn.contains("[Event \"Test cup\"]"), "{pgn}");

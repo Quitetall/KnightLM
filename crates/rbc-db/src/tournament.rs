@@ -5,9 +5,10 @@
 //! schedule is a domain object and the database's job is to keep it whole.
 
 use anyhow::Result;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::Db;
+use crate::rating::{LedgerRow, PeriodOpening, RatedGame, close_period_in};
 pub use rbc_wire::StandingRow;
 
 /// A stored tournament.
@@ -32,44 +33,79 @@ fn tournament_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TournamentRow> {
     })
 }
 
+fn save_tournament_in(
+    tx: &Connection,
+    row: &TournamentRow,
+    standings: &[StandingRow],
+) -> Result<()> {
+    tx.execute(
+        "INSERT INTO tournaments (id, name, format, status, state_json, created, updated)
+         VALUES (?1, ?2, ?3, ?4, ?5, unixepoch(), unixepoch())
+         ON CONFLICT(id) DO UPDATE SET
+             name = excluded.name,
+             format = excluded.format,
+             status = excluded.status,
+             state_json = excluded.state_json,
+             updated = excluded.updated",
+        params![row.id, row.name, row.format, row.status, row.state_json],
+    )?;
+    tx.execute(
+        "DELETE FROM tournament_standings WHERE tournament_id = ?1",
+        params![row.id],
+    )?;
+    for standing in standings {
+        tx.execute(
+            "INSERT INTO tournament_standings
+             (tournament_id, competitor, points, played, wins, buchholz, sonneborn_berger, calculated)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, unixepoch())",
+            params![
+                row.id,
+                standing.competitor,
+                standing.points,
+                standing.played,
+                standing.wins,
+                standing.buchholz,
+                standing.sonneborn_berger
+            ],
+        )?;
+    }
+    Ok(())
+}
+
 impl Db {
     /// Create or replace a tournament's stored state and the standings
     /// projected from it, together.
     pub fn save_tournament(&self, row: &TournamentRow, standings: &[StandingRow]) -> Result<()> {
+        self.write(|tx| save_tournament_in(tx, row, standings))
+    }
+
+    /// Save a tournament whose round just closed and close the rating period
+    /// that round makes (see `Db::close_rating_period`), in one transaction: a
+    /// round is never kept without its ratings, or rated twice.
+    pub fn save_tournament_with_period(
+        &self,
+        row: &TournamentRow,
+        standings: &[StandingRow],
+        games: impl FnOnce(i64) -> Vec<RatedGame>,
+        rate: impl FnOnce(&PeriodOpening) -> Result<Vec<LedgerRow>>,
+    ) -> Result<Vec<LedgerRow>> {
         self.write(|tx| {
-            tx.execute(
-                "INSERT INTO tournaments (id, name, format, status, state_json, created, updated)
-                 VALUES (?1, ?2, ?3, ?4, ?5, unixepoch(), unixepoch())
-                 ON CONFLICT(id) DO UPDATE SET
-                     name = excluded.name,
-                     format = excluded.format,
-                     status = excluded.status,
-                     state_json = excluded.state_json,
-                     updated = excluded.updated",
-                params![row.id, row.name, row.format, row.status, row.state_json],
-            )?;
-            tx.execute(
-                "DELETE FROM tournament_standings WHERE tournament_id = ?1",
-                params![row.id],
-            )?;
-            for standing in standings {
-                tx.execute(
-                    "INSERT INTO tournament_standings
-                     (tournament_id, competitor, points, played, wins, buchholz, sonneborn_berger, calculated)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, unixepoch())",
-                    params![
-                        row.id,
-                        standing.competitor,
-                        standing.points,
-                        standing.played,
-                        standing.wins,
-                        standing.buchholz,
-                        standing.sonneborn_berger
-                    ],
-                )?;
-            }
-            Ok(())
+            save_tournament_in(tx, row, standings)?;
+            close_period_in(tx, games, rate)
         })
+    }
+
+    /// The matches whose ids start with `prefix`, with how each ended: a
+    /// tournament's games, which are named after it.
+    pub fn match_endings(&self, prefix: &str) -> Result<Vec<(String, Option<String>)>> {
+        let conn = self.conn();
+        let mut statement = conn.prepare(
+            "SELECT id, termination FROM ai_matches WHERE substr(id, 1, length(?1)) = ?1",
+        )?;
+        let rows = statement
+            .query_map(params![prefix], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 
     /// Load one tournament, or `None` if it is not there.
