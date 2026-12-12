@@ -192,6 +192,10 @@ pub fn router(state: api::AppState) -> Router {
             post(domain_api::rename_ai_session),
         )
         .route(
+            "/api/ai/sessions/{id}/restore",
+            post(domain_api::restore_ai_session),
+        )
+        .route(
             "/api/ai/sessions/{id}/target",
             post(domain_api::set_ai_target),
         )

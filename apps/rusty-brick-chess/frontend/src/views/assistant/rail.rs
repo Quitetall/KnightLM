@@ -41,6 +41,46 @@ pub(super) fn rail(chat: Chat, ctx: AppState) -> impl IntoView {
     let query = RwSignal::new(String::new());
     let renaming = RwSignal::new(None::<String>);
     let rename_text = RwSignal::new(String::new());
+    // The Archived view: conversations archived from the rail, read when shown.
+    let show_archived = RwSignal::new(false);
+    let archived = RwSignal::new(Vec::<rbc_wire::AiSession>::new());
+    let matches = move |session: &rbc_wire::AiSession| {
+        let needle = query.with(|query| query.trim().to_lowercase());
+        needle.is_empty()
+            || session.title.to_lowercase().contains(&needle)
+            || session.mode.to_lowercase().contains(&needle)
+    };
+    let toggle_archived = move || {
+        let showing = !show_archived.get_untracked();
+        show_archived.set(showing);
+        if !showing {
+            return;
+        }
+        archived.set(Vec::new());
+        tasks.spawn(async move {
+            match ai_api::list_archived_ai_sessions().await {
+                Ok(list) => archived.set(list),
+                Err(failure) => error.set(failure),
+            }
+        });
+    };
+    let restore = move |id: String| {
+        // Outlives the view: a write is finished even if the view closes.
+        spawn_detached(async move {
+            match ai_api::restore_ai_session(&id).await {
+                Ok(session) if alive.current() => {
+                    archived.update(|list| list.retain(|s| s.id != id));
+                    sessions.update(|list| list.insert(0, session));
+                    show_archived.set(false);
+                    selected.set(Some(id));
+                }
+                Ok(_) => {}
+                Err(failure) => {
+                    let _ = error.try_set(failure);
+                }
+            }
+        });
+    };
 
     // Load the session rail once on mount. Restoring the first session keeps the
     // tab useful after a reload; an empty list shows the new-chat empty state.
@@ -95,6 +135,13 @@ pub(super) fn rail(chat: Chat, ctx: AppState) -> impl IntoView {
             </div>
             <button on:click=move |_| new_chat()>
                 {move || i18n::t(&language.get(), "assistant.new_chat")}
+            </button>
+            <button
+                class="rail-archived"
+                aria-pressed=move || show_archived.get().to_string()
+                on:click=move |_| toggle_archived()
+            >
+                {move || i18n::t(&language.get(), "assistant.archived")}
             </button>
             <input
                 type="search"
@@ -157,17 +204,40 @@ pub(super) fn rail(chat: Chat, ctx: AppState) -> impl IntoView {
                 }
                 None => ().into_any(),
             }}
-            <div style="display:flex;flex-direction:column;gap:.3rem;overflow-y:auto;min-height:0;flex:1 1 auto;">
+            {move || show_archived.get().then(|| view! {
+                <div class="rail-archived-list" style="display:flex;flex-direction:column;gap:.3rem;overflow-y:auto;min-height:0;flex:1 1 auto;">
+                    {move || archived
+                        .get()
+                        .into_iter()
+                        .filter(|session| matches(session))
+                        .map(|session| {
+                            let id = session.id.clone();
+                            view! {
+                                <div class="archived-session" style="display:flex;gap:.2rem;align-items:center;">
+                                    <span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title=session.title.clone()>
+                                        {session.title.clone()}
+                                    </span>
+                                    <button class="session-restore" on:click=move |_| restore(id.clone())>
+                                        {move || i18n::t(&language.get(), "assistant.restore")}
+                                    </button>
+                                </div>
+                            }
+                        })
+                        .collect_view()}
+                    {move || archived.with(Vec::is_empty).then(|| view! {
+                        <div class="muted">{move || i18n::t(&language.get(), "assistant.no_archived")}</div>
+                    })}
+                </div>
+            })}
+            <div
+                style="display:flex;flex-direction:column;gap:.3rem;overflow-y:auto;min-height:0;flex:1 1 auto;"
+                hidden=move || show_archived.get()
+            >
                 {move || {
-                    let needle = query.get().trim().to_lowercase();
                     sessions
                         .get()
                         .into_iter()
-                        .filter(|session| {
-                            needle.is_empty()
-                                || session.title.to_lowercase().contains(&needle)
-                                || session.mode.to_lowercase().contains(&needle)
-                        })
+                        .filter(|session| matches(session))
                         .map(|session| {
                             let id_class = session.id.clone();
                             let id_click = session.id.clone();

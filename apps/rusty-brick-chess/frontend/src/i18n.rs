@@ -2206,6 +2206,13 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Buscar conversaciones",
     ),
     ("assistant.archive", "Archive", "Archivar"),
+    ("assistant.archived", "Archived", "Archivadas"),
+    ("assistant.restore", "Restore", "Restaurar"),
+    (
+        "assistant.no_archived",
+        "No archived conversations.",
+        "No hay conversaciones archivadas.",
+    ),
     (
         "assistant.pin",
         "Open in its own tab",

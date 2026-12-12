@@ -431,6 +431,14 @@ pub struct CreateAiSession {
     pub mode: SessionMode,
 }
 
+/// `GET /api/ai/sessions?archived=true` lists the archived sessions instead
+/// of the open ones.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AiSessionsQuery {
+    #[serde(default)]
+    pub archived: bool,
+}
+
 /// `POST /api/ai/sessions/{id}/rename`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RenameAiSession {

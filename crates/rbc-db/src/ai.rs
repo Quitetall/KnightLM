@@ -175,13 +175,23 @@ impl Db {
     }
 
     pub fn ai_sessions(&self) -> Result<Vec<AiSession>> {
+        self.ai_sessions_where(false)
+    }
+
+    /// Archived sessions, most recently changed first. Archiving only hides a
+    /// session, so each of these can be restored with all its turns.
+    pub fn archived_ai_sessions(&self) -> Result<Vec<AiSession>> {
+        self.ai_sessions_where(true)
+    }
+
+    fn ai_sessions_where(&self, archived: bool) -> Result<Vec<AiSession>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(&format!(
-            "SELECT {AI_SESSION_COLUMNS} FROM ai_sessions WHERE archived = 0
+            "SELECT {AI_SESSION_COLUMNS} FROM ai_sessions WHERE archived = ?1
              ORDER BY updated DESC, created DESC"
         ))?;
         Ok(stmt
-            .query_map([], ai_session_row)?
+            .query_map(params![archived], ai_session_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
@@ -198,6 +208,11 @@ impl Db {
             )?;
             Ok(())
         })
+    }
+
+    /// Bring an archived session back to the list.
+    pub fn restore_ai_session(&self, id: &str) -> Result<AiSession> {
+        self.update_ai_session(id, "archived = ?1", false)
     }
 
     /// Set a session's own spend ceiling, or clear it.
@@ -434,5 +449,44 @@ impl Db {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_archived_session_is_listed_apart_and_restored_with_its_turns() {
+        let db = Db::open_memory().unwrap();
+        let kept = db
+            .create_ai_session("Kept", "chat", None, None, SessionProfile::default())
+            .unwrap();
+        let hidden = db
+            .create_ai_session("Hidden", "chat", None, None, SessionProfile::default())
+            .unwrap();
+        let turn = AiTurnInput {
+            role: "user".into(),
+            content: "still here".into(),
+            ..Default::default()
+        };
+        db.append_ai_turn(&hidden.id, &turn).unwrap();
+        db.archive_ai_session(&hidden.id).unwrap();
+
+        let ids = |list: Vec<AiSession>| list.into_iter().map(|s| s.id).collect::<Vec<_>>();
+        assert_eq!(ids(db.ai_sessions().unwrap()), [kept.id.clone()]);
+        assert_eq!(ids(db.archived_ai_sessions().unwrap()), [hidden.id.clone()]);
+
+        let restored = db.restore_ai_session(&hidden.id).unwrap();
+        assert!(!restored.archived);
+        assert!(db.archived_ai_sessions().unwrap().is_empty());
+        assert_eq!(db.ai_sessions().unwrap().len(), 2);
+        assert_eq!(db.ai_turns(&hidden.id).unwrap()[0].content, "still here");
+
+        let missing = db.restore_ai_session("nope").unwrap_err();
+        assert!(matches!(
+            missing.downcast_ref::<crate::Refusal>(),
+            Some(crate::Refusal::NotFound(_))
+        ));
     }
 }

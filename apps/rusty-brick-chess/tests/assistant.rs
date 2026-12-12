@@ -339,3 +339,49 @@ async fn a_registered_provider_answers_with_its_key_and_the_key_is_not_stored() 
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "an unknown provider");
 }
+
+/// Archiving hides a conversation; the archived list shows it and restoring
+/// brings it back with its turns. Nothing is deleted.
+#[tokio::test]
+async fn an_archived_conversation_is_listed_and_restored() {
+    let state = state();
+    let id = new_session(&state).await;
+    let turn = json!({"role": "user", "content": "keep me"});
+    ok(
+        &state,
+        "POST",
+        &format!("/api/ai/sessions/{id}/turns"),
+        turn,
+    )
+    .await;
+    let (status, _) = call(&state, "DELETE", &format!("/api/ai/sessions/{id}"), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let open = ok(&state, "GET", "/api/ai/sessions", Value::Null).await;
+    assert_eq!(open, json!([]));
+    let archived = ok(&state, "GET", "/api/ai/sessions?archived=true", Value::Null).await;
+    assert_eq!(archived[0]["id"], id.as_str());
+    assert_eq!(archived[0]["archived"], true);
+
+    let restored = ok(
+        &state,
+        "POST",
+        &format!("/api/ai/sessions/{id}/restore"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(restored["archived"], false);
+    let open = ok(&state, "GET", "/api/ai/sessions", Value::Null).await;
+    assert_eq!(open[0]["id"], id.as_str());
+    let turns = ok(
+        &state,
+        "GET",
+        &format!("/api/ai/sessions/{id}/turns"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(turns[0]["content"], "keep me");
+
+    let (status, _) = call(&state, "POST", "/api/ai/sessions/nope/restore", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

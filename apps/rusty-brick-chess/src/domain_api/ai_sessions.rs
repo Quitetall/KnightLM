@@ -1,8 +1,8 @@
 use super::*;
 use crate::api::lock;
 use rbc_wire::{
-    AiTurnReplayed, AiTurnSent, CompileContext, ContextQuery, ContextSummary, CreateAiSession,
-    RenameAiSession, SendAiTurn, SetAiTarget,
+    AiSessionsQuery, AiTurnReplayed, AiTurnSent, CompileContext, ContextQuery, ContextSummary,
+    CreateAiSession, RenameAiSession, SendAiTurn, SetAiTarget,
 };
 
 fn default_json_object() -> String {
@@ -11,8 +11,14 @@ fn default_json_object() -> String {
 
 pub async fn list_ai_sessions(
     State(state): State<AppState>,
+    Query(query): Query<AiSessionsQuery>,
 ) -> Result<Json<Vec<rbc_db::AiSession>>, ApiError> {
-    Ok(Json(state.with_db(|db| db.ai_sessions()).await?))
+    let sessions = if query.archived {
+        state.with_db(|db| db.archived_ai_sessions()).await?
+    } else {
+        state.with_db(|db| db.ai_sessions()).await?
+    };
+    Ok(Json(sessions))
 }
 
 pub async fn create_ai_session(
@@ -75,6 +81,16 @@ pub async fn archive_ai_session(
 ) -> Result<axum::http::StatusCode, ApiError> {
     state.with_db(move |db| db.archive_ai_session(&id)).await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+/// `POST /api/ai/sessions/{id}/restore`: an archived session back in the list.
+pub async fn restore_ai_session(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<rbc_db::AiSession>, ApiError> {
+    Ok(Json(
+        state.with_db(move |db| db.restore_ai_session(&id)).await?,
+    ))
 }
 
 pub async fn list_ai_turns(

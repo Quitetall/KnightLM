@@ -44,6 +44,17 @@ pub async fn archive_ai_session(id: &str) -> Result<(), String> {
     delete(&format!("/api/ai/sessions/{id}")).done().await
 }
 
+pub async fn list_archived_ai_sessions() -> Result<Vec<AiSession>, String> {
+    let query = rbc_wire::AiSessionsQuery { archived: true };
+    get_with("/api/ai/sessions", &query).json().await
+}
+
+pub async fn restore_ai_session(id: &str) -> Result<AiSession, String> {
+    post_empty(&format!("/api/ai/sessions/{id}/restore"))
+        .json()
+        .await
+}
+
 pub async fn set_ai_target(id: &str, board_id: Option<&str>) -> Result<AiSession, String> {
     let body = SetAiTarget {
         board_id: board_id.map(str::to_owned),
