@@ -276,6 +276,137 @@ fn an_unchanged_study_pair_reports_nothing_but_the_copy_title() {
     assert_eq!(report.fields[0].field, "title");
 }
 
+// --- one shape store ---------------------------------------------------------
+
+/// A study whose one board holds `content`, and that board's id.
+fn study_with_board(db: &Db, title: &str, content: serde_json::Value) -> (String, String) {
+    let created = db.create_study(title, "").expect("study");
+    let (_chapter, board) = db
+        .add_chapter(&created.id, "One", START, "")
+        .expect("chapter");
+    db.update_board_content(&board.id, 1, &content.to_string(), Some("fixture"))
+        .expect("content");
+    (created.id, board.id)
+}
+
+#[test]
+fn a_shape_drawn_at_a_position_is_compared_there() {
+    let db = Db::open_memory().expect("db");
+    let arrow = |from: &str, to: &str, color: &str| serde_json::json!({"kind": "arrow", "from": from, "to": to, "color": color});
+    let (left, _) = study_with_board(
+        &db,
+        "Left",
+        serde_json::json!({"moves": ["e4", "e5"], "ply_shapes": {
+            "0": [arrow("d2", "d4", "green")],
+            "1": [arrow("e2", "e4", "green")],
+        }}),
+    );
+    let (right, _) = study_with_board(
+        &db,
+        "Right",
+        serde_json::json!({"moves": ["e4", "e5"], "ply_shapes": {
+            "1": [arrow("e2", "e4", "red")],
+            "2": [{"kind": "circle", "square": "e5", "color": "green"}, {"kind": "highlight", "squares": ["a1"], "color": "blue"}],
+            "10": [arrow("d2", "d4", "green")],
+        }}),
+    );
+    let report = compare(&db, &left, &right);
+    let board = &report.chapters[0].boards_changed[0];
+    assert_eq!(board.change, Change::Changed);
+    assert_eq!(board.shapes_left_only, ["arrow d2-d4 at ply 0"]);
+    assert_eq!(
+        board.shapes_right_only,
+        ["circle e5 at ply 2", "arrow d2-d4 at ply 10"],
+        "the same arrow in another colour is the same arrow; positions in ply order"
+    );
+    assert_eq!((board.left_plies, board.right_plies), (2, 2));
+    assert!(to_markdown(&report).contains("shape only on the right: circle e5 at ply 2"));
+
+    let (same, _) = study_with_board(
+        &db,
+        "Same",
+        serde_json::json!({"moves": ["e4", "e5"], "ply_shapes": {
+            "0": [arrow("d2", "d4", "green")],
+            "1": [arrow("e2", "e4", "green")],
+        }}),
+    );
+    let report = compare(&db, &left, &same);
+    assert!(
+        (report.chapters.iter()).all(|chapter| !chapter.change.is_a_change()),
+        "the same shapes at the same positions are no change"
+    );
+}
+
+/// A shape the study editor draws is one the comparison, the bundle and the
+/// assistant's board read all see.
+#[test]
+fn a_shape_the_editor_draws_reaches_the_diff_the_bundle_and_the_assistant() {
+    use rbc_ai::agent::ToolHost;
+
+    let db = Db::open_memory().expect("db");
+    let shape = serde_json::json!({"kind": "arrow", "from": "g1", "to": "f3", "color": "green"});
+    let content = serde_json::json!({"moves": ["e4", "e5"], "ply_shapes": {"2": [shape]}});
+    let (drawn, board) = study_with_board(&db, "Drawn", content);
+    let (plain, _) = study_with_board(&db, "Plain", serde_json::json!({"moves": ["e4", "e5"]}));
+
+    let report = compare(&db, &plain, &drawn);
+    let changed = &report.chapters[0].boards_changed[0];
+    assert_eq!(changed.shapes_right_only, ["arrow g1-f3 at ply 2"]);
+
+    let bundle = rbc_ai::study_bundle::export(&db, &drawn).expect("export");
+    assert_eq!(
+        bundle["chapters"][0]["boards"][0]["ply_shapes"],
+        serde_json::json!({"2": [shape]})
+    );
+
+    let mut host = rbc_ai::board::BoardWriteHost::new(&db, "test");
+    let read = host.call(&rbc_ai::protocol::ToolCall::new(
+        "call_1",
+        "get_board",
+        serde_json::json!({"board_id": board}),
+    ));
+    assert!(read.ok, "{read:?}");
+    assert_eq!(
+        read.data.expect("data")["ply_shapes"],
+        serde_json::json!({"2": [shape]})
+    );
+}
+
+#[test]
+fn a_chapter_is_done_when_any_board_is_and_scores_its_last_practice() {
+    // Progress is kept per board; Compare shows it per chapter.
+    let db = Db::open_memory().expect("db");
+    let left = study(&db, "Left", &[("One", "", &["e4"])]);
+    let right = study(&db, "Right", &[("One", "", &["e4"])]);
+    let chapter = db.chapters(&right).expect("chapters").remove(0);
+    let line = db
+        .add_board_to_chapter(&right, &chapter.id, "Line", START, "{}")
+        .expect("board");
+    db.set_study_progress(
+        &right,
+        &chapter.id,
+        &line.id,
+        "you",
+        false,
+        1,
+        Some(0.5),
+        0,
+        None,
+    )
+    .expect("practised");
+    let primary = &chapter.primary_board_id;
+    db.set_study_progress(&right, &chapter.id, primary, "you", true, 0, None, 0, None)
+        .expect("ticked");
+
+    let report = diff_studies(&db, &left, &right, Some("you")).expect("diff");
+    let progress = report.chapters[0].progress.clone().expect("progress");
+    assert!(progress.right_completed && !progress.left_completed);
+    assert_eq!(
+        (progress.left_score, progress.right_score),
+        (None, Some(0.5))
+    );
+}
+
 // --- read-only ---------------------------------------------------------------
 
 #[test]

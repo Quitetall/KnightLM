@@ -32,7 +32,7 @@ use crate::protocol::{ErrorInfo, ToolCall, ToolResult, result_code};
 use crate::result::{applied, failed, internal, ok, refused, refused_with};
 use rbc_db::{Board, BoardWriteError, Db};
 pub use rbc_wire::PlyAnnotation;
-use rbc_wire::{Arrow, Circle, DEFAULT_COLOR};
+use rbc_wire::{Arrow, Circle, DEFAULT_COLOR, PlyShape};
 
 /// The stored shape of a board's content.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -42,6 +42,12 @@ pub struct BoardContent {
     pub moves: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub annotations: Vec<PlyAnnotation>,
+    /// The shapes drawn at each position, as [`PlyShape`]s: the key is the
+    /// position, "0" for the start. Kinds this build does not draw are kept.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ply_shapes: BTreeMap<String, Vec<Value>>,
+    /// Shapes for the whole board, from before shapes were kept per position.
+    /// They are still read; the tools draw per position.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub arrows: Vec<Arrow>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -119,6 +125,23 @@ impl BoardContent {
     /// The current FEN.
     pub fn fen(&self, start_fen: &str) -> Result<String, String> {
         Ok(fen_of(&self.position(start_fen)?))
+    }
+
+    /// Draw `shape` where the tools draw, the position after the last move,
+    /// in place of one there on the same squares.
+    fn draw(&mut self, shape: PlyShape) {
+        let same = |other: &Value| match (PlyShape::deserialize(other), &shape) {
+            (Ok(PlyShape::Arrow(old)), PlyShape::Arrow(new)) => {
+                old.from == new.from && old.to == new.to
+            }
+            (Ok(PlyShape::Circle(old)), PlyShape::Circle(new)) => old.square == new.square,
+            _ => false,
+        };
+        let shapes = (self.ply_shapes)
+            .entry(self.moves.len().to_string())
+            .or_default();
+        shapes.retain(|other| !same(other));
+        shapes.push(json!(shape));
     }
 }
 
@@ -378,15 +401,12 @@ impl BoardWriteHost<'_> {
             ));
         }
         self.edit(call, &a.board_id, a.expected_revision, |content| {
-            content
-                .arrows
-                .retain(|arrow| arrow.from != a.from || arrow.to != a.to);
             let summary = format!("drew {}-{}", a.from, a.to);
-            content.arrows.push(Arrow {
+            content.draw(PlyShape::Arrow(Arrow {
                 from: a.from,
                 to: a.to,
                 color: a.color.unwrap_or_else(|| DEFAULT_COLOR.into()),
-            });
+            }));
             summary
         })
     }
@@ -401,12 +421,11 @@ impl BoardWriteHost<'_> {
             ));
         }
         self.edit(call, &a.board_id, a.expected_revision, |content| {
-            content.circles.retain(|circle| circle.square != a.square);
             let summary = format!("circled {}", a.square);
-            content.circles.push(Circle {
+            content.draw(PlyShape::Circle(Circle {
                 square: a.square,
                 color: a.color.unwrap_or_else(|| DEFAULT_COLOR.into()),
-            });
+            }));
             summary
         })
     }
@@ -414,9 +433,15 @@ impl BoardWriteHost<'_> {
     fn clear_shapes(&self, call: &ToolCall) -> Answer {
         let a: ClearShapes = args(call)?;
         self.edit(call, &a.board_id, a.expected_revision, |content| {
-            let cleared = content.arrows.len() + content.circles.len();
+            let mut cleared = content.arrows.len() + content.circles.len();
             content.arrows.clear();
             content.circles.clear();
+            for shapes in content.ply_shapes.values_mut() {
+                let before = shapes.len();
+                shapes.retain(|shape| PlyShape::deserialize(shape).is_err());
+                cleared += before - shapes.len();
+            }
+            content.ply_shapes.retain(|_, shapes| !shapes.is_empty());
             format!("cleared {cleared} shape(s)")
         })
     }
@@ -513,6 +538,7 @@ impl BoardWriteHost<'_> {
                 "turn": if position.turn().is_white() { "white" } else { "black" },
                 "moves": content.moves,
                 "annotations": content.annotations,
+                "ply_shapes": content.ply_shapes,
                 "arrows": content.arrows,
                 "circles": content.circles,
                 "notes_md": content.notes_md,

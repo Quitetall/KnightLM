@@ -20,7 +20,8 @@ use serde_json::Value;
 
 use rbc_db::{Db, Refusal};
 use rbc_wire::{
-    BoardDiff, Change, ChapterDiff, DiffReport, FieldChange, ProgressDiff, StudySummary, TextDiff,
+    BoardDiff, Change, ChapterDiff, DiffReport, FieldChange, PlyShape, ProgressDiff, StudySummary,
+    TextDiff,
 };
 
 use crate::game::{pgn_movetext, pgn_setup_tags};
@@ -337,20 +338,32 @@ fn diff_chapter(
         (None, None) => None,
     };
 
+    // A chapter's progress is kept per board: it is done when any of its
+    // boards is, and its score is the one practised last.
     let progress = for_user.map(|user| {
-        let chapter_id_left = pair.left.map(|c| c.id.as_str());
-        let chapter_id_right = pair.right.map(|c| c.id.as_str());
-        let find = |rows: &[rbc_db::StudyProgress], id: Option<&str>| {
-            id.and_then(|id| rows.iter().find(|row| row.chapter_id == id).cloned())
+        let rows = |rows: &[rbc_db::StudyProgress], chapter: Option<&rbc_db::Chapter>| {
+            (rows.iter())
+                .filter(|row| chapter.is_some_and(|chapter| row.chapter_id == chapter.id))
+                .cloned()
+                .collect::<Vec<_>>()
         };
-        let left_row = find(left_progress, chapter_id_left);
-        let right_row = find(right_progress, chapter_id_right);
+        let completed = |rows: &[rbc_db::StudyProgress]| rows.iter().any(|row| row.completed);
+        let score = |rows: &[rbc_db::StudyProgress]| {
+            rows.iter()
+                .filter(|row| row.score.is_some())
+                .max_by_key(|row| row.last_seen)
+                .and_then(|row| row.score)
+        };
+        let (left, right) = (
+            rows(left_progress, pair.left),
+            rows(right_progress, pair.right),
+        );
         ProgressDiff {
             user: user.to_string(),
-            left_completed: left_row.as_ref().map(|row| row.completed).unwrap_or(false),
-            right_completed: right_row.as_ref().map(|row| row.completed).unwrap_or(false),
-            left_score: left_row.and_then(|row| row.score),
-            right_score: right_row.and_then(|row| row.score),
+            left_completed: completed(&left),
+            right_completed: completed(&right),
+            left_score: score(&left),
+            right_score: score(&right),
         }
     });
 
@@ -486,6 +499,8 @@ fn diff_board(pair: BoardPair<'_>) -> BoardDiff {
         annotations_right_only: Vec::new(),
         fields: Vec::new(),
         notes: None,
+        left_plies: left_moves.len(),
+        right_plies: right_moves.len(),
         left_pgn: pair
             .left
             .map(|board| board_pgn_of(board, &left_moves))
@@ -608,7 +623,8 @@ pub(crate) fn string_list(content: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Arrows and circles as comparable strings.
+/// Arrows and circles as comparable strings: the board's own, then those
+/// drawn at each position, which say the ply they are drawn at.
 fn shapes_of(content: &Value) -> Vec<String> {
     let mut shapes = Vec::new();
     if let Some(arrows) = content.get("arrows").and_then(|a| a.as_array()) {
@@ -625,6 +641,27 @@ fn shapes_of(content: &Value) -> Vec<String> {
         for circle in circles {
             if let Some(square) = circle.get("square").and_then(|v| v.as_str()) {
                 shapes.push(format!("circle {square}"));
+            }
+        }
+    }
+    let mut positions: Vec<(usize, &Vec<Value>)> = content
+        .get("ply_shapes")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(position, list)| Some((position.parse().ok()?, list.as_array()?)))
+        .collect();
+    positions.sort_by_key(|(position, _)| *position);
+    for (ply, list) in positions {
+        for shape in list {
+            match serde_json::from_value(shape.clone()) {
+                Ok(PlyShape::Arrow(arrow)) => {
+                    shapes.push(format!("arrow {}-{} at ply {ply}", arrow.from, arrow.to))
+                }
+                Ok(PlyShape::Circle(circle)) => {
+                    shapes.push(format!("circle {} at ply {ply}", circle.square))
+                }
+                Err(_) => {}
             }
         }
     }
