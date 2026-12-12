@@ -2225,8 +2225,8 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     (
         "assistant.no_provider",
-        "Choose KnightLM (LAMU), or set Model URL (chat) in Settings.",
-        "Elige KnightLM (LAMU) o indica la URL del modelo (chat) en Ajustes.",
+        "Choose a provider or KnightLM (LAMU), or set Model URL (chat) in Settings.",
+        "Elige un proveedor o KnightLM (LAMU), o indica la URL del modelo (chat) en Ajustes.",
     ),
     (
         "assistant.context_too_large",
@@ -2297,6 +2297,12 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("settings.no_key", "no key", "sin clave"),
     ("settings.multipv", "Lines to analyse", "Líneas a analizar"),
     ("assistant.composer", "Message", "Mensaje"),
+    ("assistant.provider", "Provider", "Proveedor"),
+    (
+        "assistant.provider_default",
+        "Model URL (Settings)",
+        "URL del modelo (Ajustes)",
+    ),
     (
         "playai.bot_note",
         "Always available, nothing to install. It plays random legal moves and answers with a canned message. It is not the AI model.",

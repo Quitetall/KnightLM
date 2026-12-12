@@ -2,6 +2,7 @@
 //! palette, the model and temperature a turn is sent with, Send and Stop.
 
 use leptos::prelude::*;
+use rbc_wire::SendAiTurn;
 
 use super::Chat;
 use super::turn::Turn;
@@ -100,13 +101,50 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
     let temperature = RwSignal::new(0.2f32);
     // Empty means "whatever the session is configured with".
     let model_override = RwSignal::new(String::new());
+    // `provider:<id>` of a provider registered in Settings; empty is the Model URL.
+    let provider = RwSignal::new(String::new());
+    // Each registered provider: its reference, its label and its models.
+    let registered = RwSignal::new(Vec::<(String, String, Vec<String>)>::new());
     let reference_source = RwSignal::new(Vec::<(String, String)>::new());
-    // A turn is answered by LAMU when KnightLM is picked, otherwise only through
-    // the Model URL. Without either, every send fails, so say so before it does.
+    // A turn is answered by LAMU when KnightLM is picked, by a registered
+    // provider when one is picked, otherwise only through the Model URL.
+    // Without any of them every send fails, so say so before it does.
     let no_model = move || {
         settings_loaded.get()
+            && provider.with(String::is_empty)
             && !ctx.settings.chat_model_configured()
             && model_override.get() != rbc_wire::LAMU_KNIGHTLM_MODEL
+    };
+
+    tasks.spawn(async move {
+        if let Ok(list) = api::list_providers().await {
+            registered.set(
+                list.into_iter()
+                    .map(|row| {
+                        let models = row.models.into_iter().map(|card| card.id).collect();
+                        (format!("provider:{}", row.id), row.label, models)
+                    })
+                    .collect(),
+            );
+        }
+    });
+    // Picking a provider offers its first model unless one of its own is set.
+    let pick_provider = move |reference: String| {
+        let models = registered.with_untracked(|list| {
+            list.iter()
+                .find(|(key, ..)| *key == reference)
+                .map(|(.., models)| models.clone())
+                .unwrap_or_default()
+        });
+        let current = model_override.get_untracked();
+        if reference.is_empty() {
+            if current != rbc_wire::LAMU_KNIGHTLM_MODEL {
+                model_override.set(String::new());
+            }
+        } else if !models.contains(&current) {
+            model_override.set(models.first().cloned().unwrap_or_default());
+        }
+        provider.set(reference);
     };
 
     // The reference list behind `@`: boards and studies, loaded once.
@@ -243,17 +281,21 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
             message = format!("{message}\n\nContext:\n{refs}");
         }
         let fen = fen.get_untracked();
-        let fen = (!fen.trim().is_empty()).then_some(fen);
         if from_composer {
             draft.set(String::new());
         }
         let model = model_override.get_untracked();
+        let provider = provider.get_untracked();
         turn.send(
             id,
-            message,
-            fen,
-            temperature.get_untracked(),
-            (!model.is_empty()).then_some(model),
+            SendAiTurn {
+                message,
+                fen: (!fen.trim().is_empty()).then_some(fen),
+                depth: None,
+                temperature: Some(temperature.get_untracked()),
+                model: (!model.is_empty()).then_some(model),
+                provider: (!provider.is_empty()).then_some(provider),
+            },
         );
     };
 
@@ -484,19 +526,55 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
             </button>
         </div>
         <div class="composer-controls">
+            <label class="composer-provider">
+                {move || i18n::t(&language.get(), "assistant.provider")}
+                <select
+                    class="model-provider"
+                    disabled=move || in_flight.with(Option::is_some)
+                    on:change=move |ev| pick_provider(event_target_value(&ev))
+                >
+                    <option value="" prop:selected=move || provider.with(String::is_empty)>
+                        {move || i18n::t(&language.get(), "assistant.provider_default")}
+                    </option>
+                    {move || registered.get().into_iter().map(|(reference, label, _)| {
+                        let chosen = reference.clone();
+                        view! {
+                            <option value=reference prop:selected=move || provider.get() == chosen>{label}</option>
+                        }
+                    }).collect_view()}
+                </select>
+            </label>
             <label class="composer-model">
                 {move || i18n::t(&language.get(), "assistant.model")}
                 <input
                     class="model-override"
+                    list="assistant-models"
                     placeholder=move || i18n::t(&language.get(), "assistant.model_auto")
                     prop:value=move || model_override.get()
                     on:input=move |ev| model_override.set(event_target_value(&ev))
                 />
+                <datalist id="assistant-models">
+                    {move || {
+                        let chosen = provider.get();
+                        registered.with(|list| {
+                            list.iter()
+                                .find(|(reference, ..)| *reference == chosen)
+                                .map(|(.., models)| models.clone())
+                                .unwrap_or_default()
+                        })
+                        .into_iter()
+                        .map(|model| view! { <option value=model></option> })
+                        .collect_view()
+                    }}
+                </datalist>
             </label>
             <button type="button" class="composer-knightlm"
                 aria-pressed=move || if model_override.get() == rbc_wire::LAMU_KNIGHTLM_MODEL { "true" } else { "false" }
                 disabled=move || in_flight.with(Option::is_some)
-                on:click=move |_| model_override.set(rbc_wire::LAMU_KNIGHTLM_MODEL.into())>
+                on:click=move |_| {
+                    provider.set(String::new());
+                    model_override.set(rbc_wire::LAMU_KNIGHTLM_MODEL.into());
+                }>
                 "KnightLM (LAMU)"
             </button>
             <button type="button" class="composer-play"

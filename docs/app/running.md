@@ -188,6 +188,12 @@ request arrives. Set `RBC_LAMU_BIN` if `lamu` is outside the app's `PATH`, and
 uses text replies in the Assistant. Other model IDs use the endpoint from
 **Settings**. Model discovery in Play reads the runtime's catalog.
 
+To chat with a provider registered under **Settings → Providers**, pick it in
+the composer's **Provider** list. The **Model** field then offers the models
+fetched for it in Settings. The key its key reference names is sent only to
+that provider, and never stored with the conversation. **Model URL
+(Settings)** in the same list uses the Model URL.
+
 The verified LAMU build of the KnightLM pilot merges the PEFT adapter into its
 pinned SmolVLM base and serves the resulting GGUF under the model ID
 `knightlm-smolvlm-500m`. Register that ID in LAMU before using the Assistant

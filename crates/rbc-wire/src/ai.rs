@@ -453,6 +453,11 @@ pub struct SendAiTurn {
     pub temperature: Option<f32>,
     /// Model id for this turn. Absent means the session's configured model.
     pub model: Option<String>,
+    /// `provider:<id>` to answer with a provider registered in Settings, and
+    /// then `model` names one of its models. Absent means the Model URL, or
+    /// LAMU for the KnightLM model.
+    #[serde(default)]
+    pub provider: Option<String>,
 }
 
 /// The answer to a [`SendAiTurn`]: the question and the answer as stored, and

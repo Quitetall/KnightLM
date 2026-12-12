@@ -262,28 +262,45 @@ async fn run_ai_turn(
     // Sessions store "{}" for their model, which reads as this default.
     let mut model: ModelRef = serde_json::from_str(&session.model_json)
         .unwrap_or_else(|_| ModelRef::new("openai_compatible", "knightlm"));
-    if let Some(id) = body
-        .model
-        .as_deref()
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-    {
-        model.model = id.to_owned();
+    let picked = |field: &Option<String>| {
+        field
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    if let Some(provider) = picked(&body.provider) {
+        // A provider's models are its own: the session's default id means
+        // nothing to it.
+        if picked(&body.model).is_none() {
+            return Err(ApiError::BadRequest(
+                "pick one of this provider's models".into(),
+            ));
+        }
+        model.provider = provider;
+    }
+    if let Some(id) = picked(&body.model) {
+        model.model = id;
     }
     let knightlm = model.model == rbc_wire::LAMU_KNIGHTLM_MODEL;
-    let url = if knightlm {
+    // The key goes no further than the provider's request header: model_json
+    // and every stored turn name the provider, never the key.
+    let (url, key) = if knightlm {
         // Picking the KnightLM model id routes an Assistant session to LAMU,
         // whatever provider it had.
         model.provider = rbc_wire::LAMU_PROVIDER.into();
         let base = crate::lamu_runtime::ensure_runtime(&state.lamu_child)
             .await
             .map_err(crate::lamu_runtime::upstream)?;
-        format!("{base}/chat/completions")
+        (format!("{base}/chat/completions"), None)
+    } else if let Some(target) = registered_seat(&state, &model).await? {
+        target
     } else {
-        settings
+        let url = settings
             .model_url
             .clone()
-            .ok_or(ApiError::Unavailable("model URL is not set"))?
+            .ok_or(ApiError::Unavailable("model URL is not set"))?;
+        (url, None)
     };
     let model_json = serde_json::to_string(&model)?;
     let compiled = {
@@ -354,6 +371,10 @@ async fn run_ai_turn(
                 "openai_compatible",
                 plan_for_turn.model.model.clone(),
             );
+            let config = match key {
+                Some(key) => config.with_api_key(key),
+                None => config,
+            };
             let provider =
                 rbc_ai::provider::OpenAiProvider::new(config).map_err(|error| error.message)?;
             let provider = if knightlm {

@@ -249,8 +249,9 @@ and accuracy.
   the current position (depth, score, line), **Export report** downloads the
   classification as Markdown, and **Annotate game** writes NAGs (`!`, `?`,
   `??`, `!?`) and accuracy comments onto the mainline.
-- **AI assistant with tools**: the right-hand dock chats with the configured
-  KnightLM model over an OpenAI-compatible `tools` API. The model can call
+- **AI assistant with tools**: the Assistant chats with the Model URL, a
+  provider registered in Settings, or KnightLM on LAMU, over an
+  OpenAI-compatible `tools` API. The model can call
   `get_position`, `legal_moves`, `analyze`, `draw_arrow`, `draw_circle`,
   `clear_shapes` and `play_move`; server-side tools run in the app, board tools
   come back as actions that draw real arrows/circles or play the move. Plain

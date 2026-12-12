@@ -64,14 +64,24 @@ pub async fn send_ai_message(
     temperature: Option<f32>,
     model: Option<&str>,
 ) -> Result<AiTurnSent, String> {
-    // To hundredths: a person who set 0.9 should see 0.9 in the transcript of
-    // the call, not what a slider's arithmetic left in the last bits.
     let body = SendAiTurn {
         message: message.into(),
         fen: fen.map(str::to_owned),
         depth: None,
-        temperature: temperature.map(|t| (t * 100.0).round() / 100.0),
+        temperature,
         model: model.map(str::to_owned),
+        provider: None,
+    };
+    send_turn(id, &body).await
+}
+
+/// Send one message of a session, as the composer sets it up.
+pub async fn send_turn(id: &str, body: &SendAiTurn) -> Result<AiTurnSent, String> {
+    // To hundredths: a person who set 0.9 should see 0.9 in the transcript of
+    // the call, not what a slider's arithmetic left in the last bits.
+    let body = SendAiTurn {
+        temperature: body.temperature.map(|t| (t * 100.0).round() / 100.0),
+        ..body.clone()
     };
     post(&format!("/api/ai/sessions/{id}/send"), &body)
         .json()

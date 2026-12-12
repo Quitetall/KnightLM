@@ -2,7 +2,7 @@
 //! while the model answers, and where the stored answer lands.
 
 use leptos::prelude::*;
-use rbc_wire::{AiEvent, AiEventPayload};
+use rbc_wire::{AiEvent, AiEventPayload, SendAiTurn};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
@@ -50,16 +50,8 @@ impl Turn {
         }
     }
 
-    /// Send `message` to session `id`, about `fen`; without a `model`, the
-    /// session's own answers.
-    pub(super) fn send(
-        self,
-        id: String,
-        message: String,
-        fen: Option<String>,
-        temperature: f32,
-        model: Option<String>,
-    ) {
+    /// Send `body` to session `id`.
+    pub(super) fn send(self, id: String, body: SendAiTurn) {
         let Self {
             chat,
             inspector,
@@ -157,14 +149,7 @@ impl Turn {
 
         // Outlives the view: a write is finished even if the view closes.
         spawn_detached(async move {
-            let result = ai_api::send_ai_message(
-                &id,
-                &message,
-                fen.as_deref(),
-                Some(temperature),
-                model.as_deref(),
-            )
-            .await;
+            let result = ai_api::send_turn(&id, &body).await;
             if !alive.current() {
                 return;
             }

@@ -276,3 +276,66 @@ async fn a_conversation_without_a_board_reads_the_screen_and_old_turns_replay_as
     assert_eq!(replayed["match"], true, "{replayed}");
     assert_eq!(replayed["rebuilt_spec"], "chat-v1@1");
 }
+
+const KEY_NAME: &str = "RBC_TEST_ASSISTANT_PROVIDER_KEY";
+// Set and never removed: tests share the process environment.
+const KEY_VALUE: &str = "assistant-provider-secret-value";
+
+/// A provider registered in Settings answers a turn with its own URL and the
+/// key its reference names; the turn records which provider answered, and
+/// the key is written nowhere.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_registered_provider_answers_with_its_key_and_the_key_is_not_stored() {
+    unsafe { std::env::set_var(KEY_NAME, KEY_VALUE) };
+    let (base, fake) = serve_fake().await;
+    // No Model URL: the registered provider is the only way to a model.
+    let state = state();
+    let provider = json!({"label": "Fake", "base_url": base, "key_ref": KEY_NAME});
+    let provider = ok(&state, "POST", "/api/providers", provider).await;
+    let reference = format!("provider:{}", provider["id"].as_str().unwrap());
+    let id = new_session(&state).await;
+    let send = format!("/api/ai/sessions/{id}/send");
+
+    let body = json!({"message": "hello", "provider": reference, "model": "fake-model"});
+    let sent = ok(&state, "POST", &send, body).await;
+    assert_eq!(sent["reply"], "ok", "{sent}");
+    {
+        let fake = fake.lock().unwrap();
+        let (request, authorization) = fake.seen.last().unwrap();
+        assert_eq!(request["model"], "fake-model");
+        assert_eq!(
+            authorization.as_deref(),
+            Some(format!("Bearer {KEY_VALUE}").as_str())
+        );
+    }
+    let model: Value =
+        serde_json::from_str(sent["assistant_turn"]["model_json"].as_str().unwrap()).unwrap();
+    assert_eq!(model["provider"], reference.as_str());
+    assert_eq!(model["model"], "fake-model");
+    let turns = ok(
+        &state,
+        "GET",
+        &format!("/api/ai/sessions/{id}/turns"),
+        Value::Null,
+    )
+    .await;
+    let events = serde_json::to_string(&state.db.ai_events("session", &id, 0).unwrap()).unwrap();
+    assert!(!turns.to_string().contains(KEY_VALUE) && !events.contains(KEY_VALUE));
+
+    let (status, _) = call(
+        &state,
+        "POST",
+        &send,
+        Some(json!({"message": "which model?", "provider": reference})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "a provider needs a model");
+    let (status, _) = call(
+        &state,
+        "POST",
+        &send,
+        Some(json!({"message": "hi", "provider": "provider:gone", "model": "fake-model"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "an unknown provider");
+}
