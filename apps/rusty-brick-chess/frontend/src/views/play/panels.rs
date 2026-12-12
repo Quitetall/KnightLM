@@ -112,6 +112,7 @@ pub(super) fn game_panel(play: Play, payload: MatchView) -> impl IntoView {
         }
     };
     let plies = payload.moves.len();
+    let claimable = payload.can_claim_draw;
     view! {
         <div class="play-game">
             <h2>{title}</h2>
@@ -143,7 +144,11 @@ pub(super) fn game_panel(play: Play, payload: MatchView) -> impl IntoView {
                         disabled=move || play.busy.get() || plies == 0
                         on:click=move |_| play.takeback()>{t("play.takeback")}</button>
                 })}
-                {(local && !tournament).then(|| view! {
+                {(claimable && !watching && !tournament).then(|| view! {
+                    <button type="button" class="btn match-claim-draw" disabled=move || play.busy.get()
+                        on:click=move |_| play.act(MatchAction::Draw)>{t("play.claim_draw")}</button>
+                })}
+                {(local && !claimable && !tournament).then(|| view! {
                     <button type="button" class="btn match-draw" disabled=move || play.busy.get()
                         on:click=move |_| play.act(MatchAction::Draw)>{t("play.draw")}</button>
                 })}

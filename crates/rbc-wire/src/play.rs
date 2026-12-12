@@ -315,6 +315,9 @@ pub struct MatchView {
     pub result: Option<MatchResult>,
     pub clock: Option<ClockState>,
     pub pgn: String,
+    /// The position stands for the third time: a person may claim a draw.
+    #[serde(default)]
+    pub can_claim_draw: bool,
 }
 
 impl MatchView {

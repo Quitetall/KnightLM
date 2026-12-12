@@ -1,5 +1,5 @@
-//! Match routes for two people at one board: a draw by agreement
-//! (`/draw`) and losing on time (`/tick`).
+//! Match routes for two people at one board: a draw by agreement or by a
+//! claimed repetition (`/draw`) and losing on time (`/tick`).
 
 mod common;
 
@@ -25,6 +25,33 @@ async fn two_people_can_agree_a_draw_once() {
     assert_eq!(game["result"]["termination"], "agreement");
     let (status, body) = call(&state, "POST", &format!("/api/ai/matches/{id}/draw"), None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_threefold_repetition_is_claimed_through_draw() {
+    let state = state();
+    let id = new_match(
+        &state,
+        json!({"white": person("White"), "black": person("Black")}),
+    )
+    .await;
+    let mut game = Value::Null;
+    for (ply, mv) in ["g1f3", "g8f6", "f3g1", "f6g8"].iter().cycle().take(8).enumerate() {
+        let path = format!("/api/ai/matches/{id}/move");
+        let (status, body) = call(&state, "POST", &path, Some(json!({"mv": mv}))).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        // The start position stands again after ply 4 and ply 8.
+        assert_eq!(body["can_claim_draw"], ply == 7, "after ply {}: {body}", ply + 1);
+        game = body;
+    }
+    assert!(game["result"].is_null(), "a person's game is not ended by a threefold");
+    let (status, game) = call(&state, "POST", &format!("/api/ai/matches/{id}/draw"), None).await;
+    assert_eq!(status, StatusCode::OK, "{game}");
+    assert_eq!(game["result"]["score"], "1/2-1/2");
+    assert_eq!(game["result"]["termination"], "threefold repetition");
+    assert_eq!(game["can_claim_draw"], false);
+    let stored = state.db.ai_match(&id).unwrap().unwrap();
+    assert_eq!(stored.termination.as_deref(), Some("threefold repetition"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -105,6 +105,19 @@ withBrowser(async (ctx) => {
   if (friendGame.white.kind !== "human" || friendGame.black.kind !== "human" || friendGame.moves.map(m => m.san).join(" ") !== "e4 e5") {
     throw new Error("person game was not recorded: " + JSON.stringify(friendGame.moves));
   }
+
+  // Knights out and back twice: the position after 1. e4 e5 stands a third
+  // time, and a draw can be claimed instead of agreed.
+  const shuffle = [["g1", "f3"], ["g8", "f6"], ["f3", "g1"], ["f6", "g8"]];
+  for (const [index, [from, to]] of [...shuffle, ...shuffle].entries()) {
+    if (await evaluate('!!document.querySelector(".match-claim-draw")')) throw new Error("a draw was claimable before the third repetition");
+    await move(from, to);
+    await waitFor(async () => await plies() === 3 + index, `shuffle move ${from}${to} did not land`);
+  }
+  await waitFor(() => evaluate('!!document.querySelector(".match-claim-draw") && !document.querySelector(".match-draw")'), "the threefold repetition offered no claim");
+  await click(".match-claim-draw");
+  await waitFor(async () => (await text(".result-head")) === "Draw" && (await text(".result-why"))?.includes("threefold"), "the claimed draw did not end the game");
+  if ((await game(friendId)).result?.termination !== "threefold repetition") throw new Error("the claim was not recorded");
   console.log("AI_MATCH_UI_PASS");
 }).catch(error => {
   console.error(error);

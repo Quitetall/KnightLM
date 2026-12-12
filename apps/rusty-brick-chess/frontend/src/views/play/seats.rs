@@ -302,6 +302,8 @@ pub fn result_keys(payload: &MatchView) -> Option<(&'static str, &'static str)> 
         "insufficient material" => "play.by_material",
         "fifty-move rule" => "play.by_fifty",
         "max plies" => "play.by_move_limit",
+        "threefold repetition" => "play.by_threefold",
+        "fivefold repetition" => "play.by_fivefold",
         _ => "play.game_over",
     };
     Some((head, why))
@@ -340,6 +342,7 @@ mod tests {
             result: None,
             clock: None,
             pgn: String::new(),
+            can_claim_draw: false,
         }
     }
 
@@ -559,6 +562,16 @@ mod tests {
         assert_eq!(
             result_keys(&game),
             Some(("play.result_draw", "play.by_agreement"))
+        );
+        game.result = result(Outcome::Draw, "threefold repetition");
+        assert_eq!(
+            result_keys(&game),
+            Some(("play.result_draw", "play.by_threefold"))
+        );
+        game.result = result(Outcome::Draw, "fivefold repetition");
+        assert_eq!(
+            result_keys(&game),
+            Some(("play.result_draw", "play.by_fivefold"))
         );
         game.result = None;
         assert_eq!(result_keys(&game), None);

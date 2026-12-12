@@ -15,6 +15,7 @@ pub(super) fn match_payload(id: &str, game: &Match) -> rbc_wire::MatchView {
         result: game.result().cloned(),
         clock: game.clock().copied(),
         pgn: game.pgn(),
+        can_claim_draw: game.can_claim_draw(),
     }
 }
 
@@ -129,23 +130,29 @@ pub async fn engine_match_move(
 
 /// `POST /api/ai/matches/{id}/draw`
 ///
-/// A draw by agreement. Only two people sharing a board can agree: an engine or
-/// a model seat has no way to accept, so the offer is refused there.
+/// A draw claimed on a threefold repetition, by a person in the game; or else a
+/// draw by agreement. Only two people sharing a board can agree: an engine or a
+/// model seat has no way to accept, so the offer is refused there.
 pub async fn draw_match(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<rbc_wire::MatchView>, ApiError> {
     let (row, mut game) = interactive_match(&state, &id).await?;
-    let both_people = matches!(game.config().white, Player::Human { .. })
-        && matches!(game.config().black, Player::Human { .. });
-    if !both_people {
-        return Err(ApiError::BadRequest(
-            "a draw can only be agreed between two people".into(),
-        ));
-    }
+    let people = [&game.config().white, &game.config().black]
+        .into_iter()
+        .filter(|seat| matches!(seat, Player::Human { .. }))
+        .count();
     game.tick(now_ms());
-    if !game.agree_draw() {
-        return Err(ApiError::BadRequest("the game is over".into()));
+    let claimed = people > 0 && game.claim_draw();
+    if !claimed {
+        if people < 2 {
+            return Err(ApiError::BadRequest(
+                "a draw can only be agreed between two people, or claimed when a position stands for the third time".into(),
+            ));
+        }
+        if !game.agree_draw() {
+            return Err(ApiError::BadRequest("the game is over".into()));
+        }
     }
     save_match_after(&state, &id, &row.state_json, &game).await?;
     Ok(Json(match_payload(&id, &game)))

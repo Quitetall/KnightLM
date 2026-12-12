@@ -104,6 +104,12 @@ this game, save to library, export PGN, new game). The opponent is one of three:
   default; the coach can be a different model. **Watch two models** seats models on
   both sides, stepped by hand.
 
+Repetition: a position that stands for the fifth time ends any game as a draw. A position that
+stands for the third time ends a game between two models as a draw; in a game with a person the
+panel offers **Claim a draw (threefold repetition)**, which is the same `POST .../draw` (answered
+400 when there is nothing to claim). The match answers `can_claim_draw` while a claim is open.
+These rules apply to moves played from now on: a game stored before them loads as it was.
+
 Timed games: the clocks count down in the browser between moves; when the side to move reaches
 zero the screen calls `POST /api/ai/matches/{id}/tick`, which charges the clock and ends the game
 on time if it has run out (it changes nothing otherwise). A game left on the board when you leave
@@ -220,7 +226,7 @@ downloading; they are still hash-checked), `RBC_KNIGHTLM_PYTHON`.
   Chrome, offline, with the test bot and the fake runtime. `cdp_match_ui.js`,
   `cdp_play_recovery.js`, `cdp_play_match_list.js`, `cdp_play_local_layout.js` and
   `cdp_watch_controls.js` cover the rest of the screen; `tests/cdp/play.js` holds their shared steps.
-- `apps/rusty-brick-chess/tests/match_routes.rs`: agreed draws and the clock tick.
+- `apps/rusty-brick-chess/tests/match_routes.rs`: agreed and claimed draws and the clock tick.
 - `apps/rusty-brick-chess/tests/model_wiring.rs`: a scripted fake OpenAI server on a
   loopback port, driven through the real router: provider settings, typed errors,
   seats, coach turn versus play harness, marks, rolling chat.

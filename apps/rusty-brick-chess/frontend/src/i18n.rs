@@ -528,6 +528,21 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Competitors, comma separated",
         "Competidores, separados por comas",
     ),
+    (
+        "play.claim_draw",
+        "Claim a draw (threefold repetition)",
+        "Reclamar tablas (triple repetición)",
+    ),
+    (
+        "play.by_threefold",
+        "By threefold repetition",
+        "Por triple repetición",
+    ),
+    (
+        "play.by_fivefold",
+        "By fivefold repetition",
+        "Por quíntuple repetición",
+    ),
     ("nav.settings", "Settings", "Ajustes"),
     ("top.search", "Search", "Buscar"),
     (
