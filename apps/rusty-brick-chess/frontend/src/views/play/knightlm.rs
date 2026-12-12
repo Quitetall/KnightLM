@@ -97,7 +97,9 @@ impl Runtime {
         self.tasks.spawn(async move {
             match api::install_knightlm_runtime().await {
                 Ok(status) => self.status.set(Some(status)),
-                Err(error) => self.error.set(plain(&self.language.get_untracked(), &error)),
+                Err(error) => self
+                    .error
+                    .set(plain(&self.language.get_untracked(), &error)),
             }
             self.poll();
         });

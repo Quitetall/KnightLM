@@ -7,8 +7,8 @@ use rbc_wire::{LamuAction, ModelMoveOptions, Player, RolledChat, SeatRef, Side};
 
 use super::controller::Play;
 use super::knightlm::{Runtime, plain};
-use super::setup::{Setup, chips};
 use super::seats::*;
+use super::setup::{Setup, chips};
 use crate::ai_api;
 use crate::api as db_api;
 use crate::i18n;
@@ -122,7 +122,9 @@ impl Models {
                         setup.ai_chosen.set(true);
                     }
                     if let Some(white) = &seats.white {
-                        setup.watch_white.set(key_for_seat(white, knightlm.as_deref()));
+                        setup
+                            .watch_white
+                            .set(key_for_seat(white, knightlm.as_deref()));
                     }
                 }
             }
@@ -260,9 +262,8 @@ impl Models {
 
     fn manage_lamu(self, action: LamuAction) {
         let lang = self.language.get_untracked();
-        let say = move |key: &str| {
-            i18n::tf(&lang, key, &[("model", LAMU_KNIGHTLM_MODEL.to_string())])
-        };
+        let say =
+            move |key: &str| i18n::tf(&lang, key, &[("model", LAMU_KNIGHTLM_MODEL.to_string())]);
         self.lamu_status.set(say(if action == LamuAction::Load {
             "play.lamu_loading"
         } else {

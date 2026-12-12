@@ -208,7 +208,8 @@ pub(super) fn setup_panel(play: Play) -> impl IntoView {
         Opponent::Watch => setup.ai.get() == "knightlm" || setup.watch_white.get() == "knightlm",
         Opponent::Person | Opponent::Engine => false,
     };
-    let start_blocked = move || play.busy.get() || (waits_for_knightlm() && models.runtime.not_ready());
+    let start_blocked =
+        move || play.busy.get() || (waits_for_knightlm() && models.runtime.not_ready());
     let start_label = move || match (play.busy.get(), setup.opponent.get()) {
         (true, _) => "play.starting",
         (false, Opponent::Watch) => "play.watch_start",

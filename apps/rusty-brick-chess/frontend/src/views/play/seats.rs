@@ -469,10 +469,19 @@ mod tests {
 
     #[test]
     fn a_person_game_seats_two_people_and_ignores_the_opponent_seat() {
-        let config = match_config(Opponent::Person, engine_seat(2000), Side::Black, "5+3", true);
+        let config = match_config(
+            Opponent::Person,
+            engine_seat(2000),
+            Side::Black,
+            "5+3",
+            true,
+        );
         assert_eq!(config.white, person("White"));
         assert_eq!(config.black, person("Black"));
-        assert!(!config.competitive, "only a game against a model is competitive");
+        assert!(
+            !config.competitive,
+            "only a game against a model is competitive"
+        );
         assert_eq!(
             config.time_control,
             Some(TimeControl {
@@ -484,7 +493,13 @@ mod tests {
 
     #[test]
     fn you_sit_on_the_colour_you_chose() {
-        let config = match_config(Opponent::Engine, engine_seat(1600), Side::Black, "none", false);
+        let config = match_config(
+            Opponent::Engine,
+            engine_seat(1600),
+            Side::Black,
+            "none",
+            false,
+        );
         assert_eq!(
             config.white,
             Player::Engine {
@@ -510,7 +525,13 @@ mod tests {
     /// The fields the Play page sent when it wrote the config by hand.
     #[test]
     fn a_config_is_sent_as_the_server_reads_it() {
-        let config = match_config(Opponent::Engine, engine_seat(1600), Side::White, "5+3", false);
+        let config = match_config(
+            Opponent::Engine,
+            engine_seat(1600),
+            Side::White,
+            "5+3",
+            false,
+        );
         let sent = serde_json::to_value(&config).unwrap();
         assert_eq!(sent["start_fen"], START_FEN);
         assert_eq!(sent["white"], json!({"kind": "human", "name": "You"}));
@@ -545,7 +566,10 @@ mod tests {
         assert!(config.rated);
         assert_eq!(config.time_control, None);
         assert_eq!(config.watch, only_white);
-        assert_eq!(Opponent::from_key(Opponent::Watch.key()), Some(Opponent::Watch));
+        assert_eq!(
+            Opponent::from_key(Opponent::Watch.key()),
+            Some(Opponent::Watch)
+        );
     }
 
     #[test]
@@ -617,8 +641,14 @@ mod tests {
         let detail = |seat: Player| seat_detail("en", &seat);
         assert_eq!(name(engine_seat(1500)), "Stockfish");
         assert_eq!(detail(engine_seat(1500)), "Engine, about 1500 Elo");
-        assert_eq!(name(model_seat(TEST_BOT_PROVIDER, TEST_BOT_MODEL)), "Test bot");
-        assert_eq!(name(model_seat(LAMU_PROVIDER, LAMU_KNIGHTLM_MODEL)), "KnightLM");
+        assert_eq!(
+            name(model_seat(TEST_BOT_PROVIDER, TEST_BOT_MODEL)),
+            "Test bot"
+        );
+        assert_eq!(
+            name(model_seat(LAMU_PROVIDER, LAMU_KNIGHTLM_MODEL)),
+            "KnightLM"
+        );
         assert_eq!(name(model_seat("provider:p1", "knightlm")), "KnightLM");
         assert_eq!(
             detail(model_seat("provider:openrouter", "gpt")),

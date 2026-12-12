@@ -314,13 +314,9 @@ impl Play {
         let time = time_for(opponent, self.setup.time.get_untracked());
         self.setup.save();
         match opponent {
-            Opponent::Person => self.create(match_config(
-                opponent,
-                person("Black"),
-                you,
-                time,
-                false,
-            )),
+            Opponent::Person => {
+                self.create(match_config(opponent, person("Black"), you, time, false))
+            }
             Opponent::Engine => {
                 let seat = engine_seat(self.setup.elo.get_untracked());
                 self.create(match_config(opponent, seat, you, time, false));
@@ -506,9 +502,8 @@ impl Play {
             })
         });
         let Some(mut config) = config else {
-            self.message.set(
-                i18n::t(&self.language.get_untracked(), "play.no_setup").into(),
-            );
+            self.message
+                .set(i18n::t(&self.language.get_untracked(), "play.no_setup").into());
             return;
         };
         if is_person(&config.white) != is_person(&config.black) {
@@ -586,7 +581,8 @@ impl Play {
                     self.saving.set(false);
                     match imported {
                         Ok(ids) if ids.is_empty() => {
-                            self.message.set(i18n::t(&lang, "play.nothing_saved").into());
+                            self.message
+                                .set(i18n::t(&lang, "play.nothing_saved").into());
                             return;
                         }
                         Ok(ids) => ids[0],
@@ -660,7 +656,10 @@ impl Play {
             return;
         };
         let clock = (payload.id, side);
-        if self.low_sounded.with_untracked(|done| done.contains(&clock)) {
+        if self
+            .low_sounded
+            .with_untracked(|done| done.contains(&clock))
+        {
             return;
         }
         self.low_sounded.update(|done| done.push(clock));

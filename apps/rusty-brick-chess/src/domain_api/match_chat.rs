@@ -234,7 +234,11 @@ pub async fn model_match_move(
     let (mut game, played, vote, harness_report) = playing;
     // Kept on the ply, as a watched game keeps it, and held back until the end.
     let reasoning = if game.config().competitive {
-        if let Some(text) = played.reasoning.as_deref().filter(|text| !text.trim().is_empty()) {
+        if let Some(text) = played
+            .reasoning
+            .as_deref()
+            .filter(|text| !text.trim().is_empty())
+        {
             game.annotate_ply(played.mv.ply, text);
         }
         played.reasoning.filter(|_| !sealed(&game))

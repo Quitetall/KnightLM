@@ -78,26 +78,28 @@ fn reasoning_box(play: Play, payload: &MatchView) -> impl IntoView + use<> {
         .collect();
     let total = notes.len();
     let language = play.language;
-    notes.iter().any(|(_, note)| note.is_some()).then(move || view! {
-        <section class="ply-reasoning" aria-live="polite">
-            {move || {
-                let lang = language.get();
-                let ply = play.replay_ply.get().unwrap_or(total);
-                let shown = ply.checked_sub(1).and_then(|at| notes.get(at));
-                let head = shown.map(|(san, _)| {
-                    i18n::tf(&lang, "play.reasoning_for", &[("move", move_label(ply, san))])
-                });
-                let text = shown.and_then(|(_, note)| note.clone());
-                let none = i18n::t(&lang, "play.no_reasoning");
-                view! {
-                    {head.map(|head| view! { <h3>{head}</h3> })}
-                    {match text {
-                        Some(text) => view! { <p>{text}</p> }.into_any(),
-                        None => view! { <p class="hint">{none}</p> }.into_any(),
-                    }}
-                }
-            }}
-        </section>
+    notes.iter().any(|(_, note)| note.is_some()).then(move || {
+        view! {
+            <section class="ply-reasoning" aria-live="polite">
+                {move || {
+                    let lang = language.get();
+                    let ply = play.replay_ply.get().unwrap_or(total);
+                    let shown = ply.checked_sub(1).and_then(|at| notes.get(at));
+                    let head = shown.map(|(san, _)| {
+                        i18n::tf(&lang, "play.reasoning_for", &[("move", move_label(ply, san))])
+                    });
+                    let text = shown.and_then(|(_, note)| note.clone());
+                    let none = i18n::t(&lang, "play.no_reasoning");
+                    view! {
+                        {head.map(|head| view! { <h3>{head}</h3> })}
+                        {match text {
+                            Some(text) => view! { <p>{text}</p> }.into_any(),
+                            None => view! { <p class="hint">{none}</p> }.into_any(),
+                        }}
+                    }
+                }}
+            </section>
+        }
     })
 }
 
@@ -109,8 +111,7 @@ pub(super) fn game_panel(play: Play, payload: MatchView) -> impl IntoView {
     let local = is_local(&payload);
     let watching = !is_person(&payload.white) && !is_person(&payload.black);
     let tournament = payload.tournament;
-    let opponent_name =
-        your_side(&payload).map(|you| seat_name(&lang, payload.seat(you.other())));
+    let opponent_name = your_side(&payload).map(|you| seat_name(&lang, payload.seat(you.other())));
     let has_model = [&payload.white, &payload.black]
         .into_iter()
         .any(|seat| matches!(seat, Player::Model { .. }));

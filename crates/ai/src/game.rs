@@ -657,7 +657,10 @@ mod tests {
             (result.score, result.termination.as_str()),
             (Outcome::Draw, "threefold repetition")
         );
-        assert!(!game.claim_draw(), "a finished game cannot be claimed again");
+        assert!(
+            !game.claim_draw(),
+            "a finished game cannot be claimed again"
+        );
     }
 
     #[test]
