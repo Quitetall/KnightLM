@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::{Arrow, Circle};
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Study {
     pub id: String,
@@ -43,6 +45,29 @@ impl Chapter {
     pub fn board_ids(&self) -> Vec<String> {
         serde_json::from_str(&self.board_ids_json).unwrap_or_default()
     }
+}
+
+/// The comment and mark on one move of a study board. A board's content keeps
+/// them as `annotations`; `ply` is the move's index, 0 for the first move.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlyAnnotation {
+    pub ply: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
+}
+
+/// An arrow or circle drawn at one position of a study board. A board's
+/// content keeps them as `ply_shapes`, a map from the position ("0" is the
+/// start, "3" the position after three moves) to a list of these, in the
+/// board widget's own JSON: `{"kind":"arrow","from":"e2","to":"e4","color":"green"}`.
+/// A kind this build does not draw stays in the list as it was.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PlyShape {
+    Arrow(Arrow),
+    Circle(Circle),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -130,6 +155,28 @@ pub struct NewChapterBoard {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PrimaryBoard {
     pub board_id: String,
+}
+
+/// `POST /api/studies/import-pgn`: a Lichess study export, or any PGN with
+/// one game per chapter.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportStudyPgn {
+    pub pgn: String,
+    /// The new study's title; without one, the PGN's `StudyName` names it.
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
+/// What `POST /api/studies/import` and `/api/studies/import-pgn` made.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StudyImported {
+    pub study_id: String,
+    pub title: String,
+    pub chapters: usize,
+    pub boards: usize,
+    /// Top-level bundle fields this build does not know; they were not imported.
+    #[serde(default)]
+    pub unknown_fields: Vec<String>,
 }
 
 /// The reader progress is kept under when a request names nobody.

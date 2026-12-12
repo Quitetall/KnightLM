@@ -20,25 +20,61 @@ use rbc_wire::{Chapter, Study, StudyProgress, StudyVersion};
 pub struct NewStudy {
     pub title: String,
     pub description_md: String,
+    pub tags: Vec<String>,
+    /// The study's metadata object, as [`Study::metadata_json`] holds it.
+    pub metadata_json: String,
     pub chapters: Vec<NewChapter>,
 }
 
 #[derive(Debug, Clone)]
 pub struct NewChapter {
     pub title: String,
-    pub start_fen: String,
     pub notes_md: String,
-    /// What the chapter's own board shows; without it the board starts empty.
-    pub content_json: Option<String>,
-    /// Further boards in the chapter.
+    /// The chapter's boards, in order. A chapter given none gets an empty one
+    /// at the start position: every chapter shows a board.
     pub boards: Vec<NewBoard>,
+    /// Which of `boards` is the chapter's primary.
+    pub primary: usize,
 }
 
 #[derive(Debug, Clone)]
 pub struct NewBoard {
     pub title: String,
+    /// `standard` or `chess960`.
+    pub variant: String,
     pub start_fen: String,
     pub content_json: String,
+}
+
+impl NewBoard {
+    /// An empty board from `start_fen`, in the variant that position is.
+    fn empty(title: &str, start_fen: &str) -> Self {
+        Self {
+            title: title.to_owned(),
+            variant: study_variant(start_fen).to_owned(),
+            start_fen: start_fen.to_owned(),
+            content_json: "{}".to_owned(),
+        }
+    }
+
+    /// A copy of a stored board, for another chapter.
+    fn copy_of(board: &Board) -> Self {
+        Self {
+            title: board.title.clone(),
+            variant: board.variant.clone(),
+            start_fen: board.start_fen.clone(),
+            content_json: board.content_json.clone(),
+        }
+    }
+}
+
+/// The variant a study board from `start_fen` is played in: Chess960 when the
+/// position only reads with its castling rules, standard chess otherwise.
+pub(crate) fn study_variant(start_fen: &str) -> &'static str {
+    match knightlm_core::state::parse_chess(start_fen) {
+        Ok((_, mode)) if mode.is_chess960() => "chess960",
+        _ => "standard",
+    }
 }
 
 fn study_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Study> {
@@ -87,25 +123,43 @@ const CHAPTER_COLUMNS: &str = "id, study_id, ordinal, title, primary_board_id, \
 
 const VERSION_COLUMNS: &str = "id, study_id, version, bundle_json, created";
 
+/// Store a board in a chapter; `kind` says whether it is the primary.
+fn insert_study_board(
+    tx: &Connection,
+    chapter_id: &str,
+    kind: &str,
+    board: &NewBoard,
+) -> Result<Board> {
+    let mut stored = insert_board(
+        tx,
+        "study_chapter",
+        chapter_id,
+        kind,
+        &board.title,
+        &board.start_fen,
+        &board.content_json,
+    )?;
+    // insert_board stores every board as standard chess.
+    if stored.variant != board.variant {
+        tx.execute(
+            "UPDATE boards SET variant = ?1 WHERE id = ?2",
+            params![board.variant, stored.id],
+        )?;
+        stored.variant = board.variant.clone();
+    }
+    Ok(stored)
+}
+
 /// Add a chapter with its primary board at the end of a study.
 fn insert_chapter(
     tx: &Connection,
     study_id: &str,
     title: &str,
-    start_fen: &str,
     notes_md: &str,
-    content_json: &str,
+    primary: &NewBoard,
 ) -> Result<(Chapter, Board)> {
     let chapter_id = Uuid::new_v4().to_string();
-    let board = insert_board(
-        tx,
-        "study_chapter",
-        &chapter_id,
-        "study_primary",
-        title,
-        start_fen,
-        content_json,
-    )?;
+    let board = insert_study_board(tx, &chapter_id, "study_primary", primary)?;
     tx.execute(
         "INSERT INTO study_chapters
              (id, study_id, ordinal, title, primary_board_id, board_ids_json,
@@ -130,20 +184,10 @@ fn insert_chapter_board(
     tx: &Connection,
     study_id: &str,
     chapter_id: &str,
-    title: &str,
-    start_fen: &str,
-    content_json: &str,
+    board: &NewBoard,
 ) -> Result<Board> {
     let chapter = read_chapter(tx, study_id, chapter_id)?;
-    let board = insert_board(
-        tx,
-        "study_chapter",
-        chapter_id,
-        "study_additional",
-        title,
-        start_fen,
-        content_json,
-    )?;
+    let board = insert_study_board(tx, chapter_id, "study_additional", board)?;
     let mut ids = chapter.board_ids();
     ids.push(board.id.clone());
     tx.execute(
@@ -157,6 +201,7 @@ fn insert_study(
     conn: &Connection,
     title: &str,
     description_md: &str,
+    tags_json: &str,
     metadata_json: &str,
 ) -> Result<Study> {
     let id = Uuid::new_v4().to_string();
@@ -165,9 +210,9 @@ fn insert_study(
             "INSERT INTO studies
                  (id, title, description_md, lifecycle, current_version, tags_json,
                   metadata_json, created, updated)
-                 VALUES (?1, ?2, ?3, 'draft', 1, '[]', ?4, {NOW}, {NOW})"
+                 VALUES (?1, ?2, ?3, 'draft', 1, ?4, ?5, {NOW}, {NOW})"
         ),
-        params![id, title, description_md, metadata_json],
+        params![id, title, description_md, tags_json, metadata_json],
     )?;
     read_study(conn, &id)?.context("study just inserted")
 }
@@ -206,10 +251,11 @@ fn clone_study(
     tx: &Connection,
     title: &str,
     description_md: &str,
+    tags_json: &str,
     metadata_json: &str,
     chapters: &[ChapterContent],
 ) -> Result<Study> {
-    let study = insert_study(tx, title, description_md, metadata_json)?;
+    let study = insert_study(tx, title, description_md, tags_json, metadata_json)?;
     for content in chapters {
         let chapter = &content.chapter;
         let mut ids = vec![chapter.primary_board_id.clone()];
@@ -231,28 +277,13 @@ fn clone_study(
                 None => boards.extend(read_board(tx, &id)?),
             }
         }
-        let mut boards = boards.iter();
-        let (start_fen, content_json) = match boards.next() {
-            Some(board) => (board.start_fen.as_str(), board.content_json.as_str()),
-            None => (START_FEN, "{}"),
-        };
-        let (copy, _) = insert_chapter(
-            tx,
-            &study.id,
-            &chapter.title,
-            start_fen,
-            &chapter.notes_md,
-            content_json,
-        )?;
+        let mut boards = boards.iter().map(NewBoard::copy_of);
+        let primary = boards
+            .next()
+            .unwrap_or_else(|| NewBoard::empty(&chapter.title, START_FEN));
+        let (copy, _) = insert_chapter(tx, &study.id, &chapter.title, &chapter.notes_md, &primary)?;
         for board in boards {
-            insert_chapter_board(
-                tx,
-                &study.id,
-                &copy.id,
-                &board.title,
-                &board.start_fen,
-                &board.content_json,
-            )?;
+            insert_chapter_board(tx, &study.id, &copy.id, &board)?;
         }
     }
     Ok(study)
@@ -312,7 +343,7 @@ impl Db {
     }
 
     pub fn create_study(&self, title: &str, description_md: &str) -> Result<Study> {
-        self.write(|tx| insert_study(tx, title, description_md, "{}"))
+        self.write(|tx| insert_study(tx, title, description_md, "[]", "{}"))
     }
 
     pub fn study(&self, id: &str) -> Result<Option<Study>> {
@@ -344,7 +375,8 @@ impl Db {
     ) -> Result<(Chapter, Board)> {
         self.write(|tx| {
             editable_study(tx, study_id)?;
-            let added = insert_chapter(tx, study_id, title, start_fen, notes_md, "{}")?;
+            let primary = NewBoard::empty(title, start_fen);
+            let added = insert_chapter(tx, study_id, title, notes_md, &primary)?;
             tx.execute(
                 "UPDATE studies SET updated = CAST(strftime('%s','now') AS INTEGER)
                      WHERE id = ?1",
@@ -359,36 +391,55 @@ impl Db {
     /// import.
     pub fn import_study(&self, study: &NewStudy) -> Result<Study> {
         self.write(|tx| {
-            let created = insert_study(tx, &study.title, &study.description_md, "{}")?;
+            let created = insert_study(
+                tx,
+                &study.title,
+                &study.description_md,
+                &serde_json::to_string(&study.tags)?,
+                &study.metadata_json,
+            )?;
             for chapter in &study.chapters {
+                let Some((first, rest)) = chapter.boards.split_first() else {
+                    let empty = NewBoard::empty(&chapter.title, START_FEN);
+                    insert_chapter(tx, &created.id, &chapter.title, &chapter.notes_md, &empty)?;
+                    continue;
+                };
+                let unwritten = |board: &NewBoard| NewBoard {
+                    content_json: "{}".into(),
+                    ..board.clone()
+                };
                 let (added, board) = insert_chapter(
                     tx,
                     &created.id,
                     &chapter.title,
-                    &chapter.start_fen,
                     &chapter.notes_md,
-                    "{}",
+                    &unwritten(first),
                 )?;
-                if let Some(content) = &chapter.content_json {
-                    store_content(tx, &board.id, board.revision, content, Some("import"))?;
+                let mut stored = vec![(board, first)];
+                for extra in rest {
+                    let board =
+                        insert_chapter_board(tx, &created.id, &added.id, &unwritten(extra))?;
+                    stored.push((board, extra));
                 }
-                for extra in &chapter.boards {
-                    let board = insert_chapter_board(
-                        tx,
-                        &created.id,
-                        &added.id,
-                        &extra.title,
-                        &extra.start_fen,
-                        "{}",
-                    )?;
+                for (board, new) in &stored {
                     store_content(
                         tx,
                         &board.id,
                         board.revision,
-                        &extra.content_json,
+                        &new.content_json,
                         Some("import"),
                     )?;
                 }
+                let primary = stored.get(chapter.primary).ok_or_else(|| {
+                    Refusal::Invalid(format!(
+                        "chapter {} has no board {} to make its primary",
+                        chapter.title, chapter.primary
+                    ))
+                })?;
+                tx.execute(
+                    "UPDATE study_chapters SET primary_board_id = ?1 WHERE id = ?2",
+                    params![primary.0.id, added.id],
+                )?;
             }
             Ok(created)
         })
@@ -402,9 +453,13 @@ impl Db {
         start_fen: &str,
         content_json: &str,
     ) -> Result<Board> {
+        let board = NewBoard {
+            content_json: content_json.to_owned(),
+            ..NewBoard::empty(title, start_fen)
+        };
         self.write(|tx| {
             editable_study(tx, study_id)?;
-            insert_chapter_board(tx, study_id, chapter_id, title, start_fen, content_json)
+            insert_chapter_board(tx, study_id, chapter_id, &board)
         })
     }
 
@@ -509,6 +564,7 @@ impl Db {
                 tx,
                 &format!("{} (draft)", parent.title),
                 &parent.description_md,
+                &parent.tags_json,
                 &json!({"branched_from": {"study_id": study_id, "version": version}}).to_string(),
                 &bundle.chapters,
             )
@@ -735,6 +791,7 @@ impl Db {
                 tx,
                 &format!("{} (copy)", study.title),
                 &study.description_md,
+                &study.tags_json,
                 &metadata.to_string(),
                 &chapters,
             )

@@ -7,18 +7,26 @@
 //! {"schema":"rbc-study/1", "id":"…", "title":"…", "description_md":"…",
 //!  "tags":[], "lineage":{"from":"…","version":3},
 //!  "chapters":[{"id":"…","ordinal":1,"title":"…","primary_board_id":"…",
-//!               "boards":[{"id":"…","pgn":"…","fen":"…","arrows":[],"notes_md":"…"}],
+//!               "boards":[{"id":"…","title":"…","variant":"standard","fen":"…",
+//!                          "pgn":"…","annotations":[],"ply_shapes":{},"notes_md":"…"}],
 //!               "notes_md":"…"}],
 //!  "lua":null}
 //! ```
 //!
+//! A board's moves are its `pgn`; every other key of the board's content
+//! (annotations, ply_shapes, the older arrows and circles, notes_md, metadata)
+//! sits beside it as stored. The PGN holds moves only, so a build that reads
+//! nothing else still gets the moves.
+//!
 //! Three rules make it a format rather than a dump:
 //!
 //! - **Round-tripping is lossless for what we know.** Export then import produces
-//!   the same chapters, the same boards and the same notes.
+//!   the same chapters, boards, primaries, titles, positions, moves, notes, tags
+//!   and lineage.
 //! - **What we do not know survives.** A bundle from a newer build carries fields
-//!   this one has never heard of; they are kept under `other` and written back out,
-//!   so an old build editing a bundle does not silently delete a new field.
+//!   this one has never heard of; they are kept under `other` (`content`, for a
+//!   board, which stores them with the board) and written back out, so an old
+//!   build editing a bundle does not silently delete a new field.
 //! - **Nothing here is authoritative.** The database is; a bundle is a copy for
 //!   moving a study between installations.
 
@@ -27,8 +35,10 @@ use std::collections::BTreeMap;
 use anyhow::{Context, Result};
 use serde_json::{Map, Value, json};
 
-use rbc_db::{Db, Refusal};
+use rbc_db::{Db, NewBoard, NewChapter, NewStudy, Refusal};
+use rbc_wire::StudyImported;
 
+use crate::board::BoardContent;
 use crate::diff::{content_of, string_list};
 use crate::game::{pgn_movetext, pgn_setup_tags, pgn_tag};
 
@@ -69,12 +79,13 @@ pub struct BundleChapter {
 #[derive(Debug, Clone, PartialEq)]
 pub struct BundleBoard {
     pub id: Option<String>,
+    pub title: Option<String>,
+    pub variant: Option<String>,
     pub pgn: String,
     pub fen: Option<String>,
-    pub arrows: Vec<Value>,
-    pub circles: Vec<Value>,
-    pub notes_md: String,
-    pub other: BTreeMap<String, Value>,
+    /// The rest of the board's content: every key but its moves, which are
+    /// the PGN, including keys this build does not know.
+    pub content: Map<String, Value>,
 }
 
 /// Every field a bundle of this build is allowed to consume.
@@ -96,7 +107,7 @@ const KNOWN_CHAPTER: &[&str] = &[
     "boards",
     "notes_md",
 ];
-const KNOWN_BOARD: &[&str] = &["id", "pgn", "fen", "arrows", "circles", "notes_md"];
+const KNOWN_BOARD: &[&str] = &["id", "title", "variant", "pgn", "fen"];
 
 /// Export a study as a bundle. A study that does not exist is
 /// [`Refusal::NotFound`].
@@ -120,25 +131,19 @@ pub fn export(db: &Db, study_id: &str) -> Result<Value> {
         let mut boards = Vec::new();
         for board in db.chapter_boards(&chapter)? {
             let content = content_of(&board.content_json);
-            let array = |key: &str| {
-                content
-                    .get(key)
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default()
+            let pgn = board_pgn(&chapter.title, &board, &string_list(&content, "moves"));
+            let mut content = match content {
+                Value::Object(content) => content,
+                _ => Map::new(),
             };
+            content.remove("moves");
             boards.push(BundleBoard {
-                pgn: board_pgn(&chapter.title, &board, &string_list(&content, "moves")),
                 id: Some(board.id),
+                title: Some(board.title),
+                variant: Some(board.variant),
+                pgn,
                 fen: Some(board.start_fen),
-                arrows: array("arrows"),
-                circles: array("circles"),
-                notes_md: content
-                    .get("notes_md")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
-                other: BTreeMap::new(),
+                content,
             });
         }
         chapters.push(BundleChapter {
@@ -177,6 +182,9 @@ fn board_pgn(chapter_title: &str, board: &rbc_db::Board, moves: &[String]) -> St
     .into_iter()
     .map(|(name, value)| pgn_tag(name, value))
     .collect();
+    if board.variant == "chess960" {
+        pgn.push_str(&pgn_tag("Variant", "Chess960"));
+    }
     pgn.push_str(&pgn_setup_tags(&board.start_fen));
     pgn.push('\n');
     if !moves.is_empty() {
@@ -216,33 +224,14 @@ pub fn parse(json: &Value) -> Result<Bundle> {
             let board = board_entry
                 .as_object()
                 .context("a board must be an object")?;
+            let text = |key: &str| board.get(key).and_then(Value::as_str).map(str::to_string);
             boards.push(BundleBoard {
-                id: board.get("id").and_then(|v| v.as_str()).map(str::to_string),
-                pgn: board
-                    .get("pgn")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or_default()
-                    .to_string(),
-                fen: board
-                    .get("fen")
-                    .and_then(|v| v.as_str())
-                    .map(str::to_string),
-                arrows: board
-                    .get("arrows")
-                    .and_then(|v| v.as_array())
-                    .cloned()
-                    .unwrap_or_default(),
-                circles: board
-                    .get("circles")
-                    .and_then(|v| v.as_array())
-                    .cloned()
-                    .unwrap_or_default(),
-                notes_md: board
-                    .get("notes_md")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or_default()
-                    .to_string(),
-                other: leftovers(board, KNOWN_BOARD),
+                id: text("id"),
+                title: text("title"),
+                variant: text("variant"),
+                pgn: text("pgn").unwrap_or_default(),
+                fen: text("fen"),
+                content: leftovers(board, KNOWN_BOARD).into_iter().collect(),
             });
         }
         chapters.push(BundleChapter {
@@ -343,24 +332,19 @@ pub fn to_json(bundle: &Bundle) -> Value {
                 "title": chapter.title,
                 "notes_md": chapter.notes_md,
                 "boards": chapter.boards.iter().map(|board| {
-                    let mut board_value = json!({
-                        "pgn": board.pgn,
-                        "arrows": board.arrows,
-                        "circles": board.circles,
-                        "notes_md": board.notes_md,
-                    });
-                    if let (Some(id), Some(object)) = (&board.id, board_value.as_object_mut()) {
-                        object.insert("id".into(), json!(id));
-                    }
-                    if let (Some(fen), Some(object)) = (&board.fen, board_value.as_object_mut()) {
-                        object.insert("fen".into(), json!(fen));
-                    }
-                    for (key, extra) in &board.other {
-                        if let Some(object) = board_value.as_object_mut() {
-                            object.insert(key.clone(), extra.clone());
+                    let mut object = board.content.clone();
+                    object.insert("pgn".into(), json!(board.pgn));
+                    for (key, value) in [
+                        ("id", &board.id),
+                        ("title", &board.title),
+                        ("variant", &board.variant),
+                        ("fen", &board.fen),
+                    ] {
+                        if let Some(value) = value {
+                            object.insert(key.into(), json!(value));
                         }
                     }
-                    board_value
+                    Value::Object(object)
                 }).collect::<Vec<_>>(),
             });
             if let (Some(id), Some(object)) = (&chapter.id, value.as_object_mut()) {
@@ -386,4 +370,89 @@ pub fn to_json(bundle: &Bundle) -> Value {
         object.insert(key.clone(), extra.clone());
     }
     Value::Object(object)
+}
+
+/// Create a study from a bundle, with the chapters, boards, primaries, notes,
+/// tags and lineage it carries. A bundle that cannot be read, or a board whose
+/// moves cannot be played, is [`Refusal::Invalid`] and stores nothing.
+pub fn import(db: &Db, json: &Value) -> Result<StudyImported> {
+    let bundle = parse(json).map_err(|error| Refusal::Invalid(format!("{error:#}")))?;
+    let study = new_study(&bundle)?;
+    let created = db.import_study(&study)?;
+    Ok(StudyImported {
+        study_id: created.id,
+        title: created.title,
+        chapters: study.chapters.len(),
+        boards: study
+            .chapters
+            .iter()
+            .map(|chapter| chapter.boards.len())
+            .sum(),
+        unknown_fields: bundle.other.keys().cloned().collect(),
+    })
+}
+
+fn new_study(bundle: &Bundle) -> Result<NewStudy> {
+    let mut chapters = Vec::new();
+    for chapter in &bundle.chapters {
+        let mut boards = Vec::new();
+        for (index, board) in chapter.boards.iter().enumerate() {
+            boards.push(new_board(chapter, board).map_err(|error| {
+                Refusal::Invalid(format!(
+                    "chapter {}, board {}: {error:#}",
+                    chapter.title,
+                    index + 1
+                ))
+            })?);
+        }
+        let primary = chapter.primary_board_id.as_ref().and_then(|primary| {
+            (chapter.boards.iter()).position(|board| board.id.as_ref() == Some(primary))
+        });
+        chapters.push(NewChapter {
+            title: chapter.title.clone(),
+            notes_md: chapter.notes_md.clone(),
+            boards,
+            primary: primary.unwrap_or(0),
+        });
+    }
+    let metadata = match &bundle.lineage {
+        Some(lineage) => {
+            json!({"branched_from": {"study_id": lineage.from, "version": lineage.version}})
+        }
+        None => json!({}),
+    };
+    Ok(NewStudy {
+        title: bundle.title.clone(),
+        description_md: bundle.description_md.clone(),
+        tags: bundle.tags.clone(),
+        metadata_json: metadata.to_string(),
+        chapters,
+    })
+}
+
+/// A board as the bundle holds it: the moves its PGN plays, then its own
+/// content keys. Older bundles carry only the PGN, whose Event is the board's
+/// title.
+fn new_board(chapter: &BundleChapter, board: &BundleBoard) -> Result<NewBoard> {
+    let read =
+        rbc_db::study_board_from_pgn(&board.pgn, board.fen.as_deref(), board.variant.as_deref())?;
+    let mut content: Map<String, Value> = serde_json::from_str(&read.content_json)?;
+    content.extend(
+        (board.content.iter())
+            .filter(|(key, _)| *key != "moves")
+            .map(|(key, value)| (key.clone(), value.clone())),
+    );
+    // Checked as the board tools will read it, and stored as it came.
+    serde_json::from_value::<BoardContent>(Value::Object(content.clone()))
+        .context("its content")?;
+    let title = [board.title.clone(), Some(read.title.clone())]
+        .into_iter()
+        .flatten()
+        .find(|title| !title.trim().is_empty())
+        .unwrap_or_else(|| chapter.title.clone());
+    Ok(NewBoard {
+        title,
+        content_json: Value::Object(content).to_string(),
+        ..read
+    })
 }

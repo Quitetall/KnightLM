@@ -126,7 +126,7 @@ fn a_field_from_a_newer_build_survives_a_round_trip() {
         serde_json::json!(7)
     );
     assert_eq!(
-        parsed.chapters[0].boards[0].other["future_board_field"],
+        parsed.chapters[0].boards[0].content["future_board_field"],
         serde_json::json!(["a"])
     );
 
@@ -170,72 +170,116 @@ fn lineage_travels_in_the_bundle() {
     assert_eq!(lineage.version, 2);
 }
 
+/// A bundle without its ids: what must come back the same after an import.
+fn without_ids(mut bundle: serde_json::Value) -> serde_json::Value {
+    bundle.as_object_mut().unwrap().remove("id");
+    for chapter in bundle["chapters"].as_array_mut().unwrap() {
+        let primary = chapter["primary_board_id"].clone();
+        let boards = chapter["boards"].as_array_mut().unwrap();
+        let index = boards.iter().position(|board| board["id"] == primary);
+        for board in boards.iter_mut() {
+            board.as_object_mut().unwrap().remove("id");
+        }
+        let chapter = chapter.as_object_mut().unwrap();
+        chapter.remove("id");
+        chapter.insert("primary_board_id".into(), serde_json::json!(index));
+    }
+    bundle
+}
+
 #[test]
 fn an_imported_bundle_creates_a_study_that_can_be_exported_again() {
     // The other half of a format: a bundle from another installation becomes a
     // study here, and survives the trip back out.
     let source = Db::open_memory().expect("source");
     let id = study_with_content(&source);
+    let chapter = source.chapters(&id).expect("chapters").remove(0);
+    let line = source
+        .add_board_to_chapter(&id, &chapter.id, "Steinitz line", START, "{}")
+        .expect("board");
+    source
+        .update_board_content(
+            &line.id,
+            1,
+            r#"{"moves":["e4","d6"],"annotations":[{"ply":1,"nag":"?!","comment":"passive"}],
+               "ply_shapes":{"2":[{"kind":"arrow","from":"d2","to":"d4","color":"red"}]},
+               "metadata":{"source":"book"},"later_field":[1]}"#,
+            Some("test"),
+        )
+        .expect("content");
+    source
+        .set_chapter_primary_board(&id, &chapter.id, &line.id)
+        .expect("primary");
+    source
+        .update_study(&id, None, None, Some(&["open".into(), "e4".into()]))
+        .expect("tags");
     let bundle = study_bundle::export(&source, &id).expect("export");
 
-    // Import into a different database, as a person moving a study would.
     let target = Db::open_memory().expect("target");
-    let parsed = study_bundle::parse(&bundle).expect("parse");
-    let study = target
-        .create_study(&parsed.title, &parsed.description_md)
-        .expect("study");
-    for chapter in &parsed.chapters {
-        let (added, _) = target
-            .add_chapter(&study.id, &chapter.title, START, &chapter.notes_md)
-            .expect("chapter");
-        for board in &chapter.boards {
-            let moves: Vec<String> = board
-                .pgn
-                .lines()
-                .filter(|line| !line.starts_with('[') && !line.trim().is_empty())
-                .flat_map(|line| line.split_whitespace())
-                .filter(|token| {
-                    !token.chars().all(|c| c.is_ascii_digit() || c == '.')
-                        && !matches!(*token, "1-0" | "0-1" | "1/2-1/2" | "*")
-                })
-                .map(str::to_string)
-                .collect();
-            let content = serde_json::json!({"moves": moves, "notes_md": board.notes_md});
-            let created = target
-                .add_board_to_chapter(&study.id, &added.id, "Imported", START, "{}")
-                .expect("board");
-            target
-                .update_board_content(&created.id, 1, &content.to_string(), Some("import"))
-                .expect("content");
-        }
-    }
+    let imported = study_bundle::import(&target, &bundle).expect("import");
+    assert_eq!((imported.chapters, imported.boards), (1, 2));
+    assert!(imported.unknown_fields.is_empty());
+    let again = study_bundle::export(&target, &imported.study_id).expect("re-export");
+    assert_eq!(without_ids(again), without_ids(bundle));
+}
 
-    let again = study_bundle::export(&target, &study.id).expect("re-export");
-    assert_eq!(again["title"], bundle["title"]);
+#[test]
+fn a_bundle_from_an_older_build_imports_without_a_blank_board() {
+    // Older builds wrote moves, arrows and notes only, and titled each board
+    // through its PGN's Event.
+    let old = serde_json::json!({
+        "schema": "rbc-study/1",
+        "title": "Old",
+        "description_md": "",
+        "tags": [],
+        "lineage": null,
+        "chapters": [{
+            "id": "c1", "ordinal": 1, "title": "Morphy", "primary_board_id": "b1",
+            "notes_md": "## notes",
+            "boards": [{
+                "id": "b1",
+                "pgn": "[Event \"Main\"]\n[Round \"Morphy\"]\n[Result \"*\"]\n\n1. e4 e5 2. Nf3 *\n",
+                "fen": START,
+                "arrows": [{"from": "e2", "to": "e4"}],
+                "circles": [],
+                "notes_md": "a note",
+            }],
+        }],
+        "lua": null,
+    });
+    let db = Db::open_memory().expect("db");
+    let imported = study_bundle::import(&db, &old).expect("import");
+    let chapter = db.chapters(&imported.study_id).expect("chapters").remove(0);
+    let boards = db.chapter_boards(&chapter).expect("boards");
+    assert_eq!(boards.len(), 1, "no empty board beside the bundle's own");
+    assert_eq!(chapter.primary_board_id, boards[0].id);
+    assert_eq!(boards[0].title, "Main");
+    let content: serde_json::Value =
+        serde_json::from_str(&boards[0].content_json).expect("content");
     assert_eq!(
-        again["chapters"][0]["notes_md"],
-        bundle["chapters"][0]["notes_md"]
+        content,
+        serde_json::json!({
+            "moves": ["e4", "e5", "Nf3"],
+            "arrows": [{"from": "e2", "to": "e4"}],
+            "circles": [],
+            "notes_md": "a note",
+        })
     );
-    // The moves came across, even though they were carried as PGN text. A
-    // chapter created by `add_chapter` brings an empty board of its own, so look
-    // for the imported one rather than assuming it is first.
-    let boards = again["chapters"][0]["boards"].as_array().expect("boards");
-    // Movetext carries move numbers, so compare the SAN tokens rather than a
-    // substring: "1. e4 e5 2. Nf3" does not contain "e4 e5 Nf3".
-    let san_of = |pgn: &str| -> Vec<String> {
-        pgn.lines()
-            .filter(|line| !line.starts_with('['))
-            .flat_map(|line| line.split_whitespace())
-            .filter(|token| !token.chars().all(|c| c.is_ascii_digit() || c == '.'))
-            .filter(|token| !matches!(*token, "1-0" | "0-1" | "1/2-1/2" | "*"))
-            .map(str::to_string)
-            .collect()
-    };
-    assert!(
-        boards
-            .iter()
-            .any(|board| san_of(board["pgn"].as_str().unwrap_or_default())
-                == vec!["e4", "e5", "Nf3"]),
-        "an imported board keeps its moves: {boards:?}"
+}
+
+#[test]
+fn a_bundle_whose_moves_cannot_be_played_stores_nothing() {
+    let db = Db::open_memory().expect("db");
+    let id = study_with_content(&db);
+    let mut bundle = study_bundle::export(&db, &id).expect("export");
+    bundle["chapters"][0]["boards"][0]["pgn"] = serde_json::json!("1. e4 e5 2. Ke3 *");
+    let before = db.studies().expect("studies").len();
+    let error = study_bundle::import(&db, &bundle).expect_err("refused");
+    assert_eq!(
+        error.downcast_ref(),
+        Some(&Refusal::Invalid(
+            "chapter Morphy, board 1: move 3 (Ke3) is not legal".into()
+        ))
     );
+    assert_eq!(db.studies().expect("studies").len(), before);
 }

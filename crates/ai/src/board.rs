@@ -31,18 +31,8 @@ use crate::agent::ToolHost;
 use crate::protocol::{ErrorInfo, ToolCall, ToolResult, result_code};
 use crate::result::{applied, failed, internal, ok, refused, refused_with};
 use rbc_db::{Board, BoardWriteError, Db};
+pub use rbc_wire::PlyAnnotation;
 use rbc_wire::{Arrow, Circle, DEFAULT_COLOR};
-
-/// One annotation on a move. `ply` is the move's index in
-/// [`BoardContent::moves`]: 0 is the first move.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PlyAnnotation {
-    pub ply: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub nag: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub comment: Option<String>,
-}
 
 /// The stored shape of a board's content.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
