@@ -69,7 +69,7 @@ check:
         model.tokenizer.test_tokenizer model.tokenizer.test_hf model.tokenizer.test_arms model.train.test_ctok model.perceiver.test_perceiver \
         model.policy_head.test_policy_head model.policy_head.test_joint model.eval.test_move_head model.serve.test_coach \
         model.serve.test_head model.eval.test_playhead model.serve.test_uci_gate \
-        model.encoder.test_task model.train.test_masked
+        model.encoder.test_task model.train.test_masked model.coach.test_writer
     python3 scripts/test_run_py_tests.py
     python3 scripts/check_cli.py
     python3 scripts/check_ports.py

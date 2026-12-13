@@ -1,7 +1,7 @@
 # One model: KnightLM plays chess and talks about it
 
 Status: the owner's direction since 2026-12-10. Nothing on this page has trained. Step 1 is under way: the facts
-command is done, the writer is next. The direction replaces the arms that gave the
+command and the writer (`model/coach`) are done; the 50-position blind comparison is next. The direction replaces the arms that gave the
 LLM help from a second network (T4, T5, the move head) and the text arms that had not run (T1, T3, reasoning v2).
 
 KnightLM is **one plain language model** that learns chess itself and talks about it. No chess network is built into it
@@ -58,7 +58,8 @@ Yardsticks, never parts of KnightLM: DeepMind's 9M searchless model, Stockfish a
 ## Order of work and gates
 
 1. **Thin coach, no training.** Facts from the rules code (`knightlm position-facts`), the engine's line and the refutation of a tempting move,
-   written out by code. *Gate:* in 50 blind comparisons with a plain engine readout, at least 30 for ours. What the model
+   written out by code (`python -m model.coach.build`; every sentence is held to the claim checker,
+   `model/eval/explain.py`, which now also checks attacks, defences, pins, loose pieces and whole lines). *Gate:* in 50 blind comparisons with a plain engine readout, at least 30 for ours. What the model
    later learns to say comes from here.
 2. **Data.** Lichess evaluations and puzzles (CC0), balanced across openings, middlegames and endgames, whole positions
    held out, scores below a minimum depth dropped.
