@@ -6,24 +6,74 @@ use crate::api;
 use crate::i18n;
 use crate::latest::{Latest, Tasks};
 use crate::views::AppState;
+use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
+
+/// The answers for positions already explored, newest last.
+#[derive(Default)]
+struct Seen {
+    order: std::collections::VecDeque<String>,
+    answers: std::collections::HashMap<String, api::Explorer>,
+}
+
+impl Seen {
+    const KEEP: usize = 256;
+
+    fn get(&mut self, fen: &str) -> Option<api::Explorer> {
+        let answer = self.answers.get(fen)?.clone();
+        self.order.retain(|seen| seen != fen);
+        self.order.push_back(fen.to_owned());
+        Some(answer)
+    }
+
+    fn put(&mut self, fen: String, answer: api::Explorer) {
+        self.order.retain(|seen| *seen != fen);
+        self.order.push_back(fen.clone());
+        self.answers.insert(fen, answer);
+        if self.order.len() > Self::KEEP
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.answers.remove(&oldest);
+        }
+    }
+}
 
 pub(super) fn explorer(ctx: AppState, tasks: Tasks, shown: RwSignal<Pane>) -> impl IntoView {
     let play_uci = ctx.analysis.play_uci;
     let language = ctx.settings.language;
     let explored = RwSignal::new(None::<Result<api::Explorer, String>>);
+    // The table on screen is the previous position's while the next one loads.
+    let pending = RwSignal::new(false);
+    let seen = StoredValue::new(Seen::default());
     let explore = Latest::new();
     Effect::new(move |_| {
         let ticket = explore.ticket();
         if shown.get() != Pane::Explorer {
             return;
         }
-        let position = ctx.analysis.analysis_position.get();
-        explored.set(None);
+        let fen = ctx
+            .analysis
+            .analysis_position
+            .with(|position| position.fen.clone());
+        if let Some(answer) = seen.try_update_value(|seen| seen.get(&fen)).flatten() {
+            explored.set(Some(Ok(answer)));
+            pending.set(false);
+            return;
+        }
+        pending.set(true);
         tasks.spawn(async move {
-            let result = api::explore(&position.fen, None).await;
+            // A position stepped past at once is never asked about.
+            TimeoutFuture::new(150).await;
+            if !ticket.current() {
+                return;
+            }
+            let result = api::explore(&fen, None).await;
             if ticket.current() {
+                if let Ok(answer) = &result {
+                    seen.update_value(|seen| seen.put(fen, answer.clone()));
+                }
                 explored.set(Some(result));
+                pending.set(false);
             }
         });
     });
@@ -46,7 +96,11 @@ pub(super) fn explorer(ctx: AppState, tasks: Tasks, shown: RwSignal<Pane>) -> im
             });
             view! {
                 {name.map(|n| view! { <p class="explorer-name">{n}</p> })}
-                <table class="explorer-table">
+                <table
+                    class="explorer-table"
+                    style=move || pending.get().then_some("opacity:.45")
+                    aria-busy=move || pending.get().to_string()
+                >
                     <thead><tr>
                         <th scope="col">{i18n::t(&lang, "analysis.explorer_move")}</th>
                         <th scope="col" class="num">{i18n::t(&lang, "analysis.explorer_games")}</th>
@@ -63,6 +117,7 @@ pub(super) fn explorer(ctx: AppState, tasks: Tasks, shown: RwSignal<Pane>) -> im
                                 <tr data-explorer-move=c.uci.clone()>
                                     <td>
                                         <button type="button" class="explorer-move" aria-label=label
+                                            disabled=move || pending.get()
                                             on:click=move |_| {
                                                 play_uci.set(Some(uci.clone()));
                                             }>{c.san}</button>
@@ -82,5 +137,33 @@ pub(super) fn explorer(ctx: AppState, tasks: Tasks, shown: RwSignal<Pane>) -> im
                 </table>
             }.into_any()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn answer(name: &str) -> api::Explorer {
+        api::Explorer {
+            eco: None,
+            name: Some(name.into()),
+            continuations: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_least_recently_seen_position_is_dropped_first() {
+        let mut seen = Seen::default();
+        for n in 0..Seen::KEEP {
+            seen.put(n.to_string(), answer(&n.to_string()));
+        }
+        // Seen again: no longer the oldest.
+        assert_eq!(seen.get("0").and_then(|a| a.name), Some("0".into()));
+        seen.put("new".into(), answer("new"));
+        assert!(seen.get("1").is_none());
+        assert!(seen.get("0").is_some() && seen.get("new").is_some());
+        assert_eq!(seen.answers.len(), Seen::KEEP);
+        assert_eq!(seen.order.len(), Seen::KEEP);
     }
 }
