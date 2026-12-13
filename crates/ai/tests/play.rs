@@ -10,11 +10,13 @@ mod scripted;
 
 use rbc_ai::game::{Match, MatchConfig, MatchState, Player};
 use rbc_ai::play::{
-    MatchKind, PlayAction, PlayPolicy, model_seat, move_prompt, request_chat, request_move,
+    ILLEGAL_MOVE, MatchKind, PROVIDER_FAILURE, PlayAction, PlayPolicy, model_ply, model_seat,
+    move_prompt, request_chat, request_move, watch_seats,
 };
 use rbc_ai::protocol::ModelRef;
-use rbc_ai::provider::{Cancellation, error_code};
-use scripted::Scripted;
+use rbc_ai::provider::{Cancellation, CompletionResponse, error_code};
+use rbc_ai::tournament::Outcome;
+use scripted::{Scripted, Step, failure, reply};
 
 fn model_match() -> Match {
     Match::new(MatchConfig {
@@ -377,4 +379,106 @@ fn knightlm_rejects_a_decoder_that_ignores_the_grammar() {
     assert_eq!(provider.requests().len(), 1);
     assert!(provider.requests()[0].grammar.is_some());
     assert_eq!(game.moves().len(), 1);
+}
+
+// --- a model that cannot move ends its game --------------------------------
+
+fn two_models() -> Match {
+    let seat = |model: &str| Player::Model {
+        provider: "scripted".into(),
+        model: model.into(),
+    };
+    Match::new(MatchConfig {
+        white: seat("w"),
+        black: seat("b"),
+        max_retries: 2,
+        ..MatchConfig::default()
+    })
+    .expect("match")
+}
+
+fn used(content: &str, tokens_in: u32, tokens_out: u32) -> Step {
+    let mut answer: CompletionResponse = reply(content);
+    answer.usage.tokens_in = tokens_in;
+    answer.usage.tokens_out = tokens_out;
+    Step::Reply(answer)
+}
+
+#[test]
+fn a_model_ply_counts_the_tokens_its_provider_reports() {
+    let mut game = two_models();
+    let seats = watch_seats(game.config()).expect("two models");
+    let provider = Scripted::new(vec![used("e5", 30, 2), used("e4", 31, 3)]);
+    let ply = model_ply(&mut game, &provider, &seats, false, &Cancellation::new()).expect("ply");
+    assert_eq!(ply.step.expect("a move").mv.san, "e4");
+    assert_eq!(ply.tokens, 66, "both attempts are counted");
+    assert!(ply.failure.is_none());
+    assert!(game.result().is_none());
+}
+
+#[test]
+fn a_model_without_a_legal_move_loses_by_illegal_move() {
+    let mut game = two_models();
+    let seats = watch_seats(game.config()).expect("two models");
+    let provider = Scripted::new(vec![used("Qh9", 5, 1), used("Kf9", 5, 1)]);
+    let ply = model_ply(&mut game, &provider, &seats, false, &Cancellation::new()).expect("ended");
+    assert!(ply.step.is_none());
+    assert_eq!(ply.tokens, 12);
+    assert!(ply.failure.expect("why").message.contains("legal move"));
+    let result = game.result().expect("the game is over");
+    assert_eq!(
+        (result.score, result.termination.as_str()),
+        (Outcome::Black, ILLEGAL_MOVE)
+    );
+    assert_eq!(game.state(), &MatchState::Finished);
+    assert!(game.pgn().contains("[Termination \"illegal move\"]"));
+}
+
+#[test]
+fn a_failed_provider_forfeits_the_game_for_its_side() {
+    let mut game = two_models();
+    game.apply("e4").expect("white");
+    let seats = watch_seats(game.config()).expect("two models");
+    let provider = Scripted::new(vec![Step::Fail(failure(
+        error_code::AUTH,
+        "bad key",
+        false,
+    ))]);
+    let ply = model_ply(&mut game, &provider, &seats, false, &Cancellation::new()).expect("ended");
+    assert_eq!(ply.failure.expect("why").code, error_code::AUTH);
+    let result = game.result().expect("the game is over");
+    assert_eq!(
+        (result.score, result.termination.as_str()),
+        (Outcome::White, PROVIDER_FAILURE)
+    );
+    assert_eq!(game.moves().len(), 1, "the moves played are kept");
+}
+
+#[test]
+fn a_cancelled_or_refused_ply_leaves_the_game_as_it_was() {
+    let mut game = two_models();
+    let seats = watch_seats(game.config()).expect("two models");
+    let cancel = Cancellation::new();
+    cancel.cancel();
+    let provider = Scripted::new(vec![Step::Fail(failure(
+        error_code::CANCELLED,
+        "stop",
+        false,
+    ))]);
+    let stopped = model_ply(&mut game, &provider, &seats, false, &cancel).expect_err("cancelled");
+    assert_eq!(stopped.code, error_code::CANCELLED);
+    assert!(game.result().is_none());
+
+    game.pause();
+    let asked_nothing = Scripted::new(Vec::new());
+    model_ply(
+        &mut game,
+        &asked_nothing,
+        &seats,
+        false,
+        &Cancellation::new(),
+    )
+    .expect_err("a paused game refuses before asking");
+    assert!(game.result().is_none());
+    assert!(asked_nothing.requests().is_empty());
 }

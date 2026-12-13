@@ -5,8 +5,10 @@
 //! standings table so a leaderboard does not have to replay anything.
 
 use anyhow::Result;
+use rbc_db::rating::LedgerRow;
 use rbc_db::tournament::{StandingRow, TournamentRow};
 
+use crate::ratings::RatingGame;
 use crate::tournament::Running;
 
 /// What a `tournaments` row says a schedule format is.
@@ -20,6 +22,27 @@ fn format_name(running: &Running) -> &'static str {
 
 /// Persist a tournament: its state, its status and its projected standings.
 pub fn save(db: &rbc_db::Db, running: &Running) -> Result<()> {
+    let (row, rows) = rows(running)?;
+    db.save_tournament(&row, &rows)
+}
+
+/// Persist a tournament whose round just closed, and rate that round's
+/// `games` as one period, in one transaction.
+pub fn save_closing_round(
+    db: &rbc_db::Db,
+    running: &Running,
+    games: &[RatingGame],
+) -> Result<Vec<LedgerRow>> {
+    let (row, rows) = rows(running)?;
+    db.save_tournament_with_period(
+        &row,
+        &rows,
+        |period| crate::ratings::sides(period, games),
+        crate::ratings::rate,
+    )
+}
+
+fn rows(running: &Running) -> Result<(TournamentRow, Vec<StandingRow>)> {
     let row = TournamentRow {
         id: running.id.clone(),
         name: running.name.clone(),
@@ -39,13 +62,12 @@ pub fn save(db: &rbc_db::Db, running: &Running) -> Result<()> {
             sonneborn_berger: standing.sonneborn_berger,
         })
         .collect();
-    db.save_tournament(&row, &rows)
+    Ok((row, rows))
 }
 
-/// Load a tournament back, exactly as it was left.
-///
-/// If the process stopped while it was running, it comes back running: the
-/// games in flight were never recorded, so they are still in the queue.
+/// Load a tournament back, exactly as it was left: one stored running is
+/// still marked so, and the games in flight were never recorded, so they are
+/// still in the queue. Whether anything is playing it is the server's to say.
 pub fn load(db: &rbc_db::Db, id: &str) -> Result<Option<Running>> {
     let Some(row) = db.tournament(id)? else {
         return Ok(None);

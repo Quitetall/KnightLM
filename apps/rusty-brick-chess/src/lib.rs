@@ -25,7 +25,7 @@ mod vision;
 use axum::{
     Router,
     extract::DefaultBodyLimit,
-    routing::{any, get, post},
+    routing::{any, get, post, put},
 };
 use tower_http::services::{ServeDir, ServeFile};
 
@@ -257,6 +257,7 @@ pub fn router(state: api::AppState) -> Router {
             get(domain_api::list_matches).post(domain_api::create_match),
         )
         .route("/api/ai/ratings", get(domain_api::list_ratings))
+        .route("/api/ai/ratings/rebuild", post(domain_api::rebuild_ratings))
         .route("/api/ai/metrics", get(domain_api::list_metrics))
         .route(
             "/api/ai/tournaments",
@@ -266,6 +267,10 @@ pub fn router(state: api::AppState) -> Router {
         .route(
             "/api/ai/tournaments/{id}/pgn",
             get(domain_api::tournament_pgn),
+        )
+        .route(
+            "/api/ai/tournaments/{id}/budget",
+            put(domain_api::set_token_cap),
         )
         .route(
             "/api/ai/tournaments/{id}/{action}",

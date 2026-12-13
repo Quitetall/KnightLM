@@ -1,19 +1,23 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 
-// RBCUI-PLAY-10. Start real matches through the tournament UI, then play and
-// export every format against the isolated runner's deterministic provider.
-withBrowser(async ({ base, evaluate, click, setField, view, open }) => {
+// RBCUI-PLAY-10. Step a tournament by hand, then Run it to the end on the
+// server, for every format, against the isolated runner's deterministic
+// provider (every game is the fool's mate, so Black wins in four plies).
+withBrowser(async ({ base, evaluate, click, view, open }) => {
   const fixture = process.env.RBC_CDP_TOURNAMENT_FIXTURE === "1";
-  const get = async path => {
-    const response = await fetch(new URL("/api/ai/" + path, base));
-    assert.ok(response.ok, path + " returned " + response.status);
+  const api = async (path, body) => {
+    const response = await fetch(new URL("/api/ai/" + path, base), body === undefined ? {} : {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    assert.ok(response.ok, path + " returned " + response.status + ": " + await response.clone().text());
     return response.json();
   };
-  const rows = id => get("matches").then(matches => matches.filter(row => row.id.startsWith(id + "-r")));
+  const rows = id => api("matches").then(matches => matches.filter(row => row.id.startsWith(id + "-r")));
   const log = () => evaluate('document.querySelector(".tournament-log")?.textContent || ""');
-  const details = id => get("tournaments/" + id);
-  const competitors = ["Alpha", "Beta", "Gamma", "Delta"].map(name => "llm:fixture:" + name + ":v1");
+  const details = id => api("tournaments/" + id);
+  const models = ["Alpha", "Beta", "Gamma", "Delta"];
+  const competitor = model => "llm:fixture:" + model;
 
   await view("home");
   await open("workbench", "tournaments");
@@ -32,56 +36,55 @@ withBrowser(async ({ base, evaluate, click, setField, view, open }) => {
     await click(".tournament-" + name);
     await waitFor(async () => (await log()) !== before, name + " did not record an event");
   };
-  let previousName;
-  for (const [format, entrants, total] of [
-    ["double-round-robin", competitors, 12],
-    ...(fixture ? [["swiss", competitors.slice(0, 2), 3], ["knockout", competitors, 3]] : []),
+  const choose = async name => {
+    await waitFor(() => evaluate(`[...document.querySelectorAll(".tournament-row")].some(row => row.textContent.includes(${JSON.stringify(name)}))`),
+      "the tournament is not listed: " + name);
+    await evaluate(`[...document.querySelectorAll(".tournament-row")].find(row => row.textContent.includes(${JSON.stringify(name)})).click()`);
+    await waitFor(() => evaluate(`document.querySelector(".tournament-row.active")?.getAttribute("aria-pressed") === "true"
+      && document.querySelector(".tournament-row.active").textContent.includes(${JSON.stringify(name)})`), "could not select " + name);
+  };
+
+  for (const [format, field, total] of [
+    ["double-round-robin", models, 12],
+    ...(fixture ? [["swiss", models.slice(0, 2), 3], ["knockout", models, 3]] : []),
   ]) {
     const name = "Fixture " + format;
-    await setField(".tournament-name", name);
-    await setField(".tournament-format", format, "change");
-    await setField(".tournament-competitors", entrants.join(", "));
-    await click(".tournament-create");
-    await waitFor(() => evaluate(`document.querySelector(".tournament-row.active")?.textContent.includes(${JSON.stringify(name)})`),
-      "created tournament did not become active");
-    const id = (await get("tournaments")).find(row => row.name === name).id;
-    if (previousName) {
-      await evaluate(`[...document.querySelectorAll(".tournament-row")].find(button=>button.textContent.includes(${JSON.stringify(previousName)})).click()`);
-      await waitFor(() => evaluate(`document.querySelector(".tournament-row.active")?.textContent.includes(${JSON.stringify(previousName)})`), "could not select earlier tournament");
-      await evaluate(`[...document.querySelectorAll(".tournament-row")].find(button=>button.textContent.includes(${JSON.stringify(name)})).click()`);
-    }
-    previousName = name;
+    // The form offers only the models the runner has; four fixture seats on
+    // the default endpoint are made through the API, as structured seats.
+    const created = await api("tournaments", {
+      name, format, rounds: format === "swiss" ? 3 : undefined, concurrency: 8,
+      competitors: field.map(model => ({ provider: "fixture", model })),
+    });
+    assert.equal(created.status, "Paused", "a new tournament waits for Run");
+    const id = created.id;
+    await click(".tournament-refresh");
+    await choose(name);
     assert.deepEqual(await rows(id), []);
+
+    // Step: the first round's games start, by hand.
     await action("step");
     const started = await rows(id);
-    assert.equal(started.length, Math.floor(entrants.length / 2), "Step did not create matches");
+    assert.equal(started.length, Math.floor(field.length / 2), "Step did not create matches");
     for (const row of started) {
-      const game = await get("matches/" + row.id);
+      const game = await api("matches/" + row.id);
       assert.equal(game.moves.length, 0);
       assert.ok(game.legal_moves.includes("e4"), "match lacks a legal starting position");
       assert.equal(game.white.provider, "fixture");
       assert.equal(game.black.provider, "fixture");
-      assert.ok(entrants.includes("llm:fixture:" + game.white.model + ":v1"));
-      assert.ok(entrants.includes("llm:fixture:" + game.black.model + ":v1"));
+      assert.ok(field.includes(game.white.model) && field.includes(game.black.model));
     }
     await waitFor(() => evaluate(`document.querySelectorAll(".pairing").length === ${started.length}`), "pairings did not render");
-    await action("pause");
-    assert.equal((await get("tournaments")).find(row => row.id === id).status, "Paused");
-    await action("step");
-    assert.deepEqual(await rows(id), started, "paused Step modified the matches");
-    await action("resume");
-    assert.match(await log(), /resume: running/);
+    assert.match(await log(), new RegExp(started.length + " started"));
+
     if (fixture) {
-      let detail = await details(id);
-      for (let count = 1; detail.tournament.status !== "Finished" && count < 35; count++) {
-        await action("step");
-        detail = await details(id);
-      }
-      assert.equal(detail.tournament.status, "Finished", format + " never finished");
+      // Run: the server plays every round to the end on its own.
+      await action("resume");
+      await waitFor(async () => (await details(id)).tournament.status === "Finished", format + " never finished", 90000);
+      const detail = await details(id);
       assert.equal((await rows(id)).length, total, "duplicate or missing matches");
       const games = detail.tournament.schedule.rounds.flatMap(round => round.games);
       assert.equal(games.length, total);
-      const scores = new Map(entrants.map(entrant => [entrant, {wins:0, faced:[]}]));
+      const scores = new Map(field.map(model => [competitor(model), { wins: 0, faced: [] }]));
       for (const game of games) {
         assert.equal(game.outcome, "Black");
         scores.get(game.black).wins++;
@@ -94,8 +97,14 @@ withBrowser(async ({ base, evaluate, click, setField, view, open }) => {
         assert.equal(standing.wins, expected.wins);
         assert.equal(standing.buchholz, [...expected.faced].reduce((n, player) => n + scores.get(player).wins, 0));
       }
-      await waitFor(() => evaluate('document.querySelector(".pairings")?.textContent.includes("0-1")'), "result missing from pairing");
-      assert.match(await log(), /completed [12]/);
+      assert.ok(detail.matches.flat().every(game => game?.termination === "checkmate"), "every game has its match");
+      // Every round is listed, and every game says how it ended.
+      await waitFor(() => evaluate(`document.querySelectorAll(".tournament-round").length === ${detail.tournament.schedule.rounds.length}`
+        + ` && document.querySelectorAll(".pairing").length === ${total}`), "not every round is listed");
+      await waitFor(() => evaluate('document.querySelector(".pairings")?.textContent.includes("0-1 · By checkmate")'), "result missing from pairing");
+      assert.ok(await evaluate('document.querySelector(".tournament-status")?.textContent.includes("Finished")'), "status line");
+      assert.ok(await evaluate('document.querySelector(".tournament-resume").disabled && document.querySelector(".tournament-step").disabled'),
+        "a finished tournament offers neither Run nor Step");
     }
     await evaluate('window.tournamentFile = null');
     await click(".tournament-export");
@@ -104,6 +113,13 @@ withBrowser(async ({ base, evaluate, click, setField, view, open }) => {
     assert.ok(pgn.includes(`[Event "${name}"]`));
     if (fixture) assert.equal((pgn.match(/1\. f3 e5 2\. g4 Qh4# 0-1/g) || []).length, total);
     console.log(JSON.stringify({ format, started: started.map(row => row.id), completed: fixture ? total : null }));
+  }
+
+  // A pairing opens its game in Play.
+  if (fixture) {
+    await click(".pairing-open");
+    await view("play");
+    await waitFor(() => evaluate('document.querySelector("main").textContent.includes("Qh4")'), "the game did not open in Play");
   }
   console.log("AI_TOURNAMENT_PASS");
 }).catch(error => {

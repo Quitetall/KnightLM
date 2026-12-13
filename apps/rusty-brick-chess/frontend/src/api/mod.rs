@@ -16,6 +16,7 @@ mod repertoire;
 mod runtime;
 mod settings;
 mod studies;
+mod tournaments;
 mod you;
 
 /// One request to the server, read with `json`, `text` or `done`. Every
@@ -127,6 +128,7 @@ pub use repertoire::*;
 pub use runtime::*;
 pub use settings::*;
 pub use studies::*;
+pub use tournaments::*;
 pub use you::*;
 
 /// Percent-encodes one query value or path segment.
