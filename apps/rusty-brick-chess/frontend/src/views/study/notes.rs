@@ -6,6 +6,7 @@ use leptos::prelude::*;
 
 use super::{Page, notes_for, open_in, take_saved_notes};
 use crate::api;
+use crate::i18n;
 
 pub(super) fn column(page: Page) -> impl IntoView {
     let Page {
@@ -27,6 +28,7 @@ pub(super) fn column(page: Page) -> impl IntoView {
                     let chapter_save = chapter_id.clone();
                     let description = page.field(|study| study.description_md.clone());
                     let tags = page.field(|study| study.tags());
+                    let frozen = page.frozen(published);
                     view! {
                         <div class="notes-head">
                             <span>{move || t("study.notes")}</span>
@@ -38,7 +40,7 @@ pub(super) fn column(page: Page) -> impl IntoView {
                             </button>
                             <button
                                 class="notes-save"
-                                prop:disabled=published
+                                prop:disabled=frozen
                                 on:click={
                                     let study_id = study_id.clone();
                                     let chapter_save = chapter_save.clone();
@@ -51,7 +53,7 @@ pub(super) fn column(page: Page) -> impl IntoView {
                                             let result = api::update_chapter(&study_id, &chapter_save, None, Some(&text)).await;
                                             if result.is_ok() {
                                                 take_saved_notes(chapters, typed_notes, &chapter_save, text);
-                                                message.set("saved".to_string());
+                                                message.set(t("study.notes_saved").to_owned());
                                             }
                                             page.reload_after(study_id, result);
                                         });
@@ -75,7 +77,7 @@ pub(super) fn column(page: Page) -> impl IntoView {
                             view! {
                                 <textarea
                                     class="notes-editor"
-                                    prop:disabled=published
+                                    prop:disabled=frozen
                                     prop:value=move || notes_for(typed_notes, chapters, &shown)
                                     on:input=move |event| typed_notes.set(Some((typed.clone(), event_target_value(&event))))
                                 ></textarea>
@@ -87,7 +89,7 @@ pub(super) fn column(page: Page) -> impl IntoView {
                                 <textarea
                                     class="study-description"
                                     prop:value=move || description.get()
-                                    prop:disabled=published
+                                    prop:disabled=frozen
                                     on:change=move |event| {
                                         let description = event_target_value(&event);
                                         let id = open_id.get_untracked();
@@ -107,9 +109,9 @@ pub(super) fn column(page: Page) -> impl IntoView {
                                 {move || t("study.tags")}
                                 <input
                                     class="study-tags"
-                                    placeholder="opening, tactics"
+                                    placeholder=move || t("study.tags_placeholder")
                                     prop:value=move || tags.get().join(", ")
-                                    prop:disabled=published
+                                    prop:disabled=frozen
                                     on:change={
                                         let id = study_id.clone();
                                         move |event| {
@@ -134,7 +136,7 @@ pub(super) fn column(page: Page) -> impl IntoView {
                             </label>
                             <button
                                 class="study-publish"
-                                prop:disabled=published
+                                prop:disabled=frozen
                                 on:click=move |_| {
                                     let open = studies.with_untracked(|list| {
                                         open_in(list, open_id.get_untracked().as_deref())
@@ -147,7 +149,7 @@ pub(super) fn column(page: Page) -> impl IntoView {
                                     spawn_detached(async move {
                                         match api::publish_study(&id, version).await {
                                             Ok(published) => {
-                                                message.set(format!("published v{}", published.version));
+                                                message.set(i18n::tf(&page.ctx.settings.language.get_untracked(), "study.published_version", &[("version", published.version.to_string())]));
                                                 page.reload_studies();
                                             }
                                             Err(error) => message.set(error),

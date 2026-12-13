@@ -31,7 +31,7 @@ pub fn practice(
     start_fen: Signal<String>,
     variant: Signal<String>,
     notes: Notes,
-    on_done: Callback<(usize, usize)>,
+    on_done: Callback<(u32, u32, u32)>,
 ) -> impl IntoView {
     let t = move |key: &'static str| i18n::t(&language.get(), key);
     let steps =
@@ -45,6 +45,7 @@ pub fn practice(
     let tries = RwSignal::new((0usize, 0usize)); // (moves, missed first time)
     let missed_here = RwSignal::new(false);
     let hint = RwSignal::new(0u8); // 0 none, 1 piece, 2 the move
+    let hints_taken = RwSignal::new(0u32);
     // The move you last found and the study's comment on it, kept in view
     // until your next move.
     let found = RwSignal::new(None::<(String, String)>);
@@ -71,6 +72,7 @@ pub fn practice(
         tries.set((0, 0));
         missed_here.set(false);
         hint.set(0);
+        hints_taken.set(0);
         found.set(None);
         show(pos);
     };
@@ -113,7 +115,8 @@ pub fn practice(
                     if next >= total() || pos + 1 >= total() {
                         state.set(Guess::Done);
                         let (moves, missed) = tries.get_untracked();
-                        on_done.run((moves, missed));
+                        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+                        on_done.run((count(moves), count(missed), hints_taken.get_untracked()));
                     } else {
                         state.set(Guess::Waiting);
                     }
@@ -211,7 +214,11 @@ pub fn practice(
                 }}</p>
                 <div class="practice-buttons">
                     <button type="button" data-practice="hint" disabled=move || state.get() == Guess::Done
-                        on:click=move |_| { missed_here.set(true); hint.update(|h| *h = (*h + 1).min(2)); }>
+                        on:click=move |_| {
+                            missed_here.set(true);
+                            hint.update(|h| *h = (*h + 1).min(2));
+                            hints_taken.update(|n| *n += 1);
+                        }>
                         {move || t(if hint.get() == 0 { "puzzles.hint" } else { "study.show_move" })}
                     </button>
                     <button type="button" data-practice="restart" on:click=move |_| start()>{move || t("study.practice_restart")}</button>
