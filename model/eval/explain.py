@@ -11,6 +11,18 @@ without judgment and check each one. Claim types:
   move_check       a named move marked `+`/`#` or described as giving check really does
   capture_target   "captures the knight on e5": an enemy piece of that kind stands there
   material         "White has two rooks", "Black is up a pawn", "material is equal"
+  attack           "the bishop on g5 attacks the knight on f6": that piece reaches an enemy piece there
+  defend           "the pawn on e4 defends the knight on d5": that piece reaches a piece of its own side
+  pin              "the knight on f6 is pinned (to its king) (by the bishop on g5)": only pins to the king
+  loose_piece      "the knight on f6 is hanging / undefended / defended": hanging means attacked and undefended
+  line_legal       "Line: Nxe5 dxe5 Qxd8+ Kxd8": every move legal in turn, with its x, + and # right
+
+Attacks and defences are geometric, as in `knightlm position-facts`: a pinned piece still attacks.
+
+Line context. After a `Line:` sentence passes, "After <a move of that line>, ..." is checked on
+the board after that move, and "At the end of the line, ..." on the board after its last move
+(squares, material, attacks, defences, pins, loose pieces). Without a passing line, such a
+sentence is handled as before.
 
 Nothing here uses an engine or a model, and there is no composite: the result is a
 count of checkable claims and failed claims per type, plus a count of claims that
@@ -34,6 +46,11 @@ CLAIM_TYPES = (
     "move_check",
     "capture_target",
     "material",
+    "attack",
+    "defend",
+    "pin",
+    "loose_piece",
+    "line_legal",
 )
 UNCHECKED_REASONS = ("later_ply_or_hypothetical", "mate_not_verified", "move_not_legal", "check_without_named_move")
 PIECE_NAMES = {"king": "K", "queen": "Q", "rook": "R", "bishop": "B", "knight": "N", "pawn": "P"}
@@ -58,6 +75,16 @@ FILES = "abcdefgh"
 KNIGHT = ((1, 2), (2, 1), (-1, 2), (-2, 1), (1, -2), (2, -1), (-1, -2), (-2, -1))
 KING = ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1))
 ROOK_DIRS, BISHOP_DIRS = KING[:4], KING[4:]
+CASTLING_LOST = {"e1": "KQ", "e8": "kq", "h1": "K", "a1": "Q", "h8": "k", "a8": "q"}
+
+
+def on_board(f, r):
+    return FILES[f] + str(r + 1) if 0 <= f < 8 and 0 <= r < 8 else None
+
+
+def other(color):
+    return "b" if color == "w" else "w"
+
 
 PIECE_WORD = r"(king|queen|rook|bishop|knight|pawn)"
 SQUARE = r"[a-h][1-8]"
@@ -94,6 +121,33 @@ RE_HYPOTHETICAL = re.compile(
     r"threat\w*|opponent(?:'s)?)\b|\.\.\.|…",
     re.I,
 )
+PIECE_AT = rf"{COLOR}{PIECE_WORD}\s+(?:on|at)\s+({SQUARE})"
+RE_RELATION = re.compile(
+    rf"\b{PIECE_AT}\s+(?:also\s+|now\s+|still\s+)?(attacks|hits|is\s+attacking|defends|protects|guards|"
+    rf"is\s+defending|is\s+protecting|is\s+guarding)\s+([^.;:]*)",
+    re.I,
+)
+RE_TARGET = re.compile(rf"(?:the\s+)?{PIECE_AT}", re.I)
+RE_CLAUSE_END = re.compile(r",|\bbut\b|\bwhile\b|\bwhich\b|\bso\b|\bbecause\b", re.I)
+RE_PIN = re.compile(
+    rf"\b{PIECE_AT}\s+is\s+(?:now\s+|still\s+)?pinned\b"
+    r"(?!\s+(?:to|against)\s+(?:the\s+|its\s+|his\s+|her\s+)?(?:white\s+|black\s+)?(?:queen|rook|bishop|knight|pawn))"
+    r"(?:\s+(?:to|against)\s+(?:the\s+|its\s+)?(?:white\s+|black\s+)?king)?"
+    rf"(?:\s+by\s+(?:the\s+)?{PIECE_AT})?",
+    re.I,
+)
+RE_LOOSE = re.compile(
+    rf"\b{PIECE_AT}\s+(?:is|stands|remains|stays)\s+(?:now\s+|still\s+)?"
+    r"(hanging|loose|en\s+prise|undefended|unprotected|unguarded|not\s+defended|not\s+protected|defended|protected)\b",
+    re.I,
+)
+RE_LINE = re.compile(r"^\s*(?:(?:the|best|main|engine|its|a|one)\s+)*(?:line|continuation)\s*:\s*(.+?)\s*\.?\s*$", re.I)
+RE_AFTER = re.compile(r"^\s*after\s+(?:\d+\.+\s*)?(\S+?)\s*,\s*", re.I)
+RE_LINE_END = re.compile(r"^\s*at\s+the\s+end\s+of\s+(?:the|that|this)\s+line\s*,\s*", re.I)
+LINE_MOVE = re.compile(
+    r"^(?:(O-O-O|O-O|0-0-0|0-0)|([KQRBN])?([a-h])?([1-8])?(x)?([a-h][1-8])(?:=?([QRBN]))?)([+#])?[!?]*$"
+)
+MOVE_NUMBER = re.compile(r"^\d+\.+")
 RE_SENTENCES = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9(])|\n+")
 
 SAN_CASTLE = re.compile(r"(?<![\w-])(O-O-O|O-O|0-0-0|0-0)(?![\w-])([+#])?")
@@ -129,12 +183,102 @@ class Board:
                     self.pieces[FILES[col] + str(row + 1)] = ("w" if ch.isupper() else "b", ch.upper())
                     col += 1
         self.turn = fields[1]
+        self.castling = "" if fields[2] == "-" else fields[2]
         self.ep = None if fields[3] == "-" else fields[3]
 
     def copy(self):
         other = Board.__new__(Board)
-        other.pieces, other.turn, other.ep = dict(self.pieces), self.turn, self.ep
+        other.pieces, other.turn, other.ep, other.castling = dict(self.pieces), self.turn, self.ep, self.castling
         return other
+
+    def attacks_from(self, src):
+        """Squares the piece on `src` attacks: geometric, so a pinned piece still attacks."""
+        color, kind = self.pieces[src]
+        f0, r0 = FILES.index(src[0]), int(src[1]) - 1
+        out = set()
+        if kind == "P":
+            ahead = 1 if color == "w" else -1
+            out.update(s for s in (on_board(f0 - 1, r0 + ahead), on_board(f0 + 1, r0 + ahead)) if s)
+        elif kind in "NK":
+            out.update(s for df, dr in (KNIGHT if kind == "N" else KING) if (s := on_board(f0 + df, r0 + dr)))
+        else:
+            dirs = {"R": ROOK_DIRS, "B": BISHOP_DIRS, "Q": KING}[kind]
+            for df, dr in dirs:
+                step = 1
+                while s := on_board(f0 + df * step, r0 + dr * step):
+                    out.add(s)
+                    if s in self.pieces:
+                        break
+                    step += 1
+        return out
+
+    def king(self, color):
+        return next((sq for sq, p in self.pieces.items() if p == (color, "K")), None)
+
+    def in_check(self, color=None):
+        color = color or self.turn
+        king = self.king(color)
+        return king is not None and self.attacked(king, other(color))
+
+    def legal_moves(self):
+        """Every legal move for the side to move, in UCI (castling as the king's two-square move)."""
+        us, them = self.turn, other(self.turn)
+        moves = []
+        for src, (color, kind) in list(self.pieces.items()):
+            if color != us:
+                continue
+            if kind != "P":
+                moves += [src + t for t in self.attacks_from(src) if self.pieces.get(t, (them,))[0] == them]
+                continue
+            f0, r0 = FILES.index(src[0]), int(src[1]) - 1
+            ahead, start, last = (1, 1, 7) if us == "w" else (-1, 6, 0)
+            targets = []
+            one = on_board(f0, r0 + ahead)
+            if one and one not in self.pieces:
+                targets.append(one)
+                two = on_board(f0, r0 + 2 * ahead)
+                if r0 == start and two not in self.pieces:
+                    targets.append(two)
+            for t in self.attacks_from(src):
+                if self.pieces.get(t, (None,))[0] == them or t == self.ep:
+                    targets.append(t)
+            for t in targets:
+                moves += [src + t + p for p in "qrbn"] if int(t[1]) - 1 == last else [src + t]
+        home = "1" if us == "w" else "8"
+        if self.pieces.get("e" + home) == (us, "K") and not self.attacked("e" + home, them):
+            for right, rook, empty, path, dest in (("K", "h", "fg", "fg", "g"), ("Q", "a", "bcd", "dc", "c")):
+                if (
+                    (right if us == "w" else right.lower()) in self.castling
+                    and self.pieces.get(rook + home) == (us, "R")
+                    and all(f + home not in self.pieces for f in empty)
+                    and not any(self.attacked(f + home, them) for f in path)
+                ):
+                    moves.append("e" + home + dest + home)
+        return [m for m in moves if not self.after(m).in_check(us)]
+
+    def is_mate(self):
+        return self.in_check() and not self.legal_moves()
+
+    def pinners(self, square):
+        """Enemy pieces that pin the piece on `square` to its own king."""
+        color = self.pieces[square][0]
+        king = self.king(color)
+        if king is None or king == square:
+            return set()
+        without = self.copy()
+        del without.pieces[square]
+        return {
+            src
+            for src, (c, kind) in self.pieces.items()
+            if c != color and kind in "RBQ" and king in without.attacks_from(src) and king not in self.attacks_from(src)
+        }
+
+    def defended(self, square):
+        return self.attacked(square, self.pieces[square][0])
+
+    def hanging(self, square):
+        color, kind = self.pieces[square]
+        return kind != "K" and self.attacked(square, other(color)) and not self.defended(square)
 
     def attacked(self, square, by):
         file, rank = FILES.index(square[0]), int(square[1]) - 1
@@ -184,6 +328,10 @@ class Board:
             piece = (piece[0], uci[4].upper())
         nxt.pieces[dst] = piece
         nxt.turn = "b" if self.turn == "w" else "w"
+        lost = CASTLING_LOST.get(src, "") + CASTLING_LOST.get(dst, "")
+        nxt.castling = "".join(c for c in self.castling if c not in lost)
+        double = piece[1] == "P" and abs(int(src[1]) - int(dst[1])) == 2
+        nxt.ep = src[0] + str((int(src[1]) + int(dst[1])) // 2) if double else None
         return nxt
 
     def gives_check(self, uci):
@@ -422,10 +570,152 @@ def check_material(board, sentence, result):
         )
 
 
+def piece_is(board, color, piece_word, square):
+    have = board.pieces.get(square)
+    return have is not None and have[1] == PIECE_NAMES[piece_word] and (color is None or have[0] == color.lower()[0])
+
+
+def named(color, piece_word, square):
+    return f"{color.lower() + ' ' if color else ''}{piece_word.lower()} on {square.lower()}"
+
+
+def check_relations(board, sentence, result):
+    """Attack, defence, pin and loose-piece claims about `board`."""
+    for m in RE_RELATION.finditer(sentence):
+        color, piece_word, src, verb = m.group(1), m.group(2), m.group(3).lower(), m.group(4).lower()
+        kind = "attack" if verb.split()[-1] in ("attacks", "hits", "attacking") else "defend"
+        clause = RE_CLAUSE_END.split(m.group(5))[0]
+        for t in RE_TARGET.finditer(clause):
+            t_color, t_word, dst = t.group(1), t.group(2), t.group(3).lower()
+            text = f"{named(color, piece_word, src)} {verb} {named(t_color, t_word, dst)}"
+            if not piece_is(board, color, piece_word, src):
+                result.claim(kind, False, text, f"{src} holds {describe(board.pieces.get(src))}")
+                continue
+            if not piece_is(board, t_color, t_word, dst):
+                result.claim(kind, False, text, f"{dst} holds {describe(board.pieces.get(dst))}")
+                continue
+            same = board.pieces[src][0] == board.pieces[dst][0]
+            reaches = dst in board.attacks_from(src)
+            ok = reaches and same == (kind == "defend")
+            reason = "" if ok else ("it does not reach that square" if not reaches else "wrong side for that verb")
+            result.claim(kind, ok, text, reason)
+    for m in RE_PIN.finditer(sentence):
+        color, piece_word, square = m.group(1), m.group(2), m.group(3).lower()
+        text = m.group(0)
+        if not piece_is(board, color, piece_word, square):
+            result.claim("pin", False, text, f"{square} holds {describe(board.pieces.get(square))}")
+            continue
+        pinners = board.pinners(square)
+        if m.group(6):
+            by = m.group(6).lower()
+            ok = by in pinners and piece_is(board, m.group(4), m.group(5), by)
+        else:
+            ok = bool(pinners)
+        result.claim("pin", ok, text, "" if ok else f"pinned to its king by {sorted(pinners) or 'nothing'}")
+    for m in RE_LOOSE.finditer(sentence):
+        color, piece_word, square, state = (
+            m.group(1),
+            m.group(2),
+            m.group(3).lower(),
+            " ".join(m.group(4).lower().split()),
+        )
+        text = m.group(0)
+        if not piece_is(board, color, piece_word, square):
+            result.claim("loose_piece", False, text, f"{square} holds {describe(board.pieces.get(square))}")
+            continue
+        if state in ("defended", "protected"):
+            ok = board.defended(square)
+        elif state in ("undefended", "unprotected", "unguarded", "not defended", "not protected"):
+            ok = not board.defended(square)
+        else:
+            ok = board.hanging(square)
+        attacked = board.attacked(square, other(board.pieces[square][0]))
+        reason = "" if ok else f"defended: {board.defended(square)}, attacked: {attacked}"
+        result.claim("loose_piece", ok, text, reason)
+
+
+def line_token(text):
+    """A move token in a stated line, as `resolve` reads it; None if it is not one."""
+    text = MOVE_NUMBER.sub("", text.strip().rstrip(".,;"))
+    if not text:
+        return None
+    if UCI_TOKEN.fullmatch(text):
+        return {"kind": "uci", "uci": text, "suffix": None}
+    m = LINE_MOVE.fullmatch(text)
+    if not m:
+        return None
+    if m.group(1):
+        return {"kind": "castle", "short": m.group(1).count("-") == 1, "suffix": m.group(8)}
+    return {
+        "kind": "san",
+        "piece": m.group(2) or "P",
+        "file": m.group(3),
+        "rank": m.group(4),
+        "capture": bool(m.group(5)),
+        "dest": m.group(6),
+        "promo": m.group(7),
+        "suffix": m.group(8),
+    }
+
+
+def bare(text):
+    return MOVE_NUMBER.sub("", text.strip().rstrip(".,;")).rstrip("+#!?")
+
+
+def check_line(board, text, result):
+    """One `line_legal` claim. Returns [(move text, board after it)] when the line holds, else None."""
+    plies, current, reason = [], board, ""
+    for word in text.split():
+        if not MOVE_NUMBER.sub("", word.strip(".")):
+            continue  # a bare move number such as "12." or "12..."
+        token = line_token(word)
+        if token is None:
+            reason = f"{word!r} is not a move"
+            break
+        if token["kind"] == "uci":
+            candidates = [token["uci"]] if token["uci"] in current.legal_moves() else []
+        else:
+            candidates = resolve(current, current.legal_moves(), token)
+        if len(candidates) != 1:
+            reason = f"{word} is {'ambiguous' if candidates else 'not legal'} at move {len(plies) + 1}"
+            break
+        mv = candidates[0]
+        if token.get("capture") and not current.is_capture(mv):
+            reason = f"{word} captures nothing"
+            break
+        nxt = current.after(mv)
+        if token.get("suffix") and not nxt.in_check():
+            reason = f"{word} does not give check"
+            break
+        if token.get("suffix") == "#" and not nxt.is_mate():
+            reason = f"{word} is not mate"
+            break
+        plies.append((bare(word), nxt))
+        current = nxt
+    ok = not reason and bool(plies)
+    result.claim("line_legal", ok, text, reason or ("" if plies else "no moves"))
+    return plies if ok else None
+
+
+def check_on(board, text, result, label):
+    """Position claims about a line's board; failures are labelled with where they were checked."""
+    before = len(result.failures)
+    check_squares(board, text, result)
+    check_material(board, text, result)
+    check_relations(board, text, result)
+    for failure in result.failures[before:]:
+        failure["claim"] = f"{label}: {failure['claim']}"
+
+
 def check_sentence(board, legal_moves, sentence, move, result):
     check_squares(board, sentence, result)
     check_material(board, sentence, result)
     hypothetical = bool(RE_HYPOTHETICAL.search(sentence))
+    if hypothetical:
+        if RE_RELATION.search(sentence) or RE_PIN.search(sentence) or RE_LOOSE.search(sentence):
+            result.skip("later_ply_or_hypothetical")
+    else:
+        check_relations(board, sentence, result)
     for m in RE_CAPTURE.finditer(sentence):
         if hypothetical:
             result.skip("later_ply_or_hypothetical")
@@ -473,7 +763,19 @@ def check_explanation(fen, legal_moves, text, move=None):
     board = Board(fen)
     legal = set(legal_moves)
     result = Result()
+    line = None  # [(move text, board after it)] of the last stated line that held
     for sentence in split_sentences(text or ""):
+        if m := RE_LINE.match(sentence):
+            line = check_line(board, m.group(1), result)
+            continue
+        if line and (m := RE_AFTER.match(sentence)):
+            at = next((b for san, b in line if san == bare(m.group(1))), None)
+            if at is not None:
+                check_on(at, sentence[m.end() :], result, f"after {m.group(1)}")
+                continue
+        if line and (m := RE_LINE_END.match(sentence)):
+            check_on(line[-1][1], sentence[m.end() :], result, "end of line")
+            continue
         check_sentence(board, legal, sentence, move, result)
     return result.as_dict()
 
