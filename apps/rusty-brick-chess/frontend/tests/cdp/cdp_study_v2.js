@@ -115,6 +115,10 @@ withBrowser(async ({ command, evaluate, click, setField, view, open, clickSquare
   await click(".study-publish");
   await waitFor(() => evaluate('document.querySelector(".chapter-add")?.disabled === true'), "the study did not publish");
   await waitFor(() => evaluate('!!document.querySelector(\'.study-board-slot [data-square="d2"]\')'), "the board did not come back after publishing");
+  // The board keeps the position last picked in the moves (after 1. e4, Black
+  // to move): go to the end of the line, where White's d4 is a legal move.
+  await click('.move-san[data-move-index="3"]');
+  await waitFor(() => evaluate('document.querySelector(".study-board-slot .fen-line code")?.textContent.includes(" w ")'), "the board did not go to the end of the line");
   await play(".study-board-slot", "d2", "d4");
   await waitFor(() => evaluate('!!document.querySelector(".study-refusal .study-refusal-copy")'), "the refused move offered no Copy");
   assert.deepEqual((await content()).moves, ["e4", "e5", "Nf3", "Nc6"], "the published board took a move");
