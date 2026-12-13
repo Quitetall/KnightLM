@@ -76,8 +76,7 @@ async fn a_rebinding_host_does_not_read_the_mcp_token() {
         "[::1]:8090",
         "192.168.1.5:8090",
     ] {
-        let (status, _, body) =
-            send(&state, "GET", "/api/mcp/config", &[("host", host)], "").await;
+        let (status, _, body) = send(&state, "GET", "/api/mcp/config", &[("host", host)], "").await;
         assert_eq!(status, StatusCode::OK, "{host}: {body}");
     }
 }
@@ -165,7 +164,11 @@ async fn power_granting_routes_answer_only_the_apps_pages() {
         &state,
         "PUT",
         "/api/mcp/scopes",
-        &[json, ("origin", "http://localhost:8090"), ("host", "localhost:8090")],
+        &[
+            json,
+            ("origin", "http://localhost:8090"),
+            ("host", "localhost:8090"),
+        ],
         &scopes,
     )
     .await;

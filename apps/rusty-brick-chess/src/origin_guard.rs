@@ -116,10 +116,9 @@ fn grants_power(request: &Request) -> bool {
         Method::POST => {
             path == "/api/mcp/rotate"
                 || path.strip_prefix("/api/ai/approvals/").is_some_and(|rest| {
-                    rest.split_once('/')
-                        .is_some_and(|(id, action)| {
-                            !id.is_empty() && matches!(action, "approve" | "deny")
-                        })
+                    rest.split_once('/').is_some_and(|(id, action)| {
+                        !id.is_empty() && matches!(action, "approve" | "deny")
+                    })
                 })
         }
         _ => false,
@@ -130,7 +129,9 @@ fn refuse(reason: &str) -> Response {
     Response::builder()
         .status(StatusCode::FORBIDDEN)
         .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(serde_json::json!({ "error": reason }).to_string()))
+        .body(Body::from(
+            serde_json::json!({ "error": reason }).to_string(),
+        ))
         .expect("static response")
 }
 
