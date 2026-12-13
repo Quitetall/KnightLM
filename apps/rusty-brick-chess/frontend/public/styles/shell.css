@@ -759,6 +759,29 @@ kbd {
 .diff-board { border-top: 1px solid var(--line); padding-top: .35rem; }
 .diff-board p { margin: 0; }
 .diff-board-changes { padding-left: .9rem !important; font-size: .85rem; color: var(--ink-2); }
+/* The page around them: the study list beside the result, rows that open a chapter. */
+.compare-view { display: grid; grid-template-columns: minmax(0, 16rem) minmax(0, 1fr); gap: .8rem; align-items: start; min-width: 0; }
+@media (max-width: 760px) { .compare-view { grid-template-columns: minmax(0, 1fr); } }
+.compare-rows, .diff-rows, .diff-study-fields { list-style: none; margin: 0; padding: 0; display: grid; gap: .25rem; }
+.compare-row { display: flex; align-items: center; gap: .35rem; font-size: .85rem; }
+.compare-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compare-run { margin-top: .6rem; }
+.filter-row, .scope-chip-row { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-bottom: .6rem; }
+.filter-row .filter-button.selected { background: var(--raised); border-color: var(--line-strong); color: var(--ink); }
+.scope-chip { font-size: .78rem; background: var(--sunk); border: 1px solid var(--line); border-radius: 999px; padding: .15rem .6rem; }
+.compare-empty, .compare-summary { margin: 0 0 .6rem; color: var(--ink-2); }
+.diff-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; padding: .35rem .5rem; border: 1px solid transparent; border-radius: var(--radius-s); cursor: pointer; }
+.diff-row:hover { background: var(--raised); }
+.diff-row.focused { background: var(--raised); border-color: var(--line-strong); color: var(--ink); }
+.diff-change { font-size: .72rem; color: var(--muted); }
+.diff-row.added .diff-change { color: var(--good); }
+.diff-row.removed .diff-change { color: var(--bad); }
+.diff-title { flex: 1; min-width: 0; }
+.diff-detail { font-size: .78rem; color: var(--muted); }
+.progress-badge { font-size: .7rem; background: var(--act); color: var(--act-ink); border-radius: 999px; padding: .05rem .45rem; }
+.compare-boards { display: flex; flex-wrap: wrap; gap: .8rem; margin-top: .8rem; }
+.compare-side { flex: 1 1 16rem; min-width: 0; }
+.ply-nav { flex: 1 1 100%; display: flex; align-items: center; gap: .5rem; font-size: .85rem; color: var(--ink-2); }
 
 /* ---- Text mode: the Analysis board as text. ---- */
 .main > .text-mode {
