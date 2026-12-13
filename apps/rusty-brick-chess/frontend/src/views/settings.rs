@@ -118,6 +118,13 @@ pub fn settings(ctx: AppState) -> impl IntoView {
     let new_provider_url = RwSignal::new(String::new());
     let new_provider_key = RwSignal::new(String::new());
     let local_endpoints = RwSignal::new(Vec::<api::LocalEndpoint>::new());
+    // The one row being edited, its fields, and the server's answer to a save.
+    let editing = RwSignal::new(None::<String>);
+    let edit_label = RwSignal::new(String::new());
+    let edit_url = RwSignal::new(String::new());
+    let edit_key = RwSignal::new(String::new());
+    let edit_clear_key = RwSignal::new(false);
+    let edit_status = RwSignal::new(String::new());
 
     // Asked again after every write, so two lists can be on their way at once.
     let providers_load = Latest::new();
@@ -137,15 +144,66 @@ pub fn settings(ctx: AppState) -> impl IntoView {
     load_providers();
 
     let scan_local = move || {
-        provider_status.set("scanning…".to_string());
+        provider_status.set(i18n::t(&language.get_untracked(), "settings.scanning").to_string());
         tasks.spawn(async move {
             match api::scan_local_providers().await {
                 Ok(found) => {
                     let responding = found.iter().filter(|endpoint| endpoint.responding).count();
                     local_endpoints.set(found);
-                    provider_status.set(format!("{responding} local endpoint(s) answered"));
+                    provider_status.set(i18n::tn(
+                        &language.get_untracked(),
+                        responding,
+                        "settings.endpoints_answered_one",
+                        "settings.endpoints_answered_many",
+                        &[],
+                    ));
                 }
                 Err(error) => provider_status.set(error),
+            }
+        });
+    };
+
+    let start_edit = move |provider: &api::Provider| {
+        edit_label.set(provider.label.clone());
+        edit_url.set(provider.base_url.clone());
+        edit_key.set(provider.key_ref.clone().unwrap_or_default());
+        edit_clear_key.set(false);
+        edit_status.set(String::new());
+        editing.set(Some(provider.id.clone()));
+        let id = provider.id.clone();
+        focus_soon(move || {
+            document()
+                .query_selector(&format!("[data-provider='{id}'] .provider-edit-label"))
+                .ok()
+                .flatten()
+        });
+    };
+    let save_edit = move |id: String| {
+        let edit = api::EditProvider {
+            label: Some(edit_label.get_untracked()),
+            base_url: Some(edit_url.get_untracked()),
+            // An emptied field clears the reference, as the checkbox does.
+            key_ref: Some(
+                (!edit_clear_key.get_untracked())
+                    .then(|| edit_key.get_untracked())
+                    .filter(|key| !key.trim().is_empty()),
+            ),
+        };
+        // Outlives the view: a write is finished even if the view closes.
+        spawn_detached(async move {
+            match api::edit_provider(&id, &edit).await {
+                Ok(_) => {
+                    editing.set(None);
+                    provider_status.set(String::new());
+                    load_providers();
+                    focus_soon(move || {
+                        document()
+                            .query_selector(&format!("[data-provider='{id}'] .provider-edit"))
+                            .ok()
+                            .flatten()
+                    });
+                }
+                Err(error) => edit_status.set(error),
             }
         });
     };
@@ -154,7 +212,7 @@ pub fn settings(ctx: AppState) -> impl IntoView {
         <section class="panel">
             <div class="panel-head">
                 <h2>{move || i18n::t(&language.get(), "settings.title")}</h2>
-                <span class="muted">{move || format!("Puzzle rating {}", puzzle_rating.get())}</span>
+                <span class="muted">{move || i18n::tf(&language.get(), "settings.puzzle_rating", &[("rating", puzzle_rating.get().to_string())])}</span>
             </div>
             <div class="settings-form">
                 <section class="settings-card general">
@@ -211,7 +269,7 @@ pub fn settings(ctx: AppState) -> impl IntoView {
                                         <option value=theme>{move || i18n::t(&language.get(), key)}</option>
                                     })
                                     .collect_view()}
-                                <option value="custom">"Custom"</option>
+                                <option value="custom">{move || i18n::t(&language.get(), "settings.custom")}</option>
                             </select>
                         </label>
                         <label>
@@ -276,7 +334,7 @@ pub fn settings(ctx: AppState) -> impl IntoView {
                     <div class="piece-upload">
                         <input
                             type="text"
-                            placeholder="set name (a-z, 0-9, -)"
+                            placeholder=move || i18n::t(&language.get(), "settings.piece_set_name")
                             prop:value=move || piece_set_name.get()
                             on:input=move |ev| piece_set_name.set(event_target_value(&ev))
                         />
@@ -368,8 +426,8 @@ pub fn settings(ctx: AppState) -> impl IntoView {
                                 <option value="sfx">"SFX"</option>
                                 <option value="piano">"Piano"</option>
                                 <option value="nes">"NES"</option>
-                                <option value="futuristic">"Futuristic"</option>
-                                <option value="custom">"Custom"</option>
+                                <option value="futuristic">{move || i18n::t(&language.get(), "settings.sound_futuristic")}</option>
+                                <option value="custom">{move || i18n::t(&language.get(), "settings.custom")}</option>
                             </select>
                         </label>
                         <label>
@@ -543,7 +601,7 @@ pub fn settings(ctx: AppState) -> impl IntoView {
                         };
                         let test = engine_test.get();
                         Some(view! {
-                            <div class="engine-dialog" role="dialog" aria-label=format!("Engine: {}", entry.name)
+                            <div class="engine-dialog" role="dialog" aria-label=i18n::tf(&language.get_untracked(), "settings.engine_named", &[("name", entry.name.clone())])
                                 node_ref=engine_dialog_ref
                                 on:keydown=move |event| {
                                     if event.key() == "Escape" {
@@ -552,7 +610,7 @@ pub fn settings(ctx: AppState) -> impl IntoView {
                                     }
                                 }>
                                 <div class="panel-head">
-                                    <h2>{format!("Engine: {}", entry.name)}</h2>
+                                    <h2>{i18n::tf(&language.get_untracked(), "settings.engine_named", &[("name", entry.name.clone())])}</h2>
                                     <button on:click=move |_| close_engine_dialog()>{move || i18n::t(&language.get(), "common.close")}</button>
                                 </div>
                                 <div class="engine-fields">
@@ -593,9 +651,9 @@ pub fn settings(ctx: AppState) -> impl IntoView {
                                     {option("Hash", i18n::t(&language.get(), "settings.hash_mb"), true)}
                                     {option("Threads", i18n::t(&language.get(), "settings.threads_label"), true)}
                                     {option("MultiPV", i18n::t(&language.get(), "settings.multipv"), true)}
-                                    {option("Skill Level", "Skill level", true)}
+                                    {option("Skill Level", i18n::t(&language.get(), "settings.skill_level"), true)}
                                     {option("UCI_Elo", "UCI Elo", true)}
-                                    {option("SyzygyPath", "Syzygy path", false)}
+                                    {option("SyzygyPath", i18n::t(&language.get(), "settings.syzygy_path"), false)}
                                 </div>
                                 <div class="muted">
                                     {move || i18n::t(&language.get(), "settings.engine_options_hint")}
@@ -617,11 +675,11 @@ pub fn settings(ctx: AppState) -> impl IntoView {
                                             {if info.ok {
                                                 format!("{} — {}", info.name, info.author)
                                             } else {
-                                                format!("could not start engine: {}", info.error.unwrap_or_default())
+                                                i18n::tf(&language.get_untracked(), "settings.engine_failed", &[("error", info.error.unwrap_or_default())])
                                             }}
                                         </div>
                                         <div class="muted">
-                                            {format!("{} UCI option(s)", info.options.len())}
+                                            {i18n::tn(&language.get_untracked(), info.options.len(), "settings.uci_options_one", "settings.uci_options_many", &[])}
                                         </div>
                                     </div>
                                 })}
@@ -665,9 +723,9 @@ pub fn settings(ctx: AppState) -> impl IntoView {
                                             <span class="status">
                                                 {move || {
                                                     if vision.get().map(|v| v.installed).unwrap_or(false) {
-                                                        "installed".to_owned()
+                                                        i18n::t(&language.get(), "settings.installed")
                                                     } else {
-                                                        "not installed".to_owned()
+                                                        i18n::t(&language.get(), "settings.not_installed")
                                                     }
                                                 }}
                                             </span>
@@ -773,15 +831,19 @@ pub fn settings(ctx: AppState) -> impl IntoView {
                     </div>
                     <ul class="provider-list">
                         {move || providers.get().into_iter().map(|provider| {
+                            let language_now = language.get_untracked();
                             let id_remove = provider.id.clone();
                             let id_test = provider.id.clone();
                             let id_models = provider.id.clone();
+                            let id_save = provider.id.clone();
+                            let editing_this = editing.get().as_deref() == Some(provider.id.as_str());
+                            let for_edit = provider.clone();
                             let key_state = if provider.key_ref.is_none() {
-                                i18n::t(&language.get_untracked(), "settings.no_key").to_string()
+                                i18n::t(&language_now, "settings.no_key").to_string()
                             } else if provider.key_resolves {
-                                format!("key ok ({})", provider.key_source)
+                                i18n::tf(&language_now, "settings.key_ok", &[("source", provider.key_source.clone())])
                             } else {
-                                format!("key unresolved ({})", provider.key_source)
+                                i18n::tf(&language_now, "settings.key_unresolved", &[("source", provider.key_source.clone())])
                             };
                             let model_count = provider.models.len();
                             view! {
@@ -792,7 +854,7 @@ pub fn settings(ctx: AppState) -> impl IntoView {
                                     </div>
                                     <div class="provider-meta">
                                         <span class="provider-key muted">{key_state}</span>
-                                        <span class="provider-models muted">{format!("{model_count} model(s)")}</span>
+                                        <span class="provider-models muted">{i18n::tn(&language_now, model_count, "settings.models_one", "settings.models_many", &[])}</span>
                                     </div>
                                     <div class="row-btns">
                                         <button class="provider-test" on:click=move |_| {
@@ -802,9 +864,15 @@ pub fn settings(ctx: AppState) -> impl IntoView {
                                             spawn_detached(async move {
                                                 match api::test_provider(&id).await {
                                                     Ok(test) => provider_status.set(match test.error {
-                                                        None => format!("ok: {} model(s) in {} ms", test.models, test.latency_ms),
+                                                        None => i18n::tf(&language.get_untracked(), "settings.provider_ok", &[
+                                                            ("models", test.models.to_string()),
+                                                            ("ms", test.latency_ms.to_string()),
+                                                        ]),
                                                         // A typed error: a stable code and a sentence.
-                                                        Some(error) => format!("failed ({}): {}", error.code, error.message),
+                                                        Some(error) => i18n::tf(&language.get_untracked(), "settings.provider_failed", &[
+                                                            ("code", error.code),
+                                                            ("message", error.message),
+                                                        ]),
                                                     }),
                                                     Err(error) => provider_status.set(error),
                                                 }
@@ -819,7 +887,55 @@ pub fn settings(ctx: AppState) -> impl IntoView {
                                             let id = id_remove.clone();
                                             provider_write(async move { api::delete_provider(&id).await }, provider_status, load_providers);
                                         }>{move || i18n::t(&language.get(), "common.delete")}</button>
+                                        <button class="provider-edit" aria-expanded=editing_this.to_string() on:click=move |_| {
+                                            if editing.get_untracked().as_deref() == Some(for_edit.id.as_str()) {
+                                                editing.set(None);
+                                            } else {
+                                                start_edit(&for_edit);
+                                            }
+                                        }>{move || i18n::t(&language.get(), "settings.edit_provider")}</button>
                                     </div>
+                                    {editing_this.then(|| {
+                                        let id_save = id_save.clone();
+                                        view! {
+                                            <div class="provider-edit-form">
+                                                <label>
+                                                    {move || i18n::t(&language.get(), "settings.provider_label")}
+                                                    <input class="provider-edit-label" type="text"
+                                                        prop:value=move || edit_label.get()
+                                                        on:input=move |ev| edit_label.set(event_target_value(&ev)) />
+                                                </label>
+                                                <label>
+                                                    {move || i18n::t(&language.get(), "settings.base_url")}
+                                                    <input class="provider-edit-url" type="text"
+                                                        prop:value=move || edit_url.get()
+                                                        on:input=move |ev| edit_url.set(event_target_value(&ev)) />
+                                                </label>
+                                                <label>
+                                                    {move || i18n::t(&language.get(), "settings.key_ref")}
+                                                    <input class="provider-edit-key" type="text"
+                                                        prop:value=move || edit_key.get()
+                                                        prop:disabled=move || edit_clear_key.get()
+                                                        on:input=move |ev| edit_key.set(event_target_value(&ev)) />
+                                                </label>
+                                                <label class="checkline">
+                                                    <input class="provider-edit-clear" type="checkbox"
+                                                        prop:checked=move || edit_clear_key.get()
+                                                        on:change=move |ev| edit_clear_key.set(event_target_checked(&ev)) />
+                                                    {move || i18n::t(&language.get(), "settings.clear_key")}
+                                                </label>
+                                                <div class="row-btns">
+                                                    <button class="provider-edit-save" on:click=move |_| save_edit(id_save.clone())>
+                                                        {move || i18n::t(&language.get(), "common.save")}
+                                                    </button>
+                                                    <button class="provider-edit-cancel" on:click=move |_| editing.set(None)>
+                                                        {move || i18n::t(&language.get(), "common.cancel")}
+                                                    </button>
+                                                </div>
+                                                <div class="status provider-edit-status" role="status">{move || edit_status.get()}</div>
+                                            </div>
+                                        }
+                                    })}
                                     <div class="provider-model-list muted">
                                         {provider.models.iter().map(|model| {
                                             let caps = format!(
@@ -896,11 +1012,134 @@ pub fn settings(ctx: AppState) -> impl IntoView {
                         }).collect_view()}
                     </ul>
                     <div class="status">{move || provider_status.get()}</div>
-                    <div class="status">{move || if provider_busy.get() > 0 { "testing…" } else { "" }}</div>
+                    <div class="status">{move || if provider_busy.get() > 0 { i18n::t(&language.get(), "settings.testing") } else { "" }}</div>
                 </div>
+                {mcp_settings(language, tasks)}
         </section>
     }
     .into_any()
+}
+
+/// The scopes MCP may be allowed to take without asking, in the order Settings
+/// lists them, with the label of each.
+const MCP_SCOPES: [(&str, &str); 3] = [
+    ("board-write", "settings.mcp_scope_board"),
+    ("study-content", "settings.mcp_scope_study"),
+    ("destructive", "settings.mcp_scope_destructive"),
+];
+
+/// How an agent connects over MCP, the token it needs, and what it may do
+/// without asking. Takes the page's `tasks`: it is drawn inside the page.
+fn mcp_settings(language: RwSignal<String>, tasks: Tasks) -> impl IntoView {
+    let config = RwSignal::new(None::<api::McpConfig>);
+    let status = RwSignal::new(String::new());
+    let show_token = RwSignal::new(false);
+    let tr = move |key: &'static str| i18n::t(&language.get(), key);
+    let load = move || {
+        tasks.spawn(async move {
+            match api::mcp_config().await {
+                Ok(loaded) => config.set(Some(loaded)),
+                Err(error) => status.set(error),
+            }
+        });
+    };
+    load();
+    let rotate = move |_| {
+        // Outlives the view: a write is finished even if the view closes.
+        spawn_detached(async move {
+            match api::rotate_mcp_token().await {
+                Ok(token) => {
+                    config.update(|config| {
+                        if let Some(config) = config {
+                            config.token = token;
+                        }
+                    });
+                    status.set(
+                        i18n::t(&language.get_untracked(), "settings.mcp_rotated").to_string(),
+                    );
+                }
+                Err(error) => status.set(error),
+            }
+        });
+    };
+    let set_scope = move |scope: &'static str, on: bool| {
+        let mut scopes: Vec<String> = config
+            .get_untracked()
+            .map(|config| config.auto_approve.iter().map(|s| s.to_string()).collect())
+            .unwrap_or_default();
+        scopes.retain(|name| name != scope);
+        if on {
+            scopes.push(scope.to_owned());
+        }
+        spawn_detached(async move {
+            match api::set_mcp_scopes(scopes).await {
+                Ok(_) => {
+                    status.set(i18n::t(&language.get_untracked(), "settings.mcp_saved").to_string())
+                }
+                // The server names what it refused; the boxes show what is stored.
+                Err(error) => status.set(error),
+            }
+            load();
+        });
+    };
+    let granted = move |scope: &str| {
+        config.with(|config| {
+            config
+                .as_ref()
+                .is_some_and(|config| config.auto_approve.iter().any(|s| s.as_str() == scope))
+        })
+    };
+    view! {
+        <div class="settings-mcp">
+            <h3>{move || tr("settings.mcp")}</h3>
+            <div class="muted">{move || tr("settings.mcp_hint")}</div>
+            <label>
+                {move || tr("settings.mcp_http")}
+                <input class="mcp-http" type="text" readonly
+                    prop:value=move || config.with(|c| c.as_ref().map(|c| c.http.clone()).unwrap_or_default()) />
+            </label>
+            {move || match config.with(|c| c.as_ref().map(|c| c.stdio.clone())) {
+                None => ().into_any(),
+                Some(Some(command)) => view! {
+                    <label>
+                        {move || tr("settings.mcp_stdio")}
+                        <input class="mcp-stdio" type="text" readonly prop:value=command />
+                    </label>
+                }.into_any(),
+                Some(None) => view! {
+                    <div class="muted mcp-desktop">{move || tr("settings.mcp_desktop")}</div>
+                }.into_any(),
+            }}
+            <label>
+                {move || tr("settings.mcp_token")}
+                <span class="row-btns">
+                    <input class="mcp-token" readonly
+                        type=move || if show_token.get() { "text" } else { "password" }
+                        prop:value=move || config.with(|c| c.as_ref().map(|c| c.token.clone()).unwrap_or_default()) />
+                    <button class="mcp-token-show" aria-pressed=move || show_token.get().to_string()
+                        on:click=move |_| show_token.update(|shown| *shown = !*shown)>
+                        {move || if show_token.get() { tr("settings.mcp_hide") } else { tr("settings.mcp_show") }}
+                    </button>
+                    <button class="mcp-rotate" on:click=rotate>{move || tr("settings.mcp_rotate")}</button>
+                </span>
+            </label>
+            <fieldset class="mcp-scopes">
+                <legend>{move || tr("settings.mcp_scopes")}</legend>
+                {MCP_SCOPES
+                    .into_iter()
+                    .map(|(scope, label)| view! {
+                        <label class="checkline">
+                            <input class="mcp-scope" type="checkbox" data-scope=scope
+                                prop:checked=move || granted(scope)
+                                on:change=move |ev| set_scope(scope, event_target_checked(&ev)) />
+                            {move || tr(label)}
+                        </label>
+                    })
+                    .collect_view()}
+            </fieldset>
+            <div class="status mcp-status" role="status">{move || status.get()}</div>
+        </div>
+    }
 }
 
 /// The engine row the dialog shows after row `removed` goes: the same engine,
