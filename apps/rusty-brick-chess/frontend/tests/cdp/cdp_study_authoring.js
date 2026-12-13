@@ -59,6 +59,8 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, view, open }
   await renameCopy("Variations", "Enter");
   await waitFor(async () => (await chapters()).some(chapter => chapter.id === duplicate.id && chapter.title === "Variations"), "the new name was not saved");
   await command("Page.reload");
+  // Page.reload answers before the app is back: wait for the reloaded page to mount.
+  await waitFor(() => evaluate('performance.getEntriesByType("navigation")[0]?.type === "reload" && !!document.querySelector("main")?.dataset.view && !!document.querySelector(\'[data-destination="train"]\')'), "the app did not come back after a reload");
   await open("train", "study");
   await waitFor(() => evaluate(`(() => {
     const row = [...document.querySelectorAll(".study-row")].find(row => row.textContent.includes("Parity study"));
