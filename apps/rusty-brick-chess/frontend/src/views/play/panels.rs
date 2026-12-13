@@ -8,6 +8,7 @@ use super::seats::*;
 use crate::ai_api::MatchAction;
 use crate::board::Board;
 use crate::i18n;
+use crate::latest::spawn_detached;
 
 /// The scoresheet: numbered rows, each move a button that shows its position.
 /// A move with reasoning kept for it is marked.
@@ -182,6 +183,10 @@ pub(super) fn game_panel(play: Play, payload: MatchView) -> impl IntoView {
                     <button type="button" class="btn match-model-move" hidden=move || play.busy.get()
                         on:click=move |_| play.ask_move()>{t("play.ask_move")}</button>
                 })}
+                {(has_model && !tournament).then(|| view! {
+                    <button type="button" class="btn match-stop" hidden=move || !play.busy.get() && !play.waiting_elsewhere.get()
+                        on:click=move |_| stop(play)>{t("play.stop")}</button>
+                })}
                 {(!watching && !competitive && !tournament).then(|| view! {
                     <button type="button" class="btn match-takeback"
                         disabled=move || play.busy.get() || plies == 0
@@ -218,6 +223,19 @@ pub(super) fn game_panel(play: Play, payload: MatchView) -> impl IntoView {
             </button>
         </div>
     }
+}
+
+/// Stop the model call the game waits on. The call itself answers with what
+/// it played, so this only asks.
+fn stop(play: Play) {
+    let Some(id) = play.id() else { return };
+    play.waiting_elsewhere.set(false);
+    // Outlives the view: a stop asked for is sent even if the view closes.
+    spawn_detached(async move {
+        let _ = crate::api::post_empty(&format!("/api/ai/matches/{id}/stop"))
+            .done()
+            .await;
+    });
 }
 
 fn chat_box(play: Play) -> impl IntoView {

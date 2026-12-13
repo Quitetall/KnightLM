@@ -73,6 +73,9 @@ pub struct AppState {
     pub turn_cancels: Arc<Mutex<std::collections::HashMap<String, rbc_ai::provider::Cancellation>>>,
     /// Where a message sent while a session's turn runs goes, by session id.
     pub turn_steering: Arc<Mutex<std::collections::HashMap<String, rbc_ai::agent::Steering>>>,
+    /// The model call running for each match, by match id (a move or a run of
+    /// watched plies) and by `<id>/chat`: what Stop and Pause reach into.
+    pub match_calls: Arc<Mutex<std::collections::HashMap<String, crate::domain_api::MatchCall>>>,
 }
 
 impl AppState {
@@ -92,6 +95,7 @@ impl AppState {
             console: Default::default(),
             turn_cancels: Default::default(),
             turn_steering: Default::default(),
+            match_calls: Default::default(),
         }
     }
 

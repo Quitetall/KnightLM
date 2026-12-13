@@ -700,3 +700,23 @@ async fn a_run_stops_without_writing_when_another_database_opens() {
     drop(state);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Tournaments of one name made at once each keep their own id; none
+/// overwrites another made in the same millisecond.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tournaments_made_at_once_with_one_name_are_all_kept() {
+    let state = state();
+    let made: Vec<_> = (0..20)
+        .map(|_| {
+            let state = state.clone();
+            tokio::spawn(async move { create(&state).await })
+        })
+        .collect();
+    let mut ids = std::collections::BTreeSet::new();
+    for made in made {
+        ids.insert(made.await.unwrap());
+    }
+    assert_eq!(ids.len(), 20, "{ids:?}");
+    let stored = state.db.tournaments().unwrap();
+    assert_eq!(stored.len(), 20);
+}

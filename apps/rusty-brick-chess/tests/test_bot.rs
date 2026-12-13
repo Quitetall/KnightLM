@@ -4,10 +4,23 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::{call, new_match, state};
+use common::{call, new_match};
+use rusty_brick_chess::api::AppState;
 use serde_json::{Value, json};
 
 const BOT: &str = "local:rbc-test-bot";
+
+/// The bot's seed for this whole program. Unset, the bot follows the clock,
+/// and a game that went wrong could not be played again.
+const SEED: &str = "20261213";
+
+fn state() -> AppState {
+    static SEEDED: std::sync::Once = std::sync::Once::new();
+    // SAFETY: written once, before the first provider of this program reads
+    // it; nothing else here writes the environment.
+    SEEDED.call_once(|| unsafe { std::env::set_var("RBC_TEST_BOT_SEED", SEED) });
+    common::state()
+}
 
 fn bot_seat() -> Value {
     json!({"kind": "model", "provider": BOT, "model": "rbc-test-bot"})
@@ -102,8 +115,13 @@ async fn two_test_bots_play_a_watched_game_of_legal_moves() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{run}");
-    assert_eq!(run["steps"].as_array().unwrap().len(), 12, "{run}");
-    assert_eq!(plies(&state, &game).await, 12);
+    // Random play can end the game before ply 12; then the game says how.
+    let steps = run["steps"].as_array().unwrap().len();
+    assert_eq!(plies(&state, &game).await, steps, "seed {SEED}: {run}");
+    assert!(
+        steps == 12 || !run["match"]["result"].is_null(),
+        "seed {SEED}: the run stopped at ply {steps} with no result: {run}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

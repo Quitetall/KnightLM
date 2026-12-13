@@ -64,11 +64,12 @@ pub use games::{
 };
 pub use play::{
     CHESS960_RULESET, ChatEntry, ClockState, CoachTools, CreateMatch, ENGINE_ELO_MAX,
-    ENGINE_ELO_MIN, KnightLmVote, LAMU_KNIGHTLM_MODEL, LAMU_PROVIDER, Mark, MarkColor, MatchChat,
-    MatchChatReply, MatchConfig, MatchMove, MatchResult, MatchState, MatchView, ModelMoveOptions,
-    ModelMoveReply, ModelSeats, Outcome, PlayMove, Player, Resign, RolledChat, STANDARD_RULESET,
-    SeatRef, Side, TEST_BOT_MODEL, TEST_BOT_PROVIDER, TakenBack, TimeControl, UiEffect,
-    WatchPaused, WatchReset, WatchRun, WatchSettings, WatchStep, WatchStepped,
+    ENGINE_ELO_MIN, KnightLmVote, LAMU_KNIGHTLM_MODEL, LAMU_PROVIDER, MODEL_CALL_BUSY,
+    MODEL_CALL_STOPPED, Mark, MarkColor, MatchChat, MatchChatReply, MatchConfig, MatchMove,
+    MatchResult, MatchState, MatchView, ModelMoveOptions, ModelMoveReply, ModelSeats, Outcome,
+    PlayMove, Player, Resign, RolledChat, STANDARD_RULESET, SeatRef, Side, TEST_BOT_MODEL,
+    TEST_BOT_PROVIDER, TakenBack, TimeControl, UiEffect, WatchPaused, WatchReset, WatchRun,
+    WatchSettings, WatchStep, WatchStepped,
 };
 pub use providers::EditProvider;
 pub use providers::{

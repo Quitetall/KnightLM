@@ -103,6 +103,78 @@ pub(super) fn provider_for(
     }))
 }
 
+/// A model call running for a match: the token that stops it, and a channel
+/// that closes once the call has ended.
+#[derive(Clone)]
+pub struct MatchCall {
+    cancel: rbc_ai::provider::Cancellation,
+    ended: tokio::sync::watch::Receiver<()>,
+}
+
+/// A match call in the registry for as long as this is held. Fields drop in
+/// order: the slot is free before the channel says the call has ended.
+pub(super) struct ClaimedCall {
+    pub(super) cancel: rbc_ai::provider::Cancellation,
+    _slot: super::ai_sessions::TurnSlot<MatchCall>,
+    _ended: tokio::sync::watch::Sender<()>,
+}
+
+/// Register a model call for `key`: the match id for a move or watched plies,
+/// [`chat_key`] for a chat. A second call while one runs is refused before it
+/// reads the game or spends a token.
+pub(super) fn claim_call(state: &AppState, key: &str) -> Result<ClaimedCall, ApiError> {
+    let cancel = rbc_ai::provider::Cancellation::new();
+    let (ended_sender, ended) = tokio::sync::watch::channel(());
+    let call = MatchCall {
+        cancel: cancel.clone(),
+        ended,
+    };
+    Ok(ClaimedCall {
+        cancel,
+        _slot: super::ai_sessions::TurnSlot::claim(
+            &state.match_calls,
+            key,
+            call,
+            rbc_wire::MODEL_CALL_BUSY,
+        )?,
+        _ended: ended_sender,
+    })
+}
+
+pub(super) fn chat_key(id: &str) -> String {
+    format!("{id}/chat")
+}
+
+/// `POST /api/ai/matches/{id}/stop`
+///
+/// Stops the match's running model call (a move, watched plies, a chat). A
+/// run of plies keeps the ones played; a move or chat answers that it stopped.
+pub async fn stop_match(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> axum::http::StatusCode {
+    let calls = crate::api::lock(&state.match_calls);
+    for key in [id.clone(), chat_key(&id)] {
+        if let Some(call) = calls.get(&key) {
+            call.cancel.cancel();
+        }
+    }
+    axum::http::StatusCode::NO_CONTENT
+}
+
+/// Stop the match's running move call and wait for it to save what it
+/// played: a change read before then would be refused when saved, or would
+/// make the call's save refused.
+async fn stop_and_wait(state: &AppState, id: &str) {
+    let call = crate::api::lock(&state.match_calls).get(id).cloned();
+    if let Some(MatchCall { cancel, mut ended }) = call {
+        cancel.cancel();
+        // The provider read sees the cancel within 100 ms; the cap only
+        // bounds a call stuck somewhere that never looks.
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(10), ended.changed()).await;
+    }
+}
+
 /// `POST /api/ai/matches/{id}/watch/step`
 ///
 /// Plays one ply for whichever side is to move, stopping at the end of the game.
@@ -111,13 +183,24 @@ pub async fn watch_step(
     Path(id): Path<String>,
     body: Option<Json<WatchRun>>,
 ) -> Result<Json<WatchStepped>, ApiError> {
-    let (row, game) = interactive_match(&state, &id).await?;
     let plies = body
         .and_then(|Json(body)| body.plies)
         .unwrap_or(1)
         .clamp(1, 20);
+    // Run to the end in its own task: plies the providers were paid for are
+    // saved even if the client leaves, and Stop reaches the call until then.
+    tokio::spawn(run_watch_step(state, id, plies)).await?
+}
+
+async fn run_watch_step(
+    state: AppState,
+    id: String,
+    plies: u32,
+) -> Result<Json<WatchStepped>, ApiError> {
+    let call = claim_call(&state, &id)?;
+    let (row, game) = interactive_match(&state, &id).await?;
     let was_over = game.result().is_some();
-    let (game, steps) = watch_match_steps(&state, game, plies).await?;
+    let (game, steps) = watch_match_steps(&state, game, plies, &call.cancel).await?;
     save_match_after(&state, &id, &row.state_json, &game).await?;
     // A watched game is a rating period of its own; close it once, on the step
     // that ended it. Games the pool cannot rate are left out by close_period.
@@ -132,10 +215,13 @@ pub async fn watch_step(
     }))
 }
 
-pub(super) async fn watch_match_steps(
+/// Up to `plies` plies of a watched game. Stopped, or failing after some
+/// plies, it gives back the plies played.
+async fn watch_match_steps(
     state: &AppState,
     mut game: Match,
     plies: u32,
+    cancel: &rbc_ai::provider::Cancellation,
 ) -> Result<(Match, Vec<rbc_ai::play::WatchStep>), ApiError> {
     let settings = crate::api::effective(state).await?;
     let seats = watch_seats_or_refuse(&game)?;
@@ -144,11 +230,14 @@ pub(super) async fn watch_match_steps(
     let white_served = is_knightlm_provider(state, &seats.white).await;
     let black_served = is_knightlm_provider(state, &seats.black).await;
 
+    let cancel = cancel.clone();
     blocking(move || {
-        let cancel = rbc_ai::provider::Cancellation::new();
         let mut steps = Vec::new();
         for _ in 0..plies {
-            if game.result().is_some() || game.moves().len() >= game.config().max_plies as usize {
+            if cancel.is_cancelled()
+                || game.result().is_some()
+                || game.moves().len() >= game.config().max_plies as usize
+            {
                 break;
             }
             // One provider per seat: the model name travels with the seat.
@@ -163,7 +252,7 @@ pub(super) async fn watch_match_steps(
                 // A model that cannot produce a legal move stops the run; the
                 // plies already played are kept.
                 Err(failure) => {
-                    if steps.is_empty() {
+                    if steps.is_empty() && !cancel.is_cancelled() {
                         return Err(failure.message);
                     }
                     break;
@@ -177,10 +266,13 @@ pub(super) async fn watch_match_steps(
 }
 
 /// `POST /api/ai/matches/{id}/watch/pause` and `/watch/resume`.
+///
+/// Pause stops a run of plies in progress; the plies it played are kept.
 pub async fn watch_pause(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<WatchPaused>, ApiError> {
+    stop_and_wait(&state, &id).await;
     let (row, mut game) = interactive_match(&state, &id).await?;
     let changed = game.pause();
     if changed {

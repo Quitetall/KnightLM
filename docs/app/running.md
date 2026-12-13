@@ -227,8 +227,10 @@ Engines, Tournaments, Assistant, Compare and Stats. A few things that are easy t
   turn: it shows as queued until the assistant reads it. What it never read is sent as the next
   message, or put back in the box if you stop the turn. Under the composer, **Tokens used**
   counts the conversation, and a **Token ceiling** stops it at that many tokens until you raise
-  or clear it. **Archived** lists archived conversations, each with **Restore**. The approvals
-  panel's **History** lists what was asked, approved and denied.
+  or clear it. **Archived** lists archived conversations, each with **Restore** and **Delete**;
+  Delete asks first, then removes the conversation and its stored replies for good (games it
+  started stay in Play). The approvals panel's **History** lists what was asked, approved and
+  denied.
 - **Study.** **New study** opens with a first chapter. Play moves on the board to write the line;
   a move played earlier in the line asks before it replaces the rest (the old line stays in the
   board's history). Each move takes a comment and a mark. Arrows drawn with a right-drag are kept

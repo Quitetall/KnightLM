@@ -7,7 +7,11 @@
 //! JSON), asks the server for a `constrained` move and returns the move as the
 //! response text. The caller still validates it against the real position.
 
+use std::time::Duration;
+
 use serde_json::{Value, json};
+use ureq::unversioned::resolver::DefaultResolver;
+use ureq::unversioned::transport::{Connector, DefaultConnector};
 
 use crate::protocol::{ErrorInfo, StopReason, Usage};
 use crate::provider::{
@@ -23,7 +27,8 @@ pub const SERVE_MODEL: &str = "knightlm-serve";
 #[derive(Debug)]
 pub struct KnightLmServeProvider {
     url: String,
-    agent: ureq::Agent,
+    agent_config: ureq::config::Config,
+    timeout: Duration,
 }
 
 impl KnightLmServeProvider {
@@ -37,13 +42,16 @@ impl KnightLmServeProvider {
                 false,
             ));
         }
-        let agent = ureq::Agent::new_with_config(
-            ureq::config::Config::builder()
-                .http_status_as_error(false)
-                .timeout_global(Some(std::time::Duration::from_secs(timeout_secs)))
-                .build(),
-        );
-        Ok(Self { url, agent })
+        let timeout = Duration::from_secs(timeout_secs);
+        let agent_config = ureq::config::Config::builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(timeout))
+            .build();
+        Ok(Self {
+            url,
+            agent_config,
+            timeout,
+        })
     }
 }
 
@@ -91,18 +99,31 @@ impl Provider for KnightLmServeProvider {
             "packet_format_version": version,
             "mode": "constrained",
         });
-        let mut response = self
-            .agent
-            .post(&self.url)
-            .send_json(body)
-            .map_err(transport_error)?;
+        // The server answers in one piece, so the whole wait is one silence;
+        // the cancel transport lets Stop and Pause end it.
+        let agent = ureq::Agent::with_parts(
+            self.agent_config.clone(),
+            DefaultConnector::new().chain(super::cancel_transport::CancelConnector {
+                cancel: cancel.clone(),
+                idle: self.timeout,
+            }),
+            DefaultResolver::default(),
+        );
+        let stopped = |failure| {
+            if cancel.is_cancelled() {
+                super::cancelled()
+            } else {
+                transport_error(failure)
+            }
+        };
+        let mut response = agent.post(&self.url).send_json(body).map_err(stopped)?;
         let status = response.status().as_u16();
         let text = response.body_mut().read_to_string();
         if status >= 400 {
             // The status is the error; its body is only a diagnostic.
             return Err(error_for_status(status, &text.unwrap_or_default()));
         }
-        let text = text.map_err(transport_error)?;
+        let text = text.map_err(stopped)?;
         let value: Value = serde_json::from_str(&text).map_err(|_| {
             error(
                 error_code::PROTOCOL,

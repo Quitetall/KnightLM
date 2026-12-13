@@ -412,6 +412,17 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("play.ended", "ended", "terminada"),
     ("play.step", "Step", "Paso"),
     ("play.step5", "5 plies", "5 jugadas"),
+    ("play.stop", "Stop", "Detener"),
+    (
+        "play.stopped",
+        "Stopped before the model answered.",
+        "Detenido antes de que el modelo respondiera.",
+    ),
+    (
+        "play.call_busy",
+        "This game is already waiting for a model. Wait for it, or stop it.",
+        "Esta partida ya espera a un modelo. Espera o detenlo.",
+    ),
     ("play.resume", "Resume", "Continuar"),
     ("play.takeback", "Take back", "Deshacer"),
     ("play.rematch", "Rematch", "Revancha"),
@@ -3128,6 +3139,12 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("assistant.archive", "Archive", "Archivar"),
     ("assistant.archived", "Archived", "Archivadas"),
     ("assistant.restore", "Restore", "Restaurar"),
+    ("assistant.delete", "Delete", "Eliminar"),
+    (
+        "assistant.delete_confirm",
+        "Delete “{title}” for good? Its messages and stored replies go with it. Games it started stay in Play. This cannot be undone.",
+        "¿Eliminar «{title}» para siempre? Se eliminan con ella sus mensajes y respuestas guardadas. Las partidas que empezó siguen en Jugar. No se puede deshacer.",
+    ),
     (
         "assistant.no_archived",
         "No archived conversations.",

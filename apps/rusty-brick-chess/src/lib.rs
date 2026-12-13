@@ -225,6 +225,10 @@ pub fn router(state: api::AppState) -> Router {
             post(domain_api::restore_ai_session),
         )
         .route(
+            "/api/ai/sessions/{id}/delete",
+            post(domain_api::delete_ai_session),
+        )
+        .route(
             "/api/ai/sessions/{id}/budget",
             axum::routing::put(domain_api::set_ai_budget),
         )
@@ -322,6 +326,7 @@ pub fn router(state: api::AppState) -> Router {
             post(domain_api::takeback_match_move),
         )
         .route("/api/ai/matches/{id}/chat", post(domain_api::chat_match))
+        .route("/api/ai/matches/{id}/stop", post(domain_api::stop_match))
         .route(
             "/api/ai/matches/{id}/watch/step",
             post(domain_api::watch_step),
