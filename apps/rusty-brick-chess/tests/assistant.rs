@@ -739,7 +739,13 @@ async fn text_before_a_stalled_provider_is_stored_while_it_stalls() {
     let sending = {
         let (state, path) = (state.clone(), format!("/api/ai/sessions/{id}/send"));
         tokio::spawn(async move {
-            call(&state, "POST", &path, Some(json!({"message": "stall please"}))).await
+            call(
+                &state,
+                "POST",
+                &path,
+                Some(json!({"message": "stall please"})),
+            )
+            .await
         })
     };
     let stored = |state: &rusty_brick_chess::api::AppState| -> String {
