@@ -23,8 +23,20 @@ withBrowser(async ({ command, evaluate, click, setField, destination, view, open
     } catch {
       throw new Error(`${selector} does not read ${JSON.stringify(spanish)}: ${JSON.stringify(await text(selector))}`);
     }
-    const shown = await text(selector);
-    for (const word of english) assert.ok(!shown.includes(word), `${selector} still shows ${JSON.stringify(word)}: ${JSON.stringify(shown)}`);
+    // An English word counts only as a whole word: "Resultado" is not "Result".
+    // Each text node is read on its own, so neighbouring cells do not run together.
+    const shown = await evaluate(`(() => {
+      const root = document.querySelector(${JSON.stringify(selector)});
+      if (!root) return "";
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      const parts = [];
+      while (walker.nextNode()) parts.push(walker.currentNode.textContent);
+      return parts.join(" | ");
+    })()`);
+    for (const word of english) {
+      const whole = new RegExp(`(^|[^\\p{L}])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^\\p{L}]|$)`, "u");
+      assert.ok(!whole.test(shown), `${selector} still shows ${JSON.stringify(word)}: ${JSON.stringify(shown)}`);
+    }
   };
   const clickNth = (selector, index) => evaluate(`document.querySelectorAll(${JSON.stringify(selector)})[${index}].click()`);
 
