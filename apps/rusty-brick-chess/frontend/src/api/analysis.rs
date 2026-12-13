@@ -44,9 +44,9 @@ pub async fn explore(fen: &str, source: Option<&str>) -> Result<Explorer, String
 
 pub async fn game_report(id: i64, depth: u32) -> Result<GameReport, String> {
     let query = ReportQuery { depth: Some(depth) };
-    let r: ReportReply = get_with(&format!("/api/games/{id}/report"), &query)
-        .json()
-        .await?;
+    // A Review left before its report arrives stops the server's engine pass.
+    let r: ReportReply =
+        get_with_abort_on_drop(&format!("/api/games/{id}/report"), &query).await?;
     Ok(r.report)
 }
 
