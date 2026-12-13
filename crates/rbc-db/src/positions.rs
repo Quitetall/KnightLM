@@ -18,7 +18,7 @@ impl Db {
     /// Exact position search within a variant.
     pub fn search_position_variant(&self, fen: &str, variant: &str) -> Result<Vec<Game>> {
         let (pos, _) = variant_start(fen, Some(variant)).map_err(invalid)?;
-        games_at_key(&self.conn(), &position_key_variant(&pos, variant))
+        games_at_key(&self.read(), &position_key_variant(&pos, variant))
     }
 
     /// Partial position search: every position that contains all the given
@@ -35,7 +35,7 @@ impl Db {
                 "partial search needs at least one piece".into()
             ));
         }
-        let conn = self.conn();
+        let conn = self.read();
         let positions: i64 =
             conn.query_row("SELECT COALESCE(MAX(rowid), 0) FROM positions", [], |row| {
                 row.get(0)
@@ -74,7 +74,7 @@ impl Db {
 
     /// Games whose move sequence reaches the given position (4- or 6-field FEN).
     pub fn search_position(&self, fen: &str) -> Result<Vec<Game>> {
-        games_at_key(&self.conn(), &normalize_key(fen)?)
+        games_at_key(&self.read(), &normalize_key(fen)?)
     }
 }
 

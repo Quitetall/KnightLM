@@ -92,14 +92,18 @@ pub fn import_dump(options: &DumpOptions, filters: &DumpFilters) -> Result<()> {
             buffer.extend(chunk[..read].iter().copied().filter(|&byte| byte != b'\r'));
         }
 
+        // Where the next game starts. What is before it is dropped once per
+        // chunk: dropping each game as it was read moved the rest of the chunk
+        // every time.
+        let mut start = 0;
         loop {
-            let end = match find(&buffer, GAME_SEPARATOR) {
-                Some(index) => index,
-                None if done && !buffer.is_empty() => buffer.len(),
+            let end = match find(&buffer[start..], GAME_SEPARATOR) {
+                Some(index) => start + index,
+                None if done && start < buffer.len() => buffer.len(),
                 None => break,
             };
-            let game = String::from_utf8_lossy(&buffer[..end]).into_owned();
-            buffer.drain(..(end + 2).min(buffer.len()));
+            let game = String::from_utf8_lossy(&buffer[start..end]);
+            start = (end + 2).min(buffer.len());
             seen += 1;
             if std::mem::take(&mut oversized) {
                 skipped += 1;
@@ -130,6 +134,7 @@ pub fn import_dump(options: &DumpOptions, filters: &DumpFilters) -> Result<()> {
                 pending = 0;
             }
         }
+        buffer.drain(..start);
         if buffer.len() > MAX_GAME_BYTES {
             // Drop what there is of it, but not a separator that was cut in half.
             buffer.drain(..buffer.len() - (GAME_SEPARATOR.len() - 1));
@@ -339,6 +344,49 @@ mod tests {
         let dump = format!("{}{long}{}", sample_pgn(), sample_pgn());
         let (_dir, db) = import(&dump, |_| {}, &DumpFilters::default());
         assert_eq!(total(&db), 6);
+    }
+
+    /// Several chunks of games, some split across two reads and one not valid
+    /// UTF-8: each is seen once and whole.
+    #[test]
+    fn games_across_many_chunks_are_each_read_once() {
+        let mut dump = Vec::new();
+        for i in 0..6000 {
+            let white = if i % 100 == 7 { "Alpha" } else { "Other" };
+            dump.extend_from_slice(
+                format!(
+                    "[Event \"Rated\"]\n[White \"{white}\"]\n[Black \"B{i}\"]\n[Result \"1-0\"]\n\n{{{}}} 1. e4 e5 1-0\n\n",
+                    "x".repeat(i % 700)
+                )
+                .as_bytes(),
+            );
+            if i == 1507 {
+                dump.extend_from_slice(b"[Event \"Bad \xff\"]\n[White \"Alpha\"]\n[Black \"Z\"]\n[Result \"0-1\"]\n\n1. d4 0-1\n\n");
+            }
+        }
+        assert!(dump.len() > 2 << 20);
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("many.pgn.zst");
+        std::fs::write(&file, zstd::stream::encode_all(&dump[..], 3).unwrap()).unwrap();
+        let db_path = dir.path().join("out.db");
+        let filters = DumpFilters {
+            player: Some("alpha".into()),
+            ..DumpFilters::default()
+        };
+        import_dump(&DumpOptions::new(&file, &db_path), &filters).unwrap();
+        let db = Db::open(&db_path.display().to_string()).unwrap();
+        let games = db
+            .query(&GameQuery {
+                limit: Some(500),
+                ..GameQuery::default()
+            })
+            .unwrap();
+        assert_eq!(games.total, 61);
+        let mut blacks: Vec<_> = games.games.iter().map(|g| g.black.clone()).collect();
+        blacks.sort();
+        blacks.dedup();
+        assert_eq!(blacks.len(), 61);
+        assert!(blacks.contains(&"Z".to_owned()));
     }
 
     #[test]

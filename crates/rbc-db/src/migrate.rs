@@ -7,7 +7,7 @@ use crate::explorer::build_opening_index;
 
 /// Current schema version. Bump this and add a `migrate_vN` step for changes
 /// that `CREATE ... IF NOT EXISTS` cannot express.
-pub const SCHEMA_VERSION: i64 = 15;
+pub const SCHEMA_VERSION: i64 = 16;
 
 /// One schema step: brings the database from the version before it to its own.
 type MigrationStep = fn(&Connection) -> Result<()>;
@@ -36,7 +36,7 @@ pub(crate) fn migrate(conn: &Connection) -> Result<()> {
     // fails leaves the database at the last finished step, and the next start
     // runs only what is left. (Recording the version once at the end re-ran
     // every step after a failure: v4 then cleared saved sessions again.)
-    let steps: [(i64, MigrationStep); 15] = [
+    let steps: [(i64, MigrationStep); 16] = [
         (1, migrate_v1),
         (2, migrate_v2),
         (3, migrate_v3),
@@ -52,6 +52,7 @@ pub(crate) fn migrate(conn: &Connection) -> Result<()> {
         (13, migrate_v13),
         (14, migrate_v14),
         (15, migrate_v15),
+        (16, migrate_v16),
     ];
     debug_assert_eq!(steps.last().map(|(v, _)| *v), Some(SCHEMA_VERSION));
     for (target, step) in steps {
@@ -387,6 +388,18 @@ pub(crate) fn migrate_v14(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// v16: indexes for the library's length sort and variant filter, which read
+/// every game twice per page without them, and no second copy of the ai_events
+/// primary key, which doubled the index writes on its fastest-growing table.
+pub(crate) fn migrate_v16(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_games_length ON games(ply_count DESC, id DESC);
+         CREATE INDEX IF NOT EXISTS idx_games_variant ON games(variant);
+         DROP INDEX IF EXISTS idx_ai_events_stream;",
+    )?;
+    Ok(())
+}
+
 /// v15: what an approved write did when it was replayed, so a client polling
 /// the approval learns the revision it made or why it was refused.
 pub(crate) fn migrate_v15(conn: &Connection) -> Result<()> {
@@ -633,6 +646,25 @@ mod tests {
         conn.execute_batch("CREATE TABLE schema_meta (key TEXT, other TEXT)")
             .unwrap();
         assert!(stored_version(&conn).is_err());
+    }
+
+    #[test]
+    fn v16_indexes_length_and_variant_and_keeps_one_event_index() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        migrate(&conn).unwrap();
+        let index = |name: &str| -> bool {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1)",
+                [name],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        assert!(index("idx_games_length"));
+        assert!(index("idx_games_variant"));
+        assert!(!index("idx_ai_events_stream"));
+        assert!(index("sqlite_autoindex_ai_events_1"));
     }
 
     #[test]
