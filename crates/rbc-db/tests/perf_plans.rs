@@ -134,3 +134,69 @@ fn writing_one_game_never_scans_the_games() {
         assert!(scans.is_empty(), "{scans:#?}");
     }
 }
+
+/// Neither reads every row of `table` nor sorts in a temporary b-tree. Walking
+/// an index in order is allowed: a page stops after its rows.
+fn assert_reads_in_order(plans: &[(String, String)], table: &str) {
+    assert!(
+        plans.iter().any(|(sql, _)| sql.contains(table)),
+        "nothing read {table}: {plans:#?}"
+    );
+    for (sql, plan) in plans {
+        let whole = plan
+            .match_indices(&format!("SCAN {table}"))
+            .any(|(at, scan)| !plan[at + scan.len()..].starts_with(" USING"));
+        assert!(!whole, "{sql}\n{plan}");
+        assert!(!plan.contains("TEMP B-TREE"), "{sql}\n{plan}");
+    }
+}
+
+fn library_page(db: &Db, sort: Option<&str>, variant: Option<&str>) -> Vec<(String, String)> {
+    let query = GameQuery {
+        sort: sort.map(Into::into),
+        variant: variant.map(Into::into),
+        ..GameQuery::default()
+    };
+    plans(db, || {
+        db.query(&query).unwrap();
+    })
+}
+
+/// Measured on 200k games: 265 ms a page without an index, under 1 ms with one.
+#[test]
+fn the_longest_games_are_read_through_their_index() {
+    let db = Db::open_memory().unwrap();
+    assert_reads_in_order(&library_page(&db, Some("length"), None), "games");
+}
+
+/// Measured on 200k games with 2% Chess960: 91 ms a page (count and page each
+/// scanned the table), 0.1 ms through the index.
+#[test]
+fn a_variant_is_found_through_its_index() {
+    let db = Db::open_memory().unwrap();
+    assert_reads_in_order(&library_page(&db, None, Some("chess960")), "games");
+}
+
+/// Standard is nearly every game: its count goes through the variant index,
+/// but a page must not, or SQLite fetches and sorts every standard game to
+/// show fifty (0.06 ms became 25-200 ms on 200k games).
+#[test]
+fn standard_games_are_counted_through_the_index_and_paged_in_order() {
+    let db = Db::open_memory().unwrap();
+    for sort in [None, Some("length"), Some("date")] {
+        let plans = library_page(&db, sort, Some("standard"));
+        let (count, page): (Vec<_>, Vec<_>) = plans
+            .iter()
+            .partition(|(sql, _)| sql.starts_with("SELECT COUNT(*)"));
+        assert!(
+            count
+                .iter()
+                .all(|(_, plan)| plan.contains("idx_games_variant")),
+            "{count:#?}"
+        );
+        assert!(!page.is_empty());
+        for (sql, plan) in page {
+            assert!(!plan.contains("TEMP B-TREE"), "{sql}\n{plan}");
+        }
+    }
+}
