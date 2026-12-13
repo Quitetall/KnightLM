@@ -195,6 +195,28 @@ fn pgn_export_of_a_chess960_line_replays() {
 }
 
 #[test]
+fn san_castling_plays_in_chess960() {
+    let mut w = Widget::new();
+    w.apply(Command::SetVariant {
+        variant: "chess960".into(),
+    });
+    w.apply(Command::LoadFen {
+        fen: "bbrqnnkr/pppppppp/8/8/8/8/PPPPPPPP/BBRQNNKR w KQkq - 0 1".into(),
+    });
+    play(&mut w, "Ng3");
+    play(&mut w, "Ng6");
+    let castled = w.apply(Command::Play {
+        san: Some("O-O".into()),
+        uci: None,
+    });
+    assert!(
+        matches!(&castled[0], Event::Move { san, .. } if san == "O-O"),
+        "{castled:?}"
+    );
+    assert!(w.fen().contains("/BBRQNRK1 b"), "{}", w.fen());
+}
+
+#[test]
 fn an_annotated_pgn_is_told_from_a_bare_line() {
     use brick_chess::pgn_is_annotated;
     assert!(!pgn_is_annotated("[Result \"*\"]\n\n1. e4 e5 2. Nf3 *"));

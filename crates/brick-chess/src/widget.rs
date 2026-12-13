@@ -276,7 +276,7 @@ impl Widget {
             },
             Command::Play { san, uci } => {
                 let mv = match (san, uci) {
-                    (Some(s), None) => match san::parse_san(self.current().position(), &s) {
+                    (Some(s), None) => match san::parse_san_state(self.current(), &s) {
                         Ok(u) => u,
                         Err(e) => return err("bad_san", e.to_string()),
                     },
