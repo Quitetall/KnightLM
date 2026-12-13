@@ -167,9 +167,12 @@ pub fn Board(
     });
 
     if let Some(cb) = on_moves {
-        let line = Memo::new(move |_| widget.with(|w| w.san_moves()));
+        // A loaded FEN changes the line without changing its moves.
+        let line = Memo::new(move |_| {
+            widget.with(|w| (w.initial_fen(), w.variant().to_owned(), w.san_moves()))
+        });
         Effect::new(move |_| {
-            let sans = line.get();
+            let (_, _, sans) = line.get();
             let text = widget.with_untracked(|w| w.to_pgn());
             reported.set_value(text.clone());
             cb.run((sans, text));

@@ -47,6 +47,16 @@ withBrowser(async ({ evaluate, click, setField, view, open, clickSquare }) => {
   const fromPosition = await saved();
   assert.ok(fromPosition.text.includes(`[SetUp "1"]`) && fromPosition.text.includes(`[FEN "${position}"]`), "the start is missing: " + fromPosition.text);
   assert.match(fromPosition.text, /12\.\.\. Kd7/, "the moves are not numbered from the start: " + fromPosition.text);
+
+  // A position loaded with no moves is a line too, and so is a second one.
+  for (const bare of ["8/8/4k3/8/8/4K3/4P3/8 w - - 0 1", "8/8/8/3k4/8/3K4/3P4/8 b - - 0 7"]) {
+    await setField(board + " .load input", bare);
+    await click(board + " .load button");
+    await waitFor(async () => (await fen()) === bare, "the bare position did not load");
+    await waitFor(() => evaluate(`!document.querySelector("${save}").disabled`), "Save PGN is disabled for a loaded position");
+    const loaded = await saved();
+    assert.ok(loaded.text.includes(`[FEN "${bare}"]`), "the loaded position was not saved: " + loaded.text);
+  }
   console.log("RBC_ANALYSIS_SAVE_PGN_PASS");
 }).catch(error => {
   console.error(error);
