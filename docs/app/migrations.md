@@ -5,6 +5,10 @@ The database is a single SQLite file. Its shape is recorded in
 (`migrate_v1`, `migrate_v2` and so on, up to `SCHEMA_VERSION` in `crates/rbc-db/src/migrate.rs`). Opening a database runs
 every step it is missing, in order; there is no separate "migrate" command.
 
+While the app has it open, SQLite keeps a write-ahead log beside the file
+(`<name>.db-wal` and `<name>.db-shm`) and folds it back in when the app closes
+it. Copy a database with the app closed, or copy all three files together.
+
 ## The v4 reset
 
 Schema v4 introduced workspaces, boards, studies and the AI tables. The old
@@ -47,7 +51,7 @@ The client id that names that server row is kept in localStorage *and* in an
 
 ```bash
 rusty-brick-chess --help          # the commands
-curl -s 127.0.0.1:8090/api/health # {"schema":14,...}
+curl -s 127.0.0.1:8090/api/health # {"schema":16,...}
 ```
 
 `/api/health` reports the version the running binary sees. A number lower than
