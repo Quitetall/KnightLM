@@ -118,23 +118,10 @@ pub fn Board(
         lang.map(|signal| signal.get())
             .unwrap_or_else(|| "en".to_owned())
     };
-    let custom_set = move || {
-        pieces.and_then(|signal| {
-            let value = signal.get();
-            value
-                .strip_prefix("custom:")
-                .map(str::to_owned)
-                .filter(|name| !name.is_empty())
-        })
-    };
     let piece_html = move |kind: Kind, color: Color| -> String {
-        match custom_set() {
-            Some(set) => format!(
-                "<img class=\"piece-img\" alt=\"\" src=\"/api/pieces/{set}/{}.svg\">",
-                piece_code(kind, color)
-            ),
-            None => piece_svg(widget.with_untracked(|w| w.pieces()), kind, color),
-        }
+        pieces
+            .and_then(|signal| custom_piece_img(&signal.get(), piece_code(kind, color)))
+            .unwrap_or_else(|| piece_svg(widget.with_untracked(|w| w.pieces()), kind, color))
     };
     let move_cb = on_move;
     let input_disabled =
@@ -1648,5 +1635,42 @@ fn highlight_tint(color: &str) -> String {
             "color-mix(in srgb, {} 22%, transparent)",
             shape_color(other)
         ),
+    }
+}
+
+/// The `<img>` of an uploaded set's piece when `pieces` names one. The name goes
+/// into markup, so only an upload's name (the server's rule) is used; anything
+/// else draws the built-in pieces.
+fn custom_piece_img(pieces: &str, code: &str) -> Option<String> {
+    let set = pieces.strip_prefix("custom:")?;
+    let upload_name = !set.is_empty()
+        && set.len() <= 32
+        && set
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+    upload_name.then(|| {
+        format!("<img class=\"piece-img\" alt=\"\" src=\"/api/pieces/{set}/{code}.svg\">")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::custom_piece_img;
+
+    #[test]
+    fn only_an_upload_name_reaches_the_piece_markup() {
+        assert_eq!(
+            custom_piece_img("custom:parity-long", "K").as_deref(),
+            Some(r#"<img class="piece-img" alt="" src="/api/pieces/parity-long/K.svg">"#)
+        );
+        for value in [
+            r#"custom:a"><img src=x onerror=alert(1)>"#,
+            r#"custom:x" onerror="fetch('/api/mcp/config')"#,
+            "custom:",
+            "custom:UPPER",
+            "cburnett",
+        ] {
+            assert_eq!(custom_piece_img(value, "K"), None, "{value}");
+        }
     }
 }

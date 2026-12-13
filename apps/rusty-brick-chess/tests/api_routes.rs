@@ -71,6 +71,31 @@ async fn a_refused_setting_saves_nothing() {
     assert_eq!(saved["sound_volume"], 100);
 }
 
+/// The board puts the piece set's name into markup: a value that could leave
+/// its attribute is refused, and one a database file brings is not used.
+#[tokio::test]
+async fn a_crafted_piece_set_is_refused_and_a_stored_one_ignored() {
+    let state = state();
+    let crafted = r#"custom:a"><img src=x onerror=alert(1)>"#;
+    let (status, reply) = call(
+        &state,
+        "PUT",
+        "/api/settings",
+        Some(json!({"pieces": crafted})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{reply}");
+    state.db.set_setting("pieces", crafted).unwrap();
+    let (_, settings) = call(&state, "GET", "/api/settings", None).await;
+    assert_eq!(settings["pieces"], "cburnett", "{settings}");
+    for good in ["merida", "custom:parity-long"] {
+        let (status, saved) =
+            call(&state, "PUT", "/api/settings", Some(json!({"pieces": good}))).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        assert_eq!(saved["pieces"], good);
+    }
+}
+
 /// The settings page sends null for a setting it leaves alone and "" for one
 /// the person cleared.
 #[tokio::test]

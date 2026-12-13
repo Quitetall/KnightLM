@@ -23,7 +23,9 @@ pub(crate) fn settings_from(stored: &BTreeMap<String, String>, state: &AppState)
         ui_look: get("ui_look")
             .filter(|v| rbc_wire::UI_LOOKS.contains(&v.as_str()))
             .unwrap_or_else(|| "deep".into()),
-        pieces: get("pieces").unwrap_or_else(|| "cburnett".into()),
+        pieces: get("pieces")
+            .filter(|v| pieces_ok(v))
+            .unwrap_or_else(|| "cburnett".into()),
         board_light: get("board_light").unwrap_or_else(|| "#eeeed2".into()),
         board_dark: get("board_dark").unwrap_or_else(|| "#769656".into()),
         show_coords: get("show_coords").as_deref() != Some("false"),
@@ -84,6 +86,12 @@ pub(crate) fn settings_from(stored: &BTreeMap<String, String>, state: &AppState)
     }
 }
 
+/// Whether a piece set value is a set name, or `custom:` and an uploaded
+/// set's name. The board puts the name into markup, so nothing else may pass.
+fn pieces_ok(value: &str) -> bool {
+    crate::pieces::valid_name(value.strip_prefix("custom:").unwrap_or(value))
+}
+
 pub async fn get_settings(State(state): State<AppState>) -> Result<Json<Settings>, ApiError> {
     Ok(Json(effective(&state).await?))
 }
@@ -99,6 +107,10 @@ pub async fn put_settings(
         .filter(|look| !rbc_wire::UI_LOOKS.contains(look))
     {
         return Err(ApiError::BadRequest(format!("unknown look: {look}")));
+    }
+    let pieces = body.pieces.map(|v| v.trim().to_owned());
+    if pieces.as_deref().is_some_and(|v| !pieces_ok(v)) {
+        return Err(ApiError::BadRequest("unknown piece set".into()));
     }
     let keybinds = body
         .keybinds
@@ -120,7 +132,7 @@ pub async fn put_settings(
         ("depth", number(body.depth)),
         ("ui_look", ui_look),
         ("theme", text(body.theme)),
-        ("pieces", text(body.pieces)),
+        ("pieces", pieces),
         ("board_light", text(body.board_light)),
         ("board_dark", text(body.board_dark)),
         ("show_coords", flag(body.show_coords)),
