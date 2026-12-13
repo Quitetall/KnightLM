@@ -139,13 +139,21 @@ fn save_pgn(ctx: AppState) -> impl IntoView {
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
             .collect();
-        format!("{}.pgn", if name.is_empty() { "line".to_owned() } else { name })
+        format!(
+            "{}.pgn",
+            if name.is_empty() {
+                "line".to_owned()
+            } else {
+                name
+            }
+        )
     };
     let nothing_to_save = move || {
         selected_moves.with(Vec::is_empty)
             && selected_pgn.with(|pgn| !pgn.contains("[FEN ") && !pgn.contains("[Variant "))
     };
-    move || match selected_game_id.get() {
+    move || {
+        match selected_game_id.get() {
         Some(id) => view! {
             <a class="link" href=api::game_pgn_url(id) download=file_name target="_blank" rel="noopener">
                 {move || i18n::t(&language.get(), "db.save_pgn")}
@@ -164,6 +172,7 @@ fn save_pgn(ctx: AppState) -> impl IntoView {
             </button>
         }
         .into_any(),
+    }
     }
 }
 

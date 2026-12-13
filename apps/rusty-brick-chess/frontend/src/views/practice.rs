@@ -75,7 +75,7 @@ pub fn practice(ctx: AppState) -> impl IntoView {
         };
         let ticket = search.ticket();
         tasks.spawn(async move {
-            let result = api::list_games(&filters).await;
+            let result = api::list_games(&filters, 0).await;
             if !ticket.current() {
                 return;
             }

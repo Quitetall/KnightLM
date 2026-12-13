@@ -2014,6 +2014,12 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("db.sort_date", "Game date", "Fecha de partida"),
     ("db.sort_oldest", "Oldest", "Más antiguas"),
     ("db.sort_longest", "Longest", "Más largas"),
+    ("db.more", "Show more games", "Mostrar más partidas"),
+    (
+        "db.shown",
+        "{shown} of {total} games shown",
+        "{shown} de {total} partidas mostradas",
+    ),
     ("editor.castling", "Castling", "Enroque"),
     ("editor.en_passant", "En passant", "Al paso"),
     ("editor.close", "Close editor", "Cerrar editor"),

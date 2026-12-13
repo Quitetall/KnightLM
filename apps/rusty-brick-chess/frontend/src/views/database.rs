@@ -47,6 +47,7 @@ pub fn database(ctx: AppState) -> impl IntoView {
     let delete_collection = crate::handlers::delete_collection(ctx);
     let import = crate::handlers::import(ctx);
     let import_online = crate::handlers::import_online(ctx);
+    let load_more_games = crate::handlers::load_more_games(ctx);
     let on_file_pick = crate::handlers::on_file_pick(ctx);
     let open_game = crate::handlers::open_game(ctx);
     let reload = crate::handlers::reload(ctx);
@@ -334,6 +335,20 @@ pub fn database(ctx: AppState) -> impl IntoView {
                         .collect_view()
                 }}
             </div>
+            {move || {
+                let shown = games.with(Vec::len) as i64;
+                (shown > 0 && shown < total.get()).then(|| view! {
+                    <div class="row-btns lib-more">
+                        <button on:click=move |_| load_more_games()>
+                            {move || i18n::t(&language.get(), "db.more")}
+                        </button>
+                        <span class="muted">{move || i18n::tf(&language.get(), "db.shown", &[
+                            ("shown", games.with(Vec::len).to_string()),
+                            ("total", total.get().to_string()),
+                        ])}</span>
+                    </div>
+                })
+            }}
             {move || games.with(Vec::is_empty).then(|| view! {
                 <div class="lib-empty">
                     <p>{move || i18n::t(&language.get(), "db.empty")}</p>

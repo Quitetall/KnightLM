@@ -200,7 +200,7 @@ pub fn App() -> impl IntoView {
         let request = home_refresh.get();
         if matches!(tab.get(), Tab::Home | Tab::Blank | Tab::Review) {
             spawn_detached(async move {
-                if let Ok((list, _)) = api::list_games(&api::Filters::default()).await
+                if let Ok((list, _)) = api::list_games(&api::Filters::default(), 0).await
                     && home_refresh.get_untracked() == request
                 {
                     home_recent.set(list.into_iter().take(6).collect());

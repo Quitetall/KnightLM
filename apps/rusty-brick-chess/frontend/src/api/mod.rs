@@ -242,8 +242,13 @@ mod tests {
             ..Filters::default()
         };
         assert_eq!(
-            url_read_back("/api/games", filters.query()),
+            url_read_back("/api/games", filters.query(0)),
             "/api/games?player=Magnus+Carlsen&collection_id=3&date_from=2024.01.01&elo_min=2500&limit=100"
+        );
+        // The next page keeps every filter and starts after the games shown.
+        assert_eq!(
+            url_read_back("/api/games", filters.query(100)),
+            "/api/games?player=Magnus+Carlsen&collection_id=3&date_from=2024.01.01&elo_min=2500&limit=100&offset=100"
         );
         let chosen = Filters {
             variant: "chess960".into(),
@@ -251,7 +256,7 @@ mod tests {
             ..Filters::default()
         };
         assert_eq!(
-            chosen.query(),
+            chosen.query(0),
             GameQuery {
                 variant: Some("chess960".into()),
                 sort: Some("oldest".into()),

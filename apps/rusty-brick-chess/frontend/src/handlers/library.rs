@@ -37,6 +37,7 @@ pub(crate) fn reload(s: AppState) -> impl Fn() + Copy + 'static {
         games,
         home_refresh,
         library_load,
+        listed,
         players,
         query,
         sort_by,
@@ -60,12 +61,13 @@ pub(crate) fn reload(s: AppState) -> impl Fn() + Copy + 'static {
             sort: sort_by.get_untracked(),
         };
         spawn_detached(async move {
-            let result = api::list_games(&filters).await;
+            let result = api::list_games(&filters, 0).await;
             if !ticket.current() {
                 return;
             }
             match result {
                 Ok((g, t)) => {
+                    listed.set_value(filters);
                     games.set(g);
                     total.set(t);
                 }
@@ -97,6 +99,40 @@ pub(crate) fn reload(s: AppState) -> impl Fn() + Copy + 'static {
             }
             if let Ok(e) = api::events().await {
                 events.set(e);
+            }
+        });
+    }
+}
+
+/// Adds the next page of games to the Library list, with the filters the list
+/// was loaded with. A list that changed meanwhile (a reload, another page)
+/// keeps its own games: this page belongs to the list that asked for it.
+pub(crate) fn load_more_games(s: AppState) -> impl Fn() + Copy + 'static {
+    let ShellState { status, .. } = s.shell;
+    let LibraryState {
+        games,
+        listed,
+        total,
+        ..
+    } = s.library;
+    move || {
+        let filters = listed.get_value();
+        let offset = games.with_untracked(Vec::len);
+        spawn_detached(async move {
+            let result = api::list_games(&filters, offset).await;
+            let unchanged = listed
+                .try_with_value(|now| *now == filters)
+                .unwrap_or(false)
+                && games.try_with_untracked(Vec::len) == Some(offset);
+            if !unchanged {
+                return;
+            }
+            match result {
+                Ok((more, t)) => {
+                    games.update(|list| list.extend(more));
+                    total.set(t);
+                }
+                Err(e) => status.set(e),
             }
         });
     }

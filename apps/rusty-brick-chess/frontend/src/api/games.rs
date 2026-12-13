@@ -41,7 +41,7 @@ pub async fn evals(id: i64, depth: Option<u32>) -> Result<Vec<EvalRow>, String> 
         .await
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Filters {
     pub player: String,
     pub event: Option<String>,
@@ -56,9 +56,10 @@ pub struct Filters {
 }
 
 impl Filters {
-    /// What `GET /api/games` is asked for: the first 100 games these filters
-    /// keep. A blank field, `any` variant and `newest` order are left out.
-    pub(super) fn query(&self) -> GameQuery {
+    /// What `GET /api/games` is asked for: the page of 100 games these filters
+    /// keep that starts at `offset`. A blank field, `any` variant and `newest`
+    /// order are left out.
+    pub(super) fn query(&self, offset: usize) -> GameQuery {
         let filled = |text: &str| Some(text.trim().to_owned()).filter(|text| !text.is_empty());
         GameQuery {
             player: filled(&self.player),
@@ -71,14 +72,22 @@ impl Filters {
             elo_max: self.elo_max.trim().parse().ok(),
             variant: filled(&self.variant).filter(|_| self.variant != "any"),
             sort: filled(&self.sort).filter(|_| self.sort != "newest"),
-            limit: Some(100),
+            limit: Some(PAGE as u32),
+            offset: (offset > 0).then_some(offset as u32),
             ..GameQuery::default()
         }
     }
 }
 
-pub async fn list_games(filters: &Filters) -> Result<(Vec<Game>, i64), String> {
-    let r: QueryResponse = get_with("/api/games", &filters.query()).json().await?;
+/// How many games one Library page holds.
+pub const PAGE: usize = 100;
+
+/// The page of games `filters` keep that starts at `offset`, and how many
+/// they keep in all.
+pub async fn list_games(filters: &Filters, offset: usize) -> Result<(Vec<Game>, i64), String> {
+    let r: QueryResponse = get_with("/api/games", &filters.query(offset))
+        .json()
+        .await?;
     Ok((r.games, r.total))
 }
 

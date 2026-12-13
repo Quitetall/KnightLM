@@ -569,6 +569,8 @@ pub struct LibraryState {
     pub home_recent: RwSignal<Vec<Game>>,
     pub games: RwSignal<Vec<Game>>,
     pub total: RwSignal<i64>,
+    /// The filters `games` was listed with, for its next page.
+    pub listed: StoredValue<api::Filters>,
     pub query: RwSignal<String>,
     pub import_text: RwSignal<String>,
     /// A paste or online import is running: another would store the games twice.
@@ -610,6 +612,7 @@ impl LibraryState {
             home_recent: RwSignal::new(Vec::<api::Game>::new()),
             games: RwSignal::new(Vec::<api::Game>::new()),
             total: RwSignal::new(0i64),
+            listed: StoredValue::new(api::Filters::default()),
             query: RwSignal::new(String::new()),
             import_text: RwSignal::new(String::new()),
             import_busy: RwSignal::new(false),
