@@ -16,6 +16,9 @@ use std::sync::Arc;
 
 const PAGE: u32 = 500;
 
+/// Rows committed at a time by `import`, as `import-dump` does.
+const BATCH: usize = 2000;
+
 fn schema() -> Arc<Schema> {
     Arc::new(Schema::new(vec![
         Field::new("id", DataType::Int64, false),
@@ -175,6 +178,12 @@ pub fn import(db_path: &str, file: &Path, index_positions: bool) -> Result<usize
             };
             db.insert_archive_game(&game, index_positions)?;
             imported += 1;
+            // The app may have this file open: it waits for the writer, so
+            // one long transaction would refuse its every write until the end.
+            if imported % BATCH == 0 {
+                db.commit_bulk()?;
+                db.begin_bulk()?;
+            }
         }
     }
     db.commit_bulk()?;
@@ -234,6 +243,38 @@ mod tests {
         let games = Db::open(&target).unwrap().query(&GameQuery::default());
         assert_eq!(games.unwrap().total, 0);
         format!("{error:#}")
+    }
+
+    /// The import commits as it goes, so a running app is held up for one
+    /// batch, not the whole file: rows before a refused one are kept.
+    #[test]
+    fn an_import_cut_short_keeps_the_batches_it_committed() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("games.parquet");
+        let rows = BATCH + 1000;
+        let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        let column = |value: &str| Arc::new(StringArray::from(vec![value; rows])) as ArrayRef;
+        // The last row has no White: the reader's last record batch is refused.
+        let mut white = vec![Some("W"); rows];
+        white[rows - 1] = None;
+        let batch = RecordBatch::try_from_iter([
+            ("white", Arc::new(StringArray::from(white)) as ArrayRef),
+            ("black", column("B")),
+            ("result", column("1-0")),
+            ("fen", column(start)),
+            ("moves", column("e4")),
+        ])
+        .unwrap();
+        let mut writer =
+            ArrowWriter::try_new(std::fs::File::create(&file).unwrap(), batch.schema(), None)
+                .unwrap();
+        writer.write(&batch).unwrap();
+        writer.close().unwrap();
+        let target = dir.path().join("target.db").display().to_string();
+        let error = import(&target, &file, false).unwrap_err();
+        assert!(format!("{error:#}").contains("empty cells"), "{error:#}");
+        let games = Db::open(&target).unwrap().query(&GameQuery::default());
+        assert_eq!(games.unwrap().total, BATCH as i64);
     }
 
     #[test]

@@ -140,13 +140,15 @@ impl Db {
         Ok(id)
     }
 
-    /// Open a transaction around many imports (bulk loading).
+    /// Open a transaction around many imports (bulk loading). It takes the
+    /// write lock first, waiting for another writer, as every transaction does
+    /// (see `Db::open_file`).
     ///
     /// The catalogs are emptied with the first batch, so a load that never
     /// reaches [`Self::finish_bulk`] has them rebuilt by the next read.
     pub fn begin_bulk(&self) -> Result<()> {
         self.conn().execute_batch(
-            "BEGIN;
+            "BEGIN IMMEDIATE;
              DELETE FROM player_stats;
              DELETE FROM event_stats;",
         )?;

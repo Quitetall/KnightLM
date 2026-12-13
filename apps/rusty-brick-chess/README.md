@@ -485,8 +485,10 @@ rusty-brick-chess import-parquet --file games.parquet --db archive.db
 
 Exports carry id, tags, Elo, result, FEN, SAN moves, time control and variant.
 Imports rebuild the catalogs and skip the position index by default (add
-`--index-positions` when you need position search on the archive). A round-trip
-is covered by a unit test.
+`--index-positions` when you need position search on the archive). They commit
+every 2000 rows, so an app open on the same file keeps working, and an import
+cut short keeps the rows committed before it stopped. A round-trip is covered
+by a unit test.
 
 ## Schema and sessions
 
