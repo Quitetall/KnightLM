@@ -180,7 +180,7 @@ pub fn import(db_path: &str, file: &Path, index_positions: bool) -> Result<usize
             imported += 1;
             // The app may have this file open: it waits for the writer, so
             // one long transaction would refuse its every write until the end.
-            if imported % BATCH == 0 {
+            if imported.is_multiple_of(BATCH) {
                 db.commit_bulk()?;
                 db.begin_bulk()?;
             }
