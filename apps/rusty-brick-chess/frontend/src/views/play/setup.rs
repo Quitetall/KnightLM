@@ -31,6 +31,8 @@ pub(super) struct Setup {
     pub(super) picked: RwSignal<bool>,
     /// A game against a model: "casual" or "competitive".
     pub(super) mode: RwSignal<&'static str>,
+    /// A game against the engine or a person: "standard" or "chess960".
+    start: RwSignal<&'static str>,
     /// White's model when two models play, a key like `ai`; Black's is `ai`.
     pub(super) watch_white: RwSignal<String>,
     /// Keep each side's reasoning when two models play.
@@ -74,6 +76,10 @@ impl Setup {
                 Some("competitive") => "competitive",
                 _ => "casual",
             }),
+            start: RwSignal::new(match stored["start"].as_str() {
+                Some("chess960") => "chess960",
+                _ => "standard",
+            }),
             watch_white: RwSignal::new(
                 stored["watch_white"]
                     .as_str()
@@ -95,6 +101,7 @@ impl Setup {
             "turn_board": self.turn_board.get_untracked(),
             "ai": self.ai_chosen.get_untracked().then(|| self.ai.get_untracked()),
             "mode": self.mode.get_untracked(),
+            "start": self.start.get_untracked(),
             "watch_white": self.watch_white.get_untracked(),
             "white_reasoning": self.white_reasoning.get_untracked(),
             "black_reasoning": self.black_reasoning.get_untracked(),
@@ -109,6 +116,17 @@ impl Setup {
             "black" => Side::Black,
             _ => Side::White,
         }
+    }
+
+    /// The Chess960 position for the next game against the engine or a
+    /// person, picked at random; None for standard chess.
+    pub(super) fn chess960(self) -> Option<u32> {
+        (self.start.get_untracked() == "chess960"
+            && matches!(
+                self.opponent.get_untracked(),
+                Opponent::Person | Opponent::Engine
+            ))
+        .then(|| (js_sys::Math::random() * 960.0) as u32)
     }
 
     /// A game against a model is played as a competition.
@@ -204,6 +222,13 @@ pub(super) fn setup_panel(play: Play) -> impl IntoView {
     .into_iter()
     .map(|(value, key)| (value, i18n::t(&lang, key).to_string()))
     .collect();
+    let start_choices = [
+        ("standard", "play.start_standard"),
+        ("chess960", "play.start_chess960"),
+    ]
+    .into_iter()
+    .map(|(value, key)| (value, i18n::t(&lang, key).to_string()))
+    .collect();
     let waits_for_knightlm = move || match setup.opponent.get() {
         Opponent::Ai => setup.ai.get() == "knightlm",
         Opponent::Watch => setup.ai.get() == "knightlm" || setup.watch_white.get() == "knightlm",
@@ -268,6 +293,11 @@ pub(super) fn setup_panel(play: Play) -> impl IntoView {
             <div class="field" hidden=move || setup.opponent.get() == Opponent::Watch>
                 <span class="lab">{move || i18n::t(&language.get(), if setup.opponent.get() == Opponent::Person { "play.board_faces" } else { "play.you_play" })}</span>
                 {chips("play-color", color_choices, setup.color, save)}
+            </div>
+            <div class="field" hidden=move || matches!(setup.opponent.get(), Opponent::Ai | Opponent::Watch)>
+                <span class="lab">{t("play.start_position")}</span>
+                {chips("play-start-position", start_choices, setup.start, save)}
+                <p class="hint">{t("play.chess960_note")}</p>
             </div>
             <button type="button" class="btn primary big play-start"
                 disabled=start_blocked

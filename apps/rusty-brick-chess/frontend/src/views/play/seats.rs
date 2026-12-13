@@ -3,7 +3,8 @@
 //! so all of it is unit-tested on the host.
 
 use rbc_wire::{
-    MatchConfig, MatchView, Outcome, Player, SeatRef, Side, TimeControl, WatchSettings,
+    CHESS960_RULESET, MatchConfig, MatchView, Outcome, Player, STANDARD_RULESET, SeatRef, Side,
+    TimeControl, WatchSettings,
 };
 
 use crate::i18n;
@@ -105,20 +106,27 @@ pub fn model_seat(provider: &str, model: &str) -> Player {
 /// `opponent_seat` is the seat across from you (ignored for a person game,
 /// where both seats are people named after their colours). `competitive`
 /// applies to a game against a model; a game with a person is never rated.
+/// `chess960` is the number of a Chess960 start position to play from.
 pub fn match_config(
     opponent: Opponent,
     opponent_seat: Player,
     you: Side,
     time_label: &str,
     competitive: bool,
+    chess960: Option<u32>,
 ) -> MatchConfig {
     let (white, black) = match (opponent, you) {
         (Opponent::Person, _) => (person("White"), person("Black")),
         (_, Side::Black) => (opponent_seat, person("You")),
         (_, Side::White) => (person("You"), opponent_seat),
     };
+    let (start_fen, ruleset) = match chess960 {
+        Some(number) => (chess960_fen(number), CHESS960_RULESET),
+        None => (START_FEN.into(), STANDARD_RULESET),
+    };
     MatchConfig {
-        start_fen: START_FEN.into(),
+        start_fen,
+        ruleset: ruleset.into(),
         white,
         black,
         max_plies: 300,
@@ -128,6 +136,49 @@ pub fn match_config(
         watch: WatchSettings::both(),
         ..MatchConfig::default()
     }
+}
+
+/// Chess960 start position `number` (0..960, Scharnagl's numbering; 518 is
+/// the standard position) as a FEN. Both rooks keep their castling rights.
+pub fn chess960_fen(number: u32) -> String {
+    let mut rank = [None; 8];
+    let mut n = number % 960;
+    rank[(n % 4) as usize * 2 + 1] = Some('b');
+    n /= 4;
+    rank[(n % 4) as usize * 2] = Some('b');
+    n /= 4;
+    let empty = |rank: &[Option<char>; 8], index: usize| {
+        (0..8)
+            .filter(|&at| rank[at].is_none())
+            .nth(index)
+            .unwrap_or(0)
+    };
+    let queen = empty(&rank, (n % 6) as usize);
+    rank[queen] = Some('q');
+    n /= 6;
+    const KNIGHTS: [(usize, usize); 10] = [
+        (0, 1),
+        (0, 2),
+        (0, 3),
+        (0, 4),
+        (1, 2),
+        (1, 3),
+        (1, 4),
+        (2, 3),
+        (2, 4),
+        (3, 4),
+    ];
+    let (first, second) = KNIGHTS[n as usize];
+    let (first, second) = (empty(&rank, first), empty(&rank, second));
+    rank[first] = Some('n');
+    rank[second] = Some('n');
+    for piece in ['r', 'k', 'r'] {
+        let at = empty(&rank, 0);
+        rank[at] = Some(piece);
+    }
+    let black: String = rank.iter().flatten().collect();
+    let white = black.to_ascii_uppercase();
+    format!("{black}/pppppppp/8/8/8/8/PPPPPPPP/{white} w KQkq - 0 1")
 }
 
 /// The seat a model key (`Models::ai_options`) stands for, when a seat can
@@ -457,6 +508,7 @@ mod tests {
             pgn: String::new(),
             can_claim_draw: false,
             competitive: false,
+            ruleset: rbc_wire::STANDARD_RULESET.into(),
         }
     }
 
@@ -475,6 +527,7 @@ mod tests {
             Side::Black,
             "5+3",
             true,
+            None,
         );
         assert_eq!(config.white, person("White"));
         assert_eq!(config.black, person("Black"));
@@ -499,6 +552,7 @@ mod tests {
             Side::Black,
             "none",
             false,
+            None,
         );
         assert_eq!(
             config.white,
@@ -515,6 +569,7 @@ mod tests {
             Side::White,
             "3+2",
             true,
+            None,
         );
         assert_eq!(config.white, person("You"));
         assert_eq!(config.black, model_seat(TEST_BOT_PROVIDER, TEST_BOT_MODEL));
@@ -531,6 +586,7 @@ mod tests {
             Side::White,
             "5+3",
             false,
+            None,
         );
         let sent = serde_json::to_value(&config).unwrap();
         assert_eq!(sent["start_fen"], START_FEN);
@@ -551,6 +607,29 @@ mod tests {
             json!({"white_reasoning": true, "black_reasoning": true})
         );
         assert_eq!(sent["ruleset"], rbc_wire::STANDARD_RULESET);
+    }
+
+    #[test]
+    fn a_chess960_game_starts_from_the_numbered_position() {
+        assert_eq!(chess960_fen(518), START_FEN);
+        assert_eq!(
+            chess960_fen(0),
+            "bbqnnrkr/pppppppp/8/8/8/8/PPPPPPPP/BBQNNRKR w KQkq - 0 1"
+        );
+        assert_eq!(
+            chess960_fen(959),
+            "rkrnnqbb/pppppppp/8/8/8/8/PPPPPPPP/RKRNNQBB w KQkq - 0 1"
+        );
+        let config = match_config(
+            Opponent::Engine,
+            engine_seat(1600),
+            Side::White,
+            "5+3",
+            false,
+            Some(0),
+        );
+        assert_eq!(config.start_fen, chess960_fen(0));
+        assert_eq!(config.ruleset, rbc_wire::CHESS960_RULESET);
     }
 
     #[test]

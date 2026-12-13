@@ -129,6 +129,8 @@ pub(super) fn play_keys(play: Play) {
 #[derive(Clone, PartialEq)]
 struct BoardState {
     fen: String,
+    /// The board's rules: "chess960" castles the Chess960 way.
+    variant: &'static str,
     facing: Side,
     locked: bool,
     premoving: bool,
@@ -209,8 +211,14 @@ fn board_state(play: Play) -> Option<BoardState> {
         })
         .collect();
     let locked = !premoving && (read_only || play.busy.get());
+    let variant = if payload.ruleset == rbc_wire::CHESS960_RULESET {
+        "chess960"
+    } else {
+        "standard"
+    };
     Some(BoardState {
         fen,
+        variant,
         facing,
         locked,
         premoving,
@@ -240,7 +248,9 @@ pub(super) fn board(play: Play) -> impl IntoView {
         .into_any();
     }
     let state = Memo::new(move |_| board_state(play));
-    let fen = Memo::new(move |_| state.with(|s| s.as_ref().map(|s| s.fen.clone())));
+    let position = Memo::new(move |_| {
+        state.with(|s| s.as_ref().map(|s| (s.fen.clone(), s.variant.to_string())))
+    });
     let premoving = move || state.with(|s| s.as_ref().is_some_and(|s| s.premoving));
     let queued_count = move || play.premove.with(Vec::len);
     view! {
@@ -262,7 +272,7 @@ pub(super) fn board(play: Play) -> impl IntoView {
             })}
             <Board
                 pgn=Signal::derive(String::new)
-                load_fen=Signal::derive(move || fen.get().map(|fen| (fen, "standard".into())))
+                load_fen=Signal::derive(move || position.get())
                 orientation=Signal::derive(move || {
                     state.with(|s| s.as_ref().map_or(Side::White, |s| s.facing)).as_str().to_string()
                 })

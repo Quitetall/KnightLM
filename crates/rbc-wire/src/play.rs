@@ -21,8 +21,11 @@ pub const LAMU_KNIGHTLM_MODEL: &str = "knightlm-smolvlm-500m";
 pub const ENGINE_ELO_MIN: u32 = 1320;
 pub const ENGINE_ELO_MAX: u32 = 3190;
 
-/// The only rules a match is played by.
+/// Standard chess from the start position or a set-up position.
 pub const STANDARD_RULESET: &str = "standard-v1";
+/// Chess960: castling as Fischer random chess has it. Played by people and
+/// engines; a model seat plays standard chess only.
+pub const CHESS960_RULESET: &str = "chess960-v1";
 
 const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
@@ -328,6 +331,8 @@ pub struct MatchView {
     /// competitive game).
     #[serde(default)]
     pub competitive: bool,
+    #[serde(default = "default_ruleset")]
+    pub ruleset: String,
 }
 
 impl MatchView {

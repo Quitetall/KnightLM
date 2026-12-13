@@ -119,6 +119,12 @@ this game, save to library, export PGN, new game). The setup offers four choices
   its ply: a dot marks those plies on the scoresheet, and the panel under it shows the reasoning
   for the move on the board (the latest, or the one picked).
 
+Start position: a game with a person or the engine starts from the standard position or, with
+**Chess960**, from one of the 960 positions picked at random (`ruleset: "chess960-v1"`, the
+position in `start_fen`). Castling is the Chess960 kind, the engine is told `UCI_Chess960`, and
+the PGN carries `[Variant "Chess960"]` and the start FEN. The server refuses a Chess960 game with
+a model seat (models play standard chess only) and a rated one.
+
 Repetition: a position that stands for the fifth time ends any game as a draw. A position that
 stands for the third time ends a game between two models as a draw; in a game with a person the
 panel offers **Claim a draw (threefold repetition)**, which is the same `POST .../draw` (answered

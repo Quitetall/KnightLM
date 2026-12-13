@@ -13,8 +13,8 @@ use shakmaty::{CastlingMode, Chess, Color, EnPassantMode, Position};
 
 use rbc_wire::Outcome;
 pub use rbc_wire::{
-    ClockState, MatchConfig, MatchMove, MatchResult, MatchState, Player, STANDARD_RULESET, Side,
-    TimeControl, WatchSettings,
+    CHESS960_RULESET, ClockState, MatchConfig, MatchMove, MatchResult, MatchState, Player,
+    STANDARD_RULESET, Side, TimeControl, WatchSettings,
 };
 
 /// The side `color` names.
@@ -477,6 +477,10 @@ impl Match {
         }
         out.push_str(&pgn_tag("White", &white));
         out.push_str(&pgn_tag("Black", &black));
+        if self.config.ruleset == CHESS960_RULESET {
+            out.push_str(&pgn_tag("Variant", "Chess960"));
+        }
+        out.push_str(&pgn_setup_tags(&self.config.start_fen));
         let score = self.result.as_ref().map_or("*", |r| r.score.pgn());
         out.push_str(&format!("[Result \"{score}\"]\n"));
         out.push_str(&format!(
@@ -723,5 +727,41 @@ mod tests {
         assert!(game.takeback().is_some());
         assert_eq!(game.result(), None);
         assert!(game.can_claim_draw());
+    }
+
+    #[test]
+    fn a_chess960_game_castles_with_the_rook_it_names_and_says_so_in_its_pgn() {
+        let fen = "4k3/8/8/8/8/8/8/RK6 w Q - 0 1";
+        let mut game = Match::new(MatchConfig {
+            start_fen: fen.into(),
+            ruleset: CHESS960_RULESET.into(),
+            white: Player::Human {
+                name: "White".into(),
+            },
+            black: Player::Human {
+                name: "Black".into(),
+            },
+            ..MatchConfig::default()
+        })
+        .unwrap();
+        // The king takes its own rook: the way a Chess960 engine writes castling.
+        game.apply("b1a1").unwrap();
+        assert!(
+            game.fen().starts_with("4k3/8/8/8/8/8/8/2KR4 b"),
+            "{}",
+            game.fen()
+        );
+        assert_eq!(game.moves()[0].san, "O-O-O");
+        let pgn = game.pgn();
+        assert!(pgn.contains("[Variant \"Chess960\"]\n"), "{pgn}");
+        assert!(
+            pgn.contains(&format!("[SetUp \"1\"]\n[FEN \"{fen}\"]\n")),
+            "{pgn}"
+        );
+        let standard = Match::new(MatchConfig::default()).unwrap().pgn();
+        assert!(
+            !standard.contains("[Variant") && !standard.contains("[FEN"),
+            "{standard}"
+        );
     }
 }

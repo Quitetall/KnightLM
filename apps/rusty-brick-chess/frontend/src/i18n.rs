@@ -667,6 +667,14 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Something went wrong. Please try again.",
         "Algo salió mal. Inténtalo de nuevo.",
     ),
+    ("play.start_position", "Start position", "Posición inicial"),
+    ("play.start_standard", "Standard", "Estándar"),
+    ("play.start_chess960", "Chess960", "Chess960"),
+    (
+        "play.chess960_note",
+        "Chess960 starts from a random one of 960 positions. Models play standard chess only.",
+        "Chess960 empieza desde una de 960 posiciones al azar. Los modelos solo juegan ajedrez estándar.",
+    ),
     ("nav.settings", "Settings", "Ajustes"),
     ("top.search", "Search", "Buscar"),
     (

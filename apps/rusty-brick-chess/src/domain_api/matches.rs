@@ -30,6 +30,7 @@ pub(super) fn match_payload(id: &str, game: &Match) -> rbc_wire::MatchView {
         pgn,
         can_claim_draw: game.can_claim_draw(),
         competitive: play_policy(game).kind == rbc_ai::play::MatchKind::Competitive,
+        ruleset: game.config().ruleset.clone(),
     }
 }
 
@@ -43,11 +44,24 @@ pub async fn create_match(
     State(state): State<AppState>,
     Json(body): Json<CreateMatch>,
 ) -> Result<Json<rbc_wire::MatchView>, ApiError> {
-    let ruleset = &body.config.ruleset;
-    if ruleset != rbc_ai::game::STANDARD_RULESET {
+    let config = &body.config;
+    let ruleset = &config.ruleset;
+    if ruleset == rbc_wire::CHESS960_RULESET {
+        let model = |seat: &Player| matches!(seat, Player::Model { .. });
+        if model(&config.white) || model(&config.black) {
+            return Err(ApiError::BadRequest(
+                "Chess960 is played against the engine or another person: models play standard chess only.".into(),
+            ));
+        }
+        // The rating pool is standard chess only.
+        if config.rated {
+            return Err(ApiError::BadRequest("A Chess960 game is not rated.".into()));
+        }
+    } else if ruleset != rbc_ai::game::STANDARD_RULESET {
         return Err(ApiError::BadRequest(format!(
-            "unsupported ruleset {ruleset}; only {} is played",
-            rbc_ai::game::STANDARD_RULESET
+            "unsupported ruleset {ruleset}; {} and {} are played",
+            rbc_ai::game::STANDARD_RULESET,
+            rbc_wire::CHESS960_RULESET
         )));
     }
     // A bad start FEN is the only way a config fails to make a match.

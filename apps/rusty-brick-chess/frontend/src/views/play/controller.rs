@@ -312,14 +312,20 @@ impl Play {
         let competitive = self.setup.competitive();
         let you = self.setup.your_side();
         let time = time_for(opponent, self.setup.time.get_untracked());
+        let chess960 = self.setup.chess960();
         self.setup.save();
         match opponent {
-            Opponent::Person => {
-                self.create(match_config(opponent, person("Black"), you, time, false))
-            }
+            Opponent::Person => self.create(match_config(
+                opponent,
+                person("Black"),
+                you,
+                time,
+                false,
+                chess960,
+            )),
             Opponent::Engine => {
                 let seat = engine_seat(self.setup.elo.get_untracked());
-                self.create(match_config(opponent, seat, you, time, false));
+                self.create(match_config(opponent, seat, you, time, false, chess960));
             }
             Opponent::Ai => {
                 let key = self.setup.ai.get_untracked();
@@ -332,7 +338,7 @@ impl Play {
                     self.busy.set(false);
                     match seat {
                         Ok(seat) => {
-                            self.create(match_config(opponent, seat, you, time, competitive))
+                            self.create(match_config(opponent, seat, you, time, competitive, None))
                         }
                         Err(error) => {
                             self.fail(&error);

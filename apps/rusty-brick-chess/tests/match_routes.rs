@@ -123,7 +123,7 @@ async fn a_match_with_a_bad_start_or_another_ruleset_is_refused() {
         &state,
         "POST",
         "/api/ai/matches",
-        Some(config(start, "chess960-v1")),
+        Some(config(start, "atomic-v1")),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
@@ -135,6 +135,70 @@ async fn a_match_with_a_bad_start_or_another_ruleset_is_refused() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chess960_game_is_for_people_and_engines_and_castles_its_way() {
+    let state = state();
+    let fen = "4k3/8/8/8/8/8/8/RK6 w Q - 0 1";
+    let create = |white: Value, rated: bool| {
+        json!({"config": {
+            "start_fen": fen, "ruleset": "chess960-v1",
+            "white": white, "black": person("Black"),
+            "max_plies": 300, "rated": rated,
+        }})
+    };
+    let model = json!({"kind": "model", "provider": "local:rbc-test-bot", "model": "rbc-test-bot"});
+    let (status, body) = call(
+        &state,
+        "POST",
+        "/api/ai/matches",
+        Some(create(model, false)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.to_string().contains("models play standard chess only"),
+        "{body}"
+    );
+    let engine = json!({"kind": "engine", "elo": 1500});
+    let (status, body) = call(
+        &state,
+        "POST",
+        "/api/ai/matches",
+        Some(create(engine, true)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("not rated"), "{body}");
+
+    let (status, game) = call(
+        &state,
+        "POST",
+        "/api/ai/matches",
+        Some(create(person("White"), false)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{game}");
+    assert_eq!(game["ruleset"], "chess960-v1");
+    let path = format!("/api/ai/matches/{}/move", game["id"].as_str().unwrap());
+    let (status, game) = call(&state, "POST", &path, Some(json!({"mv": "b1a1"}))).await;
+    assert_eq!(status, StatusCode::OK, "{game}");
+    assert_eq!(game["moves"][0]["san"], "O-O-O", "{game}");
+    assert!(
+        game["fen"]
+            .as_str()
+            .unwrap()
+            .starts_with("4k3/8/8/8/8/8/8/2KR4 b"),
+        "{game}"
+    );
+    assert!(
+        game["pgn"]
+            .as_str()
+            .unwrap()
+            .contains("[Variant \"Chess960\"]"),
+        "{game}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

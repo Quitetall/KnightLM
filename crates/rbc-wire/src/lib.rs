@@ -60,12 +60,12 @@ pub use games::{
     TreeMoveAdded, TreePath, TruncateMoves,
 };
 pub use play::{
-    ChatEntry, ClockState, CoachTools, CreateMatch, ENGINE_ELO_MAX, ENGINE_ELO_MIN, KnightLmVote,
-    LAMU_KNIGHTLM_MODEL, LAMU_PROVIDER, Mark, MarkColor, MatchChat, MatchChatReply, MatchConfig,
-    MatchMove, MatchResult, MatchState, MatchView, ModelMoveOptions, ModelMoveReply, ModelSeats,
-    Outcome, PlayMove, Player, Resign, RolledChat, STANDARD_RULESET, SeatRef, Side, TEST_BOT_MODEL,
-    TEST_BOT_PROVIDER, TakenBack, TimeControl, UiEffect, WatchPaused, WatchReset, WatchRun,
-    WatchSettings, WatchStep, WatchStepped,
+    CHESS960_RULESET, ChatEntry, ClockState, CoachTools, CreateMatch, ENGINE_ELO_MAX,
+    ENGINE_ELO_MIN, KnightLmVote, LAMU_KNIGHTLM_MODEL, LAMU_PROVIDER, Mark, MarkColor, MatchChat,
+    MatchChatReply, MatchConfig, MatchMove, MatchResult, MatchState, MatchView, ModelMoveOptions,
+    ModelMoveReply, ModelSeats, Outcome, PlayMove, Player, Resign, RolledChat, STANDARD_RULESET,
+    SeatRef, Side, TEST_BOT_MODEL, TEST_BOT_PROVIDER, TakenBack, TimeControl, UiEffect,
+    WatchPaused, WatchReset, WatchRun, WatchSettings, WatchStep, WatchStepped,
 };
 pub use providers::{
     LamuAction, LamuModel, LocalEndpoint, LocalScan, ModelCard, NewProvider, ProbeFailure,
