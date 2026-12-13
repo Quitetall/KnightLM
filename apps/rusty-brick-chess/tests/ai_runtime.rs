@@ -192,3 +192,43 @@ async fn stop_ends_a_model_move_waiting_on_a_stalled_provider() {
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
 
+/// A turn the model answers in text starts no engine: one that never speaks
+/// UCI cannot hold the reply up.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_text_turn_starts_no_engine() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let engine = dir.path().join("silent-engine.sh");
+    std::fs::write(&engine, "#!/bin/sh\nsleep 30\n").unwrap();
+    std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (url, _) = stalling_model(1, "a plain answer").await;
+    let mut state = state();
+    state.model_url = Some(url);
+    state.engine_path = Some(engine.display().to_string());
+    let (status, session) = call(
+        &state,
+        "POST",
+        "/api/ai/sessions",
+        Some(json!({"title": "Chat"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{session}");
+    let id = session["id"].as_str().unwrap();
+
+    let started = Instant::now();
+    let (status, sent) = call(
+        &state,
+        "POST",
+        &format!("/api/ai/sessions/{id}/send"),
+        Some(json!({"message": "hello"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    assert_eq!(sent["reply"], "a plain answer", "{sent}");
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "the turn waited {:?} for an engine it never used",
+        started.elapsed()
+    );
+}

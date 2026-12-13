@@ -400,7 +400,6 @@ async fn run_ai_turn(
     plan.permissions = permissions;
 
     let db_for_turn = state.db.clone();
-    let engine_path = settings.engine_path.clone();
     let mut plan_for_turn = plan;
     let cancel_for_turn = cancel.clone();
     let steering_for_turn = steering.clone();
@@ -426,16 +425,13 @@ async fn run_ai_turn(
             } else {
                 provider
             };
-            let engine = engine_path.and_then(|path| {
-                crate::ai_host::LocalEngine::spawn(&path, Default::default()).ok()
-            });
-            let engine_ref: Option<&dyn rbc_ai::reads::Engine> = engine
-                .as_ref()
-                .map(|engine| engine as &dyn rbc_ai::reads::Engine);
+            // Started only when a tool analyses, in an engine slot, with the
+            // person's engine options: a turn that never asks holds none.
+            let engine = crate::ai_host::SlotEngine::new(Ok(settings));
             let mut host = crate::ai_host::SessionHost::new(
                 &db_for_turn,
                 "assistant",
-                engine_ref,
+                Some(&engine),
                 plan_for_turn.session_id.clone(),
                 rbc_ai::policy::Origin::InApp,
             );
