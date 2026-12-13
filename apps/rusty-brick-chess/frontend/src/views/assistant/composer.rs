@@ -2,6 +2,7 @@
 //! palette, the model and temperature a turn is sent with, Send and Stop.
 
 use leptos::prelude::*;
+use rbc_wire::SendAiTurn;
 
 use super::Chat;
 use super::turn::Turn;
@@ -48,34 +49,26 @@ impl Palette {
 }
 
 /// Slash commands are prompts the app ships, not model features: picking one
-/// inserts text a person could have typed. Each is the command, the key of its
-/// description and the prompt.
+/// inserts text a person could have typed. Each is the command and the keys of
+/// its description and its prompt.
 const COMMANDS: [(&str, &str, &str); 5] = [
     (
         "/analyse",
         "assistant.cmd_analyse",
-        "Analyse this position: material, pawn structure, the three most forcing moves.",
+        "assistant.prompt_analyse",
     ),
-    (
-        "/plan",
-        "assistant.cmd_plan",
-        "What is each side's plan here, and what should I do next?",
-    ),
+    ("/plan", "assistant.cmd_plan", "assistant.prompt_plan"),
     (
         "/blunder",
         "assistant.cmd_blunder",
-        "Find the mistakes in this game and the better move at each.",
+        "assistant.prompt_blunder",
     ),
     (
         "/explain",
         "assistant.cmd_explain",
-        "Explain this position to a beginner.",
+        "assistant.prompt_explain",
     ),
-    (
-        "/drills",
-        "assistant.cmd_drills",
-        "Suggest practice that would help me in this kind of position.",
-    ),
+    ("/drills", "assistant.cmd_drills", "assistant.prompt_drills"),
 ];
 
 pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
@@ -100,13 +93,50 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
     let temperature = RwSignal::new(0.2f32);
     // Empty means "whatever the session is configured with".
     let model_override = RwSignal::new(String::new());
+    // `provider:<id>` of a provider registered in Settings; empty is the Model URL.
+    let provider = RwSignal::new(String::new());
+    // Each registered provider: its reference, its label and its models.
+    let registered = RwSignal::new(Vec::<(String, String, Vec<String>)>::new());
     let reference_source = RwSignal::new(Vec::<(String, String)>::new());
-    // A turn is answered by LAMU when KnightLM is picked, otherwise only through
-    // the Model URL. Without either, every send fails, so say so before it does.
+    // A turn is answered by LAMU when KnightLM is picked, by a registered
+    // provider when one is picked, otherwise only through the Model URL.
+    // Without any of them every send fails, so say so before it does.
     let no_model = move || {
         settings_loaded.get()
+            && provider.with(String::is_empty)
             && !ctx.settings.chat_model_configured()
             && model_override.get() != rbc_wire::LAMU_KNIGHTLM_MODEL
+    };
+
+    tasks.spawn(async move {
+        if let Ok(list) = api::list_providers().await {
+            registered.set(
+                list.into_iter()
+                    .map(|row| {
+                        let models = row.models.into_iter().map(|card| card.id).collect();
+                        (format!("provider:{}", row.id), row.label, models)
+                    })
+                    .collect(),
+            );
+        }
+    });
+    // Picking a provider offers its first model unless one of its own is set.
+    let pick_provider = move |reference: String| {
+        let models = registered.with_untracked(|list| {
+            list.iter()
+                .find(|(key, ..)| *key == reference)
+                .map(|(.., models)| models.clone())
+                .unwrap_or_default()
+        });
+        let current = model_override.get_untracked();
+        if reference.is_empty() {
+            if current != rbc_wire::LAMU_KNIGHTLM_MODEL {
+                model_override.set(String::new());
+            }
+        } else if !models.contains(&current) {
+            model_override.set(models.first().cloned().unwrap_or_default());
+        }
+        provider.set(reference);
     };
 
     // The reference list behind `@`: boards and studies, loaded once.
@@ -193,7 +223,9 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
                 let addition = COMMANDS
                     .iter()
                     .find(|(command, ..)| *command == key)
-                    .map_or("", |(.., prompt)| prompt);
+                    .map_or("", |(.., prompt)| {
+                        i18n::t(&language.get_untracked(), prompt)
+                    });
                 draft.set(addition.to_string());
             }
             Some(Palette::Mention) => {
@@ -228,7 +260,24 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
             .unwrap_or_else(|| draft.get_untracked())
             .trim()
             .to_owned();
-        if message.is_empty() || in_flight.with_untracked(Option::is_some) {
+        // Typed while this conversation's turn runs, a message goes to that
+        // turn; a turn running elsewhere holds it until it ends.
+        let steering = untrack(|| chat.sending_here());
+        if message.is_empty() || (in_flight.with_untracked(Option::is_some) && !steering) {
+            return;
+        }
+        if !steering
+            && let Some(session) = untrack(|| chat.open_session())
+            && let Some(ceiling) = session.token_budget.filter(|_| !session.has_budget())
+        {
+            error.set(i18n::tf(
+                &language.get_untracked(),
+                "assistant.ceiling_reached",
+                &[
+                    ("used", session.tokens_used.to_string()),
+                    ("ceiling", ceiling.to_string()),
+                ],
+            ));
             return;
         }
         // Attachments travel in the message text, in a block the model can read
@@ -242,18 +291,38 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
                 .join("\n");
             message = format!("{message}\n\nContext:\n{refs}");
         }
+        if steering {
+            tasks.spawn(async move {
+                match ai_api::steer_ai_turn(&id, &message).await {
+                    Ok(()) => {
+                        draft.set(String::new());
+                        attachments.set(Vec::new());
+                        turn.queue(message);
+                    }
+                    // The text stays in the box, to be sent on its own.
+                    Err(_) => error.set(
+                        i18n::t(&language.get_untracked(), "assistant.steer_failed").to_string(),
+                    ),
+                }
+            });
+            return;
+        }
         let fen = fen.get_untracked();
-        let fen = (!fen.trim().is_empty()).then_some(fen);
         if from_composer {
             draft.set(String::new());
         }
         let model = model_override.get_untracked();
+        let provider = provider.get_untracked();
         turn.send(
             id,
-            message,
-            fen,
-            temperature.get_untracked(),
-            (!model.is_empty()).then_some(model),
+            SendAiTurn {
+                message,
+                fen: (!fen.trim().is_empty()).then_some(fen),
+                depth: None,
+                temperature: Some(temperature.get_untracked()),
+                model: (!model.is_empty()).then_some(model),
+                provider: (!provider.is_empty()).then_some(provider),
+            },
         );
     };
 
@@ -305,7 +374,8 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
                     let text = draft.get_untracked();
                     if text.contains("[Event") || text.contains("1.") {
                         attachments.update(|list| {
-                            list.push(Attachment::new("pgn", "pasted game", text.clone()));
+                            let label = i18n::t(&language.get_untracked(), "assistant.pasted_game");
+                            list.push(Attachment::new("pgn", label, text.clone()));
                         });
                         draft.set(String::new());
                     }
@@ -343,7 +413,11 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
                                     attachments.update(|list| {
                                         list.push(Attachment::new(
                                             "position",
-                                            format!("from image ({:.0}%)", vision.confidence * 100.0),
+                                            i18n::tf(
+                                                &language.get_untracked(),
+                                                "assistant.from_image",
+                                                &[("percent", format!("{:.0}", vision.confidence * 100.0))],
+                                            ),
                                             vision.placement,
                                         ));
                                     });
@@ -482,21 +556,67 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
                     i18n::t(&language.get(), "assistant.send")
                 }}
             </button>
+            {move || chat.sending_here().then(|| view! {
+                <button
+                    type="button"
+                    class="composer-steer"
+                    disabled=move || draft.with(|text| text.trim().is_empty())
+                    on:click=move |_| send(None)
+                >
+                    {move || i18n::t(&language.get(), "assistant.steer")}
+                </button>
+            })}
         </div>
         <div class="composer-controls">
+            <label class="composer-provider">
+                {move || i18n::t(&language.get(), "assistant.provider")}
+                <select
+                    class="model-provider"
+                    disabled=move || in_flight.with(Option::is_some)
+                    on:change=move |ev| pick_provider(event_target_value(&ev))
+                >
+                    <option value="" prop:selected=move || provider.with(String::is_empty)>
+                        {move || i18n::t(&language.get(), "assistant.provider_default")}
+                    </option>
+                    {move || registered.get().into_iter().map(|(reference, label, _)| {
+                        let chosen = reference.clone();
+                        view! {
+                            <option value=reference prop:selected=move || provider.get() == chosen>{label}</option>
+                        }
+                    }).collect_view()}
+                </select>
+            </label>
             <label class="composer-model">
                 {move || i18n::t(&language.get(), "assistant.model")}
                 <input
                     class="model-override"
+                    list="assistant-models"
                     placeholder=move || i18n::t(&language.get(), "assistant.model_auto")
                     prop:value=move || model_override.get()
                     on:input=move |ev| model_override.set(event_target_value(&ev))
                 />
+                <datalist id="assistant-models">
+                    {move || {
+                        let chosen = provider.get();
+                        registered.with(|list| {
+                            list.iter()
+                                .find(|(reference, ..)| *reference == chosen)
+                                .map(|(.., models)| models.clone())
+                                .unwrap_or_default()
+                        })
+                        .into_iter()
+                        .map(|model| view! { <option value=model></option> })
+                        .collect_view()
+                    }}
+                </datalist>
             </label>
             <button type="button" class="composer-knightlm"
                 aria-pressed=move || if model_override.get() == rbc_wire::LAMU_KNIGHTLM_MODEL { "true" } else { "false" }
                 disabled=move || in_flight.with(Option::is_some)
-                on:click=move |_| model_override.set(rbc_wire::LAMU_KNIGHTLM_MODEL.into())>
+                on:click=move |_| {
+                    provider.set(String::new());
+                    model_override.set(rbc_wire::LAMU_KNIGHTLM_MODEL.into());
+                }>
                 "KnightLM (LAMU)"
             </button>
             <button type="button" class="composer-play"
@@ -522,13 +642,10 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
                 class="composer-regenerate"
                 disabled=move || in_flight.with(Option::is_some) || selected.get().is_none()
                 on:click=move |_| {
-                    // Regenerate asks again with the last thing a person
-                    // said; the previous answer stays in the transcript.
-                    let last_user = turns
-                        .get_untracked()
-                        .into_iter().rfind(|turn| turn.role == "user")
-                        .map(|turn| turn.content);
-                    if let Some(content) = last_user {
+                    // Regenerate asks the last question again; the previous
+                    // answer stays in the transcript.
+                    let question = turns.with_untracked(|list| last_question(list));
+                    if let Some(content) = question {
                         send(Some(content));
                     }
                 }
@@ -536,8 +653,129 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
                 {move || i18n::t(&language.get(), "assistant.regenerate")}
             </button>
         </div>
+        {budget(chat)}
         <div class="muted">
             {move || i18n::t(&language.get(), "assistant.composer_hint")}
         </div>
+    }
+}
+
+/// What the conversation has spent, and the ceiling a person can set on it.
+fn budget(chat: Chat) -> impl IntoView {
+    let Chat {
+        language, error, ..
+    } = chat;
+    let ceiling_text = RwSignal::new(String::new());
+    // The field follows the conversation on screen and its stored ceiling, not
+    // every refresh of what it spent, which would wipe a ceiling being typed.
+    let stored = Memo::new(move |_| {
+        (
+            chat.selected.get(),
+            chat.open_session().and_then(|session| session.token_budget),
+        )
+    });
+    Effect::new(move |_| {
+        let (_, ceiling) = stored.get();
+        ceiling_text.set(ceiling.map(|tokens| tokens.to_string()).unwrap_or_default());
+    });
+    let save = move |tokens: Option<i64>| {
+        let Some(id) = chat.selected.get_untracked() else {
+            return;
+        };
+        // Outlives the view: a write is finished even if the view closes.
+        spawn_detached(async move {
+            match ai_api::set_ai_budget(&id, tokens).await {
+                Ok(session) => {
+                    let _ = error.try_set(String::new());
+                    chat.update_session(session);
+                }
+                Err(failure) => {
+                    let _ = error.try_set(failure);
+                }
+            }
+        });
+    };
+    let set_ceiling = move || match ceiling_text.get_untracked().trim().parse::<i64>() {
+        Ok(tokens) if tokens > 0 => save(Some(tokens)),
+        _ => error.set(i18n::t(&language.get_untracked(), "assistant.ceiling_invalid").to_owned()),
+    };
+    view! {
+        {move || chat.open_session().map(|session| {
+            let used = session.tokens_used.to_string();
+            let shown = match session.token_budget {
+                Some(ceiling) => i18n::tf(
+                    &language.get(),
+                    "assistant.tokens_of",
+                    &[("used", used), ("ceiling", ceiling.to_string())],
+                ),
+                None => i18n::tf(&language.get(), "assistant.tokens_used", &[("used", used)]),
+            };
+            let capped = session.token_budget.is_some();
+            view! {
+                <div class="composer-budget" style="display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;">
+                    <span class="muted token-used">{shown}</span>
+                    <label class="token-ceiling">
+                        {move || i18n::t(&language.get(), "assistant.ceiling")}
+                        <input
+                            class="ceiling-input"
+                            type="number"
+                            min="1"
+                            step="1"
+                            prop:value=move || ceiling_text.get()
+                            on:input=move |ev| ceiling_text.set(event_target_value(&ev))
+                        />
+                    </label>
+                    <button
+                        class="ceiling-set"
+                        on:click=move |_| set_ceiling()
+                    >
+                        {move || i18n::t(&language.get(), "assistant.ceiling_set")}
+                    </button>
+                    <button class="ceiling-clear" disabled=!capped on:click=move |_| save(None)>
+                        {move || i18n::t(&language.get(), "assistant.ceiling_clear")}
+                    </button>
+                </div>
+            }
+        })}
+    }
+}
+
+/// The last question asked. A message steered into a running turn is stored
+/// as a user turn right after the question it qualified; asking it alone
+/// would drop that question.
+fn last_question(turns: &[rbc_wire::AiTurn]) -> Option<String> {
+    let last = turns.iter().rposition(|turn| turn.role == "user")?;
+    let first = turns[..last]
+        .iter()
+        .rposition(|turn| turn.role != "user")
+        .map_or(0, |before| before + 1);
+    Some(turns[first].content.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::last_question;
+
+    fn turn(role: &str, content: &str) -> rbc_wire::AiTurn {
+        rbc_wire::AiTurn {
+            role: role.into(),
+            content: content.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn regenerate_asks_the_question_not_the_steer_that_followed_it() {
+        let steered = [
+            turn("user", "hello"),
+            turn("assistant", "hi"),
+            turn("user", "steer the board list"),
+            turn("user", "only the Najdorf"),
+            turn("assistant", "the Najdorf it is"),
+        ];
+        assert_eq!(last_question(&steered).as_deref(), Some("steer the board list"));
+        let plain = [turn("user", "hello"), turn("assistant", "hi"), turn("user", "again")];
+        assert_eq!(last_question(&plain).as_deref(), Some("again"));
+        assert_eq!(last_question(&[turn("assistant", "hi")]), None);
     }
 }

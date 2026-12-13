@@ -27,5 +27,11 @@ withBrowser(async ({ evaluate, click, clickText, setField, view, open }) => {
   await click('.dock-tab.active ~ button[aria-label="Archive"]');
   await waitFor(() => evaluate(`document.querySelectorAll(".dock-tab").length === ${count}`), "archive did not remove selected chat");
   assert.equal(await evaluate('[...document.querySelectorAll(".dock-tab")].some(row=>row.textContent.includes("Rail rename test"))'),false);
+  // Archived chats are listed apart, and Restore brings one back and opens it.
+  await click(".rail-archived");
+  await waitFor(() => evaluate('[...document.querySelectorAll(".archived-session")].some(row=>row.textContent.includes("Rail rename test"))'), "the archived chat is not listed");
+  await evaluate('[...document.querySelectorAll(".archived-session")].find(row=>row.textContent.includes("Rail rename test")).querySelector(".session-restore").click()');
+  await waitFor(() => evaluate('document.querySelector(".rail-archived")?.getAttribute("aria-pressed") === "false" && document.querySelector(".dock-tab.active")?.textContent.includes("Rail rename test")'), "restore did not bring the chat back and open it");
+  assert.equal(await evaluate('document.querySelectorAll(".dock-tab").length'), count + 1);
   console.log("AI_RAIL2_PASS");
 }).catch(error => { console.error(error); console.log("AI_RAIL2_FAIL"); process.exitCode = 1; });

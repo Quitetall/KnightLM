@@ -175,13 +175,23 @@ impl Db {
     }
 
     pub fn ai_sessions(&self) -> Result<Vec<AiSession>> {
+        self.ai_sessions_where(false)
+    }
+
+    /// Archived sessions, most recently changed first. Archiving only hides a
+    /// session, so each of these can be restored with all its turns.
+    pub fn archived_ai_sessions(&self) -> Result<Vec<AiSession>> {
+        self.ai_sessions_where(true)
+    }
+
+    fn ai_sessions_where(&self, archived: bool) -> Result<Vec<AiSession>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(&format!(
-            "SELECT {AI_SESSION_COLUMNS} FROM ai_sessions WHERE archived = 0
+            "SELECT {AI_SESSION_COLUMNS} FROM ai_sessions WHERE archived = ?1
              ORDER BY updated DESC, created DESC"
         ))?;
         Ok(stmt
-            .query_map([], ai_session_row)?
+            .query_map(params![archived], ai_session_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
@@ -198,6 +208,11 @@ impl Db {
             )?;
             Ok(())
         })
+    }
+
+    /// Bring an archived session back to the list.
+    pub fn restore_ai_session(&self, id: &str) -> Result<AiSession> {
+        self.update_ai_session(id, "archived = ?1", false)
     }
 
     /// Set a session's own spend ceiling, or clear it.
@@ -411,28 +426,104 @@ impl Db {
         })
     }
 
-    /// The audit log, newest first.
-    pub fn audit_log(&self, limit: i64) -> Result<Vec<serde_json::Value>> {
+    /// The audit log, newest first; rows of the same second newest written first.
+    pub fn audit_log(&self, limit: i64) -> Result<Vec<rbc_wire::AuditEntry>> {
         let conn = self.conn();
         let mut statement = conn.prepare(
             "SELECT id, at, actor, action, target_kind, target_id, detail_json
-             FROM ai_audit ORDER BY at DESC LIMIT ?1",
+             FROM ai_audit ORDER BY at DESC, rowid DESC LIMIT ?1",
         )?;
         let rows = statement
             .query_map(params![limit.clamp(1, 500)], |row| {
-                Ok(serde_json::json!({
-                    "id": row.get::<_, String>(0)?,
-                    "at": row.get::<_, i64>(1)?,
-                    "actor": row.get::<_, String>(2)?,
-                    "action": row.get::<_, String>(3)?,
-                    "target_kind": row.get::<_, String>(4)?,
-                    "target_id": row.get::<_, String>(5)?,
-                    "detail": serde_json::from_str::<serde_json::Value>(
-                        &row.get::<_, String>(6)?
-                    ).unwrap_or(serde_json::Value::Null),
-                }))
+                Ok(rbc_wire::AuditEntry {
+                    id: row.get(0)?,
+                    at: row.get(1)?,
+                    actor: row.get(2)?,
+                    action: row.get(3)?,
+                    target_kind: row.get(4)?,
+                    target_id: row.get(5)?,
+                    detail: serde_json::from_str(&row.get::<_, String>(6)?)
+                        .unwrap_or(serde_json::Value::Null),
+                })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_archived_session_is_listed_apart_and_restored_with_its_turns() {
+        let db = Db::open_memory().unwrap();
+        let kept = db
+            .create_ai_session("Kept", "chat", None, None, SessionProfile::default())
+            .unwrap();
+        let hidden = db
+            .create_ai_session("Hidden", "chat", None, None, SessionProfile::default())
+            .unwrap();
+        let turn = AiTurnInput {
+            role: "user".into(),
+            content: "still here".into(),
+            ..Default::default()
+        };
+        db.append_ai_turn(&hidden.id, &turn).unwrap();
+        db.archive_ai_session(&hidden.id).unwrap();
+
+        let ids = |list: Vec<AiSession>| list.into_iter().map(|s| s.id).collect::<Vec<_>>();
+        assert_eq!(
+            ids(db.ai_sessions().unwrap()),
+            std::slice::from_ref(&kept.id)
+        );
+        assert_eq!(
+            ids(db.archived_ai_sessions().unwrap()),
+            std::slice::from_ref(&hidden.id)
+        );
+
+        let restored = db.restore_ai_session(&hidden.id).unwrap();
+        assert!(!restored.archived);
+        assert!(db.archived_ai_sessions().unwrap().is_empty());
+        assert_eq!(db.ai_sessions().unwrap().len(), 2);
+        assert_eq!(db.ai_turns(&hidden.id).unwrap()[0].content, "still here");
+
+        let missing = db.restore_ai_session("nope").unwrap_err();
+        assert!(matches!(
+            missing.downcast_ref::<crate::Refusal>(),
+            Some(crate::Refusal::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn the_audit_log_reads_newest_first_even_within_one_second() {
+        let db = Db::open_memory().unwrap();
+        for tool in ["play_move", "set_notes", "delete_board"] {
+            let detail = serde_json::json!({"tool": tool, "origin": "mcp"}).to_string();
+            db.append_audit("approval", "approval.created", "board", "b1", &detail)
+                .unwrap();
+        }
+        let tools = |rows: Vec<rbc_wire::AuditEntry>| {
+            rows.into_iter()
+                .map(|row| row.detail["tool"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            tools(db.audit_log(10).unwrap()),
+            ["delete_board", "set_notes", "play_move"]
+        );
+        assert_eq!(
+            tools(db.audit_log(2).unwrap()),
+            ["delete_board", "set_notes"]
+        );
+        let row = &db.audit_log(1).unwrap()[0];
+        assert_eq!(
+            (
+                row.actor.as_str(),
+                row.action.as_str(),
+                row.target_id.as_str()
+            ),
+            ("approval", "approval.created", "b1")
+        );
     }
 }

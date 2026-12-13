@@ -2219,6 +2219,18 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("assistant.temperature", "Temperature", "Temperatura"),
     ("assistant.model", "Model", "Modelo"),
     ("assistant.stop", "Stop", "Detener"),
+    ("assistant.steer", "Add to answer", "Añadir a la respuesta"),
+    ("assistant.steer_queued", "queued", "en cola"),
+    (
+        "assistant.steer_read",
+        "read by the assistant",
+        "leído por el asistente",
+    ),
+    (
+        "assistant.steer_failed",
+        "The reply ended before your message reached it. It is still in the box: send it as a new message.",
+        "La respuesta terminó antes de que llegara tu mensaje. Sigue en el cuadro: envíalo como un mensaje nuevo.",
+    ),
     ("assistant.context", "Context", "Contexto"),
     ("assistant.replay", "Replay", "Reproducir"),
     (
@@ -2275,6 +2287,49 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("approvals.refresh", "Refresh", "Actualizar"),
     ("approvals.approve_all", "Approve all", "Aprobar todo"),
     ("approvals.auto", "Never ask for:", "No preguntar por:"),
+    ("approvals.history", "History", "Historial"),
+    (
+        "approvals.applied",
+        "applied · {summary}",
+        "aplicado · {summary}",
+    ),
+    (
+        "approvals.refused",
+        "refused · {summary}",
+        "rechazado · {summary}",
+    ),
+    (
+        "approvals.unanswered_one",
+        "1 approval could not be answered",
+        "No se pudo responder 1 aprobación",
+    ),
+    (
+        "approvals.unanswered_many",
+        "{n} approvals could not be answered",
+        "No se pudieron responder {n} aprobaciones",
+    ),
+    (
+        "approvals.history_empty",
+        "Nothing has been asked or answered yet.",
+        "Todavía no se ha pedido ni respondido nada.",
+    ),
+    ("approvals.origin_in_app", "Assistant", "Asistente"),
+    ("approvals.origin_mcp", "MCP agent", "Agente MCP"),
+    ("approvals.origin_person", "You", "Tú"),
+    ("approvals.did_created", "asked to run", "pidió ejecutar"),
+    ("approvals.did_approved", "approved", "aprobado"),
+    ("approvals.did_denied", "denied", "rechazado"),
+    ("approvals.did_expired", "expired", "caducado"),
+    (
+        "approvals.did_provider_add",
+        "provider added",
+        "proveedor añadido",
+    ),
+    (
+        "approvals.did_provider_delete",
+        "provider removed",
+        "proveedor eliminado",
+    ),
     ("assistant.reasoning", "Reasoning", "Razonamiento"),
     (
         "assistant.expand_reasoning",
@@ -2307,6 +2362,13 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Buscar conversaciones",
     ),
     ("assistant.archive", "Archive", "Archivar"),
+    ("assistant.archived", "Archived", "Archivadas"),
+    ("assistant.restore", "Restore", "Restaurar"),
+    (
+        "assistant.no_archived",
+        "No archived conversations.",
+        "No hay conversaciones archivadas.",
+    ),
     (
         "assistant.pin",
         "Open in its own tab",
@@ -2326,8 +2388,8 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     (
         "assistant.no_provider",
-        "Choose KnightLM (LAMU), or set Model URL (chat) in Settings.",
-        "Elige KnightLM (LAMU) o indica la URL del modelo (chat) en Ajustes.",
+        "Choose a provider or KnightLM (LAMU), or set Model URL (chat) in Settings.",
+        "Elige un proveedor o KnightLM (LAMU), o indica la URL del modelo (chat) en Ajustes.",
     ),
     (
         "assistant.context_too_large",
@@ -2365,6 +2427,68 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "suggest practice from this position",
         "sugerir ejercicios desde esta posición",
     ),
+    (
+        "assistant.prompt_analyse",
+        "Analyse this position: material, pawn structure, the three most forcing moves.",
+        "Analiza esta posición: material, estructura de peones y las tres jugadas más forzadas.",
+    ),
+    (
+        "assistant.prompt_plan",
+        "What is each side's plan here, and what should I do next?",
+        "¿Cuál es el plan de cada bando aquí, y qué debería hacer ahora?",
+    ),
+    (
+        "assistant.prompt_blunder",
+        "Find the mistakes in this game and the better move at each.",
+        "Encuentra los errores de esta partida y la mejor jugada en cada uno.",
+    ),
+    (
+        "assistant.prompt_explain",
+        "Explain this position to a beginner.",
+        "Explica esta posición a un principiante.",
+    ),
+    (
+        "assistant.prompt_drills",
+        "Suggest practice that would help me in this kind of position.",
+        "Sugiere ejercicios que me ayuden en este tipo de posición.",
+    ),
+    ("assistant.pasted_game", "pasted game", "partida pegada"),
+    (
+        "assistant.from_image",
+        "from image ({percent}%)",
+        "desde imagen ({percent}%)",
+    ),
+    (
+        "assistant.context_summary",
+        "{sha} · {tokens} tokens · {sections} sections",
+        "{sha} · {tokens} tokens · {sections} secciones",
+    ),
+    (
+        "assistant.context_sent",
+        "ctx {sha} · {tokens} tokens",
+        "ctx {sha} · {tokens} tokens",
+    ),
+    (
+        "assistant.section_chars",
+        "{chars} chars",
+        "{chars} caracteres",
+    ),
+    (
+        "assistant.section_truncated",
+        "{chars} chars · truncated",
+        "{chars} caracteres · recortado",
+    ),
+    ("assistant.section_required", "required", "obligatoria"),
+    (
+        "assistant.tool_called",
+        "tool: {tool}",
+        "herramienta: {tool}",
+    ),
+    (
+        "assistant.tokens_in_out",
+        "{in} in · {out} out",
+        "{in} entrada · {out} salida",
+    ),
     ("settings.providers", "Providers", "Proveedores"),
     (
         "settings.providers_hint",
@@ -2398,6 +2522,45 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("settings.no_key", "no key", "sin clave"),
     ("settings.multipv", "Lines to analyse", "Líneas a analizar"),
     ("assistant.composer", "Message", "Mensaje"),
+    ("assistant.provider", "Provider", "Proveedor"),
+    (
+        "assistant.target",
+        "Works on: {title}",
+        "Trabaja en: {title}",
+    ),
+    (
+        "assistant.tokens_used",
+        "Tokens used: {used}",
+        "Tokens usados: {used}",
+    ),
+    (
+        "assistant.tokens_of",
+        "Tokens used: {used} of {ceiling}",
+        "Tokens usados: {used} de {ceiling}",
+    ),
+    ("assistant.ceiling", "Token ceiling", "Límite de tokens"),
+    ("assistant.ceiling_set", "Set ceiling", "Fijar límite"),
+    ("assistant.ceiling_clear", "No ceiling", "Sin límite"),
+    (
+        "assistant.ceiling_invalid",
+        "A ceiling is a whole number of tokens above zero.",
+        "El límite es un número entero de tokens mayor que cero.",
+    ),
+    (
+        "assistant.ceiling_reached",
+        "This conversation has used {used} of its {ceiling}-token ceiling. Raise or clear the ceiling to send more.",
+        "Esta conversación ha usado {used} de su límite de {ceiling} tokens. Sube o quita el límite para seguir.",
+    ),
+    (
+        "assistant.no_target",
+        "Showing the Analysis position. Use “Set as AI target” on a board to let the assistant work on it.",
+        "Muestra la posición de Análisis. Usa «Fijar como objetivo de la IA» en un tablero para que el asistente trabaje en él.",
+    ),
+    (
+        "assistant.provider_default",
+        "Model URL (Settings)",
+        "URL del modelo (Ajustes)",
+    ),
     (
         "playai.bot_note",
         "Always available, nothing to install. It plays random legal moves and answers with a canned message. It is not the AI model.",

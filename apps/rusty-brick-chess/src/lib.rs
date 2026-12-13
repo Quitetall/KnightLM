@@ -198,6 +198,14 @@ pub fn router(state: api::AppState) -> Router {
             post(domain_api::rename_ai_session),
         )
         .route(
+            "/api/ai/sessions/{id}/restore",
+            post(domain_api::restore_ai_session),
+        )
+        .route(
+            "/api/ai/sessions/{id}/budget",
+            axum::routing::put(domain_api::set_ai_budget),
+        )
+        .route(
             "/api/ai/sessions/{id}/target",
             post(domain_api::set_ai_target),
         )
@@ -211,6 +219,10 @@ pub fn router(state: api::AppState) -> Router {
             get(domain_api::replay_ai_turn),
         )
         .route(
+            "/api/ai/sessions/{id}/context",
+            get(domain_api::live_ai_context),
+        )
+        .route(
             "/api/ai/sessions/{id}/stream",
             get(domain_api::stream_ai_session),
         )
@@ -218,10 +230,15 @@ pub fn router(state: api::AppState) -> Router {
             "/api/ai/sessions/{id}/cancel",
             post(domain_api::cancel_ai_turn),
         )
+        .route(
+            "/api/ai/sessions/{id}/steer",
+            post(domain_api::steer_ai_turn),
+        )
         .route("/mcp", axum::routing::post(mcp::mcp_http))
         .route("/api/mcp/config", axum::routing::get(mcp::mcp_config))
         .route("/api/mcp/rotate", axum::routing::post(mcp::mcp_rotate))
         .route("/api/ai/approvals", get(domain_api::list_approvals))
+        .route("/api/ai/audit", get(domain_api::list_ai_audit))
         .route(
             "/api/ai/sessions/{id}/permissions",
             axum::routing::put(domain_api::set_ai_permissions),

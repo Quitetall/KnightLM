@@ -603,3 +603,88 @@ fn turns_truncate_oldest_first_and_never_split_a_turn() {
     );
     assert!(!turns.content.contains("oldest message one"));
 }
+
+fn target() -> rbc_context::TargetBoard {
+    rbc_context::TargetBoard {
+        id: "board-7".to_owned(),
+        title: "Main line".to_owned(),
+        revision: 4,
+        mutability: "mutable".to_owned(),
+    }
+}
+
+/// The Assistant's preset names the board a write goes to, and carries the
+/// compare directory; chat-v1 leaves both out, so a turn stored under it
+/// rebuilds as it was sent.
+#[test]
+fn chat_v2_names_the_target_board_and_the_compare_directory() {
+    let mut input = ContextInput::start();
+    input.history = start_history();
+    input.board = Some(target());
+    input.evidence.compare = vec![BoardSummary {
+        id: "study-1".to_owned(),
+        title: "Najdorf".to_owned(),
+        ..BoardSummary::default()
+    }];
+
+    let context = compile(&ContextSpec::chat_v2(), &input).expect("compiles");
+    let board = section(&context, "board");
+    assert_eq!(
+        board.content,
+        "[board]\nid: board-7\ntitle: Main line\nrevision: 4\nmutability: mutable"
+    );
+    assert_eq!(board.data.as_ref().unwrap()["revision"], 4);
+    assert!(section(&context, "compare").content.contains("Najdorf"));
+    let ids: Vec<&str> = context.sections.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(&ids[..3], ["system", "board", "position"]);
+    assert!(context.prompt.contains("spec: chat-v2@1"));
+
+    let old = compile(&ContextSpec::chat_v1(), &input).expect("compiles");
+    assert!(
+        old.sections
+            .iter()
+            .all(|s| s.id != "board" && s.id != "compare")
+    );
+
+    input.board = None;
+    input.evidence.compare.clear();
+    let bare = compile(&ContextSpec::chat_v2(), &input).expect("compiles");
+    assert!(
+        bare.sections
+            .iter()
+            .all(|s| s.id != "board" && s.id != "compare")
+    );
+}
+
+/// A board that starts from its own position keeps its moves: they are played
+/// from that start and numbered from its move number and side to move.
+#[test]
+fn history_can_start_from_a_board_of_its_own() {
+    let start = "4k3/8/8/8/8/8/4P3/4K2R b K - 0 12";
+    let mut input = ContextInput::start();
+    input.start_fen = Some(start.to_owned());
+    input.history = ["Kd7", "e4", "Kc6"].map(str::to_owned).to_vec();
+
+    let context = compile(&ContextSpec::chat_v2(), &input).expect("compiles");
+    let history = section(&context, "history");
+    assert_eq!(
+        history.content,
+        format!("[history]\nstart: {start}\n12... Kd7\n13. e4 Kc6")
+    );
+    assert_eq!(history.data.as_ref().unwrap()["start_fen"], start);
+    assert_eq!(
+        section(&context, "position").data.as_ref().unwrap()["fen"],
+        "8/8/2k5/8/4P3/8/8/4K2R w K - 1 14"
+    );
+
+    // With no moves yet the start is the position, and its history is known.
+    input.history.clear();
+    let fresh = compile(&ContextSpec::chat_v2(), &input).expect("compiles");
+    let position = section(&fresh, "position").data.clone().unwrap();
+    assert_eq!(position["fen"], start);
+    assert_eq!(position["history_complete"], true);
+
+    // A move that is not legal from the start is refused, not guessed.
+    input.history = vec!["e4".to_owned()];
+    assert!(compile(&ContextSpec::chat_v2(), &input).is_err());
+}

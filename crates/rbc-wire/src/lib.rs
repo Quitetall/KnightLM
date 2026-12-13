@@ -33,10 +33,11 @@ pub use accounts::{
     AccountImport, AccountImported, AccountProfile, AccountView, LinkAccount, UnlinkAccount,
 };
 pub use ai::{
-    AiEvent, AiEventPayload, AiMatch, AiSession, AiTurn, AiTurnReplayed, AiTurnSent, ApprovalQueue,
-    ApprovalRequest, ApprovalResolved, ApprovalStatus, Cancelled, CompileContext, CreateAiSession,
-    ErrorInfo, Origin, PermissionScope, RenameAiSession, ReplayQuery, SendAiTurn, SessionMode,
-    SetAiTarget, SetPermissions, StopReason, ToolResult, Usage,
+    AiEvent, AiEventPayload, AiMatch, AiSession, AiSessionsQuery, AiTurn, AiTurnReplayed,
+    AiTurnSent, ApprovalQueue, ApprovalRequest, ApprovalResolved, ApprovalStatus, AuditEntry,
+    AuditQuery, Cancelled, CompileContext, ContextQuery, CreateAiSession, ErrorInfo, Origin,
+    PermissionScope, RenameAiSession, SendAiTurn, SessionMode, SetAiBudget, SetAiTarget,
+    SetPermissions, SteerAiTurn, StopReason, ToolResult, Usage,
 };
 pub use analysis::{
     AnalyzeBody, AnalyzeReply, CloudQuery, ConsoleCommand, ConsoleOutput, ConsoleStart,

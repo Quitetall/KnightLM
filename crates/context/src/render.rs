@@ -6,7 +6,7 @@ use shakmaty::{File, Rank, Square};
 
 use crate::annotations::{Annotation, Annotations};
 use crate::evidence::{BoardSummary, DatabaseEvidence, EngineEvidence, OpeningsEvidence};
-use crate::input::{ContextInput, Turn};
+use crate::input::{ContextInput, TargetBoard, Turn};
 use crate::position::PreparedPosition;
 use crate::spec::{ContextSpec, PROMPT_TEMPLATE_VERSION, SectionId};
 
@@ -159,26 +159,57 @@ pub(crate) fn legal_moves(pairs: &[(String, String)]) -> Result<Rendered> {
 }
 
 pub(crate) fn history(position: &PreparedPosition) -> Result<Rendered> {
+    // Numbered from the start's own move number and side, so a game that
+    // begins with Black to move reads `12... Qd7`.
+    let (mut number, black_first) = match &position.history_start {
+        Some(fen) => {
+            let fields: Vec<&str> = fen.split_whitespace().collect();
+            let number = fields.get(5).and_then(|n| n.parse::<u32>().ok());
+            (number.unwrap_or(1), fields.get(1) == Some(&"b"))
+        }
+        None => (1, false),
+    };
     let mut lines = Vec::new();
-    for (index, chunk) in position.history.chunks(2).enumerate() {
-        let number = index + 1;
+    if let Some(fen) = &position.history_start {
+        lines.push(format!("start: {fen}"));
+    }
+    let mut moves = position.history.as_slice();
+    if black_first && let Some((first, rest)) = moves.split_first() {
+        lines.push(format!("{number}... {first}"));
+        number += 1;
+        moves = rest;
+    }
+    for chunk in moves.chunks(2) {
         if chunk.len() == 2 {
             lines.push(format!("{number}. {} {}", chunk[0], chunk[1]));
         } else {
             lines.push(format!("{number}. {}", chunk[0]));
         }
+        number += 1;
     }
-    let body = if lines.is_empty() {
+    let body = if position.history.is_empty() {
         "(no moves)".to_owned()
     } else {
         lines.join("\n")
     };
-    let data = json!({
+    let mut data = json!({
         "plies": position.plies,
         "history_complete": position.history_complete,
         "moves": position.history,
     });
+    if let Some(fen) = &position.history_start {
+        data["start_fen"] = json!(fen);
+    }
     Ok(rendered(SectionId::History, body, data))
+}
+
+pub(crate) fn board(board: &TargetBoard) -> Result<Rendered> {
+    let body = format!(
+        "id: {}\ntitle: {}\nrevision: {}\nmutability: {}",
+        board.id, board.title, board.revision, board.mutability
+    );
+    let data = serde_json::to_value(board).context("the board is not representable")?;
+    Ok(rendered(SectionId::Board, body, data))
 }
 
 pub(crate) fn annotations(annotations: &Annotations) -> Result<Rendered> {
