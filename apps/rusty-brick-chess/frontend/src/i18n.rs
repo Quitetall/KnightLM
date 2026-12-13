@@ -682,8 +682,8 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     (
         "study.imported",
-        "Imported “{title}”: {chapters} chapters, {boards} boards.",
-        "Se importó «{title}»: {chapters} capítulos, {boards} tableros.",
+        "Imported “{title}” (chapters: {chapters}, boards: {boards}).",
+        "Se importó «{title}» (capítulos: {chapters}, tableros: {boards}).",
     ),
     (
         "study.import_unknown",

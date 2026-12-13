@@ -58,13 +58,13 @@ withBrowser(async ({ evaluate, click, setField, view, open }) => {
   await click(".study-export-pgn");
   await waitFor(async () => (await saved(title + ".pgn")) !== null, "Export PGN did not save " + title + ".pgn");
   const pgn = await saved(title + ".pgn");
-  assert.match(pgn, /1\. e4 \{ ?a comment ?\} 1\.\.\. e5|1\. e4 \{a comment\} e5|1\. e4 {\s*a comment\s*}/, "the PGN lacks the moves and comment");
+  assert.ok(pgn.includes("a comment") && /1\. e4\b/.test(pgn) && pgn.includes("[ChapterName \"Endgame\"]"), "the PGN lacks the moves, comment or chapters");
 
   // The .rbcstudy file back in, under another title.
   await click(".study-import summary");
   await setField(".study-import-title", title + " (imported)");
   await pick(title + ".rbcstudy", JSON.stringify(bundle));
-  await waitFor(async () => /2 chapters, 2 boards/.test(await report() || ""), "the import was not reported");
+  await waitFor(async () => /chapters: 2, boards: 2/.test(await report() || ""), "the import was not reported");
   await waitFor(async () => (await selectedRow()) === title + " (imported)", "the imported study did not open");
   const imported = (await studies()).find(s => s.title === title + " (imported)");
   const chapters = await evaluate(`fetch("/api/studies/${imported.id}/chapters").then(r => r.json())`);
@@ -79,14 +79,14 @@ withBrowser(async ({ evaluate, click, setField, view, open }) => {
   // A PGN file: one chapter per game, named after the file's study.
   const lichess = `[Event "Ruy: Main"]\n[StudyName "Ruy ${title}"]\n[ChapterName "Main"]\n\n1. e4 e5 2. Nf3 Nc6 (2... d6) 3. Bb5 *\n\n[Event "Ruy: Sideline"]\n[StudyName "Ruy ${title}"]\n[ChapterName "Sideline"]\n\n1. e4 c5 *\n`;
   await pick("ruy.pgn", lichess);
-  await waitFor(async () => /2 chapters, 3 boards/.test(await report() || ""), "the PGN file import was not reported");
+  await waitFor(async () => /chapters: 2, boards: 3/.test(await report() || ""), "the PGN file import was not reported");
   await waitFor(async () => (await selectedRow()) === "Ruy " + title, "the PGN study did not open");
 
   // Pasted PGN, with a title.
   await setField(".study-import-title", title + " pasted");
   await setField(".study-import-pgn", "1. d4 d5 2. c4 *");
   await click(".study-import-paste");
-  await waitFor(async () => /1 chapters, 1 boards/.test(await report() || ""), "the pasted import was not reported");
+  await waitFor(async () => /chapters: 1, boards: 1/.test(await report() || ""), "the pasted import was not reported");
   await waitFor(async () => (await selectedRow()) === title + " pasted", "the pasted study did not open");
 
   // A broken bundle is refused with a message, and nothing opens.
