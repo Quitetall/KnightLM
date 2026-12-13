@@ -434,12 +434,8 @@ pub(crate) fn import(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
         import_busy.set(true);
         spawn_detached(async move {
             match api::import_pgn(&text).await {
-                Ok(n) => {
-                    status.set(i18n::tf(
-                        &language.get(),
-                        "status.d05",
-                        &[("n", n.to_string())],
-                    ));
+                Ok(done) => {
+                    status.set(imported_status(&language.get(), &done, None));
                     import_text.set(String::new());
                     reload();
                 }
@@ -500,12 +496,9 @@ pub(crate) fn import_file(s: AppState) -> impl Fn(String, String) + Copy + 'stat
         }
         spawn_detached(async move {
             match api::import_pgn(&text).await {
-                Ok(n) => {
-                    status.set(i18n::tf(
-                        &language.get(),
-                        "status.d10",
-                        &[("n", n.to_string()), ("source", name.clone())],
-                    ));
+                Ok(done) => {
+                    status.set(imported_status(&language.get(), &done, Some(&name)));
+                    let n = done.imported.len();
                     recent_files.update(|list| {
                         list.retain(|(existing, _)| existing != &name);
                         list.insert(0, (name.clone(), n));
@@ -522,6 +515,26 @@ pub(crate) fn import_file(s: AppState) -> impl Fn(String, String) + Copy + 'stat
             }
         });
     }
+}
+
+/// What an import stored, from `source` when it was a file, and which games
+/// it skipped and why.
+fn imported_status(lang: &str, done: &api::GamesImported, source: Option<&str>) -> String {
+    let mut values = vec![
+        ("n", done.imported.len().to_string()),
+        ("skipped", done.skipped.to_string()),
+        ("problems", done.problems.join("; ")),
+    ];
+    let key = match (source, done.skipped) {
+        (None, 0) => "status.d05",
+        (None, _) => "status.d05_skipped",
+        (Some(_), 0) => "status.d10",
+        (Some(_), _) => "status.d10_skipped",
+    };
+    if let Some(source) = source {
+        values.push(("source", source.to_owned()));
+    }
+    i18n::tf(lang, key, &values)
 }
 
 pub(crate) fn read_file(s: AppState) -> impl Fn(web_sys::File) + Copy + 'static {

@@ -1,19 +1,27 @@
 use super::*;
 use rbc_wire::{GamesImported, OnlineImport, OnlineImported, PgnText};
 
-/// The request body limit of `POST /api/games` (axum's default, named so the
-/// desktop shell can refuse a larger file before sending it). A strict import
-/// holds the database for its whole run, which is why it stays this small.
-pub const PGN_IMPORT_LIMIT: usize = 2 * 1024 * 1024;
+/// The request body limit of `POST /api/games`, named so the desktop shell can
+/// refuse a larger file before sending it. A downloaded collection (a TWIC
+/// issue, a player's games) fits; the import holds the database one batch at a
+/// time, and the request's text and one batch of games are what it keeps in memory.
+pub const PGN_IMPORT_LIMIT: usize = 64 * 1024 * 1024;
 
 pub async fn import_game(
     State(state): State<AppState>,
     Json(body): Json<PgnText>,
 ) -> Result<(StatusCode, Json<GamesImported>), ApiError> {
-    let ids = state
-        .with_db(move |db| db.import_pgn(&body.pgn, None))
+    let (imported, skipped, problems) = state
+        .with_db(move |db| db.import_pgn_batched(&body.pgn))
         .await?;
-    Ok((StatusCode::CREATED, Json(GamesImported { imported: ids })))
+    Ok((
+        StatusCode::CREATED,
+        Json(GamesImported {
+            imported,
+            skipped,
+            problems,
+        }),
+    ))
 }
 
 /// Explains a Lichess HTTP refusal in terms the user can act on, instead of

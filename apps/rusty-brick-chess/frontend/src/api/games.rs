@@ -2,9 +2,10 @@
 
 use super::*;
 
+pub use rbc_wire::GamesImported;
 use rbc_wire::{
-    AddTreeMove, GameQuery, GamesImported, NewAnnotation, PgnText, PositionQuery, QueryResponse,
-    ReportQuery, TreeMoveAdded, TreePath, TruncateMoves,
+    AddTreeMove, GameQuery, NewAnnotation, PgnText, PositionQuery, QueryResponse, ReportQuery,
+    TreeMoveAdded, TreePath, TruncateMoves,
 };
 pub use rbc_wire::{Annotation, EvalRow, EventRow, Game, GameTags, PlayerRow};
 
@@ -221,14 +222,15 @@ pub async fn list_games(filters: &Filters, offset: usize) -> Result<(Vec<Game>, 
     Ok((r.games, r.total))
 }
 
-pub async fn import_pgn(pgn: &str) -> Result<usize, String> {
-    import_pgn_ids(pgn).await.map(|ids| ids.len())
+/// Stores the games of `pgn` that can be replayed and skips the rest; refused
+/// only when there is none to store.
+pub async fn import_pgn(pgn: &str) -> Result<GamesImported, String> {
+    let body = PgnText { pgn: pgn.into() };
+    post("/api/games", &body).json().await
 }
 
 pub async fn import_pgn_ids(pgn: &str) -> Result<Vec<i64>, String> {
-    let body = PgnText { pgn: pgn.into() };
-    let result: GamesImported = post("/api/games", &body).json().await?;
-    Ok(result.imported)
+    Ok(import_pgn(pgn).await?.imported)
 }
 
 pub async fn annotations(game_id: i64) -> Result<Vec<Annotation>, String> {

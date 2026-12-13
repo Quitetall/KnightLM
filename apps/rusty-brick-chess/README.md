@@ -17,7 +17,7 @@ next. This file is the developer reference: API, frontend features and desktop i
 GET    /api/health
 GET    /api/games?limit=50&player=&event=&collection_id=&date_from=&date_to=
                  &result=&elo_min=&elo_max=&variant=&sort=newest|oldest|date|white|black|length
-POST   /api/games                  {"pgn": "..."}
+POST   /api/games                  {"pgn": "..."} -> {imported:[ids], skipped, problems}   up to 64 MB
 POST   /api/import/lichess         {"username": "...", "max": 30}
 POST   /api/import/chesscom        {"username": "...", "months": 1}
 GET    /api/games/{id}             includes the full movetext tree (JSON)
@@ -294,7 +294,8 @@ and accuracy.
   persistent UCI session — start/stop the selected engine, send commands
   (`isready`, `position …`, `go depth 12`) and read the raw output.
 - **Files**: import a `.pgn` by picking a file or dropping it anywhere on the
-  window, recent-file history, and **Save PGN** on the analysis board (the
+  window (up to 64 MB; a game that cannot be replayed is skipped, and the
+  status names the first few skipped and why), recent-file history, and **Save PGN** on the analysis board (the
   download is named after the game; a line that is not a Library game saves as
   the board holds it, with its variant and start position).
 - **Notations**: a board's paste box reads PGN, SAN or UCI move lists (either

@@ -2786,6 +2786,11 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "imported {n} game(s)",
         "{n} partida(s) importada(s)",
     ),
+    (
+        "status.d05_skipped",
+        "imported {n} game(s), skipped {skipped} that could not be read: {problems}",
+        "{n} partida(s) importada(s), {skipped} omitida(s) por no poder leerse: {problems}",
+    ),
     ("status.d06", "{name} is empty", "{name} está vacío"),
     ("status.d08", "{name}: {error}", "{name}: {error}"),
     (
@@ -2802,6 +2807,11 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "status.d10",
         "imported {n} game(s) from {source}",
         "{n} partida(s) importada(s) desde {source}",
+    ),
+    (
+        "status.d10_skipped",
+        "imported {n} game(s) from {source}, skipped {skipped} that could not be read: {problems}",
+        "{n} partida(s) importada(s) desde {source}, {skipped} omitida(s) por no poder leerse: {problems}",
     ),
     (
         "status.d11",
