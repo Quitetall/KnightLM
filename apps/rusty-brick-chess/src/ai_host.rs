@@ -14,8 +14,8 @@ use rbc_ai::board::{BoardContent, BoardWriteHost};
 use rbc_ai::policy::Origin;
 use rbc_ai::protocol::{ToolCall, ToolResult};
 use rbc_ai::reads::{
-    Engine, EngineLine, GameDetail, GameSample, Games, OpeningMove, Openings, ReadHost,
-    Tablebase, TablebaseEntry,
+    Engine, EngineLine, GameDetail, GameSample, Games, OpeningMove, Openings, ReadHost, Tablebase,
+    TablebaseEntry,
 };
 use rbc_db::Db;
 use shakmaty::{CastlingMode, Chess, Position, fen::Fen, san::SanPlus};

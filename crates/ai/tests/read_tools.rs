@@ -14,8 +14,8 @@ use fixture::call;
 use rbc_ai::agent::ToolHost;
 use rbc_ai::protocol::result_code;
 use rbc_ai::reads::{
-    Engine, EngineLine, GameDetail, GameSample, Games, OpeningMove, Openings, ReadHost,
-    Tablebase, TablebaseEntry,
+    Engine, EngineLine, GameDetail, GameSample, Games, OpeningMove, Openings, ReadHost, Tablebase,
+    TablebaseEntry,
 };
 use rbc_db::{Board, Db};
 
