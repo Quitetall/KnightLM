@@ -33,6 +33,8 @@ pub(super) struct Models {
     samples: RwSignal<u8>,
     temperature: RwSignal<f32>,
     lamu_status: RwSignal<String>,
+    /// Why the last write of the stored seats failed, shown beside the seats.
+    seat_error: RwSignal<String>,
     /// A write of the stored seats is in flight.
     seat_writing: RwSignal<bool>,
 }
@@ -53,6 +55,7 @@ impl Models {
             samples: RwSignal::new(5),
             temperature: RwSignal::new(0.6),
             lamu_status: RwSignal::new(String::new()),
+            seat_error: RwSignal::new(String::new()),
             seat_writing: RwSignal::new(false),
         }
     }
@@ -147,10 +150,13 @@ impl Models {
             self.seat_turn().await;
             let saved = db_api::save_play_seat(side, seat).await;
             let _ = self.seat_writing.try_set(false);
-            if let Err(error) = saved {
-                let lang = self.language.try_get_untracked().unwrap_or_default();
-                let _ = self.lamu_status.try_set(plain(&lang, &error));
-            }
+            let lang = self.language.try_get_untracked().unwrap_or_default();
+            let _ = self.seat_error.try_set(
+                saved
+                    .err()
+                    .map(|error| plain(&lang, &error))
+                    .unwrap_or_default(),
+            );
         });
     }
 
@@ -234,10 +240,13 @@ impl Models {
             self.seat_turn().await;
             let saved = db_api::save_chat_seats(chat, coach).await;
             let _ = self.seat_writing.try_set(false);
-            if let Err(error) = saved {
-                let lang = self.language.try_get_untracked().unwrap_or_default();
-                let _ = self.lamu_status.try_set(plain(&lang, &error));
-            }
+            let lang = self.language.try_get_untracked().unwrap_or_default();
+            let _ = self.seat_error.try_set(
+                saved
+                    .err()
+                    .map(|error| plain(&lang, &error))
+                    .unwrap_or_default(),
+            );
         });
     }
 
@@ -366,6 +375,7 @@ pub(super) fn ai_fields(play: Play) -> impl IntoView {
                 {t("play.chat_on")}
             </label>
         </div>
+        {seat_error(models)}
         <details class="play-ai-more">
             <summary>{t("play.model_settings")}</summary>
             <label class="lab">
@@ -442,9 +452,14 @@ pub(super) fn watch_fields(play: Play) -> impl IntoView {
     view! {
         {watch_side(play, Side::White, setup.watch_white, setup.white_reasoning)}
         {watch_side(play, Side::Black, setup.ai, setup.black_reasoning)}
+        {seat_error(models)}
         <p class="hint">{move || i18n::t(&language.get(), "play.watch_note")}</p>
         {move || knightlm().then(|| models.runtime.panel(language.into()))}
     }
+}
+
+fn seat_error(models: Models) -> impl IntoView {
+    view! { <p class="match-error play-seat-error" role="alert">{move || models.seat_error.get()}</p> }
 }
 
 fn watch_side(

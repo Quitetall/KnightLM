@@ -90,6 +90,25 @@ withBrowser(async (ctx) => {
   await openSetup();
   await click('[data-opponent="watch"]');
   await waitFor(async () => (await shown()) === "default,bot", "empty seats did not fall back to this browser's choice");
+  // A seat the server refuses to store is said on the card that picked it.
+  await evaluate(`(() => {
+    const original = window.fetch.bind(window);
+    window.refuseSeats = true;
+    window.fetch = async (...args) => {
+      const path = new URL(args[0] instanceof Request ? args[0].url : String(args[0]), location.href).pathname;
+      const method = (args[1]?.method || (args[0] instanceof Request ? args[0].method : "GET")).toUpperCase();
+      if (window.refuseSeats && method === "PUT" && path === "/api/model-seats") {
+        return new Response("seat refused by test", {status: 400});
+      }
+      return original(...args);
+    };
+  })()`);
+  const seatError = () => text(".play-setup .play-seat-error");
+  await chooseWatch("bot", "bot");
+  await waitFor(async () => (await seatError())?.includes("seat refused by test"), "a refused seat save was not shown on the Two models card");
+  await evaluate("window.refuseSeats = false");
+  await chooseWatch("default", "bot");
+  await waitFor(async () => (await seatError()) === "", "the seat error stayed after a save went through");
   console.log("RBC_WATCH_CONTROLS_PASS");
 }).catch(error => {
   console.error(error);

@@ -37,7 +37,11 @@ withBrowser(async (ctx) => {
     if (await has(absent)) throw new Error("a competitive game shows " + absent);
   }
   const running = await game(id);
-  if (!running.competitive || running.rated) throw new Error("the game was not created competitive and unrated: " + JSON.stringify(running));
+  if (!running.competitive) throw new Error("the game was not created competitive: " + JSON.stringify(running));
+  // MatchView has no `rated`; the stored config does.
+  const row = await evaluate(`fetch("/api/ai/matches").then(r => r.json()).then(rows => rows.find(row => row.id === ${JSON.stringify(id)}))`);
+  const config = row && JSON.parse(row.config_json);
+  if (!config || config.rated !== false) throw new Error("a game against a model was stored rated: " + JSON.stringify(config));
   if (running.moves[1].comment) throw new Error("the model's reasoning reached the page during the game");
   const refused = await evaluate(`fetch("/api/ai/matches/${id}/takeback", {method: "POST"}).then(r => r.status)`);
   if (refused !== 400) throw new Error("the server took a move back in a competitive game: " + refused);
