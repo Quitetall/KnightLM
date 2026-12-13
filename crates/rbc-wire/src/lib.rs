@@ -39,6 +39,7 @@ pub use ai::{
     PermissionScope, RenameAiSession, SendAiTurn, SessionMode, SetAiBudget, SetAiTarget,
     SetPermissions, SteerAiTurn, StopReason, ToolResult, Usage,
 };
+pub use ai::{McpConfig, McpScopes, McpToken};
 pub use analysis::{
     AnalyzeBody, AnalyzeReply, CloudQuery, ConsoleCommand, ConsoleOutput, ConsoleStart,
     ConsoleStarted, EngineAnalysis, EngineInfo, EngineLine, EngineOptionInfo, EngineTest, Engines,
@@ -68,6 +69,7 @@ pub use play::{
     SeatRef, Side, TEST_BOT_MODEL, TEST_BOT_PROVIDER, TakenBack, TimeControl, UiEffect,
     WatchPaused, WatchReset, WatchRun, WatchSettings, WatchStep, WatchStepped,
 };
+pub use providers::EditProvider;
 pub use providers::{
     LamuAction, LamuModel, LocalEndpoint, LocalScan, ModelCard, NewProvider, ProbeFailure,
     Provider, ProviderList, ProviderTest,

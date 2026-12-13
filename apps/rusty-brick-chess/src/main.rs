@@ -44,7 +44,7 @@ async fn main() -> anyhow::Result<()> {
                 std::fs::create_dir_all(parent)?;
             }
             let db = rbc_db::Db::open(&path)?;
-            return rusty_brick_chess::serve_mcp_stdio(&db);
+            return rusty_brick_chess::serve_mcp_stdio(&db).await;
         }
         Some("import-dump") => return import_dump(&arguments[1..]),
         Some("export-parquet") => return archive_command(&arguments[1..], true),

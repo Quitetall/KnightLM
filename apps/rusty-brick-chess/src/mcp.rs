@@ -21,8 +21,8 @@ use crate::api::{ApiError, AppState, blocking, lock};
 const TOKEN_KEY: &str = "mcp_token";
 
 /// The setting holding the scopes MCP may take without asking: names such as
-/// `board-write`, comma separated. Nothing in the app writes it yet; a person
-/// sets it by hand.
+/// `board-write`, comma separated, written by Settings through
+/// [`mcp_scopes`].
 ///
 /// Empty by default: the design's rule is that board writes prompt for MCP and
 /// study/destructive always do, so an auto-approve is something a person turns
@@ -31,14 +31,20 @@ const SCOPES_KEY: &str = "mcp_auto_approve";
 
 /// The scopes MCP may take without asking, the same for both transports.
 fn mcp_profile(db: &rbc_db::Db) -> rbc_ai::policy::PermissionProfile {
-    let granted = db.setting(SCOPES_KEY).ok().flatten().unwrap_or_default();
     let mut profile = rbc_ai::policy::PermissionProfile::default();
-    for name in granted.split(',').map(str::trim) {
-        if let Some(scope) = rbc_ai::policy::PermissionScope::parse(name) {
-            profile.grant(rbc_ai::policy::Origin::Mcp, scope);
-        }
+    for scope in granted(db) {
+        profile.grant(rbc_ai::policy::Origin::Mcp, scope);
     }
     profile
+}
+
+/// The scopes the setting grants.
+fn granted(db: &rbc_db::Db) -> Vec<rbc_ai::policy::PermissionScope> {
+    let stored = db.setting(SCOPES_KEY).ok().flatten().unwrap_or_default();
+    stored
+        .split(',')
+        .filter_map(|name| rbc_ai::policy::PermissionScope::parse(name.trim()))
+        .collect()
 }
 
 /// The design's per-client budget: generous for a working agent, a wall for
@@ -156,21 +162,7 @@ pub async fn mcp_http(
         }
         let request: Value = serde_json::from_slice(&body)
             .map_err(|error| ApiError::BadRequest(format!("invalid JSON: {error}")))?;
-        let registry = rbc_ai::tools::ToolRegistry::builtin();
-        let info = rbc_ai::mcp::ServerInfo::default();
-        let mut host = crate::ai_host::SessionHost::new(
-            &state.db,
-            "mcp",
-            None,
-            "mcp",
-            rbc_ai::policy::Origin::Mcp,
-        );
-        let id = request.get("id").cloned();
-        let resources = BoardResources { db: &state.db };
-        let profile = mcp_profile(&state.db);
-        let dispatched =
-            rbc_ai::mcp::dispatch(&request, &registry, &mut host, &resources, &profile, &info);
-        Ok(match rbc_ai::mcp::response(id.as_ref(), dispatched) {
+        Ok(match answer(&state, &request) {
             Some(reply) => (StatusCode::OK, Json(reply)),
             // A notification: accepted, nothing to say.
             None => (StatusCode::ACCEPTED, Json(json!(null))),
@@ -179,12 +171,43 @@ pub async fn mcp_http(
     .await?
 }
 
+/// One JSON-RPC message answered, the same way for both transports: the
+/// builtin tools over this database, with the configured engine and the app's
+/// sources. Blocking: a tool call reads and writes the database and may run
+/// an engine.
+fn answer(state: &AppState, request: &Value) -> Option<Value> {
+    let registry = rbc_ai::tools::ToolRegistry::builtin();
+    let info = rbc_ai::mcp::ServerInfo::default();
+    let settings = state
+        .db
+        .settings()
+        .map(|stored| crate::api::settings_from(&stored, state))
+        .map_err(|error| format!("the settings could not be read: {error}"));
+    let engine = crate::ai_host::SlotEngine::new(settings);
+    let mut host = crate::ai_host::SessionHost::new(
+        &state.db,
+        "mcp",
+        Some(&engine),
+        "mcp",
+        rbc_ai::policy::Origin::Mcp,
+    );
+    let id = request.get("id").cloned();
+    let resources = BoardResources { db: &state.db };
+    let profile = mcp_profile(&state.db);
+    let dispatched =
+        rbc_ai::mcp::dispatch(request, &registry, &mut host, &resources, &profile, &info);
+    rbc_ai::mcp::response(id.as_ref(), dispatched)
+}
+
 /// `GET /api/mcp/config` — what a client needs to connect, never more.
 pub async fn mcp_config(
     State(state): State<AppState>,
+    guarded: Option<Extension<crate::launch_guard::Guarded>>,
     headers: HeaderMap,
-) -> Result<Json<Value>, ApiError> {
-    let token = state.with_db(ensure_token).await?;
+) -> Result<Json<rbc_wire::McpConfig>, ApiError> {
+    let (token, auto_approve) = state
+        .with_db(|db| Ok((ensure_token(db)?, granted(db))))
+        .await?;
     // Where this request arrived is where a client can connect: in the desktop
     // app that is its own port, not RBC_ADDR.
     let addr = headers
@@ -192,36 +215,82 @@ pub async fn mcp_config(
         .and_then(|host| host.to_str().ok())
         .filter(|host| !host.is_empty())
         .map_or_else(crate::addr_from_env, str::to_owned);
-    Ok(Json(json!({
-        "http": format!("http://{addr}/mcp"),
-        "stdio": "rusty-brick-chess mcp",
-        "token": token,
-        "protocol": rbc_ai::mcp::PROTOCOL_VERSION,
-        "max_message_bytes": rbc_ai::mcp::MAX_MESSAGE_BYTES,
-        "requests_per_minute": REQUESTS_PER_MINUTE,
-        "connections": rate_limit().connections(),
-    })))
+    // The desktop app serves behind its launch guard and ships no server
+    // binary, so there is no stdio command to give.
+    let stdio = guarded.is_none().then(|| {
+        let db = crate::db_path_from_env().display().to_string();
+        format!(
+            "RBC_DB='{}' rusty-brick-chess mcp",
+            db.replace('\'', r"'\''")
+        )
+    });
+    Ok(Json(rbc_wire::McpConfig {
+        http: format!("http://{addr}/mcp"),
+        stdio,
+        token,
+        protocol: rbc_ai::mcp::PROTOCOL_VERSION.to_owned(),
+        max_message_bytes: rbc_ai::mcp::MAX_MESSAGE_BYTES,
+        requests_per_minute: REQUESTS_PER_MINUTE,
+        connections: rate_limit().connections(),
+        auto_approve,
+    }))
+}
+
+/// `PUT /api/mcp/scopes` — every scope MCP may take without asking. An
+/// unknown name refuses the whole write, so a typo cannot quietly grant
+/// nothing.
+pub async fn mcp_scopes(
+    State(state): State<AppState>,
+    Json(body): Json<rbc_wire::McpScopes>,
+) -> Result<Json<rbc_wire::McpScopes>, ApiError> {
+    let mut scopes = Vec::new();
+    for name in &body.scopes {
+        let scope = rbc_ai::policy::PermissionScope::parse(name.trim())
+            .ok_or_else(|| ApiError::BadRequest(format!("unknown scope: {name}")))?;
+        if !scopes.contains(&scope) {
+            scopes.push(scope);
+        }
+    }
+    scopes.sort();
+    let names: Vec<String> = scopes.iter().map(|scope| scope.to_string()).collect();
+    let stored = names.join(",");
+    state
+        .with_db(move |db| {
+            db.set_setting(SCOPES_KEY, &stored)?;
+            let _ = db.append_audit(
+                "person",
+                "mcp.scopes",
+                "setting",
+                SCOPES_KEY,
+                &json!({ "scopes": stored }).to_string(),
+            );
+            Ok(())
+        })
+        .await?;
+    Ok(Json(rbc_wire::McpScopes { scopes: names }))
 }
 
 /// `POST /api/mcp/rotate` — a new token, invalidating the old one.
-pub async fn mcp_rotate(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+pub async fn mcp_rotate(
+    State(state): State<AppState>,
+) -> Result<Json<rbc_wire::McpToken>, ApiError> {
     let token = new_token()?;
     let stored = token.clone();
     state
         .with_db(move |db| db.set_setting(TOKEN_KEY, &stored))
         .await?;
-    Ok(Json(json!({ "token": token })))
+    Ok(Json(rbc_wire::McpToken { token }))
 }
 
 /// The stdio server: one JSON-RPC message per line, answered on stdout.
+/// Blocking: run it off the async workers.
 ///
 /// stdio inherits process trust, so there is no token here; the parent process
-/// already runs as this user with this database.
-pub fn serve_stdio(db: &rbc_db::Db) -> anyhow::Result<()> {
+/// already runs as this user with this database. It may take the scopes a
+/// person granted for MCP without asking again.
+pub fn serve_stdio(state: &AppState) -> anyhow::Result<()> {
     use rbc_ai::mcp::{RpcError, error_response};
     use std::io::{BufRead, Write};
-    let registry = rbc_ai::tools::ToolRegistry::builtin();
-    let info = rbc_ai::mcp::ServerInfo::default();
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
     for line in stdin.lock().lines() {
@@ -229,31 +298,19 @@ pub fn serve_stdio(db: &rbc_db::Db) -> anyhow::Result<()> {
         if line.trim().is_empty() {
             continue;
         }
-        if line.len() > rbc_ai::mcp::MAX_MESSAGE_BYTES {
-            let error = error_response(RpcError::invalid_request("message too large"));
-            writeln!(stdout, "{error}")?;
-            stdout.flush()?;
-            continue;
-        }
-        let request: Value = match serde_json::from_str(&line) {
-            Ok(value) => value,
-            Err(error) => {
-                let reply = error_response(RpcError::parse(format!("invalid JSON: {error}")));
-                writeln!(stdout, "{reply}")?;
-                stdout.flush()?;
-                continue;
+        let reply = if line.len() > rbc_ai::mcp::MAX_MESSAGE_BYTES {
+            Some(error_response(RpcError::invalid_request(
+                "message too large",
+            )))
+        } else {
+            match serde_json::from_str::<Value>(&line) {
+                Ok(request) => answer(state, &request),
+                Err(error) => Some(error_response(RpcError::parse(format!(
+                    "invalid JSON: {error}"
+                )))),
             }
         };
-        let mut host =
-            crate::ai_host::SessionHost::new(db, "mcp", None, "mcp", rbc_ai::policy::Origin::Mcp);
-        let id = request.get("id").cloned();
-        let resources = BoardResources { db };
-        // stdio inherits process trust, so it may take the scopes a person
-        // granted for MCP without asking again.
-        let profile = mcp_profile(db);
-        let dispatched =
-            rbc_ai::mcp::dispatch(&request, &registry, &mut host, &resources, &profile, &info);
-        if let Some(reply) = rbc_ai::mcp::response(id.as_ref(), dispatched) {
+        if let Some(reply) = reply {
             writeln!(stdout, "{reply}")?;
             stdout.flush()?;
         }
@@ -383,6 +440,16 @@ impl rbc_ai::mcp::Resources for BoardResources<'_> {
                     uri,
                     serde_json::to_value(&chapter).ok()?,
                     Some(study.current_version),
+                ))
+            }
+            ["game", id] => {
+                let id: i64 = id.parse().ok()?;
+                let game = self.db.get(id).ok()??;
+                let pgn = self.db.export_pgn(id).ok().flatten();
+                Some(json_resource(
+                    uri,
+                    serde_json::json!({"game": game, "pgn": pgn}),
+                    None,
                 ))
             }
             ["match", id] => {

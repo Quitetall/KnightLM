@@ -98,13 +98,31 @@ pub trait Tablebase {
     fn probe(&self, fen: &str) -> Result<TablebaseEntry, String>;
 }
 
+impl<T: Openings + ?Sized> Openings for &T {
+    fn explore(&self, fen: &str, source: &str) -> Result<Vec<OpeningMove>, String> {
+        (**self).explore(fen, source)
+    }
+}
+
+impl<T: Games + ?Sized> Games for &T {
+    fn search(&self, query: &str) -> Result<Vec<GameSample>, String> {
+        (**self).search(query)
+    }
+}
+
+impl<T: Tablebase + ?Sized> Tablebase for &T {
+    fn probe(&self, fen: &str) -> Result<TablebaseEntry, String> {
+        (**self).probe(fen)
+    }
+}
+
 /// The read tools, over the repository and whatever services are configured.
 pub struct ReadHost<'a> {
     db: &'a Db,
     engine: Option<&'a dyn Engine>,
-    openings: Option<&'a dyn Openings>,
-    games: Option<&'a dyn Games>,
-    tablebase: Option<&'a dyn Tablebase>,
+    openings: Option<Box<dyn Openings + 'a>>,
+    games: Option<Box<dyn Games + 'a>>,
+    tablebase: Option<Box<dyn Tablebase + 'a>>,
 }
 
 impl<'a> ReadHost<'a> {
@@ -126,20 +144,20 @@ impl<'a> ReadHost<'a> {
     }
 
     /// Attach an opening book.
-    pub fn with_openings(mut self, openings: &'a dyn Openings) -> Self {
-        self.openings = Some(openings);
+    pub fn with_openings(mut self, openings: impl Openings + 'a) -> Self {
+        self.openings = Some(Box::new(openings));
         self
     }
 
     /// Attach a game database.
-    pub fn with_games(mut self, games: &'a dyn Games) -> Self {
-        self.games = Some(games);
+    pub fn with_games(mut self, games: impl Games + 'a) -> Self {
+        self.games = Some(Box::new(games));
         self
     }
 
     /// Attach a tablebase.
-    pub fn with_tablebase(mut self, tablebase: &'a dyn Tablebase) -> Self {
-        self.tablebase = Some(tablebase);
+    pub fn with_tablebase(mut self, tablebase: impl Tablebase + 'a) -> Self {
+        self.tablebase = Some(Box::new(tablebase));
         self
     }
 }
@@ -270,7 +288,7 @@ impl ReadHost<'_> {
     }
 
     fn opening_explorer(&mut self, call: &ToolCall) -> ToolResult {
-        let Some(openings) = self.openings else {
+        let Some(openings) = self.openings.as_deref() else {
             return unavailable(call, "the opening explorer");
         };
         let (board, position) = match self.position(call) {
@@ -319,7 +337,7 @@ impl ReadHost<'_> {
     }
 
     fn search_database(&mut self, call: &ToolCall) -> ToolResult {
-        let Some(games) = self.games else {
+        let Some(games) = self.games.as_deref() else {
             return unavailable(call, "the game database");
         };
         let Some(query) = call.arguments.get("query").and_then(Value::as_str) else {
@@ -350,7 +368,7 @@ impl ReadHost<'_> {
     }
 
     fn tablebase(&mut self, call: &ToolCall) -> ToolResult {
-        let Some(tablebase) = self.tablebase else {
+        let Some(tablebase) = self.tablebase.as_deref() else {
             return unavailable(call, "the tablebase");
         };
         let (board, position) = match self.position(call) {
@@ -362,7 +380,7 @@ impl ReadHost<'_> {
             Ok(entry) => ok(
                 call,
                 format!(
-                    "{:?}: {}",
+                    "{}: {}",
                     entry.outcome,
                     entry.best_move.clone().unwrap_or_default()
                 )
