@@ -636,6 +636,15 @@ mod tests {
     use super::data_root_from;
     use std::path::Path;
 
+    /// An absolute path on this platform: Windows wants a drive prefix.
+    fn abs(name: &str) -> String {
+        if cfg!(windows) {
+            format!("C:\\{name}")
+        } else {
+            format!("/{name}")
+        }
+    }
+
     fn root(vars: &[(&str, &str)]) -> anyhow::Result<std::path::PathBuf> {
         data_root_from(|name| {
             vars.iter()
@@ -646,28 +655,24 @@ mod tests {
 
     #[test]
     fn the_data_root_is_a_per_user_folder_or_an_error_never_the_current_one() {
+        let (xdg, home, appdata) = (abs("xdg"), abs("home"), abs("appdata"));
         assert_eq!(
-            root(&[("XDG_DATA_HOME", "/xdg"), ("HOME", "/home/a")]).unwrap(),
-            Path::new("/xdg/rustybrickchess")
+            root(&[("XDG_DATA_HOME", &xdg), ("HOME", &home)]).unwrap(),
+            Path::new(&xdg).join("rustybrickchess")
         );
         assert_eq!(
-            root(&[("HOME", "/home/a"), ("APPDATA", "/appdata")]).unwrap(),
-            Path::new("/home/a/.local/share/rustybrickchess")
+            root(&[("HOME", &home), ("APPDATA", &appdata)]).unwrap(),
+            Path::new(&home).join(".local/share/rustybrickchess")
         );
         // Windows, where HOME is usually unset.
         assert_eq!(
-            root(&[("APPDATA", "/appdata")]).unwrap(),
-            Path::new("/appdata/rustybrickchess")
+            root(&[("APPDATA", &appdata)]).unwrap(),
+            Path::new(&appdata).join("rustybrickchess")
         );
         // Empty or relative values are passed over.
         assert_eq!(
-            root(&[
-                ("XDG_DATA_HOME", ""),
-                ("HOME", "."),
-                ("APPDATA", "/appdata")
-            ])
-            .unwrap(),
-            Path::new("/appdata/rustybrickchess")
+            root(&[("XDG_DATA_HOME", ""), ("HOME", "."), ("APPDATA", &appdata)]).unwrap(),
+            Path::new(&appdata).join("rustybrickchess")
         );
         let error = root(&[("HOME", "  ")]).unwrap_err().to_string();
         assert!(error.contains("RBC_DB"), "{error}");

@@ -125,7 +125,9 @@ or approves a request sends the header the app's pages send:
 curl -s -X POST http://127.0.0.1:8090/api/mcp/rotate -H 'x-rbc: 1'
 ```
 
-`POST /mcp` needs only the bearer token.
+`POST /mcp` needs only the bearer token, so a client may reach it under any
+name that leads to this computer, such as `host.docker.internal` from a
+container.
 
 A client address gets 240 requests a minute (all local clients share one
 budget); past that it gets `429`. A message over 1 MiB is refused.

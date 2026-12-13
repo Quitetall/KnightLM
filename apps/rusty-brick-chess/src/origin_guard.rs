@@ -6,7 +6,9 @@
 //! - DNS rebinding reaches the port under a name the attacker controls, so the
 //!   Host must be `localhost` or an IP literal. An IP-literal Host means the
 //!   page itself is served from that address, which is this server (a tablet
-//!   on `RBC_ADDR=0.0.0.0` asks for `192.168.x.y:8090`).
+//!   on `RBC_ADDR=0.0.0.0` asks for `192.168.x.y:8090`). An MCP call is
+//!   exempt: its bearer token already keeps a rebound page out, and agents
+//!   reach the port under names such as `host.docker.internal`.
 //! - A cross-site request carries the page's Origin, which must then be this
 //!   server's own. A browser that leaves Origin off a form post still sends a
 //!   form Content-Type, which needs the app's `X-RBC` header.
@@ -48,7 +50,7 @@ fn refusal(request: &Request) -> Option<&'static str> {
         .get(header::HOST)
         .and_then(|host| host.to_str().ok())
         .or_else(|| request.uri().authority().map(Authority::as_str));
-    if host.is_some_and(|host| !local_name(host)) {
+    if host.is_some_and(|host| !local_name(host)) && !crate::launch_guard::mcp_call(request) {
         return Some("this server answers only to localhost or an IP address");
     }
     let origin = headers.get(header::ORIGIN);

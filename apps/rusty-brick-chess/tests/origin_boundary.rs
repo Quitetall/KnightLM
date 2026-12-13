@@ -81,6 +81,48 @@ async fn a_rebinding_host_does_not_read_the_mcp_token() {
     }
 }
 
+/// An agent in a container reaches the port as `host.docker.internal`; its
+/// bearer token, not the Host, is what keeps a rebound page out of `/mcp`.
+#[tokio::test]
+async fn an_mcp_client_with_its_token_may_use_a_hostname() {
+    let state = common::state();
+    let token = mcp_token(&state).await;
+    let call = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#;
+    let host = ("host", "host.docker.internal:8090");
+    let json = ("content-type", "application/json");
+    let bearer = format!("Bearer {token}");
+    let (status, _, body) = send(
+        &state,
+        "POST",
+        "/mcp",
+        &[host, json, ("authorization", &bearer)],
+        call,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _, _) = send(&state, "POST", "/mcp", &[host, json], call).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _, _) = send(
+        &state,
+        "POST",
+        "/mcp",
+        &[host, json, ("authorization", "Bearer mcp-wrong")],
+        call,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // The name is still refused everywhere else.
+    let (status, _, _) = send(
+        &state,
+        "GET",
+        "/api/mcp/config",
+        &[host, ("authorization", &bearer)],
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
 #[tokio::test]
 async fn a_cross_site_post_does_not_rotate_the_mcp_token() {
     let state = common::state();

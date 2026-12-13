@@ -78,7 +78,7 @@ pub struct Guarded;
 
 /// An MCP call: the one route whose own credential stands in for the launch
 /// token.
-fn mcp_call(request: &Request) -> bool {
+pub(crate) fn mcp_call(request: &Request) -> bool {
     request.method() == axum::http::Method::POST
         && request.uri().path() == "/mcp"
         && request
