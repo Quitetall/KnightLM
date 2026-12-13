@@ -43,9 +43,13 @@ pub async fn delete_collection(
 pub async fn add_to_collection(
     State(state): State<AppState>,
     Path((collection_id, game_id)): Path<(i64, i64)>,
+    on: OnOpenDatabase,
 ) -> Result<StatusCode, ApiError> {
     state
-        .with_db(move |db| db.add_to_collection(collection_id, game_id))
+        .with_db(move |db| {
+            let _on = on.hold(db)?;
+            db.add_to_collection(collection_id, game_id)
+        })
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

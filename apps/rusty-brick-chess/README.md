@@ -254,9 +254,11 @@ and accuracy.
   (create, filter, add game), player/event catalogs, **PGN export**, **delete**
   and **multiple database files** (create/switch from the Database header). A
   game id belongs to one file: the page sends the file its games are in as
-  `X-RBC-Database` with every edit of a game, and an edit from a window that
-  has not seen a switch made in another is refused (409) instead of changing
-  the game with that id in the other file
+  `X-RBC-Database` with every edit of a game (annotations and adding it to a
+  collection included), and an edit from a window that has not seen a switch
+  made in another is refused (409) instead of changing the game with that id
+  in the other file. A switch waits for edits under way, and is refused while
+  an Assistant reply is being written
 - **Openings**: CC0 Lichess ECO table (3,870 entries) + game explorer with
   W/D/L continuations from your database, the Lichess database or the Masters
   database; can explore the position currently on the analysis board

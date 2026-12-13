@@ -279,6 +279,7 @@ async fn run_ai_turn(
     let _slot = TurnSlot::claim(&state.turn_cancels, &id, cancel.clone())?;
     let steering = rbc_ai::agent::Steering::default();
     let _steer_slot = TurnSlot::claim(&state.turn_steering, &id, steering.clone())?;
+    let _open_file = crate::api::hold_off_switches().await;
     let session = {
         let id = id.clone();
         state.with_db(move |db| db.ai_session(&id)).await?

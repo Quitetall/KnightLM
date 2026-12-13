@@ -2396,6 +2396,11 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Se abrió otra base de datos en otra ventana, así que no se cambió nada. Vuelve a abrir la partida desde la Biblioteca.",
     ),
     (
+        "api.switch_during_reply",
+        "The Assistant is writing a reply. Wait for it, or stop it, then switch databases.",
+        "El Asistente está escribiendo una respuesta. Espera a que termine, o detenla, y luego cambia de base de datos.",
+    ),
+    (
         "analysis.report_accuracy",
         "White {white}% · Black {black}%",
         "Blancas {white}% · Negras {black}%",

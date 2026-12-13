@@ -58,7 +58,7 @@ async fn edited(
 ) -> Result<Json<Game>, ApiError> {
     state
         .with_db(move |db| {
-            let _on = on;
+            let _on = on.hold(db)?;
             if edit(db)? { db.get(id) } else { Ok(None) }
         })
         .await?
@@ -83,7 +83,7 @@ pub async fn add_tree_move(
 ) -> Result<Json<TreeMoveAdded>, ApiError> {
     let (game, path) = state
         .with_db(move |db| {
-            let _on = on;
+            let _on = on.hold(db)?;
             db.add_tree_move(id, &body.parent, &body.san, body.clock.as_deref())
         })
         .await?;
@@ -150,7 +150,7 @@ pub async fn delete_game(
 ) -> Result<StatusCode, ApiError> {
     let deleted = state
         .with_db(move |db| {
-            let _on = on;
+            let _on = on.hold(db)?;
             db.delete_game(id)
         })
         .await?;

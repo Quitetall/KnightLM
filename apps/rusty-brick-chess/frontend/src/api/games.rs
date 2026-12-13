@@ -28,14 +28,15 @@ pub fn games_are_in(open: &str) {
 impl Call {
     /// Sent as an edit of a game by id: it names the file the page's games are
     /// in, and the server refuses it when another window has opened another
-    /// file since, instead of editing the game with that id there.
-    async fn on_game(self) -> Result<Response, String> {
+    /// file since, instead of editing the game with that id there. That is
+    /// the only conflict an edit of a game meets.
+    pub(super) async fn on_game(self) -> Result<Response, String> {
         let request = self.0.map_err(|e| e.to_string())?;
         if let Some(file) = GAMES_IN.with_borrow(Clone::clone) {
             request.headers().set(DATABASE_HEADER, &encode(&file));
         }
         let response = request.send().await.map_err(|e| e.to_string())?;
-        if response.status() == 409 && response.headers().has(DATABASE_HEADER) {
+        if response.status() == 409 {
             return Err(i18n::t(&page_lang(), "api.database_switched").into());
         }
         checked(response).await

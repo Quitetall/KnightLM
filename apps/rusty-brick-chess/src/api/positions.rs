@@ -30,6 +30,7 @@ pub async fn annotations(
 pub async fn add_annotation(
     State(state): State<AppState>,
     Path(id): Path<i64>,
+    on: OnOpenDatabase,
     Json(body): Json<rbc_wire::NewAnnotation>,
 ) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
     let input = AnnotationInput {
@@ -40,7 +41,12 @@ pub async fn add_annotation(
         nag: body.nag,
         shapes: body.shapes,
     };
-    let added = state.with_db(move |db| db.add_annotation(&input)).await?;
+    let added = state
+        .with_db(move |db| {
+            let _on = on.hold(db)?;
+            db.add_annotation(&input)
+        })
+        .await?;
     let id = added.ok_or(ApiError::NotFound)?;
     Ok((StatusCode::CREATED, Json(serde_json::json!({ "id": id }))))
 }
