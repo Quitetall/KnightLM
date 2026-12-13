@@ -57,18 +57,22 @@ pub(crate) async fn get_with_abort_on_drop<T: DeserializeOwned>(
     path: &str,
     query: &impl Serialize,
 ) -> Result<T, String> {
-    let abort = AbortOnDrop(web_sys::AbortController::new().ok());
+    let mut abort = AbortOnDrop(web_sys::AbortController::new().ok());
     let signal = abort.0.as_ref().map(web_sys::AbortController::signal);
-    Call(
+    let answer = Call(
         url_with(path, query)
             .map_err(gloo_net::Error::GlooError)
             .and_then(|url| Request::get(&url).abort_signal(signal.as_ref()).build()),
     )
     .json()
-    .await
+    .await;
+    // Answered: an abort now would still error every other reader of the
+    // response's body (a clone of it, a service worker), so disarm it.
+    abort.0 = None;
+    answer
 }
 
-/// Aborting a request that has already been answered does nothing.
+/// Aborts its request when dropped, unless disarmed by taking the controller.
 struct AbortOnDrop(Option<web_sys::AbortController>);
 
 impl Drop for AbortOnDrop {
