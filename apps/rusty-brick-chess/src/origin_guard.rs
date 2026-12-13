@@ -37,10 +37,18 @@ pub async fn guard(request: Request, next: Next) -> Response {
     };
     let headers = response.headers_mut();
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("frame-ancestors 'none'"),
-    );
+    // A route with its own, stricter policy (uploaded piece SVGs are sandboxed)
+    // keeps it; framing is forbidden on top of it.
+    let policy = match headers.get(header::CONTENT_SECURITY_POLICY) {
+        Some(own) => own
+            .to_str()
+            .ok()
+            .filter(|own| !own.contains("frame-ancestors"))
+            .and_then(|own| HeaderValue::from_str(&format!("{own}; frame-ancestors 'none'")).ok())
+            .unwrap_or_else(|| own.clone()),
+        None => HeaderValue::from_static("frame-ancestors 'none'"),
+    };
+    headers.insert(header::CONTENT_SECURITY_POLICY, policy);
     response
 }
 

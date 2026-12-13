@@ -133,7 +133,9 @@ mod piece_file_tests {
         let headers = response.headers().clone();
         let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
         assert!(
-            csp.contains("sandbox") && csp.contains("default-src 'none'"),
+            csp.contains("sandbox")
+                && csp.contains("default-src 'none'")
+                && csp.contains("frame-ancestors 'none'"),
             "{csp}"
         );
         assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");

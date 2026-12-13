@@ -5,10 +5,6 @@ use rbc_wire::{
     CreateAiSession, RenameAiSession, SendAiTurn, SetAiBudget, SetAiTarget, SteerAiTurn,
 };
 
-fn default_json_object() -> String {
-    "{}".into()
-}
-
 pub async fn list_ai_sessions(
     State(state): State<AppState>,
     Query(query): Query<AiSessionsQuery>,
@@ -132,72 +128,6 @@ pub async fn list_ai_turns(
     Path(id): Path<String>,
 ) -> Result<Json<Vec<rbc_db::AiTurn>>, ApiError> {
     Ok(Json(state.with_db(move |db| db.ai_turns(&id)).await?))
-}
-
-#[derive(Deserialize)]
-pub struct AppendAiTurn {
-    pub role: String,
-    #[serde(default)]
-    pub content: String,
-    pub reasoning: Option<String>,
-    #[serde(default = "default_json_array")]
-    pub tool_calls_json: String,
-    #[serde(default = "default_json_array")]
-    pub tool_results_json: String,
-    #[serde(default = "default_json_object")]
-    pub context_json: String,
-    #[serde(default)]
-    pub context_sha256: String,
-    #[serde(default)]
-    pub spec_version: String,
-    #[serde(default)]
-    pub template_version: String,
-    #[serde(default)]
-    pub tool_schema_version: String,
-    pub engine_fingerprint: Option<String>,
-    #[serde(default = "default_json_object")]
-    pub model_json: String,
-    #[serde(default)]
-    pub tokens_in: i64,
-    #[serde(default)]
-    pub tokens_out: i64,
-    #[serde(default)]
-    pub latency_ms: i64,
-    pub error_json: Option<String>,
-}
-
-fn default_json_array() -> String {
-    "[]".into()
-}
-
-pub async fn append_ai_turn(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(body): Json<AppendAiTurn>,
-) -> Result<Json<rbc_db::AiTurn>, ApiError> {
-    let input = rbc_db::AiTurnInput {
-        role: body.role,
-        content: body.content,
-        reasoning: body.reasoning,
-        tool_calls_json: body.tool_calls_json,
-        tool_results_json: body.tool_results_json,
-        context_json: body.context_json,
-        context_sha256: body.context_sha256,
-        spec_version: body.spec_version,
-        template_version: body.template_version,
-        tool_schema_version: body.tool_schema_version,
-        engine_fingerprint: body.engine_fingerprint,
-        model_json: body.model_json,
-        tokens_in: body.tokens_in,
-        tokens_out: body.tokens_out,
-        latency_ms: body.latency_ms,
-        error_json: body.error_json,
-    };
-    Ok(Json(
-        state
-            .with_db(move |db| db.append_ai_turn(&id, &input))
-            .await?,
-    ))
 }
 
 pub async fn compile_context(
