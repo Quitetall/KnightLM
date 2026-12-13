@@ -93,10 +93,58 @@ pub async fn piece_file(
         [
             (header::CONTENT_TYPE, "image/svg+xml"),
             (header::CACHE_CONTROL, "public, max-age=86400"),
+            // A set comes from anywhere and may carry script. An <img> never
+            // runs it, but a page can navigate a tab here; sandboxed, the SVG
+            // renders in an opaque origin with scripts off.
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            ),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
         bytes,
     )
         .into_response())
+}
+
+#[cfg(test)]
+mod piece_file_tests {
+    use super::*;
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn a_piece_opened_as_a_page_cannot_run_its_script() {
+        let dir = tempfile::tempdir().unwrap();
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" onload="alert(document.domain)"/>"#;
+        let files =
+            BTreeMap::from(crate::pieces::CODES.map(|code| (code.to_owned(), svg.to_owned())));
+        crate::pieces::save(dir.path(), "web", &files).unwrap();
+        let state = AppState::new(
+            Db::open_memory().unwrap(),
+            dir.path().to_path_buf(),
+            dir.path().to_path_buf(),
+        );
+        let request = axum::http::Request::get("/api/pieces/web/K.svg")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = crate::router(state).oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let headers = response.headers().clone();
+        let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+        assert!(
+            csp.contains("sandbox") && csp.contains("default-src 'none'"),
+            "{csp}"
+        );
+        assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert_eq!(headers[header::CONTENT_TYPE], "image/svg+xml");
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(
+            body,
+            svg.as_bytes(),
+            "the picture itself is served as uploaded"
+        );
+    }
 }
 
 #[cfg(test)]

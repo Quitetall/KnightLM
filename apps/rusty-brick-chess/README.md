@@ -321,7 +321,7 @@ and accuracy.
   the theme as "Custom"), turn coordinates on or off, choose from the eight
   piece sets, and **upload a custom SVG set** (twelve files named `K.svg` …
   `p.svg`, or `wK.svg`/`bK.svg`). Custom sets are stored under
-  `data_dir/pieces` and served read-only.
+  `data_dir/pieces` and served read-only, with scripts in them switched off.
 - **Language**: English and Spanish for the navigation, Home, Play, Database,
   Analysis, Game review, Practice, Openings, Puzzles, Tournaments, Assistant and
   Settings controls, dialogs, placeholders and the board's own labels, plus transient status messages (including counts and
