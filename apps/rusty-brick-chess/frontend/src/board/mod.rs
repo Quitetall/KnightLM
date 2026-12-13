@@ -743,7 +743,7 @@ pub fn Board(
         let pgn = pgn_input.get();
         if !pgn.trim().is_empty() {
             let mut next = widget.get();
-            let events = next.apply(Command::LoadPgn { pgn: pgn.clone() });
+            let events = next.apply(Command::LoadText { text: pgn.clone() });
             if let Some(cb) = on_annotated_pgn
                 && !matches!(events.first(), Some(brick_chess::Event::Error { .. }))
                 && brick_chess::pgn_is_annotated(&pgn)
@@ -764,6 +764,27 @@ pub fn Board(
             let _ = win.navigator().clipboard().write_text(&fen);
         }
         status.set(crate::i18n::t(&lang(), "board.fen_copied").to_owned());
+    };
+    let export_format = RwSignal::new("fen".to_owned());
+    let copy_as = move |_| {
+        let format = export_format.get_untracked();
+        match widget.with_untracked(|w| w.export(&format)) {
+            Ok(text) => {
+                if let Some(win) = web_sys::window() {
+                    let _ = win.navigator().clipboard().write_text(&text);
+                }
+                let name = EXPORT_FORMATS
+                    .iter()
+                    .find(|(value, _)| *value == format)
+                    .map_or("", |(_, key)| crate::i18n::t(&lang(), key));
+                status.set(crate::i18n::tf(
+                    &lang(),
+                    "board.copied_as",
+                    &[("format", name.to_owned())],
+                ));
+            }
+            Err(error) => status.set(error.to_string()),
+        }
     };
     let flip = move |_| {
         widget.update(|w| {
@@ -1491,6 +1512,27 @@ pub fn Board(
                         </select>
                     </label>
                 </div>
+                <div class="row-btns export-row">
+                    <label>
+                        {move || crate::i18n::t(&lang(), "board.copy_as")}
+                        <select
+                            prop:value=move || export_format.get()
+                            on:change=move |ev| export_format.set(event_target_value(&ev))
+                        >
+                            {move || {
+                                let every = widget.with(|w| w.notation_formats());
+                                EXPORT_FORMATS
+                                    .into_iter()
+                                    .filter(|(value, _)| every || matches!(*value, "fen" | "pgn"))
+                                    .map(|(value, key)| view! {
+                                        <option value=value>{move || crate::i18n::t(&lang(), key)}</option>
+                                    })
+                                    .collect_view()
+                            }}
+                        </select>
+                    </label>
+                    <button on:click=copy_as>{move || crate::i18n::t(&lang(), "board.copy")}</button>
+                </div>
                 <button class="link" on:click=move |_| show_pgn.update(|v| *v = !*v)>
                     {move || {
                         if show_pgn.get() {
@@ -1533,6 +1575,19 @@ fn later(ms: u32, board: crate::latest::Ticket, f: impl FnOnce() + 'static) {
 thread_local! {
     static BOARD_IDS: Cell<u32> = const { Cell::new(0) };
 }
+
+/// What Copy as offers: the export format and its label's key. Only FEN and
+/// PGN are written for variants other than standard chess and Chess960.
+const EXPORT_FORMATS: [(&str, &str); 8] = [
+    ("fen", "board.fmt_fen"),
+    ("shredder", "board.fmt_shredder"),
+    ("epd", "board.fmt_epd"),
+    ("pgn", "board.fmt_pgn"),
+    ("san", "board.fmt_san"),
+    ("uci", "board.fmt_uci"),
+    ("uci960", "board.fmt_uci960"),
+    ("position", "board.fmt_position"),
+];
 
 const MIN_BOARD_PX: f64 = 240.0;
 const MAX_BOARD_PX: f64 = 1600.0;
