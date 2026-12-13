@@ -39,7 +39,9 @@ Claude Desktop, in `claude_desktop_config.json`:
 Settings shows the exact command for the app you are running. The defaults:
 
 - web-server build: `$XDG_DATA_HOME/rustybrickchess/rusty-brick-chess.db`,
-  else `~/.local/share/rustybrickchess/rusty-brick-chess.db`;
+  else `~/.local/share/rustybrickchess/rusty-brick-chess.db`, else (Windows)
+  `%APPDATA%\rustybrickchess\rusty-brick-chess.db`; with none of these set it
+  asks for `RBC_DB` rather than use the current folder;
 - desktop app: `rusty-brick-chess.db` in its data directory,
   `~/.local/share/org.knightlm.rustybrickchess/` on Linux,
   `~/Library/Application Support/org.knightlm.rustybrickchess/` on macOS and

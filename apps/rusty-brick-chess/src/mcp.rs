@@ -219,7 +219,9 @@ pub async fn mcp_config(
     // binary, so there is no stdio command to give.
     let stdio = guarded
         .is_none()
-        .then(|| stdio_command(&crate::db_path_from_env()));
+        .then(crate::db_path_from_env)
+        .and_then(Result::ok)
+        .map(|db| stdio_command(&db));
     Ok(Json(rbc_wire::McpConfig {
         http: format!("http://{addr}/mcp"),
         stdio,

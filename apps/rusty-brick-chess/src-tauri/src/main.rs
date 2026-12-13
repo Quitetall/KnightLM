@@ -163,12 +163,16 @@ fn configure_environment(app: &AppHandle) {
         // The database lives in the app data directory, never the cwd. An
         // existing database at the browser-mode default stays in use.
         if std::env::var_os("RBC_DB").is_none() {
-            let legacy = rusty_brick_chess::default_db_path();
-            let chosen = match app.path().app_data_dir() {
-                Ok(dir) if !legacy.exists() => dir.join("rusty-brick-chess.db"),
-                _ => legacy,
+            let legacy = rusty_brick_chess::default_db_path().ok();
+            let chosen = match (app.path().app_data_dir(), legacy) {
+                (_, Some(legacy)) if legacy.exists() => Some(legacy),
+                (Ok(dir), _) => Some(dir.join("rusty-brick-chess.db")),
+                (Err(_), legacy) => legacy,
             };
-            std::env::set_var("RBC_DB", chosen);
+            // With neither folder known the server refuses to start and says why.
+            if let Some(chosen) = chosen {
+                std::env::set_var("RBC_DB", chosen);
+            }
         }
         // Engine order: STOCKFISH_PATH, the Stockfish this installer ships (resource dir),
         // then a `stockfish` on PATH as a last resort, else none (the app says so).
@@ -675,7 +679,11 @@ fn open_database(app: &AppHandle) {
     let Some(path) = pick_file(app, "SQLite database", &["db", "sqlite", "sqlite3"]) else {
         return;
     };
-    let (name, target) = match database_target(&rusty_brick_chess::db_dir_from_env(), &path) {
+    let db_dir = match rusty_brick_chess::db_dir_from_env() {
+        Ok(dir) => dir,
+        Err(error) => return notify(app, &error.to_string()),
+    };
+    let (name, target) = match database_target(&db_dir, &path) {
         Ok(found) => found,
         Err(reason) => return notify(app, &reason),
     };

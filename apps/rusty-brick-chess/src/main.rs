@@ -41,7 +41,7 @@ async fn main() -> anyhow::Result<()> {
     match arguments.first().map(String::as_str) {
         Some("mcp") => {
             // stdio MCP server: inherits process trust, so no token.
-            let path = db_path();
+            let path = db_path()?;
             if let Some(parent) = std::path::Path::new(&path).parent() {
                 std::fs::create_dir_all(parent)?;
             }
@@ -97,8 +97,8 @@ async fn main() -> anyhow::Result<()> {
 }
 
 /// The database the server would open.
-fn db_path() -> String {
-    rusty_brick_chess::db_path_from_env().display().to_string()
+fn db_path() -> anyhow::Result<String> {
+    Ok(rusty_brick_chess::db_path_from_env()?.display().to_string())
 }
 
 fn open_browser(addr: &str) {
@@ -173,7 +173,7 @@ fn import_dump(arguments: &[String]) -> anyhow::Result<()> {
 
 fn archive_command(arguments: &[String], export: bool) -> anyhow::Result<()> {
     use rusty_brick_chess::archive;
-    let mut db = db_path();
+    let mut db = db_path()?;
     let mut file: Option<String> = None;
     let mut index = false;
     let mut position = 0;
@@ -241,7 +241,7 @@ mod tests {
     /// RBC_DB names a file, so the help gives the default file, not its folder.
     #[test]
     fn the_help_names_the_default_database_file() {
-        let default = rusty_brick_chess::default_db_path();
+        let default = rusty_brick_chess::default_db_path().unwrap();
         let file = default.file_name().and_then(|name| name.to_str()).unwrap();
         let folder = default
             .parent()
