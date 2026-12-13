@@ -226,6 +226,9 @@ CREATE TABLE IF NOT EXISTS explorer_cache (
 /// be busy at once in a local app.
 const READERS: usize = 3;
 
+/// Bytes of write-ahead log kept on disk between checkpoints.
+const JOURNAL_SIZE_LIMIT: i64 = 64 << 20;
+
 #[derive(Clone)]
 pub struct Db {
     // Declared before `conn` so they close first: the last connection to close
@@ -272,13 +275,41 @@ impl Drop for Reader<'_> {
         } = self
         {
             let mut readers = db.readers();
-            if readers.generation == *generation
-                && let Some(conn) = conn.take()
-            {
+            let Some(conn) = conn.take() else { return };
+            if readers.generation == *generation {
                 readers.idle.push(conn);
+                return;
+            }
+            drop(readers);
+            // `switch_to` closed this file's writer while this read was running,
+            // so the log was not folded back then, and a read-only connection
+            // cannot fold it. Whichever of these closes last does.
+            let path = conn.path().map(str::to_owned);
+            drop(conn);
+            if let Some(path) = path.filter(|path| !path.is_empty())
+                && let Ok(writer) = Connection::open_with_flags(
+                    path,
+                    OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+                )
+            {
+                let _ = writer.query_row("PRAGMA schema_version", [], |_| Ok(()));
             }
         }
     }
+}
+
+/// Copy the SQLite database at `from` into a new file `to`, with the commits
+/// still only in its write-ahead log, as one consistent snapshot. Fails if the
+/// log cannot be read.
+pub fn copy_database(from: &std::path::Path, to: &std::path::Path) -> Result<()> {
+    let source = Connection::open_with_flags(
+        from,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .with_context(|| format!("open {}", from.display()))?;
+    let to = to.to_str().context("the copy's path is not UTF-8")?;
+    source.execute("VACUUM INTO ?1", [to])?;
+    Ok(())
 }
 
 impl Db {
@@ -299,6 +330,9 @@ impl Db {
             // In WAL mode this cannot corrupt the file; a power cut can lose the
             // last commits, which FULL would have kept.
             conn.pragma_update(None, "synchronous", "NORMAL")?;
+            // The log is reused, not shrunk, after a checkpoint; without a limit a
+            // large import leaves it at its peak size until the database closes.
+            conn.pragma_update(None, "journal_size_limit", JOURNAL_SIZE_LIMIT)?;
         }
         // Another process may be writing the same file. SQLite waits for it when a
         // transaction starts by writing, but not when one that has read goes on to
@@ -466,6 +500,11 @@ mod tests {
             .query_row("PRAGMA journal_mode", [], |row| row.get(0))
             .unwrap();
         assert_eq!(mode, "wal");
+        let limit: i64 = db
+            .connection_for_test()
+            .query_row("PRAGMA journal_size_limit", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(limit, JOURNAL_SIZE_LIMIT);
         assert!(matches!(db.read(), Reader::Pooled { .. }));
         assert!(matches!(
             Db::open_memory().unwrap().read(),
@@ -510,6 +549,36 @@ mod tests {
             assert_eq!(clone.count().unwrap(), 0);
         }
         assert_eq!(db.readers().idle.len(), READERS);
+    }
+
+    #[test]
+    fn a_read_running_through_a_switch_still_folds_the_old_log_back() {
+        let scratch = Scratch::new("held");
+        let db = scratch.db("a.db");
+        db.import_pgn(&GAME.repeat(2), None).unwrap();
+        {
+            let held = db.read();
+            let mut stmt = held.prepare("SELECT id FROM games").unwrap();
+            let mut rows = stmt.query([]).unwrap();
+            assert!(rows.next().unwrap().is_some());
+            db.switch_to(&scratch.0.join("b.db")).unwrap();
+            assert!(scratch.0.join("a.db-wal").exists());
+            assert!(rows.next().unwrap().is_some());
+        }
+        assert!(!scratch.0.join("a.db-wal").exists());
+        drop(db);
+        assert_eq!(scratch.db("a.db").count().unwrap(), 2);
+    }
+
+    #[test]
+    fn a_copy_includes_what_is_still_only_in_the_log() {
+        let scratch = Scratch::new("copy");
+        let db = scratch.db("a.db");
+        db.import_pgn(GAME, None).unwrap();
+        assert!(scratch.0.join("a.db-wal").exists());
+        copy_database(&scratch.0.join("a.db"), &scratch.0.join("b.db")).unwrap();
+        assert_eq!(scratch.db("b.db").count().unwrap(), 1);
+        assert!(copy_database(&scratch.0.join("a.db"), &scratch.0.join("b.db")).is_err());
     }
 
     #[test]
