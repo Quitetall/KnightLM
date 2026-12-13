@@ -2391,6 +2391,11 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "El motor no devolvió ninguna línea.",
     ),
     (
+        "api.database_switched",
+        "Another database was opened in another window, so nothing was changed. Open the game again from the Library.",
+        "Se abrió otra base de datos en otra ventana, así que no se cambió nada. Vuelve a abrir la partida desde la Biblioteca.",
+    ),
+    (
         "analysis.report_accuracy",
         "White {white}% · Black {black}%",
         "Blancas {white}% · Negras {black}%",

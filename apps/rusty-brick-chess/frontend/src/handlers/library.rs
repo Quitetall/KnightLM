@@ -211,6 +211,7 @@ fn forget_open_game(s: AppState) {
 /// file was switched from another window: it goes as a switch here would take
 /// it, and the analysis view lets it go too when it was the active tab's.
 fn keep_games_of(s: AppState, open: &str) {
+    api::games_are_in(open);
     let active = s.shell.active_ws.get_untracked();
     let mut active_forgot = false;
     s.shell.workspaces.maybe_update(|list| {

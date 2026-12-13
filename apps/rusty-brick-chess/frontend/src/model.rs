@@ -573,6 +573,7 @@ impl Session {
     /// Before a saved session is shown in a server that has `open` open: a
     /// tab whose game is in another file shows its moves without the game.
     pub fn settle_games(&mut self, open: &str) {
+        api::games_are_in(open);
         for ws in &mut self.workspaces {
             ws.settle_game(open);
         }

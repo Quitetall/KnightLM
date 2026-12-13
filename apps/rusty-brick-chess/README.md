@@ -38,7 +38,7 @@ GET    /api/openings?fen=...&source=local|lichess|masters
 GET    /api/positions?fen=...&partial=true            absolute or partial search
 GET    /api/tablebase?fen=...                         Syzygy WDL + best move
 GET    /api/databases | POST /api/databases
-POST   /api/databases/switch       {"name": "..."}
+POST   /api/databases/switch       {"name": "..."}   409 while an Assistant reply is being written
 GET    /api/collections | POST /api/collections
 PATCH  /api/collections/{id}       {"name": "..."}
 DELETE /api/collections/{id}
@@ -252,7 +252,11 @@ and accuracy.
   Collection **rename/delete**, player search,
   **absolute and partial position search**, event filter, **collections**
   (create, filter, add game), player/event catalogs, **PGN export**, **delete**
-  and **multiple database files** (create/switch from the Database header)
+  and **multiple database files** (create/switch from the Database header). A
+  game id belongs to one file: the page sends the file its games are in as
+  `X-RBC-Database` with every edit of a game, and an edit from a window that
+  has not seen a switch made in another is refused (409) instead of changing
+  the game with that id in the other file
 - **Openings**: CC0 Lichess ECO table (3,870 entries) + game explorer with
   W/D/L continuations from your database, the Lichess database or the Masters
   database; can explore the position currently on the analysis board

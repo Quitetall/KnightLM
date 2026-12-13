@@ -8,6 +8,48 @@ use rbc_wire::{
 };
 pub use rbc_wire::{Annotation, EvalRow, EventRow, Game, GameTags, PlayerRow};
 
+thread_local! {
+    /// The database file this page's tabs show games of, once the page has let
+    /// go of every game of another file (`handlers::library::keep_games_of`,
+    /// `Session::settle_games`). A game id names another game in any other file.
+    static GAMES_IN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The header the server checks an edit of a game against the open file by.
+const DATABASE_HEADER: &str = "x-rbc-database";
+
+/// Records that every game this page shows is in `open`, the file the server
+/// has open as `databases` lists it.
+pub fn games_are_in(open: &str) {
+    GAMES_IN.set(Some(open.to_owned()));
+}
+
+impl Call {
+    /// Sent as an edit of a game by id: it names the file the page's games are
+    /// in, and the server refuses it when another window has opened another
+    /// file since, instead of editing the game with that id there.
+    async fn on_game(self) -> Result<Response, String> {
+        let request = self.0.map_err(|e| e.to_string())?;
+        if let Some(file) = GAMES_IN.with_borrow(Clone::clone) {
+            request.headers().set(DATABASE_HEADER, &encode(&file));
+        }
+        let response = request.send().await.map_err(|e| e.to_string())?;
+        if response.status() == 409 && response.headers().has(DATABASE_HEADER) {
+            return Err(i18n::t(&page_lang(), "api.database_switched").into());
+        }
+        checked(response).await
+    }
+}
+
+/// The game as an edit of it left it.
+async fn edit_game(call: Call) -> Result<Game, String> {
+    call.on_game()
+        .await?
+        .json()
+        .await
+        .map_err(|e| e.to_string())
+}
+
 pub async fn get_game(id: i64) -> Result<Game, String> {
     get(&format!("/api/games/{id}")).json().await
 }
@@ -117,7 +159,10 @@ pub fn game_pgn_url(id: i64) -> String {
 }
 
 pub async fn delete_game(id: i64) -> Result<(), String> {
-    delete(&format!("/api/games/{id}")).done().await
+    delete(&format!("/api/games/{id}"))
+        .on_game()
+        .await
+        .map(drop)
 }
 
 pub async fn evals(id: i64, depth: Option<u32>) -> Result<Vec<EvalRow>, String> {
@@ -208,8 +253,9 @@ pub async fn add_annotation(
         shapes,
     };
     post(&format!("/api/games/{game_id}/annotations"), &body)
-        .done()
+        .on_game()
         .await
+        .map(drop)
 }
 
 pub async fn players() -> Result<Vec<PlayerRow>, String> {
@@ -230,15 +276,14 @@ pub async fn search_position(fen: &str, partial: bool, variant: &str) -> Result<
 }
 
 pub async fn save_tags(id: i64, tags: &GameTags) -> Result<Game, String> {
-    patch(&format!("/api/games/{id}"), tags).json().await
+    edit_game(patch(&format!("/api/games/{id}"), tags)).await
 }
 
 pub async fn truncate_moves(id: i64, ply: usize) -> Result<Game, String> {
-    post(
+    edit_game(post(
         &format!("/api/games/{id}/moves/truncate"),
         &TruncateMoves { ply },
-    )
-    .json()
+    ))
     .await
 }
 
@@ -247,29 +292,26 @@ pub async fn game_pgn_text(id: i64) -> Result<String, String> {
 }
 
 pub async fn update_tree(id: i64, pgn: &str) -> Result<Game, String> {
-    put(
+    edit_game(put(
         &format!("/api/games/{id}/tree"),
         &PgnText { pgn: pgn.into() },
-    )
-    .json()
+    ))
     .await
 }
 
 pub async fn delete_tree_node(id: i64, path: &str) -> Result<Game, String> {
-    post(
+    edit_game(post(
         &format!("/api/games/{id}/tree/delete"),
         &TreePath { path: path.into() },
-    )
-    .json()
+    ))
     .await
 }
 
 pub async fn promote_variation(id: i64, path: &str) -> Result<Game, String> {
-    post(
+    edit_game(post(
         &format!("/api/games/{id}/tree/promote"),
         &TreePath { path: path.into() },
-    )
-    .json()
+    ))
     .await
 }
 
@@ -285,8 +327,11 @@ pub async fn add_tree_move(
         clock: clock.map(str::to_owned),
     };
     let added: TreeMoveAdded = post(&format!("/api/games/{id}/tree/add"), &body)
+        .on_game()
+        .await?
         .json()
-        .await?;
+        .await
+        .map_err(|e| e.to_string())?;
     Ok((added.game, added.path))
 }
 
