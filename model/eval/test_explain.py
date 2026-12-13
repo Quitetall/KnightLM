@@ -10,6 +10,8 @@ ROWS = fakes.fixture_rows()
 
 
 def run(item):
+    if "fen" in item:
+        return check_explanation(item["fen"], Board(item["fen"]).legal_moves(), item["text"], item["move"])
     packet = ROWS[item["row"]]["packet"]
     return check_explanation(packet["fen"], packet["legal_moves"], item["text"], item["move"])
 
@@ -101,6 +103,50 @@ class BoardAgainstPythonChess(unittest.TestCase):
                     totals[key], sum(values[p.piece_type] for p in reference.piece_map().values() if p.color == color)
                 )
         self.assertGreater(checked, 200)
+
+    def test_moves_attacks_pins_and_loose_pieces_agree_along_random_games(self):
+        try:
+            import chess
+        except ImportError:
+            self.skipTest("python-chess is not installed")
+        import random
+
+        rng = random.Random(7)
+        starts = [row["packet"]["fen"] for row in ROWS] + [chess.STARTING_FEN, FIXTURES[-1]["fen"]]
+        positions = 0
+        for start in starts:
+            for _ in range(12):
+                reference, board = chess.Board(start), Board(start)
+                for _ in range(60):
+                    self.compare(chess, reference, board)
+                    positions += 1
+                    moves = sorted(m.uci() for m in reference.legal_moves)
+                    if not moves:
+                        self.assertEqual(board.is_mate(), reference.is_checkmate())
+                        break
+                    move = rng.choice(moves)
+                    reference.push_uci(move)
+                    board = board.after(move)
+        self.assertGreater(positions, 4000)
+
+    def compare(self, chess, reference, board):
+        fen = reference.fen()
+        self.assertEqual(sorted(board.legal_moves()), sorted(m.uci() for m in reference.legal_moves), fen)
+        self.assertEqual(board.in_check(), reference.is_check(), fen)
+        for square, piece in reference.piece_map().items():
+            name = chess.square_name(square)
+            attacks = {chess.square_name(s) for s in reference.attacks(square)}
+            self.assertEqual(board.attacks_from(name), attacks, (fen, name))
+            enemy = reference.attackers(not piece.color, square)
+            own = reference.attackers(piece.color, square)
+            self.assertEqual(board.defended(name), bool(own), (fen, name))
+            hanging = piece.piece_type != chess.KING and bool(enemy) and not own
+            self.assertEqual(board.hanging(name), hanging, (fen, name))
+            self.assertEqual(
+                bool(board.pinners(name)),
+                piece.piece_type != chess.KING and reference.is_pinned(piece.color, square),
+                (fen, name),
+            )
 
 
 if __name__ == "__main__":
