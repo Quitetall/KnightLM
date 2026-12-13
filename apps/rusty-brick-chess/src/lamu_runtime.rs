@@ -41,6 +41,7 @@ pub(crate) fn base_url() -> Result<String> {
 }
 
 /// How long a LAMU this app started gets to stop its backends before it is killed.
+/// The desktop's SERVER_STOP_WAIT (src-tauri main.rs) is sized to outlast it; change both.
 const LAMU_STOP_WAIT: Duration = Duration::from_secs(10);
 
 /// A LAMU this app started. Dropping it asks LAMU to stop: on SIGTERM it stops the backends it
@@ -66,6 +67,13 @@ impl Drop for Lamu {
             }
         }
         // kill_on_drop kills one that is still running.
+    }
+}
+
+/// Empty the slot without blocking an async worker: dropping a running LAMU waits for it to stop.
+async fn discard(slot: &mut Option<Lamu>) {
+    if let Some(lamu) = slot.take() {
+        let _ = tokio::task::spawn_blocking(move || drop(lamu)).await;
     }
 }
 
@@ -117,7 +125,7 @@ pub(crate) async fn ensure_runtime(child: &Mutex<Option<Lamu>>) -> Result<String
         .await
         .context("LAMU did not become ready within 20 seconds");
         if let Err(failure) = started.and_then(|result| result) {
-            *child = None;
+            discard(&mut child).await;
             return Err(failure);
         }
     }
@@ -310,6 +318,26 @@ mod tests {
             })
         });
         assert!(dead, "pid {pid} is still running");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn discarding_a_lamu_that_is_slow_to_stop_leaves_the_runtime_free() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut slot = Some(stand_in("trap '' TERM", &dir.path().join("ready")).await);
+        let ticks = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let counter = ticks.clone();
+        let ticker = tokio::spawn(async move {
+            loop {
+                counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        });
+        super::discard(&mut slot).await;
+        ticker.abort();
+        assert!(slot.is_none());
+        // On the only worker thread, a blocking drop would have stopped the ticker for 10 s.
+        assert!(ticks.load(std::sync::atomic::Ordering::Relaxed) >= 50);
     }
 
     #[test]
