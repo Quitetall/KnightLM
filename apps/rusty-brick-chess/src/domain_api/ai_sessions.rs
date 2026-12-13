@@ -937,9 +937,9 @@ mod delta_tests {
     fn adjacent_deltas_of_a_kind_are_stored_as_one_and_order_is_kept() {
         let now = Instant::now();
         let mut deltas = Deltas::default();
-        assert!(deltas.take(reasoning("thi"), now).is_empty());
-        assert!(deltas.take(reasoning("nk"), now).is_empty());
-        assert_eq!(deltas.take(content("e4"), now), [reasoning("think")]);
+        assert!(deltas.take(reasoning("pla"), now).is_empty());
+        assert!(deltas.take(reasoning("n"), now).is_empty());
+        assert_eq!(deltas.take(content("e4"), now), [reasoning("plan")]);
         assert!(deltas.take(content("!"), now).is_empty());
         let done = TurnDone {
             turn_id: "t".into(),
