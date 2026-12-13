@@ -121,7 +121,11 @@ pub fn match_config(
         (_, Side::White) => (person("You"), opponent_seat),
     };
     let (start_fen, ruleset) = match chess960 {
-        Some(number) => (chess960_fen(number), CHESS960_RULESET),
+        // Every number below 960 has a position; the standard one is among them.
+        Some(number) => (
+            brick_chess::chess960_start(number % 960).unwrap_or_else(|| START_FEN.into()),
+            CHESS960_RULESET,
+        ),
         None => (START_FEN.into(), STANDARD_RULESET),
     };
     MatchConfig {
@@ -136,49 +140,6 @@ pub fn match_config(
         watch: WatchSettings::both(),
         ..MatchConfig::default()
     }
-}
-
-/// Chess960 start position `number` (0..960, Scharnagl's numbering; 518 is
-/// the standard position) as a FEN. Both rooks keep their castling rights.
-pub fn chess960_fen(number: u32) -> String {
-    let mut rank = [None; 8];
-    let mut n = number % 960;
-    rank[(n % 4) as usize * 2 + 1] = Some('b');
-    n /= 4;
-    rank[(n % 4) as usize * 2] = Some('b');
-    n /= 4;
-    let empty = |rank: &[Option<char>; 8], index: usize| {
-        (0..8)
-            .filter(|&at| rank[at].is_none())
-            .nth(index)
-            .unwrap_or(0)
-    };
-    let queen = empty(&rank, (n % 6) as usize);
-    rank[queen] = Some('q');
-    n /= 6;
-    const KNIGHTS: [(usize, usize); 10] = [
-        (0, 1),
-        (0, 2),
-        (0, 3),
-        (0, 4),
-        (1, 2),
-        (1, 3),
-        (1, 4),
-        (2, 3),
-        (2, 4),
-        (3, 4),
-    ];
-    let (first, second) = KNIGHTS[n as usize];
-    let (first, second) = (empty(&rank, first), empty(&rank, second));
-    rank[first] = Some('n');
-    rank[second] = Some('n');
-    for piece in ['r', 'k', 'r'] {
-        let at = empty(&rank, 0);
-        rank[at] = Some(piece);
-    }
-    let black: String = rank.iter().flatten().collect();
-    let white = black.to_ascii_uppercase();
-    format!("{black}/pppppppp/8/8/8/8/PPPPPPPP/{white} w KQkq - 0 1")
 }
 
 /// The seat a model key (`Models::ai_options`) stands for, when a seat can
@@ -613,15 +574,6 @@ mod tests {
 
     #[test]
     fn a_chess960_game_starts_from_the_numbered_position() {
-        assert_eq!(chess960_fen(518), START_FEN);
-        assert_eq!(
-            chess960_fen(0),
-            "bbqnnrkr/pppppppp/8/8/8/8/PPPPPPPP/BBQNNRKR w KQkq - 0 1"
-        );
-        assert_eq!(
-            chess960_fen(959),
-            "rkrnnqbb/pppppppp/8/8/8/8/PPPPPPPP/RKRNNQBB w KQkq - 0 1"
-        );
         let config = match_config(
             Opponent::Engine,
             engine_seat(1600),
@@ -630,7 +582,10 @@ mod tests {
             false,
             Some(0),
         );
-        assert_eq!(config.start_fen, chess960_fen(0));
+        assert_eq!(
+            config.start_fen,
+            "bbqnnrkr/pppppppp/8/8/8/8/PPPPPPPP/BBQNNRKR w KQkq - 0 1"
+        );
         assert_eq!(config.ruleset, rbc_wire::CHESS960_RULESET);
     }
 
