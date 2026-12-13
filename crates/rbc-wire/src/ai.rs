@@ -389,6 +389,11 @@ pub enum AiEventPayload {
         approval_id: String,
         changeset_summary: String,
     },
+    /// A message the person sent while the turn ran, given to the model
+    /// before its next round.
+    Steered {
+        text: String,
+    },
     Usage {
         #[serde(flatten)]
         usage: Usage,
@@ -475,6 +480,12 @@ pub struct SendAiTurn {
     pub provider: Option<String>,
 }
 
+/// `POST /api/ai/sessions/{id}/steer`: a message for the turn running now.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SteerAiTurn {
+    pub message: String,
+}
+
 /// The answer to a [`SendAiTurn`]: the question and the answer as stored, and
 /// either the reply with the context it was sent with or why there is none.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -482,6 +493,13 @@ pub struct AiTurnSent {
     pub user_turn: AiTurn,
     /// When the model failed, this turn carries the error.
     pub assistant_turn: AiTurn,
+    /// Messages sent while the turn ran that the model read, as stored.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steered: Vec<AiTurn>,
+    /// Messages sent while the turn ran that it ended before reading. Nothing
+    /// stored them; the client sends them on as the next message.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply: Option<String>,
     /// The tools the turn ran, by name.
@@ -655,6 +673,8 @@ mod tests {
         let failed = serde_json::to_value(AiTurnSent {
             user_turn: AiTurn::default(),
             assistant_turn: AiTurn::default(),
+            steered: Vec::new(),
+            unread: Vec::new(),
             reply: None,
             tools: Vec::new(),
             context: None,

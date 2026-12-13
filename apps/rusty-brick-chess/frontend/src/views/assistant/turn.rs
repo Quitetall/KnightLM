@@ -22,6 +22,8 @@ pub(super) struct Turn {
     pub(super) text: RwSignal<String>,
     pub(super) reasoning: RwSignal<String>,
     pub(super) tools: RwSignal<Vec<String>>,
+    /// Messages sent while the turn runs, and whether the model has read each.
+    pub(super) steers: RwSignal<Vec<(String, bool)>>,
     /// Bumped when a streamed turn finishes, to reload the stored transcript.
     pub(super) finished: RwSignal<u32>,
     source: StoredValue<Option<web_sys::EventSource>>,
@@ -45,6 +47,7 @@ impl Turn {
             text: RwSignal::new(String::new()),
             reasoning: RwSignal::new(String::new()),
             tools: RwSignal::new(Vec::new()),
+            steers: RwSignal::new(Vec::new()),
             finished: RwSignal::new(0),
             source,
         }
@@ -52,6 +55,7 @@ impl Turn {
 
     /// Send `body` to session `id`.
     pub(super) fn send(self, id: String, body: SendAiTurn) {
+        let this = self;
         let Self {
             chat,
             inspector,
@@ -59,6 +63,7 @@ impl Turn {
             text: live_text,
             reasoning: live_reasoning,
             tools: live_tools,
+            steers,
             finished: refresh,
             source,
         } = self;
@@ -75,6 +80,7 @@ impl Turn {
         live_text.set(String::new());
         live_reasoning.set(String::new());
         live_tools.set(Vec::new());
+        steers.set(Vec::new());
 
         // Watch the session's event stream while the turn runs. The server
         // picks where the stream starts, and it may replay turns the
@@ -116,6 +122,14 @@ impl Turn {
                         AiEventPayload::ToolCall { name, .. } if live => {
                             live_tools.update(|list| list.push(name));
                         }
+                        AiEventPayload::Steered { text } if live => steers.update(|list| {
+                            if let Some(steer) = list
+                                .iter_mut()
+                                .find(|(queued, read)| !read && *queued == text)
+                            {
+                                steer.1 = true;
+                            }
+                        }),
                         // Shown as it happens, not when the turn ends.
                         AiEventPayload::BoardAction { .. } if live => approvals.board_written(),
                         AiEventPayload::ApprovalRequired { .. } if live => approvals.refresh(),
@@ -153,6 +167,10 @@ impl Turn {
         // Outlives the view: a write is finished even if the view closes.
         spawn_detached(async move {
             let result = ai_api::send_turn(&id, &body).await;
+            let unread = result
+                .as_ref()
+                .map(|response| response.unread.join("\n\n"))
+                .unwrap_or_default();
             // Boards outlive this view, and a stream that dropped missed the write.
             if let Ok(response) = &result
                 && wrote_a_board(&response.assistant_turn.tool_results_json)
@@ -179,13 +197,25 @@ impl Turn {
             live_text.set(String::new());
             live_reasoning.set(String::new());
             live_tools.set(Vec::new());
+            steers.set(Vec::new());
+            // The person meant the turn to read these; it ended first, so
+            // they are its next question, answered the same way.
+            if !unread.is_empty() {
+                let next = SendAiTurn {
+                    message: unread,
+                    ..body
+                };
+                this.send(id.clone(), next);
+            }
             if selected.get_untracked().as_deref() != Some(id.as_str()) {
                 return;
             }
             match result {
                 Ok(response) => {
                     turns.update(|list| {
-                        list.extend([response.user_turn, response.assistant_turn]);
+                        list.push(response.user_turn);
+                        list.extend(response.steered);
+                        list.push(response.assistant_turn);
                     });
                     if let Some(context) = response.context {
                         inspector.show_sent(context);
@@ -197,6 +227,11 @@ impl Turn {
                 Err(e) => error.set(e),
             }
         });
+    }
+
+    /// Show `message`, sent to the running turn, until the turn reads it.
+    pub(super) fn queue(self, message: String) {
+        self.steers.update(|list| list.push((message, false)));
     }
 }
 

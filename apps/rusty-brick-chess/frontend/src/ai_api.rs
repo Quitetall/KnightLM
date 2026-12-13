@@ -126,6 +126,17 @@ pub async fn cancel_ai_turn(id: &str) -> Result<bool, String> {
     Ok(answer.cancelled)
 }
 
+/// Give the turn running in a session one more message, read before its next
+/// round. Refused once the turn has ended.
+pub async fn steer_ai_turn(id: &str, message: &str) -> Result<(), String> {
+    let body = rbc_wire::SteerAiTurn {
+        message: message.into(),
+    };
+    post(&format!("/api/ai/sessions/{id}/steer"), &body)
+        .done()
+        .await
+}
+
 /// The event stream of a session. No cursor is given, so the server decides how
 /// far back it starts; the view ignores events of turns it already shows.
 pub fn stream_url(id: &str) -> String {

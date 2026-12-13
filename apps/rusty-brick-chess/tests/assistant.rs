@@ -21,6 +21,9 @@ struct Fake {
     replies: VecDeque<String>,
     /// Every request: its body and its Authorization header.
     seen: Vec<(Value, Option<String>)>,
+    /// When set, the first request announces itself on the first and waits
+    /// for the second before it answers: a turn held mid-round.
+    hold: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
 }
 
 type Shared = Arc<Mutex<Fake>>;
@@ -34,11 +37,27 @@ async fn fake_chat(
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
-    let text = {
+    let (text, hold) = {
         let mut fake = fake.lock().unwrap();
         fake.seen.push((body.clone(), authorization));
-        fake.replies.pop_front().unwrap_or_else(|| "ok".into())
+        let text = fake.replies.pop_front().unwrap_or_else(|| "ok".into());
+        (text, fake.hold.take())
     };
+    if let Some((arrived, release)) = hold {
+        arrived.notify_one();
+        release.notified().await;
+    }
+    // "tool:<name>" answers with a call to that tool, in one piece.
+    if let Some(name) = text.strip_prefix("tool:") {
+        let call = json!({"id": "call-1", "type": "function",
+                          "function": {"name": name, "arguments": "{}"}});
+        return axum::Json(json!({
+            "id": "c1", "object": "chat.completion", "model": "fake-model",
+            "choices": [{"index": 0, "finish_reason": "tool_calls",
+                         "message": {"role": "assistant", "content": null, "tool_calls": [call]}}]
+        }))
+        .into_response();
+    }
     if body["stream"] == json!(true) {
         let chunk = |delta: Value, finish: Value| {
             format!(
@@ -428,4 +447,108 @@ async fn a_spent_ceiling_refuses_a_send_until_it_is_cleared() {
     assert!(cleared["token_budget"].is_null());
     let sent = ok(&state, "POST", &send, message).await;
     assert_eq!(sent["reply"], "ok");
+}
+
+/// Sends `message` on a session whose fake model holds its first request,
+/// and steers the turn with `steer` while it is held.
+async fn steer_a_held_turn(
+    replies: &[&str],
+    steer: &str,
+) -> (rusty_brick_chess::api::AppState, String, Shared, Value) {
+    let (base, fake) = serve_fake().await;
+    let (arrived, release) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    {
+        let mut fake = fake.lock().unwrap();
+        fake.replies = replies.iter().map(|reply| reply.to_string()).collect();
+        fake.hold = Some((arrived.clone(), release.clone()));
+    }
+    let mut state = state();
+    state.model_url = Some(format!("{base}/chat/completions"));
+    let id = new_session(&state).await;
+    let steer_path = format!("/api/ai/sessions/{id}/steer");
+
+    let (status, _) = call(&state, "POST", &steer_path, Some(json!({"message": steer}))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "no turn runs yet");
+    let sending = {
+        let (state, path) = (state.clone(), format!("/api/ai/sessions/{id}/send"));
+        tokio::spawn(async move {
+            call(&state, "POST", &path, Some(json!({"message": "what now?"}))).await
+        })
+    };
+    arrived.notified().await;
+    let (status, _) = call(&state, "POST", &steer_path, Some(json!({"message": "  "}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "an empty steer is refused");
+    let (status, answer) = call(&state, "POST", &steer_path, Some(json!({"message": steer}))).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    release.notify_one();
+    let (status, sent) = sending.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{sent}");
+
+    let (status, _) = call(&state, "POST", &steer_path, Some(json!({"message": steer}))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "the turn has ended");
+    (state, id, fake, sent)
+}
+
+async fn turn_texts(state: &rusty_brick_chess::api::AppState, id: &str) -> Vec<(String, String)> {
+    let turns = ok(
+        state,
+        "GET",
+        &format!("/api/ai/sessions/{id}/turns"),
+        Value::Null,
+    )
+    .await;
+    turns
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|turn| {
+            let field = |name: &str| turn[name].as_str().unwrap_or_default().to_owned();
+            (field("role"), field("content"))
+        })
+        .collect()
+}
+
+/// A message sent while a turn runs reaches the model before its next round,
+/// and is stored between the question and the answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_sent_while_a_turn_runs_reaches_its_next_round() {
+    let (state, id, fake, sent) = steer_a_held_turn(
+        &["tool:no_such_tool", "The Najdorf, then."],
+        "only the Najdorf",
+    )
+    .await;
+
+    assert_eq!(sent["reply"], "The Najdorf, then.");
+    assert_eq!(sent["steered"][0]["content"], "only the Najdorf");
+    assert!(sent.get("unread").is_none(), "{sent}");
+    {
+        let fake = fake.lock().unwrap();
+        let (second, _) = &fake.seen[1];
+        let messages = second["messages"].as_array().unwrap();
+        let last_user = messages
+            .iter()
+            .rev()
+            .find(|message| message["role"] == "user");
+        assert_eq!(last_user.unwrap()["content"], "only the Najdorf");
+    }
+    let turns = turn_texts(&state, &id).await;
+    let roles: Vec<&str> = turns.iter().map(|(role, _)| role.as_str()).collect();
+    assert_eq!(roles, ["user", "user", "assistant"]);
+    assert_eq!(turns[1].1, "only the Najdorf");
+}
+
+/// A message the turn ended before reading is handed back, not stored, so
+/// the client can send it as the next question.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_the_turn_never_read_is_handed_back() {
+    let (state, id, _fake, sent) = steer_a_held_turn(&["Done."], "and the Dragon?").await;
+
+    assert_eq!(sent["reply"], "Done.");
+    assert_eq!(sent["unread"], json!(["and the Dragon?"]));
+    assert!(sent.get("steered").is_none(), "{sent}");
+    let turns = turn_texts(&state, &id).await;
+    assert_eq!(turns.len(), 2, "{turns:?}");
 }

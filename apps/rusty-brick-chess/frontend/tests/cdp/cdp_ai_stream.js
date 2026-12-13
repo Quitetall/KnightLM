@@ -1,4 +1,4 @@
-// Streaming, Stop, tool cards, reasoning, Regenerate, the composer's own
+// Streaming, Stop, steering a running turn, tool cards, reasoning, Regenerate, the composer's own
 // settings and the conversation's token ceiling. The model is scripted here, on
 // RBC_CDP_PROVIDER_PORT (8100 by default); the app's MODEL_URL must point at it.
 const assert = require("node:assert/strict");
@@ -9,6 +9,17 @@ const DELAY = 400;
 
 function reply(say, request) {
   if (request.user === "stall please") return say.text("one chunk, then stalled");
+  if (request.user === "steer the board list" && !request.sawTool) {
+    // Long enough for the browser to steer before the tool round ends.
+    say.text("looking ");
+    const later = setTimeout(() => {
+      say.toolCall("list_boards", {});
+      say.end("tool_calls", [5, 2]);
+    }, 2500);
+    say.onClose(() => clearTimeout(later));
+    return;
+  }
+  if (request.user === "only the Najdorf") return say.words("the Najdorf it is", DELAY, [7, 4]);
   if (request.user === "stream please") {
     // Streams until Stop, so the browser has time to see a partial answer.
     say.text("the position is ");
@@ -52,6 +63,20 @@ withProvider(Number(process.env.RBC_CDP_PROVIDER_PORT || 8100), reply, () => wit
   const stopped = Date.now();
   await idle("Stop did not cancel a stalled provider stream");
   assert.ok(Date.now() - stopped < 8000, "Stop took more than 8 seconds to cancel a stalled stream");
+
+  // A message typed while the turn runs is queued, read before the next
+  // round, and kept in the transcript between the question and the answer.
+  await send("steer the board list");
+  await waitFor(async () => (await streaming()).includes("looking"), "the steered turn did not start");
+  await setField(".chat-input textarea", "only the Najdorf");
+  await press(".composer-steer", "Add to answer");
+  await waitFor(() => evaluate('[...document.querySelectorAll(".chat-msg.steer")].some(e => e.textContent.includes("only the Najdorf"))'), "the steer was not shown as queued");
+  assert.equal(await evaluate('document.querySelector(".chat-input textarea").value'), "", "the steer stayed in the box");
+  await waitFor(() => evaluate('document.querySelector(".chat-msg.steer .steer-state")?.textContent.includes("read by the assistant")'), "the turn never read the steer");
+  await idle("the steered turn did not finish");
+  await waitFor(() => evaluate('[...document.querySelectorAll(".chat-msg.assistant")].some(e => e.textContent.includes("the Najdorf it is"))'), "the answer did not follow the steer");
+  const order = await evaluate('[...document.querySelectorAll(".chat-msg.user")].map(e => e.textContent).slice(-2).join(" | ")');
+  assert.match(order, /steer the board list.*\|.*only the Najdorf/, "the steer is not stored after its question: " + order);
 
   // A turn with a tool round: its tool card, the token usage and the reasoning.
   await send("which boards do I have");

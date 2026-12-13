@@ -2,7 +2,7 @@ use super::*;
 use crate::api::lock;
 use rbc_wire::{
     AiSessionsQuery, AiTurnReplayed, AiTurnSent, CompileContext, ContextQuery, ContextSummary,
-    CreateAiSession, RenameAiSession, SendAiTurn, SetAiBudget, SetAiTarget,
+    CreateAiSession, RenameAiSession, SendAiTurn, SetAiBudget, SetAiTarget, SteerAiTurn,
 };
 
 fn default_json_object() -> String {
@@ -224,25 +224,22 @@ pub async fn send_ai_turn(
     tokio::spawn(run_ai_turn(state, id, body)).await?
 }
 
-/// The one running turn of a session, and the token `POST /cancel` stops it
-/// with. Claiming refuses a second turn while one runs (their tokens would
+/// The one running turn of a session, and what reaches it from other requests:
+/// the token `POST /cancel` stops it with, the queue `POST /steer` adds to.
+/// Claiming refuses a second turn while one runs (their tokens would
 /// overwrite each other, and the first to finish removed the other's); the
 /// slot frees itself however the turn ends.
-struct TurnSlot {
-    registry: TurnRegistry,
+struct TurnSlot<T> {
+    registry: Registry<T>,
     key: String,
 }
 
-type TurnRegistry = std::sync::Arc<
-    std::sync::Mutex<std::collections::HashMap<String, rbc_ai::provider::Cancellation>>,
->;
+type Registry<T> = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, T>>>;
+#[cfg(test)]
+type TurnRegistry = Registry<rbc_ai::provider::Cancellation>;
 
-impl TurnSlot {
-    fn claim(
-        registry: &TurnRegistry,
-        key: &str,
-        cancel: rbc_ai::provider::Cancellation,
-    ) -> Result<Self, ApiError> {
+impl<T> TurnSlot<T> {
+    fn claim(registry: &Registry<T>, key: &str, value: T) -> Result<Self, ApiError> {
         let mut map = lock(registry);
         if map.contains_key(key) {
             return Err(ApiError::Conflict(
@@ -250,7 +247,7 @@ impl TurnSlot {
                     .into(),
             ));
         }
-        map.insert(key.to_owned(), cancel);
+        map.insert(key.to_owned(), value);
         Ok(Self {
             registry: registry.clone(),
             key: key.to_owned(),
@@ -258,7 +255,7 @@ impl TurnSlot {
     }
 }
 
-impl Drop for TurnSlot {
+impl<T> Drop for TurnSlot<T> {
     fn drop(&mut self) {
         // The map holds plain data, so a poisoned lock still frees the slot;
         // otherwise the session would refuse every later turn.
@@ -280,6 +277,8 @@ async fn run_ai_turn(
     // right behind it sees this turn's tokens.
     let cancel = rbc_ai::provider::Cancellation::new();
     let _slot = TurnSlot::claim(&state.turn_cancels, &id, cancel.clone())?;
+    let steering = rbc_ai::agent::Steering::default();
+    let _steer_slot = TurnSlot::claim(&state.turn_steering, &id, steering.clone())?;
     let session = {
         let id = id.clone();
         state.with_db(move |db| db.ai_session(&id)).await?
@@ -397,8 +396,10 @@ async fn run_ai_turn(
     let engine_path = settings.engine_path.clone();
     let mut plan_for_turn = plan;
     let cancel_for_turn = cancel.clone();
-    let outcome =
-        tokio::task::spawn_blocking(move || -> Result<rbc_ai::agent::AgentOutcome, String> {
+    let steering_for_turn = steering.clone();
+    let steer_stored = stored.clone();
+    let outcome = tokio::task::spawn_blocking(
+        move || -> Result<(rbc_ai::agent::AgentOutcome, Vec<rbc_db::AiTurn>), String> {
             // Read with the turn, off the async workers: it loads the transcript.
             plan_for_turn.history =
                 history_messages(&db_for_turn, &plan_for_turn.session_id, user_turn.seq);
@@ -443,22 +444,40 @@ async fn run_ai_turn(
             // ends. Recording is best effort: a failing write must not lose
             // the answer itself.
             let log = rbc_ai::events::EventLog::new(&db_for_turn);
-            let outcome = AgentLoop::new(&provider, &registry, &mut host).run(
-                &plan_for_turn,
-                &cancel,
-                &mut |event| {
-                    let _ = log.append(&plan_for_turn.session_id, &event);
-                },
-            );
-            Ok(outcome)
-        })
-        .await
-        // A panicking turn is stored like a failed provider call, so the
-        // question never stands without a reply. The default hook has printed
-        // the panic; its text is not sent.
-        .unwrap_or_else(|_| Err("the reply stopped with an internal error".to_owned()));
+            // A message the model read is stored when it reads it, so the
+            // transcript keeps the order the model saw.
+            let mut steered = Vec::new();
+            let session_id = plan_for_turn.session_id.clone();
+            let outcome = AgentLoop::new(&provider, &registry, &mut host)
+                .with_steering(steering_for_turn)
+                .run(&plan_for_turn, &cancel, &mut |event| {
+                    if let rbc_ai::protocol::AiEventPayload::Steered { text } = &event
+                        && let Ok(turn) = db_for_turn.append_ai_turn(
+                            &session_id,
+                            &rbc_db::AiTurnInput {
+                                role: "user".into(),
+                                content: text.clone(),
+                                ..steer_stored.clone()
+                            },
+                        )
+                    {
+                        steered.push(turn);
+                    }
+                    let _ = log.append(&session_id, &event);
+                });
+            Ok((outcome, steered))
+        },
+    )
+    .await
+    // A panicking turn is stored like a failed provider call, so the
+    // question never stands without a reply. The default hook has printed
+    // the panic; its text is not sent.
+    .unwrap_or_else(|_| Err("the reply stopped with an internal error".to_owned()));
+    // From here a steer is refused, and the client sends what the turn never
+    // read as its next message.
+    let unread = steering.close();
 
-    let outcome = match outcome {
+    let (outcome, steered) = match outcome {
         Ok(outcome) => outcome,
         Err(message) => {
             let error_json = serde_json::json!({
@@ -480,6 +499,8 @@ async fn run_ai_turn(
             return Ok(Json(AiTurnSent {
                 user_turn,
                 assistant_turn,
+                steered: Vec::new(),
+                unread,
                 reply: None,
                 tools: Vec::new(),
                 context: None,
@@ -539,6 +560,8 @@ async fn run_ai_turn(
         return Ok(Json(AiTurnSent {
             user_turn,
             assistant_turn,
+            steered,
+            unread,
             reply: None,
             tools,
             context: None,
@@ -549,11 +572,36 @@ async fn run_ai_turn(
     Ok(Json(AiTurnSent {
         user_turn,
         assistant_turn,
+        steered,
+        unread,
         reply: Some(reply),
         tools,
         context: Some(summary(compiled)),
         error: None,
     }))
+}
+
+/// `POST /api/ai/sessions/{id}/steer`
+///
+/// Gives the session's running turn one more message, read before its next
+/// round. With no turn running, or one past its last round, the answer is 409
+/// and the client keeps the text.
+pub async fn steer_ai_turn(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<SteerAiTurn>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    let message = body.message.trim();
+    if message.is_empty() {
+        return Err(ApiError::BadRequest("write a message first".into()));
+    }
+    let steering = lock(&state.turn_steering).get(&id).cloned();
+    match steering {
+        Some(steering) if steering.push(message.to_owned()) => Ok(axum::http::StatusCode::ACCEPTED),
+        _ => Err(ApiError::Conflict(
+            "no reply is being written in this conversation now; send it as a new message".into(),
+        )),
+    }
 }
 
 fn summary(compiled: rbc_context::CompiledContext) -> ContextSummary {

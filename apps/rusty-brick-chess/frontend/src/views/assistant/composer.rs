@@ -266,10 +266,14 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
             .unwrap_or_else(|| draft.get_untracked())
             .trim()
             .to_owned();
-        if message.is_empty() || in_flight.with_untracked(Option::is_some) {
+        // Typed while this conversation's turn runs, a message goes to that
+        // turn; a turn running elsewhere holds it until it ends.
+        let steering = untrack(|| chat.sending_here());
+        if message.is_empty() || (in_flight.with_untracked(Option::is_some) && !steering) {
             return;
         }
-        if let Some(session) = untrack(|| chat.open_session())
+        if !steering
+            && let Some(session) = untrack(|| chat.open_session())
             && let Some(ceiling) = session.token_budget.filter(|_| !session.has_budget())
         {
             error.set(i18n::tf(
@@ -292,6 +296,22 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
                 .collect::<Vec<_>>()
                 .join("\n");
             message = format!("{message}\n\nContext:\n{refs}");
+        }
+        if steering {
+            tasks.spawn(async move {
+                match ai_api::steer_ai_turn(&id, &message).await {
+                    Ok(()) => {
+                        draft.set(String::new());
+                        attachments.set(Vec::new());
+                        turn.queue(message);
+                    }
+                    // The text stays in the box, to be sent on its own.
+                    Err(_) => error.set(
+                        i18n::t(&language.get_untracked(), "assistant.steer_failed").to_string(),
+                    ),
+                }
+            });
+            return;
         }
         let fen = fen.get_untracked();
         if from_composer {
@@ -537,6 +557,16 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
                     i18n::t(&language.get(), "assistant.send")
                 }}
             </button>
+            {move || chat.sending_here().then(|| view! {
+                <button
+                    type="button"
+                    class="composer-steer"
+                    disabled=move || draft.with(|text| text.trim().is_empty())
+                    on:click=move |_| send(None)
+                >
+                    {move || i18n::t(&language.get(), "assistant.steer")}
+                </button>
+            })}
         </div>
         <div class="composer-controls">
             <label class="composer-provider">

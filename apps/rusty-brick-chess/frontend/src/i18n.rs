@@ -2118,6 +2118,18 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("assistant.temperature", "Temperature", "Temperatura"),
     ("assistant.model", "Model", "Modelo"),
     ("assistant.stop", "Stop", "Detener"),
+    ("assistant.steer", "Add to answer", "Añadir a la respuesta"),
+    ("assistant.steer_queued", "queued", "en cola"),
+    (
+        "assistant.steer_read",
+        "read by the assistant",
+        "leído por el asistente",
+    ),
+    (
+        "assistant.steer_failed",
+        "The reply ended before your message reached it. It is still in the box: send it as a new message.",
+        "La respuesta terminó antes de que llegara tu mensaje. Sigue en el cuadro: envíalo como un mensaje nuevo.",
+    ),
     ("assistant.context", "Context", "Contexto"),
     ("assistant.replay", "Replay", "Reproducir"),
     (

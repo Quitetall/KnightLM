@@ -224,6 +224,10 @@ pub fn router(state: api::AppState) -> Router {
             "/api/ai/sessions/{id}/cancel",
             post(domain_api::cancel_ai_turn),
         )
+        .route(
+            "/api/ai/sessions/{id}/steer",
+            post(domain_api::steer_ai_turn),
+        )
         .route("/mcp", axum::routing::post(mcp::mcp_http))
         .route("/api/mcp/config", axum::routing::get(mcp::mcp_config))
         .route("/api/mcp/rotate", axum::routing::post(mcp::mcp_rotate))

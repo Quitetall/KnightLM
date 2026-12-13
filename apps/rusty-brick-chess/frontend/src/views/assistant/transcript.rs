@@ -119,6 +119,7 @@ pub(super) fn transcript(chat: Chat, turn: Turn, inspector: Inspector) -> impl I
         text: live_text,
         reasoning: live_reasoning,
         tools: live_tools,
+        steers,
         finished: refresh,
         ..
     } = turn;
@@ -274,6 +275,25 @@ pub(super) fn transcript(chat: Chat, turn: Turn, inspector: Inspector) -> impl I
                             </div>
                         })}
                     </div>
+                })
+            }}
+            {move || {
+                sending_here().then(|| {
+                    steers
+                        .get()
+                        .into_iter()
+                        .map(|(text, read)| view! {
+                            <div class="chat-msg user steer">
+                                <div>{text}</div>
+                                <div class="muted steer-state">
+                                    {move || i18n::t(
+                                        &language.get(),
+                                        if read { "assistant.steer_read" } else { "assistant.steer_queued" },
+                                    )}
+                                </div>
+                            </div>
+                        })
+                        .collect_view()
                 })
             }}
             {move || {
