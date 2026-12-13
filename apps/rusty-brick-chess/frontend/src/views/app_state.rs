@@ -603,6 +603,8 @@ pub struct LibraryState {
     pub sort_by: RwSignal<String>,
     /// Library list loads and position searches: only the newest answer is shown.
     pub library_load: crate::latest::Latest,
+    /// Show more pages: a reload or a newer page makes an older one stale.
+    pub library_page: crate::latest::Latest,
     pub home_refresh: RwSignal<u64>,
 }
 
@@ -643,6 +645,7 @@ impl LibraryState {
             filter_variant: RwSignal::new("any".to_string()),
             sort_by: RwSignal::new("newest".to_string()),
             library_load: crate::latest::Latest::new(),
+            library_page: crate::latest::Latest::new(),
             home_refresh: RwSignal::new(0_u64),
         }
     }
