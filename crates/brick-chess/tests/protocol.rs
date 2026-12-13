@@ -203,3 +203,20 @@ fn an_annotated_pgn_is_told_from_a_bare_line() {
     assert!(pgn_is_annotated("1. e4 $1 e5 *"));
     assert!(!pgn_is_annotated("not a game ((("));
 }
+
+#[test]
+fn chess960_starts_are_numbered_as_scharnagl_numbers_them() {
+    use brick_chess::chess960_start;
+    assert_eq!(
+        chess960_start(518).as_deref(),
+        Some("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")
+    );
+    assert!(
+        chess960_start(400)
+            .unwrap()
+            .starts_with("bbrqnnkr/pppppppp/8/8/8/8/PPPPPPPP/BBRQNNKR w ")
+    );
+    assert!(chess960_start(0).unwrap().starts_with("bbqnnrkr/"));
+    assert!(chess960_start(959).unwrap().starts_with("rkrnnqbb/"));
+    assert_eq!(chess960_start(960), None);
+}

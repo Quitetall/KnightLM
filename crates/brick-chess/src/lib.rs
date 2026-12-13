@@ -20,3 +20,11 @@ pub mod widget;
 pub use command::{Command, Event, Shape};
 pub use scene::Scene;
 pub use widget::{Orientation, Theme, Widget, pgn_is_annotated};
+
+/// The Chess960 start numbered `number` (Scharnagl, 0-959; 518 is the usual
+/// start), as a six-field FEN. `None` past 959.
+pub fn chess960_start(number: u32) -> Option<String> {
+    knightlm_notation::scharnagl_starts()
+        .into_iter()
+        .nth(usize::try_from(number).ok()?)
+}

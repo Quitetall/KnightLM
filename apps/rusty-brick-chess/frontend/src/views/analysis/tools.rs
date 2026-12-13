@@ -88,6 +88,7 @@ pub(super) fn tools(ctx: AppState) -> impl IntoView {
             {move || i18n::t(&language.get(), "analysis.assistant_hint")}
         </div>
         {editor::editor(ctx)}
+        {editor::chess960(ctx)}
         {edit_moves(ctx)}
         <div class="panel-sub">{move || i18n::t(&language.get(), "openings.repertoire")}</div>
         <div class="row-btns">
