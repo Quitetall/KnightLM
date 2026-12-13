@@ -348,7 +348,11 @@ fn account_card(
                         [
                             p.name.clone(),
                             p.rating.map(|r| {
-                                i18n::tf(&language.get(), "home.rating", &[("rating", r.to_string())])
+                                i18n::tf(
+                                    &language.get(),
+                                    "home.rating",
+                                    &[("rating", r.to_string())],
+                                )
                             }),
                             (kind.detail)(p, &language.get()),
                         ]

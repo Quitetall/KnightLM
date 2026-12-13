@@ -2167,7 +2167,11 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Quedan {n} de tus partidas.",
     ),
     ("puzzles.puzzle", "Puzzle", "Puzzle"),
-    ("puzzles.title", "Puzzle {id} · {rating}", "Puzzle {id} · {rating}"),
+    (
+        "puzzles.title",
+        "Puzzle {id} · {rating}",
+        "Puzzle {id} · {rating}",
+    ),
     (
         "puzzles.lichess_rating",
         "Puzzle {id} · Lichess rating {rating}",
@@ -2198,7 +2202,11 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "{white} as White · {black} as Black · {unfinished} unfinished",
         "{white} con blancas · {black} con negras · {unfinished} sin terminar",
     ),
-    ("home.rating", "{rating} blitz/rapid", "{rating} blitz/rápidas"),
+    (
+        "home.rating",
+        "{rating} blitz/rapid",
+        "{rating} blitz/rápidas",
+    ),
     (
         "clock.white_flag",
         "White flag fell",
@@ -2521,7 +2529,11 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     ("practice.white_engine", "White: {name}", "Blancas: {name}"),
     ("practice.black_engine", "Black: {name}", "Negras: {name}"),
-    ("practice.move_of", "Move {n} / {total}", "Jugada {n} / {total}"),
+    (
+        "practice.move_of",
+        "Move {n} / {total}",
+        "Jugada {n} / {total}",
+    ),
     (
         "practice.tally",
         "{hits} correct · {misses} missed",

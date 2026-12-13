@@ -685,10 +685,14 @@ fn ai(rv: Review) -> impl IntoView {
                     let lang = language.get_untracked();
                     let title = rv
                         .with_game(|g| {
-                            i18n::tf(&lang, "review.session_title", &[
-                                ("white", g.name(true, &lang)),
-                                ("black", g.name(false, &lang)),
-                            ])
+                            i18n::tf(
+                                &lang,
+                                "review.session_title",
+                                &[
+                                    ("white", g.name(true, &lang)),
+                                    ("black", g.name(false, &lang)),
+                                ],
+                            )
                         })
                         .unwrap_or_else(|| i18n::t(&lang, "review.session").into());
                     crate::ai_api::create_ai_session(&title, rbc_wire::SessionMode::Chat)

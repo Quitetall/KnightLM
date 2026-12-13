@@ -466,7 +466,11 @@ mod tests {
             "proven_dead_position",
         ] {
             let key = over_key(reason).expect(reason);
-            assert_ne!(crate::i18n::t("es", key), crate::i18n::t("en", key), "{reason}");
+            assert_ne!(
+                crate::i18n::t("es", key),
+                crate::i18n::t("en", key),
+                "{reason}"
+            );
         }
         assert_eq!(over_key("white_wins"), None);
     }
