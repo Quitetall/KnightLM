@@ -1929,9 +1929,15 @@ mod tests {
         let mut ws = tab_on("b", vec![stored("b", "", &["e4"])]);
         ws.start_fen = START_FEN.into();
         assert_eq!(line_write(&ws, &moves(&["e4+"])), LineWrite::Keep);
-        assert!(matches!(line_write(&ws, &moves(&["e4", "e5"])), LineWrite::Write(_)));
+        assert!(matches!(
+            line_write(&ws, &moves(&["e4", "e5"])),
+            LineWrite::Write(_)
+        ));
         ws.boards[0].mutability = "locked".into();
-        assert!(matches!(line_write(&ws, &moves(&["e4", "e5"])), LineWrite::Locked(_)));
+        assert!(matches!(
+            line_write(&ws, &moves(&["e4", "e5"])),
+            LineWrite::Locked(_)
+        ));
     }
 
     #[test]
@@ -1941,10 +1947,16 @@ mod tests {
         // board's line emptied, and later moves are not the board's.
         ws.start_fen = ROOK_END.into();
         assert!(matches!(line_write(&ws, &[]), LineWrite::Elsewhere(_)));
-        assert!(matches!(line_write(&ws, &moves(&["Rf8"])), LineWrite::Elsewhere(_)));
+        assert!(matches!(
+            line_write(&ws, &moves(&["Rf8"])),
+            LineWrite::Elsewhere(_)
+        ));
         // The board's own start, however its FEN is spelled, is its line.
         ws.start_fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -".into();
-        assert!(matches!(line_write(&ws, &moves(&["e4", "e5", "Nf3"])), LineWrite::Write(_)));
+        assert!(matches!(
+            line_write(&ws, &moves(&["e4", "e5", "Nf3"])),
+            LineWrite::Write(_)
+        ));
     }
 
     #[test]
@@ -1952,6 +1964,9 @@ mod tests {
         let cached = stored("b", "", &["e4"]);
         let line = moves(&["e4", "e5"]);
         assert_eq!(returning_line(&cached, &line, true).moves(), line);
-        assert_eq!(returning_line(&cached, &line, false).moves(), moves(&["e4"]));
+        assert_eq!(
+            returning_line(&cached, &line, false).moves(),
+            moves(&["e4"])
+        );
     }
 }

@@ -334,7 +334,9 @@ pub fn same_moves(a: &[String], b: &[String]) -> bool {
 /// other fields are spelled differently by different writers (a stored FEN may
 /// omit the counters or name an en passant square the board drops).
 pub fn same_start(a: &str, b: &str) -> bool {
-    a.split_whitespace().take(2).eq(b.split_whitespace().take(2))
+    a.split_whitespace()
+        .take(2)
+        .eq(b.split_whitespace().take(2))
 }
 
 /// A title for a line kept as a board: its first moves ("1. e4 e5 2. Nf3"),
@@ -1375,7 +1377,10 @@ mod tests {
 
     #[test]
     fn one_position_is_one_start_however_its_fen_is_spelled() {
-        assert!(same_start(START_FEN, "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -"));
+        assert!(same_start(
+            START_FEN,
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -"
+        ));
         assert!(!same_start(START_FEN, "8/8/8/8/8/2k5/5R2/7K w - - 0 1"));
         assert!(!same_start(
             START_FEN,
