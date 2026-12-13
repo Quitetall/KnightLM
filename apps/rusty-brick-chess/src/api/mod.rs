@@ -549,16 +549,19 @@ mod tests {
     async fn all_engines_take_their_slots_one_at_a_time() {
         let _turn = ENGINE_TESTS.lock().await;
         let dir = tempfile::tempdir().unwrap();
-        let state = state_with_engine(dir.path());
+        let state = AppState {
+            data_dir: dir.path().to_path_buf(),
+            ..state_with_engine(dir.path())
+        };
         let engine = state.engine_path.clone().unwrap();
         let entries: Vec<_> = (1..=4)
             .map(|n| serde_json::json!({"name": format!("Engine {n}"), "path": engine}))
             .collect();
         let entries = serde_json::to_string(&entries).unwrap();
-        state
-            .with_db(move |db| db.set_setting("engines", &entries))
-            .await
-            .unwrap();
+        crate::app_config::update(dir.path(), |config| {
+            config.settings.insert("engines".into(), entries)
+        })
+        .unwrap();
         let _long_jobs = ENGINES.acquire_many(ENGINE_SLOTS as u32 - 1).await.unwrap();
         let body = AnalyzeBody {
             fen: knightlm_core::state::START_FEN.into(),

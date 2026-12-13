@@ -319,3 +319,100 @@ async fn a_granted_scope_lets_an_mcp_board_write_through_and_an_unknown_one_is_r
     let study = tool(&state, "create_study", json!({"title": "S"})).await;
     assert_eq!(study["code"], "approval_required", "{study}");
 }
+
+/// A competitive game seals the model's reasoning until it ends: the match
+/// list and the MCP resources hold it back as the game view does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sealed_reasoning_stays_out_of_the_match_list_and_the_resources() {
+    let state = common::state();
+    let id = common::new_match(
+        &state,
+        json!({
+            "white": {"kind": "human", "name": "You"},
+            "black": {"kind": "model", "provider": rbc_wire::TEST_BOT_PROVIDER, "model": rbc_wire::TEST_BOT_MODEL},
+            "competitive": true,
+        }),
+    )
+    .await;
+    let path = |action: &str| format!("/api/ai/matches/{id}/{action}");
+    let (status, _) =
+        common::call(&state, "POST", &path("move"), Some(json!({"mv": "e2e4"}))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, turn) = common::call(&state, "POST", &path("model-move"), Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "{turn}");
+    assert!(
+        state
+            .db
+            .ai_match(&id)
+            .unwrap()
+            .unwrap()
+            .pgn
+            .contains("Test bot"),
+        "the reasoning is kept"
+    );
+    let readable = async || {
+        let (_, list) = common::call(&state, "GET", "/api/ai/matches", None).await;
+        let mut seen = vec![list.to_string()];
+        for uri in [format!("rbc://match/{id}"), format!("rbc://match/{id}/pgn")] {
+            let read = rpc(&state, "resources/read", json!({"uri": uri})).await;
+            seen.push(
+                read["result"]["contents"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            );
+        }
+        seen
+    };
+    for text in readable().await {
+        assert!(!text.contains("Test bot"), "{text}");
+    }
+    let (status, _) = common::call(
+        &state,
+        "POST",
+        &path("resign"),
+        Some(json!({"color": "white"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    for text in readable().await {
+        assert!(text.contains("Test bot"), "{text}");
+    }
+}
+
+/// A database file someone else wrote can preset the MCP token and the scopes
+/// that skip approval. Neither is read from the database.
+#[tokio::test]
+async fn a_database_file_carries_no_mcp_authority() {
+    let state = common::state();
+    state.db.set_setting("mcp_token", "mcp-known").unwrap();
+    state
+        .db
+        .set_setting("mcp_auto_approve", "board-write,study-content,destructive")
+        .unwrap();
+    let request = Request::builder()
+        .method("POST")
+        .uri("/mcp")
+        .header("authorization", "Bearer mcp-known")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+        ))
+        .unwrap();
+    let response = rusty_brick_chess::router(state.clone())
+        .oneshot(request)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let (_, config) = common::call(&state, "GET", "/api/mcp/config", None).await;
+    assert_ne!(config["token"], "mcp-known");
+    assert_eq!(config["auto_approve"], json!([]), "{config}");
+    let id = board(&state, START);
+    let played = tool(
+        &state,
+        "play_move",
+        json!({"board_id": id, "move": "e4", "expected_revision": 1}),
+    )
+    .await;
+    assert_eq!(played["code"], "approval_required", "{played}");
+}

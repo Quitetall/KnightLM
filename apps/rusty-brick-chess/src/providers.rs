@@ -155,6 +155,16 @@ pub fn acceptable_base_url(base: &str) -> bool {
     (trimmed.starts_with("http://") || trimmed.starts_with("https://")) && !trimmed.contains(' ')
 }
 
+/// Where a base URL sends its requests: its scheme and authority, lowercased.
+/// A key is trusted for one origin, so anything that could change the host
+/// (a port, a user part) makes another origin.
+pub fn origin(base_url: &str) -> String {
+    let trimmed = base_url.trim();
+    let (scheme, rest) = trimmed.split_once("://").unwrap_or(("", trimmed));
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    format!("{scheme}://{authority}").to_ascii_lowercase()
+}
+
 /// The models path for a base URL, tolerating a trailing slash and a base that
 /// already ends in `/v1`.
 pub fn models_url(base: &str) -> String {
@@ -257,6 +267,105 @@ pub fn validate_key_ref(reference: &str) -> Result<(), String> {
     }
 }
 
+/// The keyring service this app stores its own secrets under.
+const KEYRING_SERVICE: &str = "rusty-brick-chess";
+
+/// A provider's key reference: [`validate_key_ref`]'s shape, naming only a
+/// secret meant for a model provider: an environment variable `RBC_*` or
+/// `*_API_KEY`, or this app's own keyring entry. A provider row sends its key
+/// to whatever server it names, so it must not reach the person's other
+/// secrets (`GITHUB_TOKEN`, another app's keyring entry), nor the app's own
+/// tokens in the same namespaces: the Lichess token (accounts.rs stores it as
+/// `keyring:rusty-brick-chess/lichess-token`) and the desktop launch token
+/// (`RBC_DESKTOP_TOKEN`).
+pub fn validate_provider_key_ref(reference: &str) -> Result<(), String> {
+    validate_key_ref(reference)?;
+    let reference = reference.trim();
+    let allowed = match reference.strip_prefix("keyring:") {
+        Some(rest) => rest.split_once('/').is_some_and(|(service, account)| {
+            service == KEYRING_SERVICE && !account.starts_with("lichess")
+        }),
+        None => {
+            reference.is_empty()
+                || (reference.starts_with("RBC_") && !reference.ends_with("_TOKEN"))
+                || reference.ends_with("_API_KEY")
+        }
+    };
+    if allowed {
+        Ok(())
+    } else {
+        Err(format!(
+            "a provider's key reference is an environment variable named RBC_... or ..._API_KEY, \
+             or keyring:{KEYRING_SERVICE}/<account>, and never one of the app's own tokens"
+        ))
+    }
+}
+
+/// Whether a base URL's host is this machine. Such a provider is the app's own
+/// model server or one a scan found here: what it is sent stays on this
+/// machine, so it needs no saving here to be used. A key still does.
+fn on_this_machine(base_url: &str) -> bool {
+    let origin = origin(base_url);
+    let authority = origin.split_once("://").map_or("", |(_, rest)| rest);
+    // A user part before `@` does not change the host; a port after it does not either.
+    let host_port = authority.rsplit('@').next().unwrap_or_default();
+    let host = match host_port.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => host_port.split(':').next().unwrap_or_default(),
+    };
+    matches!(host, "127.0.0.1" | "localhost" | "::1")
+}
+
+/// The key a provider sends to `base_url`. It is looked up only when the
+/// reference is one a provider may name and the person saved it for that
+/// origin in this install: a row from a database file, or one whose address
+/// changed since, sends nothing until the person saves it again.
+/// Blocking: a keyring lookup waits for its answer.
+pub fn provider_key(
+    data_dir: &std::path::Path,
+    key_ref: &str,
+    base_url: &str,
+) -> Result<Option<(String, SecretSource)>, ProbeError> {
+    let unusable = |message| ProbeError::new(probe_code::KEY_UNUSABLE, message);
+    validate_provider_key_ref(key_ref).map_err(unusable)?;
+    let confirmed = crate::app_config::load(data_dir)
+        .is_ok_and(|config| config.trusts(key_ref.trim(), &origin(base_url)));
+    if !confirmed {
+        return Err(ProbeError::new(
+            probe_code::KEY_UNCONFIRMED,
+            "this key reference was not saved for this address on this device: \
+             edit the provider and save it",
+        ));
+    }
+    resolve_secret(key_ref).map_err(unusable)
+}
+
+/// What may go to a provider at `base_url`: `Ok` with its key (if it names
+/// one) when the person saved this provider here, an error otherwise. A row
+/// from a database file names a server someone else chose, so neither a key
+/// nor a position or a chat goes there until the person saves it here.
+/// Blocking: a keyring lookup waits for its answer.
+pub fn provider_access(
+    data_dir: &std::path::Path,
+    key_ref: Option<&str>,
+    base_url: &str,
+) -> Result<Option<(String, SecretSource)>, ProbeError> {
+    if let Some(reference) = key_ref.map(str::trim).filter(|r| !r.is_empty()) {
+        return provider_key(data_dir, reference, base_url);
+    }
+    let saved = on_this_machine(base_url)
+        || crate::app_config::load(data_dir)
+            .is_ok_and(|config| config.trusts_origin(&origin(base_url)));
+    if saved {
+        Ok(None)
+    } else {
+        Err(ProbeError::new(
+            probe_code::PROVIDER_UNCONFIRMED,
+            "this provider was not saved on this device: edit the provider and save it",
+        ))
+    }
+}
+
 /// Why a connection test failed. The code is stable; the message is for people.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct ProbeError {
@@ -277,6 +386,8 @@ impl ProbeError {
 pub mod probe_code {
     pub const INVALID_URL: &str = "invalid_url";
     pub const KEY_UNUSABLE: &str = "key_unusable";
+    pub const KEY_UNCONFIRMED: &str = "key_unconfirmed";
+    pub const PROVIDER_UNCONFIRMED: &str = "provider_unconfirmed";
     pub const KEY_UNRESOLVED: &str = "key_unresolved";
     pub const TIMEOUT: &str = "timeout";
     pub const UNREACHABLE: &str = "unreachable";
@@ -300,6 +411,7 @@ pub struct Probed {
 /// Blocking: call it from `spawn_blocking`. `key_ref` is resolved here and the
 /// value goes only into the request header.
 pub fn probe_endpoint_models(
+    data_dir: &std::path::Path,
     base_url: &str,
     key_ref: Option<&str>,
     wanted_model: Option<&str>,
@@ -310,20 +422,14 @@ pub fn probe_endpoint_models(
             "the base URL is not http(s)",
         ));
     }
-    let key = match key_ref.map(str::trim).filter(|r| !r.is_empty()) {
-        Some(reference) => {
-            validate_key_ref(reference)
-                .map_err(|message| ProbeError::new(probe_code::KEY_UNUSABLE, message))?;
-            match resolve_secret(reference) {
-                Ok(Some((value, _))) => Some(value),
-                Ok(None) => {
-                    return Err(ProbeError::new(
-                        probe_code::KEY_UNRESOLVED,
-                        "the key reference names nothing set on this machine",
-                    ));
-                }
-                Err(message) => return Err(ProbeError::new(probe_code::KEY_UNUSABLE, message)),
-            }
+    let named = key_ref.is_some_and(|r| !r.trim().is_empty());
+    let key = match provider_access(data_dir, key_ref, base_url)? {
+        Some((value, _)) => Some(value),
+        None if named => {
+            return Err(ProbeError::new(
+                probe_code::KEY_UNRESOLVED,
+                "the key reference names nothing set on this machine",
+            ));
         }
         None => None,
     };
@@ -511,6 +617,101 @@ mod tests {
                 "the refusal repeats the input: {error}"
             );
         }
+    }
+
+    #[test]
+    fn a_provider_names_only_a_secret_meant_for_a_provider() {
+        for good in [
+            "OPENAI_API_KEY",
+            "RBC_TEST_PROVIDER_KEY",
+            "keyring:rusty-brick-chess/openai",
+            "",
+        ] {
+            assert!(validate_provider_key_ref(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "GITHUB_TOKEN",
+            "AWS_SECRET_ACCESS_KEY",
+            "HOME",
+            "keyring:other-app/me",
+            "keyring:rusty-brick-chess/lichess-token",
+            "RBC_DESKTOP_TOKEN",
+            "sk-abcdef0123456789",
+        ] {
+            assert!(validate_provider_key_ref(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_key_is_looked_up_only_for_the_origin_it_was_saved_for() {
+        let dir = tempfile::tempdir().unwrap();
+        // SAFETY: a name no other test reads.
+        unsafe { std::env::set_var("RBC_TEST_TRUSTED_KEY", "trusted-value") };
+        let unconfirmed = provider_key(dir.path(), "RBC_TEST_TRUSTED_KEY", "https://a.example/v1")
+            .expect_err("not saved here");
+        assert_eq!(unconfirmed.code, probe_code::KEY_UNCONFIRMED);
+        crate::app_config::update(dir.path(), |config| {
+            config.trust(
+                Some("RBC_TEST_TRUSTED_KEY"),
+                &origin("https://A.example/v1/"),
+            )
+        })
+        .unwrap();
+        let (value, _) = provider_key(
+            dir.path(),
+            "RBC_TEST_TRUSTED_KEY",
+            "https://a.example/other",
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(value, "trusted-value");
+        for elsewhere in [
+            "https://b.example/v1",
+            "http://a.example/v1",
+            "https://a.example:8443/v1",
+            "https://a.example@b.example/v1",
+        ] {
+            let refused =
+                provider_key(dir.path(), "RBC_TEST_TRUSTED_KEY", elsewhere).expect_err(elsewhere);
+            assert_eq!(refused.code, probe_code::KEY_UNCONFIRMED, "{elsewhere}");
+        }
+        let unusable = provider_key(dir.path(), "HOME", "https://a.example/v1").expect_err("HOME");
+        assert_eq!(unusable.code, probe_code::KEY_UNUSABLE);
+    }
+
+    #[test]
+    fn a_keyless_provider_is_used_only_where_it_was_saved_or_on_this_machine() {
+        let dir = tempfile::tempdir().unwrap();
+        for remote in [
+            "https://c.example/v1",
+            "http://127.0.0.1@c.example/v1",
+            "http://localhost.c.example/v1",
+        ] {
+            let refused = provider_access(dir.path(), None, remote).expect_err(remote);
+            assert_eq!(refused.code, probe_code::PROVIDER_UNCONFIRMED, "{remote}");
+        }
+        for local in [
+            "http://127.0.0.1:8000/v1",
+            "http://localhost:11434/v1",
+            "http://[::1]:1234/v1",
+        ] {
+            assert_eq!(
+                provider_access(dir.path(), Some(" "), local).unwrap(),
+                None,
+                "{local}"
+            );
+        }
+        crate::app_config::update(dir.path(), |config| {
+            config.trust(None, &origin("https://c.example/v1"))
+        })
+        .unwrap();
+        assert_eq!(
+            provider_access(dir.path(), None, "https://c.example/other").unwrap(),
+            None
+        );
+        let key = provider_access(dir.path(), Some("OPENAI_API_KEY"), "https://c.example/v1")
+            .expect_err("a saved origin does not confirm a key");
+        assert_eq!(key.code, probe_code::KEY_UNCONFIRMED);
     }
 
     #[test]

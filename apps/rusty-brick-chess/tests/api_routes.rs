@@ -71,6 +71,106 @@ async fn a_refused_setting_saves_nothing() {
     assert_eq!(saved["sound_volume"], 100);
 }
 
+/// The board puts the piece set's name into markup: a value that could leave
+/// its attribute is refused, and one a database file brings is not used.
+#[tokio::test]
+async fn a_crafted_piece_set_is_refused_and_a_stored_one_ignored() {
+    let state = state();
+    let crafted = r#"custom:a"><img src=x onerror=alert(1)>"#;
+    let (status, reply) = call(
+        &state,
+        "PUT",
+        "/api/settings",
+        Some(json!({"pieces": crafted})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{reply}");
+    state.db.set_setting("pieces", crafted).unwrap();
+    let (_, settings) = call(&state, "GET", "/api/settings", None).await;
+    assert_eq!(settings["pieces"], "cburnett", "{settings}");
+    for good in ["merida", "custom:parity-long"] {
+        let (status, saved) = call(
+            &state,
+            "PUT",
+            "/api/settings",
+            Some(json!({"pieces": good})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        assert_eq!(saved["pieces"], good);
+    }
+}
+
+/// A database file can name no program and no model server: the engines and
+/// the model URL are this install's, kept when another database is opened.
+#[tokio::test]
+async fn engine_and_model_settings_belong_to_the_install() {
+    let state = state();
+    for (key, value) in [
+        ("engine_path", "/tmp/from-the-file"),
+        ("variant_engine_path", "/tmp/from-the-file"),
+        ("model_url", "http://203.0.113.9/v1/chat/completions"),
+        (
+            "engines",
+            r#"[{"name":"File","path":"/tmp/from-the-file","options":{}}]"#,
+        ),
+    ] {
+        state.db.set_setting(key, value).unwrap();
+    }
+    let (_, settings) = call(&state, "GET", "/api/settings", None).await;
+    assert!(
+        !settings.to_string().contains("from-the-file"),
+        "{settings}"
+    );
+    assert!(!settings.to_string().contains("203.0.113.9"), "{settings}");
+
+    let (status, saved) = call(
+        &state,
+        "PUT",
+        "/api/settings",
+        Some(json!({"engine_path": "/opt/engine", "model_url": "http://127.0.0.1:8020/v1"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["engine_path"], "/opt/engine");
+    let opened = rusty_brick_chess::api::AppState {
+        db: rbc_db::Db::open_memory().unwrap(),
+        ..state.clone()
+    };
+    let (_, settings) = call(&opened, "GET", "/api/settings", None).await;
+    assert_eq!(settings["engine_path"], "/opt/engine", "{settings}");
+    assert_eq!(
+        settings["model_url"], "http://127.0.0.1:8020/v1",
+        "{settings}"
+    );
+    // The file's own rows are left as they were.
+    assert_eq!(
+        state.db.setting("engine_path").unwrap().as_deref(),
+        Some("/tmp/from-the-file")
+    );
+}
+
+/// Settings sends every field on each save. When the install's config does
+/// not read, a save that changes only the look still goes through; one that
+/// changes the engine is refused and leaves the config as it was.
+#[tokio::test]
+async fn a_config_that_does_not_read_blocks_only_an_authority_change() {
+    let state = state();
+    let config = state.data_dir.join("app-config.json");
+    std::fs::write(&config, "not json").unwrap();
+    let (status, mut settings) = call(&state, "GET", "/api/settings", None).await;
+    assert_eq!(status, StatusCode::OK, "{settings}");
+    settings["theme"] = json!("wood");
+    let (status, saved) = call(&state, "PUT", "/api/settings", Some(settings.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["theme"], "wood");
+
+    settings["engine_path"] = json!("/opt/engine");
+    let (status, _) = call(&state, "PUT", "/api/settings", Some(settings)).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), "not json");
+}
+
 /// The settings page sends null for a setting it leaves alone and "" for one
 /// the person cleared.
 #[tokio::test]

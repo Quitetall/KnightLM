@@ -112,9 +112,12 @@ curl -s -X POST http://127.0.0.1:8090/mcp \
 
 Without it the answer is `401` and nothing else. **Rotate** in Settings (or
 `POST /api/mcp/rotate`) issues a new token and invalidates the old one
-immediately. The desktop listener binds loopback only. The web-server build
-binds `RBC_ADDR` (`127.0.0.1:8090` by default) and warns when that address is
-reachable from other computers.
+immediately. The token and the scopes MCP may take without asking belong to this
+install, not to a database file: they are kept in `app-config.json` in the data
+directory (`RBC_DATA`), so opening a database someone else made cannot bring a
+token they know or grant a scope. The desktop listener binds loopback only.
+The web-server build binds `RBC_ADDR` (`127.0.0.1:8090` by default) and warns
+when that address is reachable from other computers.
 
 The app's own routes are for its own pages. A request whose `Host` is not
 `localhost` or an IP address, or whose `Origin` is another site's, is refused

@@ -17,30 +17,24 @@ use serde_json::{Value, json};
 
 use crate::api::{ApiError, AppState, blocking, lock};
 
-/// The setting the token lives under. Generated on first use.
-const TOKEN_KEY: &str = "mcp_token";
-
-/// The setting holding the scopes MCP may take without asking: names such as
-/// `board-write`, comma separated, written by Settings through
-/// [`mcp_scopes`].
-///
-/// Empty by default: the design's rule is that board writes prompt for MCP and
-/// study/destructive always do, so an auto-approve is something a person turns
-/// on deliberately.
-const SCOPES_KEY: &str = "mcp_auto_approve";
-
 /// The scopes MCP may take without asking, the same for both transports.
-fn mcp_profile(db: &rbc_db::Db) -> rbc_ai::policy::PermissionProfile {
+///
+/// None by default: the design's rule is that board writes prompt for MCP and
+/// study/destructive always do, so an auto-approve is something a person turns
+/// on deliberately, in this install's config (see [`mcp_scopes`]).
+fn mcp_profile(data_dir: &std::path::Path) -> rbc_ai::policy::PermissionProfile {
     let mut profile = rbc_ai::policy::PermissionProfile::default();
-    for scope in granted(db) {
+    for scope in granted(data_dir) {
         profile.grant(rbc_ai::policy::Origin::Mcp, scope);
     }
     profile
 }
 
-/// The scopes the setting grants.
-fn granted(db: &rbc_db::Db) -> Vec<rbc_ai::policy::PermissionScope> {
-    let stored = db.setting(SCOPES_KEY).ok().flatten().unwrap_or_default();
+/// The scopes the config grants. A config that does not read grants none.
+fn granted(data_dir: &std::path::Path) -> Vec<rbc_ai::policy::PermissionScope> {
+    let stored = crate::app_config::load(data_dir)
+        .map(|config| config.mcp_auto_approve)
+        .unwrap_or_default();
     stored
         .split(',')
         .filter_map(|name| rbc_ai::policy::PermissionScope::parse(name.trim()))
@@ -59,13 +53,24 @@ fn rate_limit() -> &'static RateLimiter {
         .get_or_init(|| RateLimiter::new(REQUESTS_PER_MINUTE, std::time::Duration::from_secs(60)))
 }
 
-/// The token, generating one the first time it is asked for.
-fn ensure_token(db: &rbc_db::Db) -> anyhow::Result<String> {
-    // Every MCP request asks, and a command line import into the same file
-    // holds the write lock for minutes: only storing a new token takes it.
-    match db.setting(TOKEN_KEY)? {
+/// The token, generating one the first time it is asked for. It lives in this
+/// install's config: a database file cannot bring a token its author knows.
+fn ensure_token(data_dir: &std::path::Path) -> anyhow::Result<String> {
+    match crate::app_config::load(data_dir)?.mcp_token {
         Some(token) if !token.trim().is_empty() => Ok(token),
-        _ => db.setting_or_insert_with(TOKEN_KEY, || Ok(new_token()?)),
+        _ => {
+            let fresh = new_token()?;
+            crate::app_config::update(data_dir, |config| {
+                config
+                    .mcp_token
+                    .clone()
+                    .filter(|token| !token.trim().is_empty())
+                    .unwrap_or_else(|| {
+                        config.mcp_token = Some(fresh.clone());
+                        fresh
+                    })
+            })
+        }
     }
 }
 
@@ -149,7 +154,7 @@ pub async fn mcp_http(
     // A tool call reads and writes the database, so the whole message is
     // answered off the async workers.
     blocking(move || {
-        let expected = ensure_token(&state.db)?;
+        let expected = ensure_token(&state.data_dir)?;
         if !token_matches(presented.as_deref(), &expected) {
             // Not 401 with a body: a caller without the token learns nothing else.
             return Err(ApiError::Unauthorized);
@@ -193,7 +198,7 @@ fn answer(state: &AppState, request: &Value) -> Option<Value> {
     );
     let id = request.get("id").cloned();
     let resources = BoardResources { db: &state.db };
-    let profile = mcp_profile(&state.db);
+    let profile = mcp_profile(&state.data_dir);
     let dispatched =
         rbc_ai::mcp::dispatch(request, &registry, &mut host, &resources, &profile, &info);
     rbc_ai::mcp::response(id.as_ref(), dispatched)
@@ -205,9 +210,10 @@ pub async fn mcp_config(
     guarded: Option<Extension<crate::launch_guard::Guarded>>,
     headers: HeaderMap,
 ) -> Result<Json<rbc_wire::McpConfig>, ApiError> {
-    let (token, auto_approve) = state
-        .with_db(|db| Ok((ensure_token(db)?, granted(db))))
-        .await?;
+    let data_dir = state.data_dir.clone();
+    let (token, auto_approve) =
+        blocking(move || Ok::<_, anyhow::Error>((ensure_token(&data_dir)?, granted(&data_dir))))
+            .await??;
     // Where this request arrived is where a client can connect: in the desktop
     // app that is its own port, not RBC_ADDR.
     let addr = headers
@@ -263,14 +269,19 @@ pub async fn mcp_scopes(
     scopes.sort();
     let names: Vec<String> = scopes.iter().map(|scope| scope.to_string()).collect();
     let stored = names.join(",");
+    let data_dir = state.data_dir.clone();
+    let saved = stored.clone();
+    blocking(move || {
+        crate::app_config::update(&data_dir, |config| config.mcp_auto_approve = saved)
+    })
+    .await??;
     state
         .with_db(move |db| {
-            db.set_setting(SCOPES_KEY, &stored)?;
             let _ = db.append_audit(
                 "person",
                 "mcp.scopes",
                 "setting",
-                SCOPES_KEY,
+                "mcp_auto_approve",
                 &json!({ "scopes": stored }).to_string(),
             );
             Ok(())
@@ -285,9 +296,11 @@ pub async fn mcp_rotate(
 ) -> Result<Json<rbc_wire::McpToken>, ApiError> {
     let token = new_token()?;
     let stored = token.clone();
-    state
-        .with_db(move |db| db.set_setting(TOKEN_KEY, &stored))
-        .await?;
+    let data_dir = state.data_dir.clone();
+    blocking(move || {
+        crate::app_config::update(&data_dir, |config| config.mcp_token = Some(stored))
+    })
+    .await??;
     Ok(Json(rbc_wire::McpToken { token }))
 }
 
@@ -462,7 +475,7 @@ impl rbc_ai::mcp::Resources for BoardResources<'_> {
                 ))
             }
             ["match", id] => {
-                let row = self.db.ai_match(id).ok()??;
+                let row = crate::domain_api::sealed_row(self.db.ai_match(id).ok()??);
                 Some(json_resource(
                     uri,
                     serde_json::json!({"id": row.id, "pgn": row.pgn, "state": row.state_json}),
@@ -470,7 +483,7 @@ impl rbc_ai::mcp::Resources for BoardResources<'_> {
                 ))
             }
             ["match", id, "pgn"] => {
-                let row = self.db.ai_match(id).ok()??;
+                let row = crate::domain_api::sealed_row(self.db.ai_match(id).ok()??);
                 Some(rbc_ai::mcp::ResourceContent {
                     uri: uri.to_string(),
                     mime_type: "application/x-chess-pgn".into(),
@@ -630,30 +643,25 @@ mod tests {
         assert!(hex.bytes().all(|b| b.is_ascii_hexdigit()));
     }
 
-    /// A command line import holds the write lock for a whole batch at a
-    /// time. Checking a request's token only reads, so it does not wait.
+    /// The token is made once, kept in the install's config and not in the
+    /// database, so a command line import holding the database's write lock
+    /// never delays a request's check.
     #[test]
-    fn the_token_is_read_while_another_process_writes() {
+    fn the_token_is_made_once_and_kept_beside_the_data() {
         let dir = tempfile::tempdir().expect("dir");
-        let path = dir.path().join("shared.db");
-        let path = path.to_str().expect("path");
-        let app = rbc_db::Db::open(path).expect("app");
-        let token = ensure_token(&app).expect("token");
-        app.connection_for_test()
-            .busy_timeout(std::time::Duration::ZERO)
-            .expect("no waiting");
-        let importer = rbc_db::Db::open(path).expect("importer");
-        let conn = importer.connection_for_test();
-        conn.execute_batch("BEGIN IMMEDIATE").expect("write lock");
-        let read = ensure_token(&app);
-        conn.execute_batch("ROLLBACK").expect("release");
-        assert_eq!(read.expect("token while the importer writes"), token);
+        let token = ensure_token(dir.path()).expect("token");
+        assert_eq!(ensure_token(dir.path()).expect("again"), token);
+        assert_eq!(
+            crate::app_config::load(dir.path()).unwrap().mcp_token,
+            Some(token)
+        );
     }
 
     #[tokio::test]
     async fn a_forwarded_for_header_or_a_new_port_buys_no_fresh_budget() {
-        let state = AppState::new(db(), std::env::temp_dir(), std::env::temp_dir());
-        let token = ensure_token(&state.db).expect("token");
+        let dir = tempfile::tempdir().expect("dir");
+        let state = AppState::new(db(), std::env::temp_dir(), dir.path().to_path_buf());
+        let token = ensure_token(dir.path()).expect("token");
         let mut answers = Vec::new();
         for i in 0..=REQUESTS_PER_MINUTE {
             let mut headers = HeaderMap::new();
