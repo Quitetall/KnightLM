@@ -228,22 +228,14 @@ pub fn App() -> impl IntoView {
         save_board_line(seen.as_ref() != Some(&now));
         now
     });
-    // The assistant or an approval wrote a board: every tab's list is read
-    // again, and a board on screen that moved on is drawn again.
-    let reload_boards = handlers::reload_boards(state);
+    // The assistant or an approval wrote a board: the lists of the tabs it
+    // touched are read again, and a board on screen that moved on is drawn again.
+    let reload_written_boards = handlers::reload_written_boards(state);
     let boards_changed = state.assistant.boards_changed;
     Effect::new(move |first: Option<()>| {
         boards_changed.track();
-        if first.is_none() {
-            return;
-        }
-        let bound: Vec<(u32, String)> = workspaces.with_untracked(|list| {
-            list.iter()
-                .filter_map(|ws| Some((ws.key, ws.server_id.clone()?)))
-                .collect()
-        });
-        for (key, server) in bound {
-            reload_boards(key, server);
+        if first.is_some() {
+            reload_written_boards();
         }
     });
     let pending_approvals = state.assistant.pending_approvals;
