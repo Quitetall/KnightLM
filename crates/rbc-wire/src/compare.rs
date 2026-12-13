@@ -109,7 +109,9 @@ pub struct BoardDiff {
     /// Moves present only on the left, at `first_divergence`.
     pub moves_removed: Vec<String>,
     pub moves_added: Vec<String>,
-    /// Arrows and circles: `(shape, side)` pairs that are not on both sides.
+    /// Arrows and circles that are not on both sides: "arrow e2-e4" for one
+    /// kept for the whole board, "arrow e2-e4 at ply 3" for one drawn at a
+    /// position.
     pub shapes_left_only: Vec<String>,
     pub shapes_right_only: Vec<String>,
     /// Annotations that differ, as `ply: comment` lines.
@@ -117,6 +119,9 @@ pub struct BoardDiff {
     pub annotations_right_only: Vec<String>,
     pub fields: Vec<FieldChange>,
     pub notes: Option<TextDiff>,
+    /// How many moves each side has, so a UI can step both boards to the end.
+    pub left_plies: usize,
+    pub right_plies: usize,
     /// The two sides as PGN, so a UI can show the positions without a second
     /// round trip. Empty when that side has no board.
     pub left_pgn: String,
@@ -230,6 +235,8 @@ mod tests {
             annotations_right_only: vec!["1: good".into()],
             fields: vec![],
             notes: None,
+            left_plies: 0,
+            right_plies: 1,
             left_pgn: String::new(),
             right_pgn: "1. e4".into(),
         };
@@ -276,7 +283,8 @@ mod tests {
                     "first_divergence": 3, "moves_removed": [], "moves_added": ["Nf3"],
                     "shapes_left_only": [], "shapes_right_only": ["circle e4"],
                     "annotations_left_only": [], "annotations_right_only": ["1: good"],
-                    "fields": [], "notes": null, "left_pgn": "", "right_pgn": "1. e4"
+                    "fields": [], "notes": null, "left_plies": 0, "right_plies": 1,
+                    "left_pgn": "", "right_pgn": "1. e4"
                 }],
                 "boards_changed": [],
                 "fields": [{"field": "title", "left": "A", "right": "B"}],

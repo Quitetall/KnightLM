@@ -54,7 +54,7 @@ fn a_branch_records_where_it_came_from() {
     let id = study_with_a_chapter(&db);
     db.publish_study(&id, 1).expect("publish");
 
-    let branch = db.branch_study_from_version(&id, 2).expect("branch");
+    let branch = db.branch_study_from_version(&id, 1).expect("branch");
     assert_ne!(branch.id, id, "a branch is its own study");
     assert_eq!(branch.lifecycle, "draft", "a branch starts editable");
     // Adding the copied chapter bumps the draft's counter, exactly as it would
@@ -68,7 +68,7 @@ fn a_branch_records_where_it_came_from() {
     let metadata: serde_json::Value =
         serde_json::from_str(&branch.metadata_json).expect("metadata");
     assert_eq!(metadata["branched_from"]["study_id"], serde_json::json!(id));
-    assert_eq!(metadata["branched_from"]["version"], serde_json::json!(2));
+    assert_eq!(metadata["branched_from"]["version"], serde_json::json!(1));
 
     // The chapters came with it, and the branch is editable while the original
     // is still published.
@@ -82,6 +82,22 @@ fn a_branch_records_where_it_came_from() {
         1,
         "and the original did not grow"
     );
+}
+
+#[test]
+fn a_branch_takes_the_description_and_tags_its_version_froze() {
+    let db = Db::open_memory().expect("db");
+    let id = study_with_a_chapter(&db);
+    db.update_study(&id, None, None, Some(&["open".to_string()]))
+        .expect("tag");
+    db.publish_study(&id, 1).expect("publish");
+    db.reopen_study(&id).expect("reopen");
+    db.update_study(&id, None, Some("rewritten"), Some(&["closed".to_string()]))
+        .expect("retag");
+
+    let branch = db.branch_study_from_version(&id, 1).expect("branch");
+    assert_eq!(branch.tags_json, r#"["open"]"#);
+    assert_eq!(branch.description_md, "a study");
 }
 
 #[test]
@@ -161,8 +177,9 @@ fn progress_belongs_to_a_chapter_the_study_has() {
     let (berlin, _) = db.add_chapter(&id, "Berlin", START, "").expect("two");
     let other = study_with_a_chapter(&db);
     let elsewhere = db.chapters(&other).expect("chapters").remove(0).id;
-    let tick =
-        |chapter: &str| db.set_study_progress(&id, chapter, "", "you", true, 1, None, 0, None);
+    let tick = |chapter: &str| {
+        db.set_study_progress(&id, chapter, "", "you", true, Some(1), None, Some(0), None)
+    };
 
     tick(&db.chapters(&id).expect("chapters")[0].id).expect("one");
     tick(&berlin.id).expect("two");
@@ -246,7 +263,7 @@ fn a_branch_and_a_copy_hold_editable_copies_of_every_board() {
     db.duplicate_chapter(&study, &chapter.id).expect("again");
     db.publish_study(&study, 1).expect("publish");
 
-    let branch = db.branch_study_from_version(&study, 2).expect("branch");
+    let branch = db.branch_study_from_version(&study, 1).expect("branch");
     let copy = db.copy_study(&study).expect("copy");
     for made in [branch, copy] {
         let chapters = db.chapters(&made.id).expect("chapters");
@@ -281,7 +298,7 @@ fn a_version_holds_the_boards_of_a_chapter_that_outlived_its_original() {
     assert!(db.delete_chapter(&id, &original).expect("delete"));
     db.publish_study(&id, 1).expect("publish");
     let branched = || {
-        let branch = db.branch_study_from_version(&id, 2).expect("branch");
+        let branch = db.branch_study_from_version(&id, 1).expect("branch");
         let chapter = db.chapters(&branch.id).expect("chapters").remove(0).id;
         let boards = db.boards("study_chapter", &chapter).expect("boards");
         let moves = boards.into_iter().map(|board| board.content_json);
@@ -319,7 +336,7 @@ fn a_failed_branch_or_copy_leaves_nothing() {
         )
         .unwrap();
     assert!(db.copy_study(&id).is_err());
-    assert!(db.branch_study_from_version(&id, 2).is_err());
+    assert!(db.branch_study_from_version(&id, 1).is_err());
     assert_eq!(db.studies().expect("studies").len(), 1);
 }
 
@@ -331,4 +348,150 @@ fn a_copy_keeps_provenance_of_what_it_came_from() {
     assert_ne!(copy.id, id);
     assert_eq!(copy.lifecycle, "draft");
     assert_eq!(db.chapters(&copy.id).expect("chapters").len(), 1);
+}
+
+#[test]
+fn a_study_is_published_as_v1_then_again_as_v2_and_v3() {
+    let db = Db::open_memory().expect("db");
+    let id = study_with_a_chapter(&db);
+
+    let first = db.publish_study(&id, 1).expect("publish");
+    assert_eq!(first.version, 1, "the first version is 1");
+    assert!(db.add_chapter(&id, "Berlin", START, "").is_err());
+
+    let reopened = db.reopen_study(&id).expect("reopen");
+    assert_eq!(
+        (reopened.lifecycle.as_str(), reopened.current_version),
+        ("draft", 1)
+    );
+    db.add_chapter(&id, "Berlin", START, "")
+        .expect("a reopened study takes edits");
+    let stale = db.publish_study(&id, 0).map(drop).unwrap_err();
+    assert!(matches!(stale.downcast_ref(), Some(Refusal::Conflict(_))));
+    assert_eq!(db.publish_study(&id, 1).expect("again").version, 2);
+    db.reopen_study(&id).expect("reopen");
+    assert_eq!(db.publish_study(&id, 2).expect("again").version, 3);
+
+    let versions = db.study_version_list(&id).expect("versions");
+    let numbers: Vec<i64> = versions.iter().map(|version| version.version).collect();
+    assert_eq!(numbers, [1, 2, 3]);
+    let first = db.study_versions(&id).expect("versions").remove(0);
+    let first: serde_json::Value = serde_json::from_str(&first.bundle_json).expect("bundle");
+    assert_eq!(
+        first["chapters"].as_array().expect("chapters").len(),
+        1,
+        "version 1 still holds what it published"
+    );
+
+    db.lock_study(&id, true).expect("lock");
+    let locked = db.reopen_study(&id).map(drop).unwrap_err();
+    assert!(
+        matches!(locked.downcast_ref(), Some(Refusal::Invalid(why)) if why.contains("locked")),
+        "{locked}"
+    );
+}
+
+/// Version numbers already stored are never renumbered: a study an older
+/// build published as version 2 publishes 3 next.
+#[test]
+fn a_version_stored_by_an_older_build_keeps_its_number() {
+    let db = Db::open_memory().expect("db");
+    let id = study_with_a_chapter(&db);
+    db.publish_study(&id, 1).expect("publish");
+    db.connection_for_test()
+        .execute_batch(
+            "UPDATE study_versions SET version = 2; UPDATE studies SET current_version = 2;",
+        )
+        .unwrap();
+    db.reopen_study(&id).expect("reopen");
+    assert_eq!(db.publish_study(&id, 2).expect("publish").version, 3);
+    let versions = db.study_version_list(&id).expect("versions");
+    let numbers: Vec<i64> = versions.iter().map(|version| version.version).collect();
+    assert_eq!(numbers, [2, 3]);
+}
+
+fn board_rows(db: &Db, id: &str) -> (i64, i64) {
+    let conn = db.connection_for_test();
+    let count = |sql: &str| -> i64 { conn.query_row(sql, [id], |row| row.get(0)).unwrap() };
+    (
+        count("SELECT COUNT(*) FROM boards WHERE id = ?1"),
+        count("SELECT COUNT(*) FROM board_revisions WHERE board_id = ?1"),
+    )
+}
+
+/// A person deletes a study, published or not: its boards go with it, but a
+/// board another study holds or names stays.
+#[test]
+fn deleting_a_study_removes_its_own_boards_and_keeps_shared_ones() {
+    let db = Db::open_memory().expect("db");
+    let id = study_with_a_chapter(&db);
+    let original = db.chapters(&id).expect("chapters").remove(0);
+    let line = db
+        .add_board_to_chapter(&id, &original.id, "Line", START, "{}")
+        .expect("board");
+    db.update_board_content(&line.id, line.revision, r#"{"moves":["e4"]}"#, None)
+        .expect("revision");
+    // The copy shows the original's boards, which outlive the original.
+    let copy = db.duplicate_chapter(&id, &original.id).expect("copy");
+    assert!(db.delete_chapter(&id, &original.id).expect("delete"));
+    let named = db
+        .add_board_to_chapter(&id, &copy.id, "Named", START, "{}")
+        .expect("board");
+    let moved = db
+        .add_board_to_chapter(&id, &copy.id, "Moved", START, "{}")
+        .expect("board");
+
+    let other = study_with_a_chapter(&db);
+    let elsewhere = db.chapters(&other).expect("chapters").remove(0);
+    db.reparent_board(&moved.id, "study_chapter", &elsewhere.id, moved.revision)
+        .expect("moved to the other study");
+    db.connection_for_test()
+        .execute(
+            "UPDATE study_chapters SET board_ids_json = ?1 WHERE id = ?2",
+            [
+                serde_json::json!([elsewhere.primary_board_id, named.id]).to_string(),
+                elsewhere.id.clone(),
+            ],
+        )
+        .unwrap();
+    db.publish_study(&id, 1).expect("published");
+
+    assert!(db.delete_study(&id).expect("deleted"));
+    assert!(db.study(&id).expect("study").is_none());
+    assert!(db.study_version_list(&id).expect("versions").is_empty());
+    for gone in [&original.primary_board_id, &line.id] {
+        assert_eq!(
+            board_rows(&db, gone),
+            (0, 0),
+            "its own board and revisions go"
+        );
+    }
+    assert_eq!(board_rows(&db, &moved.id).0, 1, "held by the other study");
+    assert_eq!(board_rows(&db, &named.id).0, 1, "named by the other study");
+    assert_eq!(board_rows(&db, &elsewhere.primary_board_id).0, 1);
+    assert!(
+        !db.delete_study(&id).expect("again"),
+        "nothing left to delete"
+    );
+}
+
+#[test]
+fn a_locked_study_is_not_deleted() {
+    let db = Db::open_memory().expect("db");
+    let id = study_with_a_chapter(&db);
+    let board = db
+        .chapters(&id)
+        .expect("chapters")
+        .remove(0)
+        .primary_board_id;
+    db.lock_study(&id, true).expect("lock");
+    let refused = db.delete_study(&id).map(drop).unwrap_err();
+    assert!(
+        matches!(refused.downcast_ref(), Some(Refusal::Invalid(why)) if why.contains("unlock")),
+        "{refused}"
+    );
+    assert!(db.study(&id).expect("study").is_some());
+    assert_eq!(board_rows(&db, &board).0, 1);
+    db.lock_study(&id, false).expect("unlock");
+    assert!(db.delete_study(&id).expect("deleted"));
 }

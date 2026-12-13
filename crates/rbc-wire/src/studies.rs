@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::{Arrow, Circle};
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Study {
     pub id: String,
@@ -45,12 +47,44 @@ impl Chapter {
     }
 }
 
+/// The comment and mark on one move of a study board. A board's content keeps
+/// them as `annotations`; `ply` is the move's index, 0 for the first move.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlyAnnotation {
+    pub ply: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
+}
+
+/// An arrow or circle drawn at one position of a study board. A board's
+/// content keeps them as `ply_shapes`, a map from the position ("0" is the
+/// start, "3" the position after three moves) to a list of these, in the
+/// board widget's own JSON: `{"kind":"arrow","from":"e2","to":"e4","color":"green"}`.
+/// A kind this build does not draw stays in the list as it was.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PlyShape {
+    Arrow(Arrow),
+    Circle(Circle),
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StudyVersion {
     pub id: String,
     pub study_id: String,
     pub version: i64,
     pub bundle_json: String,
+    pub created: i64,
+}
+
+/// `GET /api/studies/{id}/versions`: one published version, without the
+/// content it froze.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StudyVersionSummary {
+    pub id: String,
+    pub version: i64,
     pub created: i64,
 }
 
@@ -88,6 +122,22 @@ pub struct UpdateStudy {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PublishStudy {
     pub expected_version: i64,
+}
+
+/// `POST /api/studies/{id}/lock`: a manual lock, independent of publishing.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LockStudy {
+    /// Absent locks.
+    #[serde(default)]
+    pub locked: Option<bool>,
+}
+
+/// `POST /api/studies/{id}/branch`: a new draft from a published version.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BranchStudy {
+    /// Absent, or not a version number, branches from the latest version.
+    #[serde(default)]
+    pub version: Option<i64>,
 }
 
 /// `POST /api/studies/{id}/chapters`.
@@ -132,6 +182,28 @@ pub struct PrimaryBoard {
     pub board_id: String,
 }
 
+/// `POST /api/studies/import-pgn`: a Lichess study export, or any PGN with
+/// one game per chapter.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportStudyPgn {
+    pub pgn: String,
+    /// The new study's title; without one, the PGN's `StudyName` names it.
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
+/// What `POST /api/studies/import` and `/api/studies/import-pgn` made.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StudyImported {
+    pub study_id: String,
+    pub title: String,
+    pub chapters: usize,
+    pub boards: usize,
+    /// Top-level bundle fields this build does not know; they were not imported.
+    #[serde(default)]
+    pub unknown_fields: Vec<String>,
+}
+
 /// The reader progress is kept under when a request names nobody.
 pub const DEFAULT_READER: &str = "local";
 
@@ -146,7 +218,8 @@ pub struct ProgressQuery {
     pub user: String,
 }
 
-/// `PUT /api/studies/{id}/progress`: one reader's progress on one board.
+/// `PUT /api/studies/{id}/progress`: one reader's progress on one board. A
+/// field left out keeps what is stored.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SetProgress {
     pub chapter_id: String,
@@ -155,12 +228,30 @@ pub struct SetProgress {
     pub user: String,
     #[serde(default)]
     pub completed: bool,
-    #[serde(default)]
-    pub attempts: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempts: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub score: Option<f64>,
-    #[serde(default)]
-    pub hints: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hints: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mastery: Option<f64>,
+}
+
+/// `POST /api/studies/{id}/practice`: a practice run on one board, finished.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PracticeRun {
+    pub chapter_id: String,
+    pub board_id: String,
+    #[serde(default = "default_reader")]
+    pub user: String,
+    /// The moves the reader had to find.
+    pub moves: u32,
+    /// Of those, the ones not found at the first try.
+    pub missed: u32,
+    /// The hints taken.
+    #[serde(default)]
+    pub hints: u32,
 }
 
 #[cfg(test)]
@@ -174,5 +265,6 @@ mod tests {
             serde_json::from_value(json!({"chapter_id": "c", "board_id": "b"})).unwrap();
         assert_eq!(body.user, DEFAULT_READER);
         assert!(!body.completed);
+        assert_eq!((body.attempts, body.score), (None, None), "absent keeps");
     }
 }

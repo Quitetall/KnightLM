@@ -133,8 +133,13 @@ pub fn router(state: api::AppState) -> Router {
             "/api/studies/{id}/progress",
             get(domain_api::get_progress).put(domain_api::put_progress),
         )
+        .route(
+            "/api/studies/{id}/practice",
+            post(domain_api::record_practice),
+        )
         .route("/api/studies/{id}/lock", post(domain_api::lock_study))
         .route("/api/studies/{id}/branch", post(domain_api::branch_study))
+        .route("/api/studies/{id}/reopen", post(domain_api::reopen_study))
         .route(
             "/api/studies/{id}/versions",
             get(domain_api::list_study_versions),
@@ -143,6 +148,7 @@ pub fn router(state: api::AppState) -> Router {
             "/api/studies/{id}/bundle",
             get(domain_api::export_study_bundle),
         )
+        .route("/api/studies/{id}/pgn", get(domain_api::export_study_pgn))
         .route("/api/compare", get(domain_api::compare_studies))
         .route(
             "/api/compare/scope",

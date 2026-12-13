@@ -732,10 +732,10 @@ fn studies_copy_chapters_versions_and_progress() {
     db.reorder_chapters(&study.id, std::slice::from_ref(&chapter.id))
         .unwrap();
     let version = db.publish_study(&study.id, 1).unwrap();
-    assert_eq!(version.version, 2);
+    assert_eq!(version.version, 1);
     let published = db.study(&study.id).unwrap().unwrap();
     assert_eq!(published.lifecycle, "published");
-    assert_eq!(published.current_version, 2);
+    assert_eq!(published.current_version, 1);
     assert_eq!(db.study_versions(&study.id).unwrap().len(), 1);
 
     let original_board_count = db.boards("study_chapter", &chapter.id).unwrap().len();
@@ -800,9 +800,9 @@ fn studies_copy_chapters_versions_and_progress() {
         &primary.id,
         "local",
         true,
-        1,
+        Some(1),
         Some(1.0),
-        0,
+        Some(0),
         None,
     )
     .unwrap();

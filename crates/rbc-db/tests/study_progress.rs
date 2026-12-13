@@ -16,10 +16,20 @@ fn progress_is_per_user_and_does_not_leak_between_them() {
     let db = Db::open_memory().expect("db");
     let (study, one, _) = study_with_two_chapters(&db);
 
-    db.set_study_progress(&study, &one, "", "alex", true, 1, None, 0, None)
+    db.set_study_progress(&study, &one, "", "alex", true, Some(1), None, Some(0), None)
         .expect("alex");
-    db.set_study_progress(&study, &one, "", "sam", false, 3, Some(0.5), 1, Some(0.2))
-        .expect("sam");
+    db.set_study_progress(
+        &study,
+        &one,
+        "",
+        "sam",
+        false,
+        Some(3),
+        Some(0.5),
+        Some(1),
+        Some(0.2),
+    )
+    .expect("sam");
 
     let alex = db.study_progress(&study, "alex").expect("alex rows");
     let sam = db.study_progress(&study, "sam").expect("sam rows");
@@ -45,8 +55,18 @@ fn deleting_a_chapter_deletes_its_progress_and_only_its_progress() {
     let db = Db::open_memory().expect("db");
     let (study, one, two) = study_with_two_chapters(&db);
     for chapter in [&one, &two] {
-        db.set_study_progress(&study, chapter, "", "you", true, 1, None, 0, None)
-            .expect("ticked");
+        db.set_study_progress(
+            &study,
+            chapter,
+            "",
+            "you",
+            true,
+            Some(1),
+            None,
+            Some(0),
+            None,
+        )
+        .expect("ticked");
     }
     assert!(db.delete_chapter(&study, &one).expect("deleted"));
     // Counted in the table itself: study_progress() already hides the rows of a
@@ -70,8 +90,18 @@ fn progress_keeps_the_reserved_fields_for_later() {
     // that records them cannot be retrofitted without a migration.
     let db = Db::open_memory().expect("db");
     let (study, one, _) = study_with_two_chapters(&db);
-    db.set_study_progress(&study, &one, "", "you", false, 4, Some(0.75), 2, Some(0.4))
-        .expect("progress");
+    db.set_study_progress(
+        &study,
+        &one,
+        "",
+        "you",
+        false,
+        Some(4),
+        Some(0.75),
+        Some(2),
+        Some(0.4),
+    )
+    .expect("progress");
     let rows = db.study_progress(&study, "you").expect("rows");
     assert_eq!(rows[0].attempts, 4);
     assert_eq!(rows[0].score, Some(0.75));
@@ -95,7 +125,7 @@ fn progress_changes_nothing_about_the_study_or_its_versions() {
         .expect("a version")
         .bundle_json;
 
-    db.set_study_progress(&study, &one, "", "you", true, 1, None, 0, None)
+    db.set_study_progress(&study, &one, "", "you", true, Some(1), None, Some(0), None)
         .expect("progress");
 
     let after = db.study(&study).expect("study").expect("present");
@@ -126,11 +156,98 @@ fn progress_is_per_study_even_for_the_same_chapter_title() {
     let db = Db::open_memory().expect("db");
     let first = study_with_two_chapters(&db);
     let second = study_with_two_chapters(&db);
-    db.set_study_progress(&first.0, &first.1, "", "you", true, 1, None, 0, None)
-        .expect("first");
+    db.set_study_progress(
+        &first.0,
+        &first.1,
+        "",
+        "you",
+        true,
+        Some(1),
+        None,
+        Some(0),
+        None,
+    )
+    .expect("first");
     let other = db.study_progress(&second.0, "you").expect("second");
     assert!(
         other.is_empty(),
         "one study's progress says nothing about another's"
     );
+}
+
+fn run(chapter: &str, board: &str, moves: u32, missed: u32, hints: u32) -> rbc_wire::PracticeRun {
+    rbc_wire::PracticeRun {
+        chapter_id: chapter.into(),
+        board_id: board.into(),
+        user: "you".into(),
+        moves,
+        missed,
+        hints,
+    }
+}
+
+#[test]
+fn a_practice_run_records_attempts_hints_and_the_first_try_score() {
+    let db = Db::open_memory().expect("db");
+    let (study, one, _) = study_with_two_chapters(&db);
+    let board = db.chapters(&study).expect("chapters")[0]
+        .primary_board_id
+        .clone();
+
+    let first = db
+        .record_practice(&study, &run(&one, &board, 4, 1, 2))
+        .expect("run");
+    assert!(first.completed);
+    assert_eq!(
+        (first.attempts, first.score, first.hints),
+        (1, Some(0.75), 2)
+    );
+
+    // Ticking the chapter off and on again keeps what practice recorded.
+    for completed in [false, true] {
+        db.set_study_progress(
+            &study, &one, &board, "you", completed, None, None, None, None,
+        )
+        .expect("ticked");
+    }
+    let kept = db.study_progress(&study, "you").expect("rows").remove(0);
+    assert_eq!((kept.attempts, kept.score, kept.hints), (1, Some(0.75), 2));
+
+    let again = db
+        .record_practice(&study, &run(&one, &board, 4, 0, 0))
+        .expect("run");
+    assert_eq!(
+        (again.attempts, again.score, again.hints),
+        (2, Some(1.0), 0)
+    );
+}
+
+#[test]
+fn a_practice_run_that_cannot_be_is_refused() {
+    let db = Db::open_memory().expect("db");
+    let (study, one, _) = study_with_two_chapters(&db);
+    let chapters = db.chapters(&study).expect("chapters");
+    let board = &chapters[0].primary_board_id;
+    let other_board = &chapters[1].primary_board_id;
+    let kind = |run: rbc_wire::PracticeRun| match db
+        .record_practice(&study, &run)
+        .unwrap_err()
+        .downcast_ref()
+    {
+        Some(rbc_db::Refusal::Invalid(_)) => "invalid",
+        Some(rbc_db::Refusal::NotFound(_)) => "not found",
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        kind(run(&one, board, 2, 3, 0)),
+        "invalid",
+        "more missed than moves"
+    );
+    assert_eq!(
+        kind(run(&one, other_board, 2, 0, 0)),
+        "invalid",
+        "another chapter's board"
+    );
+    assert_eq!(kind(run("nosuch", board, 2, 0, 0)), "not found");
+    assert!(db.study_progress(&study, "you").expect("rows").is_empty());
 }

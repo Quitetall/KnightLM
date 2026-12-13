@@ -179,17 +179,27 @@ fn a_fen_is_the_same_position_without_its_counters() {
 fn progress_travels_with_the_chapter_when_a_user_is_given() {
     let db = Db::open_memory().expect("db");
     let (left, right, left_chapter, right_chapter) = pair(&db);
-    db.set_study_progress(&left, &left_chapter, "", "you", true, 1, None, 0, None)
-        .expect("left progress");
+    db.set_study_progress(
+        &left,
+        &left_chapter,
+        "",
+        "you",
+        true,
+        Some(1),
+        None,
+        Some(0),
+        None,
+    )
+    .expect("left progress");
     db.set_study_progress(
         &right,
         &right_chapter,
         "",
         "you",
         false,
-        2,
+        Some(2),
         Some(0.5),
-        0,
+        Some(0),
         None,
     )
     .expect("right progress");

@@ -78,9 +78,10 @@ pub use settings::{
     UI_LOOKS,
 };
 pub use studies::{
-    Chapter, CreateChapter, CreateStudy, DEFAULT_READER, NewChapterBoard, PrimaryBoard,
-    ProgressQuery, PublishStudy, ReorderChapters, SetProgress, Study, StudyProgress, StudyVersion,
-    UpdateChapter, UpdateStudy,
+    BranchStudy, Chapter, CreateChapter, CreateStudy, DEFAULT_READER, ImportStudyPgn, LockStudy,
+    NewChapterBoard, PlyAnnotation, PlyShape, PracticeRun, PrimaryBoard, ProgressQuery,
+    PublishStudy, ReorderChapters, SetProgress, Study, StudyImported, StudyProgress, StudyVersion,
+    StudyVersionSummary, UpdateChapter, UpdateStudy,
 };
 pub use tournaments::{
     CreateTournament, LeaderboardRow, ModelMetrics, ScheduledTournament, StandingRow, StartedGame,
