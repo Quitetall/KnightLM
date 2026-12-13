@@ -82,6 +82,8 @@ pub struct ShellState {
     pub boards_busy: RwSignal<bool>,
     /// The workspace key a board would be moved to.
     pub board_move_target: RwSignal<String>,
+    /// Closed server workspaces that hold boards, as the board tree lists them.
+    pub closed_workspaces: RwSignal<Vec<rbc_wire::Workspace>>,
     /// How many older sessions were set aside, while the notice is shown.
     pub reset_notice: RwSignal<Option<i64>>,
     /// The server copy of the session: only the newest change is sent.
@@ -109,6 +111,7 @@ impl ShellState {
             boards_msg: RwSignal::new(String::new()),
             boards_busy: RwSignal::new(false),
             board_move_target: RwSignal::new(String::new()),
+            closed_workspaces: RwSignal::new(Vec::new()),
             reset_notice: RwSignal::new(None),
             session_save: crate::latest::Latest::new(),
         }

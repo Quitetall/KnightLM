@@ -106,6 +106,19 @@ pub fn router(state: api::AppState) -> Router {
             "/api/workspaces",
             get(domain_api::list_workspaces).post(domain_api::create_workspace),
         )
+        .route("/api/workspaces/{id}", get(domain_api::get_workspace))
+        .route(
+            "/api/workspaces/{id}/rename",
+            post(domain_api::rename_workspace),
+        )
+        .route(
+            "/api/workspaces/{id}/archive",
+            post(domain_api::archive_workspace),
+        )
+        .route(
+            "/api/workspaces/{id}/restore",
+            post(domain_api::restore_workspace),
+        )
         .route("/api/workspaces/{id}/boards", get(domain_api::list_boards))
         .route("/api/boards", post(domain_api::create_board))
         .route(
@@ -116,6 +129,14 @@ pub fn router(state: api::AppState) -> Router {
         .route(
             "/api/boards/{id}/reparent",
             post(domain_api::reparent_board),
+        )
+        .route(
+            "/api/boards/{id}/revisions",
+            get(domain_api::board_revisions),
+        )
+        .route(
+            "/api/boards/{id}/revisions/{revision}/copy",
+            post(domain_api::copy_board_revision),
         )
         .route("/api/boards/{id}/lock", post(domain_api::lock_board))
         .route("/api/boards/{id}/unlock", post(domain_api::unlock_board))
