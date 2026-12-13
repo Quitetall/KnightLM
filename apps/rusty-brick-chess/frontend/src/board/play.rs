@@ -33,23 +33,6 @@ pub(super) fn sound_for(events: &[brick_chess::Event]) -> Option<SoundEvent> {
     sound
 }
 
-pub(super) fn piece_name(kind: Kind, color: Color) -> &'static str {
-    match (kind, color) {
-        (Kind::King, Color::White) => "white king",
-        (Kind::Queen, Color::White) => "white queen",
-        (Kind::Rook, Color::White) => "white rook",
-        (Kind::Bishop, Color::White) => "white bishop",
-        (Kind::Knight, Color::White) => "white knight",
-        (Kind::Pawn, Color::White) => "white pawn",
-        (Kind::King, Color::Black) => "black king",
-        (Kind::Queen, Color::Black) => "black queen",
-        (Kind::Rook, Color::Black) => "black rook",
-        (Kind::Bishop, Color::Black) => "black bishop",
-        (Kind::Knight, Color::Black) => "black knight",
-        (Kind::Pawn, Color::Black) => "black pawn",
-    }
-}
-
 pub(super) fn piece_code(kind: Kind, color: Color) -> &'static str {
     match (kind, color) {
         (Kind::King, Color::White) => "K",

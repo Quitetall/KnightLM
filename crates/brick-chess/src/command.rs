@@ -20,6 +20,10 @@ pub enum Command {
     LoadFen { fen: String },
     /// Load a game from PGN (main line).
     LoadPgn { pgn: String },
+    /// Load a game or position in any notation the notation crate detects:
+    /// PGN, SAN or UCI move lists, a UCI `position` command, FEN, X-FEN,
+    /// Shredder-FEN or EPD.
+    LoadText { text: String },
     /// Play a move, by SAN or UCI (exactly one must be given).
     Play {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -62,7 +66,8 @@ pub enum Command {
     SetPieces { pieces: String },
     /// Switch the rules variant (`standard`, `chess960`, `atomic`, …).
     SetVariant { variant: String },
-    /// Export the current state in one of: fen, pgn, svg, ascii.
+    /// Export the current state in one of: fen, shredder, epd, pgn, san, uci,
+    /// uci960, position, svg, ascii.
     Export { format: String },
 }
 

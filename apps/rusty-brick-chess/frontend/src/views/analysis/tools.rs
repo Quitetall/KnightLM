@@ -15,8 +15,6 @@ pub(super) fn tools(ctx: AppState) -> impl IntoView {
         annotating,
         report,
         reporting,
-        selected_game_id,
-        selected_title,
         variant_only,
         ..
     } = ctx.analysis;
@@ -54,24 +52,7 @@ pub(super) fn tools(ctx: AppState) -> impl IntoView {
                     }
                 }}
             </button>
-            <a
-                class="link"
-                href=move || {
-                    selected_game_id.get().map(api::game_pgn_url).unwrap_or_default()
-                }
-                download=move || {
-                    let title = selected_title.get();
-                    let name: String = title
-                        .chars()
-                        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-                        .collect();
-                    format!("{name}.pgn")
-                }
-                target="_blank"
-                rel="noopener"
-            >
-                {move || i18n::t(&language.get(), "db.save_pgn")}
-            </a>
+            {save_pgn(ctx)}
             <button on:click=delete_current>{move || i18n::t(&language.get(), "common.delete")}</button>
         </div>
         <div class="row-btns">
@@ -107,6 +88,7 @@ pub(super) fn tools(ctx: AppState) -> impl IntoView {
             {move || i18n::t(&language.get(), "analysis.assistant_hint")}
         </div>
         {editor::editor(ctx)}
+        {editor::chess960(ctx)}
         {edit_moves(ctx)}
         <div class="panel-sub">{move || i18n::t(&language.get(), "openings.repertoire")}</div>
         <div class="row-btns">
@@ -141,11 +123,67 @@ pub(super) fn tools(ctx: AppState) -> impl IntoView {
     }
 }
 
+/// Save PGN: a Library game is saved as the server writes it, with its whole
+/// tree; any other line as the board holds it, with its variant and start.
+fn save_pgn(ctx: AppState) -> impl IntoView {
+    let AnalysisState {
+        selected_game_id,
+        selected_moves,
+        selected_pgn,
+        selected_title,
+        ..
+    } = ctx.analysis;
+    let language = ctx.settings.language;
+    let file_name = move || {
+        let name: String = selected_title
+            .get()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        format!(
+            "{}.pgn",
+            if name.is_empty() {
+                "line".to_owned()
+            } else {
+                name
+            }
+        )
+    };
+    let nothing_to_save = move || {
+        selected_moves.with(Vec::is_empty)
+            && selected_pgn.with(|pgn| !pgn.contains("[FEN ") && !pgn.contains("[Variant "))
+    };
+    move || {
+        match selected_game_id.get() {
+        Some(id) => view! {
+            <a class="link" href=api::game_pgn_url(id) download=file_name target="_blank" rel="noopener">
+                {move || i18n::t(&language.get(), "db.save_pgn")}
+            </a>
+        }
+        .into_any(),
+        None => view! {
+            <button
+                class="save-line-pgn"
+                disabled=nothing_to_save
+                on:click=move |_| {
+                    crate::model::download(&file_name(), &selected_pgn.get_untracked());
+                }
+            >
+                {move || i18n::t(&language.get(), "db.save_pgn")}
+            </button>
+        }
+        .into_any(),
+    }
+    }
+}
+
 /// The classified game: accuracy, error counts and White's chances move by
 /// move.
 fn game_report(ctx: AppState) -> impl IntoView {
     let report = ctx.analysis.report;
+    let language = ctx.settings.language;
     move || {
+        let lang = language.get();
         report.get().map(|r| {
             let n = r.moves.len().max(2) as f64;
             // White's chances after each move, so the line reads one way.
@@ -163,27 +201,16 @@ fn game_report(ctx: AppState) -> impl IntoView {
             view! {
                 <div class="report">
                     <div class="acc">
-                        {format!(
-                            "White {:.1}% · Black {:.1}%",
-                            r.white_accuracy.unwrap_or(0.0),
-                            r.black_accuracy.unwrap_or(0.0),
-                        )}
+                        {i18n::tf(&lang, "analysis.report_accuracy", &[
+                            ("white", format!("{:.1}", r.white_accuracy.unwrap_or(0.0))),
+                            ("black", format!("{:.1}", r.black_accuracy.unwrap_or(0.0))),
+                        ])}
                     </div>
                     <div class="muted">
-                        {format!(
-                            "Lichess — inacc {} · mistakes {} · blunders {}",
-                            r.lichess_counts.inaccuracy,
-                            r.lichess_counts.mistake,
-                            r.lichess_counts.blunder,
-                        )}
+                        {i18n::tf(&lang, "analysis.report_lichess", &counts(&r.lichess_counts))}
                     </div>
                     <div class="muted">
-                        {format!(
-                            "Expected points — inacc {} · mistakes {} · blunders {}",
-                            r.expected_points_counts.inaccuracy,
-                            r.expected_points_counts.mistake,
-                            r.expected_points_counts.blunder,
-                        )}
+                        {i18n::tf(&lang, "analysis.report_expected", &counts(&r.expected_points_counts))}
                     </div>
                     <svg class="spark" viewBox="0 0 400 100" preserveAspectRatio="none">
                         <polyline points=points fill="none" stroke-width="2"></polyline>
@@ -203,6 +230,15 @@ fn game_report(ctx: AppState) -> impl IntoView {
             }
         })
     }
+}
+
+/// A report's error counts, for its count lines.
+fn counts(counts: &api::LabelCounts) -> [(&'static str, String); 3] {
+    [
+        ("inaccuracies", counts.inaccuracy.to_string()),
+        ("mistakes", counts.mistake.to_string()),
+        ("blunders", counts.blunder.to_string()),
+    ]
 }
 
 /// The selected game's moves as PGN text, to edit and save, and the cut

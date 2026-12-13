@@ -30,7 +30,7 @@ pub async fn analyze(fen: &str, depth: u32, variant: &str) -> Result<EngineLine,
         .lines()?
         .into_iter()
         .next()
-        .ok_or_else(|| "The engine returned no line.".into())
+        .ok_or_else(|| crate::i18n::t(&super::page_lang(), "api.no_line").into())
 }
 
 pub async fn explore(fen: &str, source: Option<&str>) -> Result<Explorer, String> {

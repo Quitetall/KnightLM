@@ -156,7 +156,7 @@ fn console(ctx: AppState) -> impl IntoView {
                             if console_running.get() {
                                 console_name.get()
                             } else {
-                                "stopped".to_owned()
+                                i18n::t(&language.get(), "analysis.console_stopped").to_owned()
                             }
                         }}
                     </span>

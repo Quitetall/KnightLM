@@ -112,11 +112,16 @@ and accuracy.
 - **Variants**: rules-playable boards for every shakmaty variant, crazyhouse
   pockets/drops, variant-aware position indexing and engine analysis. Configure
   a **variant engine (Fairy-Stockfish)** in Settings; Chess960 also works with
-  a standard engine (`UCI_Chess960` + king-to-rook UCI).
+  a standard engine (`UCI_Chess960` + king-to-rook UCI). **Chess960 start** in
+  the Analysis Tools pane opens any of the 960 starts, by Scharnagl number
+  (0-959) or at random, as a new line; castle by moving the king onto its rook.
 - **Analysis tree**: the full movetext tree — mainline plus **variations**,
   indented and numbered correctly (Black replies as `1…`), each node clickable,
-  colored by classification and marked when annotated; clicking a variation
-  loads that line on the board
+  colored by classification and marked when annotated; the game's own PGN
+  NAGs (`!`, `?!`, `±`, …) follow each move and its PGN comments show under it;
+  clicking a variation loads that line on the board. Pasting a PGN with
+  variations, comments or NAGs on the Analysis board adds it to the Library and
+  opens it, so nothing is cut to the main line.
 - **Eval graph**: per-ply graph from the cached evals written by the game
   report (and updated live as you Analyze), White's POV, hover readout and
   click-to-jump
@@ -247,7 +252,7 @@ and accuracy.
   the local store.
 - **Keybinds**: previous/next move, start, end and flip are rebindable in
   Settings (browser key names such as `ArrowLeft`, `Home`, `End`, or a single
-  letter) and persist with the rest of the settings.
+  letter), persist with the rest of the settings and work on every board.
 - **Engine management**: a multi-engine list where each engine opens a
   **Configure** dialog with its own UCI options (Hash, Threads, MultiPV,
   Skill Level, UCI_Elo, Syzygy path) and a **Test engine** handshake that
@@ -258,7 +263,16 @@ and accuracy.
   (`isready`, `position …`, `go depth 12`) and read the raw output.
 - **Files**: import a `.pgn` by picking a file or dropping it anywhere on the
   window, recent-file history, and **Save PGN** on the analysis board (the
-  download is named after the game).
+  download is named after the game; a line that is not a Library game saves as
+  the board holds it, with its variant and start position).
+- **Notations**: a board's paste box reads PGN, SAN or UCI move lists (either
+  castling spelling), a UCI `position` command, FEN, X-FEN, Shredder-FEN and
+  EPD, and names the ply that does not play. **Copy as** (board tools) copies
+  the position or line as FEN, Shredder-FEN, EPD, PGN, SAN, UCI (standard or
+  Chess960 castling) or a UCI `position` command; other variants copy FEN and
+  PGN.
+- **Library paging**: the Library lists 100 games at a time; **Show more
+  games** adds the next 100 with the same filters.
 - **Accounts**: link a **Lichess** username (plus, for private games, the name of an
   environment variable or keyring entry that holds a personal API token) or a **Chess.com** username; the Home screen shows
   the profile and rating and imports your games (Lichess: newest N; Chess.com:

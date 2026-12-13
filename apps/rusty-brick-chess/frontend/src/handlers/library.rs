@@ -37,6 +37,8 @@ pub(crate) fn reload(s: AppState) -> impl Fn() + Copy + 'static {
         games,
         home_refresh,
         library_load,
+        library_page,
+        listed,
         players,
         query,
         sort_by,
@@ -47,6 +49,7 @@ pub(crate) fn reload(s: AppState) -> impl Fn() + Copy + 'static {
     move || {
         home_refresh.update(|epoch| *epoch += 1);
         let ticket = library_load.ticket();
+        library_page.ticket();
         let filters = api::Filters {
             player: query.get_untracked(),
             event: event_filter.get_untracked(),
@@ -60,12 +63,13 @@ pub(crate) fn reload(s: AppState) -> impl Fn() + Copy + 'static {
             sort: sort_by.get_untracked(),
         };
         spawn_detached(async move {
-            let result = api::list_games(&filters).await;
+            let result = api::list_games(&filters, 0).await;
             if !ticket.current() {
                 return;
             }
             match result {
                 Ok((g, t)) => {
+                    listed.set_value(filters);
                     games.set(g);
                     total.set(t);
                 }
@@ -97,6 +101,43 @@ pub(crate) fn reload(s: AppState) -> impl Fn() + Copy + 'static {
             }
             if let Ok(e) = api::events().await {
                 events.set(e);
+            }
+        });
+    }
+}
+
+/// Adds the next page of games to the Library list, with the filters the list
+/// was loaded with. A reload asked for meanwhile, or a newer page, makes this
+/// one stale even with the same filters: the list it would extend is gone.
+pub(crate) fn load_more_games(s: AppState) -> impl Fn() + Copy + 'static {
+    let ShellState { status, .. } = s.shell;
+    let LibraryState {
+        games,
+        library_page,
+        listed,
+        total,
+        ..
+    } = s.library;
+    move || {
+        let ticket = library_page.ticket();
+        let filters = listed.get_value();
+        let offset = games.with_untracked(Vec::len);
+        spawn_detached(async move {
+            let result = api::list_games(&filters, offset).await;
+            let unchanged = ticket.current()
+                && listed
+                    .try_with_value(|now| *now == filters)
+                    .unwrap_or(false)
+                && games.try_with_untracked(Vec::len) == Some(offset);
+            if !unchanged {
+                return;
+            }
+            match result {
+                Ok((more, t)) => {
+                    games.update(|list| list.extend(more));
+                    total.set(t);
+                }
+                Err(e) => status.set(e),
             }
         });
     }
@@ -399,6 +440,40 @@ pub(crate) fn import(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
                         &[("n", n.to_string())],
                     ));
                     import_text.set(String::new());
+                    reload();
+                }
+                Err(e) => status.set(e),
+            }
+            import_busy.set(false);
+        });
+    }
+}
+
+/// An annotated game pasted on the Analysis board: stored in the Library and
+/// opened from there, so its variations, comments and NAGs stay with it.
+pub(crate) fn open_pasted_game(s: AppState) -> impl Fn(String) + Copy + 'static {
+    let ShellState { status, .. } = s.shell;
+    let LibraryState { import_busy, .. } = s.library;
+    let SettingsState { language, .. } = s.settings;
+    let open_game = crate::handlers::open_game(s);
+    let reload = crate::handlers::reload(s);
+    move |pgn: String| {
+        if import_busy.get_untracked() {
+            return;
+        }
+        import_busy.set(true);
+        spawn_detached(async move {
+            let opened = async {
+                let ids = api::import_pgn_ids(&pgn).await?;
+                let first = *ids.first().ok_or_else(|| {
+                    i18n::t(&language.get_untracked(), "analysis.paste_no_game").to_owned()
+                })?;
+                api::get_game(first).await
+            };
+            match opened.await {
+                Ok(game) => {
+                    open_game(game);
+                    status.set(i18n::t(&language.get_untracked(), "analysis.paste_saved").into());
                     reload();
                 }
                 Err(e) => status.set(e),

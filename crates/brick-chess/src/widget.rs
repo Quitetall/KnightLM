@@ -3,7 +3,8 @@ use knightlm_core::SCHEMA_VERSION;
 use knightlm_core::state::{
     GameRecord, GameState, START_FEN, castling_mode_for_fen, parse_variant_fen, variant_for_name,
 };
-use knightlm_notation::{pgn, reader, san};
+use knightlm_notation::fen::{CastlingStyle, parse_fen, write_fen};
+use knightlm_notation::{Format, detect, epd, pgn, reader, san, uci};
 use shakmaty::{CastlingMode, Position, uci::UciMove, variant::Variant};
 
 use crate::command::{Command, Event, Shape};
@@ -56,6 +57,10 @@ fn start_state() -> GameState {
 
 fn state_from_fen(fen: &str, variant_name: &str) -> Result<GameState> {
     let fields: Vec<&str> = fen.split_whitespace().collect();
+    // An EPD with one operation has six fields, like a FEN.
+    if detect(fen.as_bytes()) == Format::Epd {
+        return state_from_fen(&epd_fen(fen)?, variant_name);
+    }
     anyhow::ensure!(
         fields.len() == 4 || fields.len() == 6,
         "FEN needs 4 or 6 fields"
@@ -254,6 +259,7 @@ impl Widget {
                 }
                 Err(e) => err("bad_fen", e.to_string()),
             },
+            Command::LoadText { text } => self.load_text(&text),
             Command::LoadPgn { pgn } => match load_pgn_states(&pgn) {
                 Ok(states) => {
                     self.variant = states
@@ -270,7 +276,7 @@ impl Widget {
             },
             Command::Play { san, uci } => {
                 let mv = match (san, uci) {
-                    (Some(s), None) => match san::parse_san(self.current().position(), &s) {
+                    (Some(s), None) => match san::parse_san_state(self.current(), &s) {
                         Ok(u) => u,
                         Err(e) => return err("bad_san", e.to_string()),
                     },
@@ -372,6 +378,42 @@ impl Widget {
         }
     }
 
+    fn load_text(&mut self, text: &str) -> Vec<Event> {
+        let format = detect(text.as_bytes());
+        let record = match format {
+            Format::Pgn | Format::San => {
+                return self.apply(Command::LoadPgn { pgn: text.into() });
+            }
+            Format::Fen | Format::Epd => {
+                // A position only Chess960 castling explains is a Chess960 one.
+                let mode = if format == Format::Fen {
+                    parse_fen(text.trim()).map(|parsed| parsed.mode)
+                } else {
+                    epd::parse_epd(text).map(|record| record.mode)
+                };
+                let chess960 = matches!(self.variant.as_str(), "standard" | "chess")
+                    && mode.is_ok_and(|mode| !mode.is_standard());
+                if chess960 {
+                    self.variant = "chess960".into();
+                }
+                return self.apply(Command::LoadFen { fen: text.into() });
+            }
+            Format::UciMoves => uci_moves_record(text),
+            Format::UciPosition => position_record(text),
+        };
+        match record.and_then(|record| record_states(&record).map(|states| (record, states))) {
+            Ok((record, states)) => {
+                self.variant = record.variant;
+                self.history = states;
+                self.index = self.history.len() - 1;
+                self.selection = None;
+                self.shapes.clear();
+                vec![self.position_event()]
+            }
+            Err(e) => err("bad_notation", format!("{}: {e:#}", format_name(format))),
+        }
+    }
+
     fn do_move(&mut self, uci: &str) -> Vec<Event> {
         if uci.len() < 4 {
             return err("bad_move", format!("not a UCI move: {uci}"));
@@ -429,14 +471,48 @@ impl Widget {
         match format.to_ascii_lowercase().as_str() {
             "fen" => Ok(self.fen()),
             "pgn" => Ok(self.to_pgn()),
+            "san" => Ok(self.san_moves().join(" ")),
+            "shredder" => Ok(write_fen(
+                &self.chess_position()?.position,
+                CastlingStyle::Shredder,
+            )),
+            "epd" => Ok(epd::export_epd(
+                &self.chess_position()?.position,
+                CastlingStyle::XFen,
+            )),
+            "uci" | "uci960" => {
+                let flavor = if format.eq_ignore_ascii_case("uci960") {
+                    CastlingMode::Chess960
+                } else {
+                    CastlingMode::Standard
+                };
+                let record = self.chess_line()?;
+                let start = parse_fen(&record.initial_fen)?.position;
+                let moves: Vec<&str> = record.moves.iter().map(String::as_str).collect();
+                Ok(uci::write_move_list(&uci::convert_flavor(
+                    &start, &moves, flavor,
+                )?))
+            }
+            "position" => {
+                let record = self.chess_line()?;
+                let flavor = if self.variant == "chess960" {
+                    CastlingMode::Chess960
+                } else {
+                    CastlingMode::Standard
+                };
+                uci::export_position_command(&record, flavor)
+            }
             "svg" => Ok(crate::svg::render(&self.scene())),
             "ascii" => Ok(crate::ascii::render(&self.scene())),
             other => anyhow::bail!("unknown export format: {other}"),
         }
     }
 
+    /// The line as PGN, with the tags a reader needs to replay it: the variant
+    /// when it is not standard chess, and the start when it is not the usual one.
     pub fn to_pgn(&self) -> String {
         let sans = self.san_moves();
+        let start = self.history[0].record().initial_fen.clone();
         let mut out = String::new();
         out.push_str("[Event \"BrickChess\"]\n[Site \"?\"]\n[Date \"????.??.??\"]\n");
         out.push_str("[White \"?\"]\n[Black \"?\"]\n");
@@ -447,17 +523,56 @@ impl Widget {
                 _ => "*".to_owned(),
             })
             .unwrap_or_else(|| "*".to_owned());
-        out.push_str(&format!("[Result \"{}\"]\n\n", result));
+        out.push_str(&format!("[Result \"{}\"]\n", result));
+        match self.variant.as_str() {
+            "standard" | "chess" => {}
+            "chess960" => out.push_str("[Variant \"Chess960\"]\n"),
+            other => out.push_str(&format!("[Variant \"{other}\"]\n")),
+        }
+        if start != START_FEN {
+            out.push_str(&format!("[SetUp \"1\"]\n[FEN \"{start}\"]\n"));
+        }
+        out.push('\n');
+        let mut fields = start.split_whitespace().skip(1);
+        let mut white = fields.next() != Some("b");
+        let mut number: u32 = fields.nth(3).and_then(|n| n.parse().ok()).unwrap_or(1);
         for (i, san) in sans.iter().enumerate() {
-            if i % 2 == 0 {
-                out.push_str(&format!("{}. ", i / 2 + 1));
+            if white {
+                out.push_str(&format!("{number}. "));
+            } else if i == 0 {
+                out.push_str(&format!("{number}... "));
             }
             out.push_str(san);
             out.push(' ');
+            if !white {
+                number += 1;
+            }
+            white = !white;
         }
         out.push_str(&result);
         out.push('\n');
         out
+    }
+
+    /// Whether the notation crate can write this board's game: standard chess
+    /// and Chess960. The other variants have FEN and PGN only.
+    pub fn notation_formats(&self) -> bool {
+        matches!(self.variant.as_str(), "standard" | "chess" | "chess960")
+    }
+
+    fn chess_position(&self) -> Result<knightlm_notation::fen::FenPosition> {
+        anyhow::ensure!(
+            self.notation_formats(),
+            "not written for {}: copy FEN or PGN",
+            self.variant
+        );
+        parse_fen(&self.fen())
+    }
+
+    /// The whole line, as a record the notation crate writes.
+    fn chess_line(&self) -> Result<GameRecord> {
+        self.chess_position()?;
+        Ok(self.history.last().expect("non-empty").record().clone())
     }
 
     pub fn scene(&self) -> Scene {
@@ -472,16 +587,93 @@ fn err(code: &str, detail: impl Into<String>) -> Vec<Event> {
     }]
 }
 
+/// Whether a PGN carries more than its main line: variations, comments or
+/// NAGs, which a board line cannot hold. False for text that does not read.
+pub fn pgn_is_annotated(text: &str) -> bool {
+    fn annotated(nodes: &[pgn::PgnNode]) -> bool {
+        nodes.iter().any(|node| {
+            !node.nags.is_empty()
+                || node.pre_comment.is_some()
+                || node.post_comment.is_some()
+                || !node.variations.is_empty()
+        })
+    }
+    matches!(detect(text.as_bytes()), Format::Pgn | Format::San)
+        && pgn::parse(text).is_ok_and(|game| annotated(&game.movetext))
+}
+
 fn load_pgn_states(text: &str) -> Result<Vec<GameState>> {
     let game = pgn::parse(text).context("parse PGN")?;
-    let record = reader::to_game_record(&game, "brick-chess", "pgn")?;
+    let record = reader::to_game_record(&game, "brick-chess", "pgn").map_err(|e| {
+        // Name the first move that does not play, by replaying ever longer
+        // beginnings of the line: the reader's error does not say which.
+        let failing = (1..=game.movetext.len()).find(|&n| {
+            let mut head = game.clone();
+            head.movetext.truncate(n);
+            reader::to_game_record(&head, "brick-chess", "pgn").is_err()
+        });
+        match failing {
+            Some(n) => anyhow::anyhow!("ply {n} ({}): {e:#}", game.movetext[n - 1].san),
+            None => e,
+        }
+    })?;
+    record_states(&record)
+}
+
+/// Every position of a record's line, from its start.
+fn record_states(record: &GameRecord) -> Result<Vec<GameState>> {
     let mut initial = record.clone();
     initial.moves.clear();
     let mut states = vec![GameState::replay(&initial)?];
     let mut current = GameState::replay(&initial)?;
-    for mv in &record.moves {
-        current.play(mv)?;
+    for (ply, mv) in record.moves.iter().enumerate() {
+        current
+            .play(mv)
+            .with_context(|| format!("ply {}: {mv}", ply + 1))?;
         states.push(current.clone());
     }
     Ok(states)
+}
+
+/// A UCI move list, played from the standard start in either castling spelling.
+fn uci_moves_record(text: &str) -> Result<GameRecord> {
+    let moves = uci::parse_move_list(&shakmaty::Chess::default(), text, CastlingMode::Standard)?;
+    Ok(GameRecord {
+        schema_version: SCHEMA_VERSION,
+        game_id: "brick-chess".into(),
+        source: "uci".into(),
+        initial_fen: START_FEN.into(),
+        history_complete: true,
+        moves,
+        variant: "standard".into(),
+    })
+}
+
+/// A UCI `position` command: its start and moves, Chess960 when its FEN is.
+fn position_record(text: &str) -> Result<GameRecord> {
+    let mut record =
+        uci::import_position_command(text.trim(), "brick-chess", CastlingMode::Chess960)?;
+    if record.variant == "standard" {
+        let start = parse_fen(&record.initial_fen)?.position;
+        let moves: Vec<&str> = record.moves.iter().map(String::as_str).collect();
+        record.moves = uci::convert_flavor(&start, &moves, CastlingMode::Standard)?;
+    }
+    Ok(record)
+}
+
+/// The six-field FEN of an EPD line's position (its operations are dropped).
+fn epd_fen(text: &str) -> Result<String> {
+    let record = epd::parse_epd(text)?;
+    Ok(write_fen(&record.position, CastlingStyle::XFen))
+}
+
+fn format_name(format: Format) -> &'static str {
+    match format {
+        Format::San => "SAN",
+        Format::Pgn => "PGN",
+        Format::Fen => "FEN",
+        Format::Epd => "EPD",
+        Format::UciPosition => "UCI position",
+        Format::UciMoves => "UCI moves",
+    }
 }
