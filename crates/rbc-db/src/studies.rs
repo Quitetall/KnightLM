@@ -165,7 +165,9 @@ fn insert_study_board(
         &board.start_fen,
         &board.content_json,
     )?;
-    // insert_board stores every board as standard chess.
+    // insert_board reads the variant from the start position alone; an imported
+    // bundle can name another (a Chess960 game from the standard arrangement),
+    // and the bundle's word is kept.
     if stored.variant != board.variant {
         tx.execute(
             "UPDATE boards SET variant = ?1 WHERE id = ?2",
