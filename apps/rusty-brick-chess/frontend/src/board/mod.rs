@@ -1202,6 +1202,7 @@ pub fn Board(
                     view! {
                         <button
                             class=if active { "pocket-piece active" } else { "pocket-piece" }
+                            data-piece=letter.to_string()
                             title=crate::i18n::tf(&lang(), "board.drop", &[("piece", piece_label(&lang(), kind, color).to_owned())])
                             on:click=move |_| {
                                 if active {
