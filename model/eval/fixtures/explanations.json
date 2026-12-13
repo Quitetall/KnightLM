@@ -1,5 +1,5 @@
 {
-  "note": "Explanations for the six rows of worked-corpus; `row` indexes that file. `expect` maps a claim type to [checkable, failed]; unlisted types must be [0, 0]. `planted` names the claim type a deliberate error targets.",
+  "note": "Explanations for the six rows of worked-corpus; `row` indexes that file; an item with `fen` instead is checked on that position, with legal moves from the checker's own generator. `expect` maps a claim type to [checkable, failed]; unlisted types must be [0, 0]. `planted` names the claim type a deliberate error targets.",
   "items": [
     {"name": "true-claims", "row": 0, "move": "g4h5", "planted": null,
      "text": "White plays gxh5, capturing the pawn on h5. The knight on g5 eyes f7, so Nxf7 is possible, and so is Bxg6.",
@@ -54,6 +54,17 @@
      "expect": {}},
     {"name": "castling-and-promotion-forms", "row": 5, "move": "f4g5", "planted": null,
      "text": "O-O is legal here, but O-O-O is also legal.",
-     "expect": {"move_legal": [2, 0]}}
+     "expect": {"move_legal": [2, 0]}},
+    {"name": "true-relations", "fen": "rnbqk2r/pppp1ppp/5n2/4p3/1b2P3/2NP4/PPP2PPP/R1BQKBNR w KQkq - 1 4", "move": null, "planted": null, "text": "The bishop on b4 attacks the knight on c3. The pawn on b2 defends the knight on c3. The knight on c3 is pinned to its king by the bishop on b4. The pawn on e5 is undefended. The knight on f6 attacks the pawn on e4.", "expect": {"piece_on_square": [9, 0], "attack": [2, 0], "defend": [1, 0], "pin": [1, 0], "loose_piece": [1, 0]}},
+    {"name": "true-line-context", "fen": "rnbqk2r/pppp1ppp/5n2/4p3/1b2P3/2NP4/PPP2PPP/R1BQKBNR w KQkq - 1 4", "move": null, "planted": null, "text": "Line: Bd2 O-O Nf3 d5. After Bd2, the bishop on d2 defends the knight on c3. At the end of the line, material is level.", "expect": {"piece_on_square": [2, 0], "material": [1, 0], "defend": [1, 0], "line_legal": [1, 0]}},
+    {"name": "planted-attack", "fen": "rnbqk2r/pppp1ppp/5n2/4p3/1b2P3/2NP4/PPP2PPP/R1BQKBNR w KQkq - 1 4", "move": null, "planted": "attack", "text": "The bishop on b4 attacks the pawn on e4.", "expect": {"piece_on_square": [2, 0], "attack": [1, 1]}},
+    {"name": "planted-attack-own-piece", "fen": "rnbqk2r/pppp1ppp/5n2/4p3/1b2P3/2NP4/PPP2PPP/R1BQKBNR w KQkq - 1 4", "move": null, "planted": "attack", "text": "The knight on f6 attacks the pawn on d7.", "expect": {"piece_on_square": [2, 0], "attack": [1, 1]}},
+    {"name": "planted-defend", "fen": "rnbqk2r/pppp1ppp/5n2/4p3/1b2P3/2NP4/PPP2PPP/R1BQKBNR w KQkq - 1 4", "move": null, "planted": "defend", "text": "The queen on d1 defends the pawn on e4.", "expect": {"piece_on_square": [2, 0], "defend": [1, 1]}},
+    {"name": "planted-pin", "fen": "rnbqk2r/pppp1ppp/5n2/4p3/1b2P3/2NP4/PPP2PPP/R1BQKBNR w KQkq - 1 4", "move": null, "planted": "pin", "text": "The knight on f6 is pinned.", "expect": {"piece_on_square": [1, 0], "pin": [1, 1]}},
+    {"name": "planted-pin-wrong-pinner", "fen": "rnbqk2r/pppp1ppp/5n2/4p3/1b2P3/2NP4/PPP2PPP/R1BQKBNR w KQkq - 1 4", "move": null, "planted": "pin", "text": "The knight on c3 is pinned by the queen on d8.", "expect": {"piece_on_square": [2, 0], "pin": [1, 1]}},
+    {"name": "planted-loose-piece", "fen": "rnbqk2r/pppp1ppp/5n2/4p3/1b2P3/2NP4/PPP2PPP/R1BQKBNR w KQkq - 1 4", "move": null, "planted": "loose_piece", "text": "The pawn on e5 is hanging.", "expect": {"piece_on_square": [1, 0], "loose_piece": [1, 1]}},
+    {"name": "planted-line-legal", "fen": "rnbqk2r/pppp1ppp/5n2/4p3/1b2P3/2NP4/PPP2PPP/R1BQKBNR w KQkq - 1 4", "move": null, "planted": "line_legal", "text": "Line: Bd2 O-O Nxe5.", "expect": {"line_legal": [1, 1]}},
+    {"name": "planted-line-check", "fen": "rnbqk2r/pppp1ppp/5n2/4p3/1b2P3/2NP4/PPP2PPP/R1BQKBNR w KQkq - 1 4", "move": null, "planted": "line_legal", "text": "Line: Bd2+ O-O.", "expect": {"line_legal": [1, 1]}},
+    {"name": "planted-after-in-line", "fen": "rnbqk2r/pppp1ppp/5n2/4p3/1b2P3/2NP4/PPP2PPP/R1BQKBNR w KQkq - 1 4", "move": null, "planted": "defend", "text": "Line: Bd2 O-O. After O-O, the rook on f8 defends the knight on f6. After Bd2, the bishop on c1 defends the knight on c3.", "expect": {"piece_on_square": [4, 1], "defend": [2, 2], "line_legal": [1, 0]}}
   ]
 }

@@ -230,6 +230,17 @@ installed).
 | `move_check` | `Qh5+`, "this gives check" | the move does not give check |
 | `capture_target` | "captures the bishop on h5" | an enemy piece of that kind is not there |
 | `material` | "White has two rooks", "Black is up a pawn", "material is equal" | the count or point lead differs (P1 N3 B3 R5 Q9) |
+| `attack` | "the bishop on g5 attacks the knight on f6" | that piece does not reach an enemy piece of that kind there |
+| `defend` | "the pawn on b2 defends the knight on c3" | that piece does not reach a piece of its own side there |
+| `pin` | "the knight on c3 is pinned to its king by the bishop on b4" | nothing (or not that piece) pins it to its king; pins to other pieces are not checked |
+| `loose_piece` | "the pawn on e5 is hanging / undefended / defended" | hanging: attacked and undefended; undefended: no defender; defended: one or more |
+| `line_legal` | "Line: Nxe5 dxe5 Qxd8+ Kxd8." | a move is not legal (or is ambiguous) in turn, captures nothing under `x`, or misses its `+`/`#` |
+
+Attacks and defences are geometric, as in `knightlm position-facts`: a pinned piece still
+attacks. After a `Line:` sentence holds, "After <a move of that line>, ..." is checked on the board
+after that move, and "At the end of the line, ..." on the board after its last move (squares,
+material, attacks, defences, pins, loose pieces). The board's own move generator, used for lines,
+is cross-checked against python-chess along random games.
 
 The axis reports, per claim type, `checkable` and `failed` counts, the number of
 explanations with a failed claim, the number with no checkable claim at all
@@ -246,7 +257,8 @@ Limits, stated so they are not read as more than they are:
   an ellipsis is a later-ply or hypothetical sentence: its claims are counted as
   `later_ply_or_hypothetical`, not as true or false. That also hides a wrong move
   inside such a sentence.
-- `#` is checked as check only (`mate_not_verified` is counted). A "gives
+- `#` is checked as check only (`mate_not_verified` is counted), except inside a
+  `Line:`, where mate is checked. A "gives
   check" sentence with no named move is attributed to the move the model
   committed to in raw mode, or counted `check_without_named_move`.
 - Pawn pushes are recognized as a move only after "play(s/ed)" or "push(es/ed)";
