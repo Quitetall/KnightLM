@@ -197,7 +197,7 @@ pub fn database(ctx: AppState) -> impl IntoView {
                     {move || i18n::t(&language.get(), "db.elo")}
                     <input
                         type="number"
-                        placeholder="min"
+                        placeholder=move || i18n::t(&language.get(), "db.elo_min")
                         min="0"
                         max="4000"
                         prop:value=move || filter_elo_min.get()
@@ -205,7 +205,7 @@ pub fn database(ctx: AppState) -> impl IntoView {
                     />
                     <input
                         type="number"
-                        placeholder="max"
+                        placeholder=move || i18n::t(&language.get(), "db.elo_max")
                         min="0"
                         max="4000"
                         prop:value=move || filter_elo_max.get()

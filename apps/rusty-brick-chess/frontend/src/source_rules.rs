@@ -321,3 +321,235 @@ mod tests {
         .collect();
     assert_eq!(lines, [8, 13, 17]);
 }
+
+/// Names that read the same in every language: brands and key names. A
+/// literal whose every word is one of these, or an acronym, is not English.
+const UNTRANSLATED_WORDS: &[&str] = &[
+    "BrickChess",
+    "Chess960",
+    "Ctrl",
+    "Alt",
+    "Shift",
+    "Tab",
+    "Esc",
+    "KnightLM",
+    "LAMU",
+    "Lichess",
+    "MCP",
+    "Ollama",
+    "RustyBrickChess",
+    "Stockfish",
+    "Syzygy",
+];
+
+/// Whole literals that are names, not prose: PGN tags, UCI options, sound
+/// themes and sample input. Each is listed whole, so the English word inside
+/// one ("White", "Hash") is still caught anywhere else.
+const UNTRANSLATED_LITERALS: &[&str] = &[
+    // PGN tags
+    "Event",
+    "Site",
+    "Date",
+    "Round",
+    "White",
+    "Black",
+    "Result",
+    "WhiteElo",
+    "BlackElo",
+    "TimeControl",
+    "Variant",
+    "SetUp",
+    // UCI options
+    "Hash",
+    "Threads",
+    "MultiPV",
+    "Skill Level",
+    "UCI_Elo",
+    "SyzygyPath",
+    // A site, a sound theme and sample input in the reader's own notation
+    "Chess.com",
+    "Piano",
+    "1. e4 e5 2. Nf3 (2. Bc4 Nf6) …",
+    "PuzzleId,FEN,Moves,Rating,…",
+];
+
+/// The string literals of Rust `source`: (byte offset of the opening quote,
+/// offset after the closing one, contents). Comments and char literals are
+/// skipped, so a quote in either starts nothing.
+fn string_literals(source: &str) -> Vec<(usize, usize, &str)> {
+    let bytes = source.as_bytes();
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let rest = &source[at..];
+        if rest.starts_with("//") {
+            at += rest.find('\n').unwrap_or(rest.len());
+        } else if rest.starts_with("/*") {
+            at += rest.find("*/").map_or(rest.len(), |end| end + 2);
+        } else if rest.starts_with('r')
+            && (at == 0 || !bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'b')
+            && rest[1..].trim_start_matches('#').starts_with('"')
+        {
+            let hashes = rest[1..].len() - rest[1..].trim_start_matches('#').len();
+            let open = at + 2 + hashes;
+            let close = format!("\"{}", "#".repeat(hashes));
+            let end = source[open..].find(&close).map_or(source.len(), |n| open + n);
+            found.push((at, end + close.len(), &source[open..end]));
+            at = end + close.len();
+        } else if rest.starts_with('\'') {
+            // A char literal ('"', '\'', '\u{2014}'); otherwise a lifetime.
+            let body = &rest[1..];
+            // The length between the quotes; an escape's first character may
+            // itself be a quote.
+            let len = if let Some(escaped) = body.strip_prefix('\\') {
+                let first = escaped.chars().next().map_or(0, char::len_utf8);
+                escaped[first..].find('\'').map(|n| 1 + first + n)
+            } else {
+                body.chars()
+                    .next()
+                    .filter(|c| body[c.len_utf8()..].starts_with('\''))
+                    .map(char::len_utf8)
+            };
+            at += len.map_or(1, |n| n + 2);
+        } else if rest.starts_with('"') {
+            let mut end = at + 1;
+            while end < bytes.len() && bytes[end] != b'"' {
+                end += if bytes[end] == b'\\' { 2 } else { 1 };
+            }
+            found.push((at, end + 1, &source[at + 1..end]));
+            at = end + 1;
+        } else {
+            at += rest.chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    found
+}
+
+/// Whether a literal shown to a person is English that the i18n table should
+/// hold. `attribute` is an aria-label, title or placeholder, which is never an
+/// identifier, so a bare lowercase word there counts.
+fn reads_as_english(text: &str, attribute: bool) -> bool {
+    if UNTRANSLATED_LITERALS.contains(&text) {
+        return false;
+    }
+    // `{name}` is a value put in at run time, not a word.
+    let mut words_only = String::new();
+    let mut depth = 0;
+    for c in text.chars() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            _ if depth == 0 => words_only.push(c),
+            _ => {}
+        }
+    }
+    let identifier = !text.contains(char::is_whitespace)
+        && (!attribute || text.contains(['/', ':', '.']));
+    words_only
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|word| word.chars().filter(char::is_ascii_alphabetic).count() >= 2)
+        .any(|word| {
+            let acronym = !word.contains(|c: char| c.is_ascii_lowercase());
+            let lowercase = !word.contains(|c: char| c.is_ascii_uppercase());
+            !(acronym || UNTRANSLATED_WORDS.contains(&word) || (identifier && lowercase))
+        })
+}
+
+/// The English a person would see in `source`, as (line, what, literal): a
+/// text node in `view!`, a `.set("…")` (a message or status), or an
+/// aria-label, title or placeholder written as a literal. A test module at
+/// the end of the file is not read.
+fn english_literals(source: &str) -> Vec<(usize, &'static str, &str)> {
+    let source = source
+        .find("\n#[cfg(test)]\nmod ")
+        .map_or(source, |end| &source[..end]);
+    let mut found = Vec::new();
+    for (start, end, text) in string_literals(source) {
+        let before = source[..start].trim_end();
+        let after = source[end..].trim_start();
+        let attribute = before.strip_suffix('=').is_some_and(|name| {
+            let name = name.trim_end();
+            ["aria-label", " title", "placeholder"]
+                .iter()
+                .any(|attr| name.ends_with(attr))
+        });
+        let set = before.ends_with(".set(")
+            || before
+                .strip_suffix("format!(")
+                .is_some_and(|b| b.trim_end().ends_with(".set("));
+        let text_node = (before.ends_with('>') && !before.ends_with("=>") && !before.ends_with("->"))
+            || after.starts_with('<');
+        let what = if attribute {
+            "attribute"
+        } else if set {
+            "set"
+        } else if text_node {
+            "text"
+        } else {
+            continue;
+        };
+        if reads_as_english(text, attribute) {
+            found.push((source[..start].matches('\n').count() + 1, what, text));
+        }
+    }
+    found
+}
+
+/// A person reads the app in their language, so everything views, handlers
+/// and the board show goes through i18n. A literal written straight into the
+/// page shows English to everyone.
+#[test]
+fn user_visible_text_comes_from_i18n() {
+    let mut files = Vec::new();
+    for dir in ["views", "handlers", "board"] {
+        rust_sources(&root().join("src").join(dir), &mut files);
+    }
+    let mut offenders = Vec::new();
+    for path in files {
+        let text = std::fs::read_to_string(&path).expect("read source");
+        for (n, what, literal) in english_literals(&text) {
+            offenders.push(format!("{}:{n}: {what} {literal:?}", path.display()));
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "move these to i18n.rs (en and es), or list a name that is the same in every language in UNTRANSLATED_WORDS:\n{}",
+        offenders.join("\n")
+    );
+}
+
+#[test]
+fn the_english_literal_rule_finds_each_kind_and_passes_names() {
+    let planted = r##"
+fn page(status: RwSignal<String>) -> impl IntoView {
+    status.set("Saved the game".into());
+    status.set(format!("Loaded {count} games"));
+    status.set("custom".into());
+    let quotes = ['"', '\'', '\u{201c}'];
+    let arm = match kind { "a" => "Not a text node", _ => "x" };
+    view! {
+        <p>"Nothing here yet"</p>
+        <button aria-label="close dialog" title="Stockfish" placeholder="max">"KnightLM (LAMU)"</button>
+        <input placeholder="/path/to/stockfish" title=r#"Raw words"#/>
+        <span>"Ctrl W"</span>" · "<b>"White"</b>
+        // "A comment is not shown"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    fn f() { status.set("Only a test".into()); }
+}
+"##;
+    assert_eq!(
+        english_literals(planted),
+        [
+            (3, "set", "Saved the game"),
+            (4, "set", "Loaded {count} games"),
+            (9, "text", "Nothing here yet"),
+            (10, "attribute", "close dialog"),
+            (10, "attribute", "max"),
+            (11, "attribute", "Raw words"),
+        ]
+    );
+}

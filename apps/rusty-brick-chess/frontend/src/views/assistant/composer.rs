@@ -436,7 +436,7 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
                         {format!("{kind}: {label}")}
                         <button
                             class="chip-remove"
-                            aria-label="remove attachment"
+                            aria-label=move || i18n::t(&language.get(), "assistant.remove_attachment")
                             on:click=move |_| attachments.update(|list| {
                                 if index < list.len() { list.remove(index); }
                             })
