@@ -67,15 +67,6 @@ fn board_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Board> {
     })
 }
 
-/// The variant a board plays, read from where it starts: Chess960 when the
-/// start position needs Chess960 castling, standard chess otherwise.
-fn variant_of(start_fen: &str) -> &'static str {
-    match knightlm_core::state::parse_chess(start_fen) {
-        Ok((_, shakmaty::CastlingMode::Chess960)) => "chess960",
-        _ => "standard",
-    }
-}
-
 const BOARD_COLUMNS: &str = "id, parent_kind, parent_id, kind, title, variant, start_fen, \
     revision, mutability, lifecycle, content_json, metadata_json, created, updated";
 
@@ -104,7 +95,7 @@ pub(crate) fn insert_board(
             parent_id,
             kind,
             title,
-            variant_of(start_fen),
+            crate::studies::study_variant(start_fen),
             start_fen,
             content_json
         ],
