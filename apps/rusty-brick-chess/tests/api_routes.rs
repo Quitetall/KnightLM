@@ -150,6 +150,27 @@ async fn engine_and_model_settings_belong_to_the_install() {
     );
 }
 
+/// Settings sends every field on each save. When the install's config does
+/// not read, a save that changes only the look still goes through; one that
+/// changes the engine is refused and leaves the config as it was.
+#[tokio::test]
+async fn a_config_that_does_not_read_blocks_only_an_authority_change() {
+    let state = state();
+    let config = state.data_dir.join("app-config.json");
+    std::fs::write(&config, "not json").unwrap();
+    let (status, mut settings) = call(&state, "GET", "/api/settings", None).await;
+    assert_eq!(status, StatusCode::OK, "{settings}");
+    settings["theme"] = json!("wood");
+    let (status, saved) = call(&state, "PUT", "/api/settings", Some(settings.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["theme"], "wood");
+
+    settings["engine_path"] = json!("/opt/engine");
+    let (status, _) = call(&state, "PUT", "/api/settings", Some(settings)).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), "not json");
+}
+
 /// The settings page sends null for a setting it leaves alone and "" for one
 /// the person cleared.
 #[tokio::test]

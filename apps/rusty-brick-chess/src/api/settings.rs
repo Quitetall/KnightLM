@@ -174,23 +174,23 @@ pub async fn put_settings(
     .into_iter()
     .filter_map(|(key, value)| Some((key, value?)))
     .collect();
-    let (authority, changes): (Vec<_>, Vec<_>) = changes
+    let (mut authority, changes): (Vec<_>, Vec<_>) = changes
         .into_iter()
         .partition(|(key, _)| crate::app_config::AUTHORITY_SETTINGS.contains(key));
-    let data_dir = state.data_dir.clone();
-    blocking(move || {
-        crate::app_config::update(&data_dir, |config| {
-            for (key, value) in authority {
-                // An emptied field unsets the setting, as it does in the database.
-                if value.is_empty() {
-                    config.settings.remove(key);
-                } else {
-                    config.settings.insert(key.to_owned(), value);
-                }
-            }
-        })
-    })
-    .await??;
+    // Settings sends every field on each save; one already in force is no
+    // change, so a config that does not read blocks only a real change to an
+    // engine or the model server, not a theme or a sound.
+    let current = effective(&state).await?;
+    authority.retain(|(key, value)| {
+        let in_force = match *key {
+            "engine_path" => current.engine_path.clone(),
+            "model_url" => current.model_url.clone(),
+            "variant_engine_path" => current.variant_engine_path.clone(),
+            "engines" => serde_json::to_string(&current.engines).ok(),
+            _ => None,
+        };
+        *value != in_force.unwrap_or_default()
+    });
     state
         .with_db(move |db| {
             let changes: Vec<_> = changes
@@ -200,5 +200,21 @@ pub async fn put_settings(
             db.set_settings(&changes)
         })
         .await?;
+    if !authority.is_empty() {
+        let data_dir = state.data_dir.clone();
+        blocking(move || {
+            crate::app_config::update(&data_dir, |config| {
+                for (key, value) in authority {
+                    // An emptied field unsets the setting, as it does in the database.
+                    if value.is_empty() {
+                        config.settings.remove(key);
+                    } else {
+                        config.settings.insert(key.to_owned(), value);
+                    }
+                }
+            })
+        })
+        .await??;
+    }
     Ok(Json(effective(&state).await?))
 }
