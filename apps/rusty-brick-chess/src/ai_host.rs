@@ -4,14 +4,21 @@
 //! writing boards and studies goes to [`BoardWriteHost`] (revision-checked,
 //! mutability-checked), and everything else goes to [`ReadHost`] (position,
 //! engine, sources). The agent loop only ever sees one [`ToolHost`].
+//!
+//! The sources are the app's own: the opening explorer the Openings page
+//! reads, the Library's games, and the Syzygy tables Settings points at.
 
 use rbc_ai::agent::ToolHost;
 use rbc_ai::approval::{ApprovalStore, Changeset};
 use rbc_ai::board::{BoardContent, BoardWriteHost};
 use rbc_ai::policy::Origin;
 use rbc_ai::protocol::{ToolCall, ToolResult};
-use rbc_ai::reads::{Engine, EngineLine, ReadHost};
+use rbc_ai::reads::{
+    Engine, EngineLine, GameSample, Games, OpeningMove, Openings, ReadHost, Tablebase,
+    TablebaseEntry,
+};
 use rbc_db::Db;
+use shakmaty::{CastlingMode, Chess, Position, fen::Fen, san::SanPlus};
 
 /// A host over the repository, with an engine when one is configured.
 pub(crate) struct SessionHost<'a> {
@@ -32,10 +39,22 @@ impl<'a> SessionHost<'a> {
         session_id: impl Into<String>,
         origin: Origin,
     ) -> Self {
-        let reads = match engine {
-            Some(engine) => ReadHost::new(db).with_engine(engine),
-            None => ReadHost::new(db),
-        };
+        let mut reads = ReadHost::new(db)
+            .with_openings(AppOpenings { db })
+            .with_games(AppGames { db });
+        if let Some(engine) = engine {
+            reads = reads.with_engine(engine);
+        }
+        // Offered only when Settings names the tables: without them every
+        // probe would be a refusal.
+        if let Some(path) = db
+            .setting("syzygy_path")
+            .ok()
+            .flatten()
+            .filter(|path| !path.trim().is_empty())
+        {
+            reads = reads.with_tablebase(AppTablebase { path });
+        }
         Self {
             db,
             board: BoardWriteHost::new(db, actor),
@@ -65,9 +84,10 @@ impl ToolHost for SessionHost<'_> {
 
     /// Queue the write for a person instead of performing it.
     ///
-    /// The changeset shows the board as it stands and the call that wants to
-    /// change it. It does not yet show the *result* of the write: computing
-    /// that needs a dry run of each tool, which lands with the approval UI.
+    /// The changeset shows the board as it stands and as the write would leave
+    /// it, worked out by the code the write runs, so the card says in words
+    /// what would change. A write that is not a board edit, or one whose
+    /// preview cannot be built, shows the call that was asked for instead.
     fn request_approval(
         &mut self,
         call: &ToolCall,
@@ -88,24 +108,14 @@ impl ToolHost for SessionHost<'_> {
             ),
             _ => (String::new(), 0, BoardContent::default(), String::new()),
         };
-        // Show the board as it would be where that is cheap to compute; a
-        // preview that cannot be built falls back to the current board rather
-        // than guessing.
-        let after = match call.name.as_str() {
-            "play_move" => call
-                .arguments
-                .get("move")
-                .and_then(|mv| mv.as_str())
-                .and_then(|text| before.with_move(&start_fen, text).ok()),
-            _ => None,
-        }
-        .unwrap_or_else(|| before.clone());
+        let after = before.after_call(&start_fen, call).ok();
+        let previewed = after.is_some();
+        let after = after.unwrap_or_else(|| before.clone());
         let mut changeset =
             Changeset::for_board(&board_id, title, revision, call.name.clone(), before, after)
                 .with_arguments(call.arguments.clone());
-        changeset.summary = summary;
-        if changeset.notes == ["no visible change"] {
-            // Nothing to diff; say what was asked instead.
+        if !previewed || changeset.notes == ["no visible change"] {
+            changeset.summary = summary;
             changeset.notes = vec![format!(
                 "requested {} {}",
                 call.name,
@@ -184,6 +194,186 @@ impl Engine for LocalEngine {
     }
 }
 
+/// The configured engine, started for each analysis in one of the server's
+/// engine slots and quit before the slot is given back, so an agent that
+/// analyses now and then holds no engine in between.
+pub(crate) struct SlotEngine {
+    /// The settings in force, or why they could not be read.
+    settings: Result<rbc_wire::Settings, String>,
+    name: std::cell::RefCell<String>,
+}
+
+impl SlotEngine {
+    pub fn new(settings: Result<rbc_wire::Settings, String>) -> Self {
+        Self {
+            settings,
+            name: Default::default(),
+        }
+    }
+}
+
+impl Engine for SlotEngine {
+    fn analyse(&self, fen: &str, depth: u32) -> Result<EngineLine, String> {
+        let settings = self.settings.as_ref().map_err(Clone::clone)?;
+        let (path, options) = crate::api::engine_for(settings, fen, "standard", None).map_err(
+            |error| match error {
+                crate::api::ApiError::BadRequest(message) => message,
+                crate::api::ApiError::Unavailable(message) => message.to_owned(),
+                other => format!("{other:?}"),
+            },
+        )?;
+        // Called on a blocking thread, where waiting for a slot is allowed.
+        let _slot = tokio::runtime::Handle::current()
+            .block_on(crate::api::ENGINES.acquire())
+            .map_err(|error| error.to_string())?;
+        let engine = LocalEngine::spawn(&path, options)
+            .map_err(|error| format!("the engine could not start: {error:#}"))?;
+        *self.name.borrow_mut() = engine.fingerprint();
+        engine.analyse(fen, depth)
+    }
+
+    fn fingerprint(&self) -> String {
+        self.name.borrow().clone()
+    }
+}
+
+/// The opening explorer the Openings page reads: the stored games, or the
+/// Lichess explorer through the same cache.
+struct AppOpenings<'a> {
+    db: &'a Db,
+}
+
+impl Openings for AppOpenings<'_> {
+    fn explore(&self, fen: &str, source: &str) -> Result<Vec<OpeningMove>, String> {
+        let explorer = match source {
+            "lichess" | "masters" => lichess_explorer(self.db, fen, source)?,
+            _ => self.db.explore(fen).map_err(|error| error.to_string())?,
+        };
+        Ok(explorer
+            .continuations
+            .into_iter()
+            .map(|row| OpeningMove {
+                san: row.san,
+                games: row.games.max(0) as u64,
+                white_wins: row.white.max(0) as u64,
+                draws: row.draw.max(0) as u64,
+                black_wins: row.black.max(0) as u64,
+            })
+            .collect())
+    }
+}
+
+/// The Lichess explorer's answer, from the cache the app fills, else fetched
+/// with the person's Lichess token and cached.
+fn lichess_explorer(db: &Db, fen: &str, source: &str) -> Result<rbc_db::Explorer, String> {
+    let cached = db.cached_explorer(source, fen).ok().flatten();
+    if let Some(explorer) = cached
+        .as_deref()
+        .and_then(crate::api::parse_lichess_explorer)
+    {
+        return Ok(explorer);
+    }
+    let token = db
+        .settings()
+        .ok()
+        .and_then(|settings| crate::accounts::resolve_lichess_token(&settings));
+    let body = crate::api::fetch_lichess_explorer(fen, source, token.as_deref())
+        .map_err(|error| format!("the Lichess explorer did not answer: {error}"))?;
+    let _ = db.cache_explorer(source, fen, &body);
+    crate::api::parse_lichess_explorer(&body)
+        .ok_or_else(|| "the Lichess explorer's answer could not be read".to_string())
+}
+
+/// How many games a search answers with.
+const GAME_SAMPLES: usize = 10;
+
+/// The Library's games: a FEN finds the games that reached it, anything else
+/// is a player's name.
+struct AppGames<'a> {
+    db: &'a Db,
+}
+
+impl Games for AppGames<'_> {
+    fn search(&self, query: &str) -> Result<Vec<GameSample>, String> {
+        let query = query.trim();
+        let games = if Fen::from_ascii(query.as_bytes()).is_ok() {
+            self.db.search_position(query)
+        } else {
+            self.db
+                .query(&rbc_db::GameQuery {
+                    player: Some(query.to_owned()),
+                    limit: Some(GAME_SAMPLES as u32),
+                    ..Default::default()
+                })
+                .map(|found| found.games)
+        }
+        .map_err(|error| error.to_string())?;
+        Ok(games
+            .into_iter()
+            .take(GAME_SAMPLES)
+            .map(|game| GameSample {
+                id: game.id.to_string(),
+                year: game
+                    .date
+                    .as_deref()
+                    .and_then(|date| date.get(..4))
+                    .and_then(|year| year.parse().ok()),
+                white: game.white,
+                black: game.black,
+                result: game.result,
+                moves: game.moves,
+            })
+            .collect())
+    }
+}
+
+/// The Syzygy tables at the path Settings names.
+struct AppTablebase {
+    path: String,
+}
+
+impl Tablebase for AppTablebase {
+    fn probe(&self, fen: &str) -> Result<TablebaseEntry, String> {
+        use shakmaty_syzygy::{SyzygyError, Wdl};
+        let position: Chess = Fen::from_ascii(fen.as_bytes())
+            .ok()
+            .and_then(|fen| fen.into_position(CastlingMode::Standard).ok())
+            .ok_or("tablebases cover standard chess positions only")?;
+        if position.board().occupied().count() > 7 {
+            return Err("tablebases cover positions of at most 7 pieces".into());
+        }
+        let mut tables = shakmaty_syzygy::Tablebase::<Chess>::new();
+        tables
+            .add_directory(&self.path)
+            .map_err(|_| "the syzygy path could not be read".to_string())?;
+        let refused = |error: SyzygyError| match error {
+            // With no tables loaded every position has too many pieces.
+            SyzygyError::MissingTable { .. } | SyzygyError::TooManyPieces => {
+                "no tablebase file on the syzygy path covers this position".to_string()
+            }
+            SyzygyError::Castling => {
+                "tablebases do not cover positions where castling is still possible".to_string()
+            }
+            other => other.to_string(),
+        };
+        let outcome = match tables.probe_wdl_after_zeroing(&position).map_err(refused)? {
+            Wdl::Win => "win",
+            Wdl::CursedWin => "cursed-win",
+            Wdl::Draw => "draw",
+            Wdl::BlessedLoss => "blessed-loss",
+            Wdl::Loss => "loss",
+        };
+        let dtz = tables.probe_dtz(&position).map_err(refused)?;
+        let best = tables.best_move(&position).map_err(refused)?;
+        Ok(TablebaseEntry {
+            outcome: outcome.to_owned(),
+            dtz: Some(dtz.ignore_rounding().0.unsigned_abs()),
+            dtm: None,
+            best_move: best.map(|(mv, _)| SanPlus::from_move(position.clone(), mv).to_string()),
+        })
+    }
+}
+
 impl<'a> SessionHost<'a> {
     /// Report one approval's state, for a client polling after
     /// `approval_required`.
@@ -195,20 +385,27 @@ impl<'a> SessionHost<'a> {
                 "approval_status needs an approval_id",
             );
         };
-        match self.approvals.get(id) {
-            Ok(Some(request)) => {
+        match self.approvals.current(id, now_ms()) {
+            Ok(Some((request, result))) => {
                 let status = request.status.as_str();
-                rbc_ai::result::ok(
-                    call,
-                    format!("approval {status}"),
-                    serde_json::json!({
-                        "approval_id": request.id,
-                        "status": status,
-                        "tool": request.tool,
-                        "changeset_summary": request.changeset_summary,
-                        "revision": null,
-                    }),
-                )
+                let mut data = serde_json::json!({
+                    "approval_id": request.id,
+                    "status": status,
+                    "tool": request.tool,
+                    "changeset_summary": request.changeset_summary,
+                    "revision": result.as_ref().and_then(|result| result.revision),
+                });
+                // Approving replays the write, which can still be refused: a
+                // board that moved, a move no longer legal, a locked board.
+                if let Some(result) = result {
+                    data["applied"] = serde_json::json!(result.ok);
+                    data["summary"] = serde_json::json!(result.summary);
+                    if !result.ok {
+                        data["refusal"] =
+                            serde_json::json!({"code": result.code, "summary": result.summary});
+                    }
+                }
+                rbc_ai::result::ok(call, format!("approval {status}"), data)
             }
             Ok(None) => rbc_ai::result::refused(
                 call,
@@ -245,7 +442,102 @@ mod tests {
                 hidden.push(spec.name.clone());
             }
         }
-        hidden.sort();
-        assert_eq!(hidden, ["opening_explorer", "search_database", "tablebase"]);
+        // Without a syzygy path every probe would be refused, so it is not offered.
+        assert_eq!(hidden, ["tablebase"]);
+        db.set_setting("syzygy_path", "/no/such/tables")
+            .expect("setting");
+        let host = SessionHost::new(&db, "test", None, "test", Origin::InApp);
+        assert!(host.serves("tablebase"));
+    }
+
+    #[test]
+    fn an_approval_card_says_in_words_what_each_board_edit_would_change() {
+        use rbc_ai::agent::ToolHost as _;
+        let db = Db::open_memory().expect("db");
+        let workspace = db.create_workspace("W", "analysis").expect("workspace");
+        let board = db
+            .create_board(
+                "workspace",
+                &workspace.id,
+                "analysis",
+                "B",
+                knightlm_core::state::START_FEN,
+                "",
+            )
+            .expect("board");
+        let mut host = SessionHost::new(&db, "test", None, "test", Origin::Mcp);
+        let mut asked = |tool: &str, mut arguments: serde_json::Value, revision: i64| {
+            arguments["board_id"] = serde_json::json!(board.id);
+            arguments["expected_revision"] = serde_json::json!(revision);
+            let call = ToolCall::new("c1", tool, arguments);
+            let id = host
+                .request_approval(&call, "needs approval".into())
+                .expect("queued")
+                .expect("an id");
+            let request = ApprovalStore::new(&db)
+                .get(&id)
+                .expect("read")
+                .expect("row");
+            let notes = rbc_ai::approval::changeset_of(&request)
+                .expect("changeset")
+                .notes;
+            (request.changeset_summary, notes)
+        };
+        for (tool, arguments, summary) in [
+            (
+                "play_move",
+                serde_json::json!({"move": "e4"}),
+                "play_move: moves 0 -> 1 (e4)",
+            ),
+            (
+                "draw_arrow",
+                serde_json::json!({"from": "e2", "to": "e4"}),
+                "draw_arrow: adds arrow e2-e4",
+            ),
+            (
+                "draw_circle",
+                serde_json::json!({"square": "d5"}),
+                "draw_circle: adds circle d5",
+            ),
+            (
+                "annotate",
+                serde_json::json!({"ply": 0, "nag": "!", "comment": "best by test"}),
+                "annotate: annotates ply 1: ! best by test",
+            ),
+            (
+                "write_note",
+                serde_json::json!({"markdown": "a plan"}),
+                "write_note: rewrites the notes (6 chars): a plan",
+            ),
+        ] {
+            assert_eq!(asked(tool, arguments, 1).0, summary, "{tool}");
+        }
+        // Nothing was written while asking.
+        assert_eq!(db.board(&board.id).unwrap().unwrap().revision, 1);
+
+        let mut writes = BoardWriteHost::new(&db, "test");
+        for (revision, arguments) in [
+            (1, serde_json::json!({"from": "e2", "to": "e4"})),
+            (2, serde_json::json!({"square": "d5"})),
+        ] {
+            let tool = if arguments.get("square").is_some() {
+                "draw_circle"
+            } else {
+                "draw_arrow"
+            };
+            let mut arguments = arguments;
+            arguments["board_id"] = serde_json::json!(board.id);
+            arguments["expected_revision"] = serde_json::json!(revision);
+            assert!(writes.call(&ToolCall::new("w", tool, arguments)).ok);
+        }
+        let (summary, notes) = asked("clear_shapes", serde_json::json!({}), 3);
+        assert_eq!(summary, "clear_shapes: removes arrow e2-e4");
+        assert_eq!(notes, ["removes arrow e2-e4", "removes circle d5"]);
+        let (summary, _) = asked(
+            "draw_arrow",
+            serde_json::json!({"from": "e2", "to": "e4", "color": "red"}),
+            3,
+        );
+        assert_eq!(summary, "draw_arrow: recolours arrow e2-e4");
     }
 }

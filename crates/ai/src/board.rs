@@ -122,6 +122,24 @@ impl BoardContent {
         Ok(next)
     }
 
+    /// The content after `call`, a `play_move` or one of the content edit
+    /// tools, without storing anything: what an approval shows, built by the
+    /// same code the write runs.
+    pub fn after_call(&self, start_fen: &str, call: &ToolCall) -> Result<Self, String> {
+        if call.name == "play_move" {
+            let text = call
+                .arguments
+                .get("move")
+                .and_then(Value::as_str)
+                .ok_or("play_move needs a move")?;
+            return self.with_move(start_fen, text);
+        }
+        let edit = content_edit(call).map_err(|refusal| refusal.summary)?;
+        let mut next = self.clone();
+        (edit.change)(&mut next);
+        Ok(next)
+    }
+
     /// The current FEN.
     pub fn fen(&self, start_fen: &str) -> Result<String, String> {
         Ok(fen_of(&self.position(start_fen)?))
@@ -324,11 +342,11 @@ impl<'a> BoardWriteHost<'a> {
     fn handler(tool: &str) -> Option<fn(&Self, &ToolCall) -> Answer> {
         Some(match tool {
             "play_move" => Self::play_move,
-            "draw_arrow" => Self::draw_arrow,
-            "draw_circle" => Self::draw_circle,
-            "clear_shapes" => Self::clear_shapes,
-            "annotate" => Self::annotate,
-            "write_note" => Self::write_note,
+            "draw_arrow" => Self::edit_tool,
+            "draw_circle" => Self::edit_tool,
+            "clear_shapes" => Self::edit_tool,
+            "annotate" => Self::edit_tool,
+            "write_note" => Self::edit_tool,
             "create_board" => Self::create_board,
             "copy_board" => Self::copy_board,
             "lock_board" => |host, call| host.set_mutability(call, "locked"),
@@ -391,90 +409,10 @@ impl BoardWriteHost<'_> {
         Ok(result)
     }
 
-    fn draw_arrow(&self, call: &ToolCall) -> Answer {
-        let a: DrawArrow = args(call)?;
-        if !square_ok(&a.from) || !square_ok(&a.to) {
-            return Err(refused(
-                call,
-                result_code::INVALID_ARGUMENTS,
-                "from and to must be squares like e2 and e4",
-            ));
-        }
-        self.edit(call, &a.board_id, a.expected_revision, |content| {
-            let summary = format!("drew {}-{}", a.from, a.to);
-            content.draw(PlyShape::Arrow(Arrow {
-                from: a.from,
-                to: a.to,
-                color: a.color.unwrap_or_else(|| DEFAULT_COLOR.into()),
-            }));
-            summary
-        })
-    }
-
-    fn draw_circle(&self, call: &ToolCall) -> Answer {
-        let a: DrawCircle = args(call)?;
-        if !square_ok(&a.square) {
-            return Err(refused(
-                call,
-                result_code::INVALID_ARGUMENTS,
-                "square must be a square like e4",
-            ));
-        }
-        self.edit(call, &a.board_id, a.expected_revision, |content| {
-            let summary = format!("circled {}", a.square);
-            content.draw(PlyShape::Circle(Circle {
-                square: a.square,
-                color: a.color.unwrap_or_else(|| DEFAULT_COLOR.into()),
-            }));
-            summary
-        })
-    }
-
-    fn clear_shapes(&self, call: &ToolCall) -> Answer {
-        let a: ClearShapes = args(call)?;
-        self.edit(call, &a.board_id, a.expected_revision, |content| {
-            let mut cleared = content.arrows.len() + content.circles.len();
-            content.arrows.clear();
-            content.circles.clear();
-            for shapes in content.ply_shapes.values_mut() {
-                let before = shapes.len();
-                shapes.retain(|shape| PlyShape::deserialize(shape).is_err());
-                cleared += before - shapes.len();
-            }
-            content.ply_shapes.retain(|_, shapes| !shapes.is_empty());
-            format!("cleared {cleared} shape(s)")
-        })
-    }
-
-    fn annotate(&self, call: &ToolCall) -> Answer {
-        let a: Annotate = args(call)?;
-        if a.nag.is_none() && a.comment.is_none() {
-            return Err(refused(
-                call,
-                result_code::INVALID_ARGUMENTS,
-                "give a nag or a comment",
-            ));
-        }
-        self.edit(call, &a.board_id, a.expected_revision, |content| {
-            content
-                .annotations
-                .retain(|annotation| annotation.ply != a.ply);
-            content.annotations.push(PlyAnnotation {
-                ply: a.ply,
-                nag: a.nag,
-                comment: a.comment,
-            });
-            content.annotations.sort_by_key(|annotation| annotation.ply);
-            format!("annotated ply {}", a.ply)
-        })
-    }
-
-    fn write_note(&self, call: &ToolCall) -> Answer {
-        let a: WriteNote = args(call)?;
-        self.edit(call, &a.board_id, a.expected_revision, |content| {
-            content.notes_md = a.markdown;
-            "updated the notes".to_string()
-        })
+    /// `draw_arrow`, `draw_circle`, `clear_shapes`, `annotate` and `write_note`.
+    fn edit_tool(&self, call: &ToolCall) -> Answer {
+        let edit = content_edit(call)?;
+        self.edit(call, &edit.board_id, edit.expected_revision, edit.change)
     }
 
     fn create_board(&self, call: &ToolCall) -> Answer {
@@ -845,6 +783,136 @@ impl BoardWriteHost<'_> {
             )),
             Err(error) => Err(refused(call, result_code::INTERNAL, error.to_string())),
         }
+    }
+}
+
+/// One content edit, checked and ready to apply.
+struct ContentEdit {
+    board_id: String,
+    expected_revision: i64,
+    /// Changes the content and says what it did.
+    change: Box<dyn FnOnce(&mut BoardContent) -> String>,
+}
+
+/// The edit a content tool makes, its arguments checked, before any board is
+/// read: what the write host applies and what an approval previews.
+fn content_edit(call: &ToolCall) -> Result<ContentEdit, ToolResult> {
+    let edit = |board_id: String,
+                expected_revision,
+                change: Box<dyn FnOnce(&mut BoardContent) -> String>| {
+        Ok(ContentEdit {
+            board_id,
+            expected_revision,
+            change,
+        })
+    };
+    match call.name.as_str() {
+        "draw_arrow" => {
+            let a: DrawArrow = args(call)?;
+            if !square_ok(&a.from) || !square_ok(&a.to) {
+                return Err(refused(
+                    call,
+                    result_code::INVALID_ARGUMENTS,
+                    "from and to must be squares like e2 and e4",
+                ));
+            }
+            edit(
+                a.board_id,
+                a.expected_revision,
+                Box::new(move |content| {
+                    let summary = format!("drew {}-{}", a.from, a.to);
+                    content.draw(PlyShape::Arrow(Arrow {
+                        from: a.from,
+                        to: a.to,
+                        color: a.color.unwrap_or_else(|| DEFAULT_COLOR.into()),
+                    }));
+                    summary
+                }),
+            )
+        }
+        "draw_circle" => {
+            let a: DrawCircle = args(call)?;
+            if !square_ok(&a.square) {
+                return Err(refused(
+                    call,
+                    result_code::INVALID_ARGUMENTS,
+                    "square must be a square like e4",
+                ));
+            }
+            edit(
+                a.board_id,
+                a.expected_revision,
+                Box::new(move |content| {
+                    let summary = format!("circled {}", a.square);
+                    content.draw(PlyShape::Circle(Circle {
+                        square: a.square,
+                        color: a.color.unwrap_or_else(|| DEFAULT_COLOR.into()),
+                    }));
+                    summary
+                }),
+            )
+        }
+        "clear_shapes" => {
+            let a: ClearShapes = args(call)?;
+            edit(
+                a.board_id,
+                a.expected_revision,
+                Box::new(|content| {
+                    let mut cleared = content.arrows.len() + content.circles.len();
+                    content.arrows.clear();
+                    content.circles.clear();
+                    for shapes in content.ply_shapes.values_mut() {
+                        let before = shapes.len();
+                        shapes.retain(|shape| PlyShape::deserialize(shape).is_err());
+                        cleared += before - shapes.len();
+                    }
+                    content.ply_shapes.retain(|_, shapes| !shapes.is_empty());
+                    format!("cleared {cleared} shape(s)")
+                }),
+            )
+        }
+        "annotate" => {
+            let a: Annotate = args(call)?;
+            if a.nag.is_none() && a.comment.is_none() {
+                return Err(refused(
+                    call,
+                    result_code::INVALID_ARGUMENTS,
+                    "give a nag or a comment",
+                ));
+            }
+            edit(
+                a.board_id,
+                a.expected_revision,
+                Box::new(move |content| {
+                    content
+                        .annotations
+                        .retain(|annotation| annotation.ply != a.ply);
+                    content.annotations.push(PlyAnnotation {
+                        ply: a.ply,
+                        nag: a.nag,
+                        comment: a.comment,
+                    });
+                    content.annotations.sort_by_key(|annotation| annotation.ply);
+                    format!("annotated ply {}", a.ply)
+                }),
+            )
+        }
+        "write_note" => {
+            let a: WriteNote = args(call)?;
+            edit(
+                a.board_id,
+                a.expected_revision,
+                Box::new(move |content| {
+                    content.notes_md = a.markdown;
+                    "updated the notes".to_string()
+                }),
+            )
+        }
+        other => Err(refused(
+            call,
+            result_code::NOT_FOUND,
+            format!("{other} does not edit a board's content"),
+        )),
     }
 }
 

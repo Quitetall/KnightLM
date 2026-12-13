@@ -72,6 +72,38 @@ async function call(token, body) {
   out.writeCode = structured.code;
   out.approvalId = structured.data?.approval_id;
 
+  // The queued write polls as pending: nothing ran.
+  const polled = await call(token, {
+    jsonrpc: "2.0", id: 12, method: "tools/call",
+    params: { name: "approval_status", arguments: { approval_id: out.approvalId } },
+  });
+  out.pollStatus = polled.json?.result?.structuredContent?.data?.status;
+
+  // The app's sources answer: the explorer and the game database are listed
+  // and each answers once, on a board of the seeded workspace. The engine may
+  // not be installed here, so analyze must answer, not necessarily succeed.
+  const names = (tools.json?.result?.tools ?? []).map((tool) => tool.name);
+  out.sourcesListed = ["opening_explorer", "search_database", "analyze", "evaluate"]
+    .every((name) => names.includes(name));
+  const workspace = (await (await fetch(`${BASE}/api/workspaces`)).json())[0];
+  const board = await (await fetch(`${BASE}/api/boards`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      parent_kind: "workspace", parent_id: workspace.id, title: "sources",
+      start_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+    }),
+  })).json();
+  const answered = async (id, name, args) => {
+    const reply = await call(token, {
+      jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args },
+    });
+    return reply.json?.result?.structuredContent ?? { error: reply.json?.error };
+  };
+  out.explorerOk = (await answered(13, "opening_explorer", { board_id: board.id })).ok === true;
+  out.searchOk = (await answered(14, "search_database", { query: "Nobody In Particular" })).ok === true;
+  out.analyzeAnswered = Boolean((await answered(15, "analyze", { board_id: board.id })).summary);
+
   // Rotation: the old token stops working, the new one starts.
   const rotated = await (await fetch(`${BASE}/api/mcp/rotate`, { method: "POST" })).json();
   out.oldAfterRotate = (await call(token, { jsonrpc: "2.0", id: 10, method: "ping" })).status;
@@ -89,6 +121,11 @@ async function call(token, body) {
     out.readOk === true &&
     out.writeCode === "approval_required" &&
     Boolean(out.approvalId) &&
+    out.pollStatus === "pending" &&
+    out.sourcesListed === true &&
+    out.explorerOk === true &&
+    out.searchOk === true &&
+    out.analyzeAnswered === true &&
     out.oldAfterRotate === 401 &&
     out.newAfterRotate === 200;
   console.log(ok ? "MCP_HTTP_PASS" : "MCP_HTTP_FAIL");

@@ -43,9 +43,11 @@ pub async fn get_approval(
     Path(id): Path<String>,
 ) -> Result<Json<rbc_wire::ApprovalRequest>, ApiError> {
     state
-        .with_db(move |db| rbc_ai::approval::ApprovalStore::new(db).get(&id))
+        .with_db(move |db| {
+            rbc_ai::approval::ApprovalStore::new(db).current(&id, crate::ai_host::now_ms())
+        })
         .await?
-        .map(Json)
+        .map(|(request, _)| Json(request))
         .ok_or(ApiError::NotFound)
 }
 
@@ -89,6 +91,11 @@ async fn resolve_approval(
             } else {
                 None
             };
+            // Kept for a client polling approval_status. Best effort: the write
+            // has happened or been refused either way.
+            if let Some(result) = &result {
+                let _ = store.record_result(&request.id, result);
+            }
             Ok(Json(rbc_wire::ApprovalResolved {
                 approval: request,
                 result,

@@ -45,7 +45,7 @@ pub async fn add_annotation(
     Ok((StatusCode::CREATED, Json(serde_json::json!({ "id": id }))))
 }
 
-fn parse_lichess_explorer(body: &str) -> Option<rbc_db::Explorer> {
+pub(crate) fn parse_lichess_explorer(body: &str) -> Option<rbc_db::Explorer> {
     let v: serde_json::Value = serde_json::from_str(body).ok()?;
     let opening = v.get("opening");
     Some(rbc_db::Explorer {
@@ -84,7 +84,11 @@ fn parse_lichess_explorer(body: &str) -> Option<rbc_db::Explorer> {
     })
 }
 
-fn fetch_lichess_explorer(fen: &str, source: &str, token: Option<&str>) -> anyhow::Result<String> {
+pub(crate) fn fetch_lichess_explorer(
+    fen: &str,
+    source: &str,
+    token: Option<&str>,
+) -> anyhow::Result<String> {
     let encoded = crate::net::url_component(fen);
     let url = if source == "masters" {
         format!("https://explorer.lichess.ovh/masters?fen={encoded}&moves=12")

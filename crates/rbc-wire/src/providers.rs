@@ -64,6 +64,31 @@ pub struct NewProvider {
     pub preset: Option<String>,
 }
 
+/// `PUT /api/providers/{id}`: the fields to change; an absent field stays.
+/// `key_ref: null` clears the key reference.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EditProvider {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    /// `Some(None)` clears the reference; `None` leaves it alone.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub key_ref: Option<Option<String>>,
+}
+
+/// A field that is present, even as null, is `Some`.
+fn present<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Some(Option::<String>::deserialize(deserializer)?))
+}
+
 /// A registered provider as the client sees it: whether its key reference
 /// resolves and from where, never the key.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -135,5 +160,23 @@ mod tests {
             assert!(LamuAction::parse(unknown).is_none(), "{unknown}");
         }
         assert_eq!(LamuAction::Unload.as_str(), "unload");
+    }
+}
+
+#[cfg(test)]
+mod edit_provider_tests {
+    use super::EditProvider;
+
+    #[test]
+    fn a_cleared_key_travels_as_null_and_an_untouched_one_not_at_all() {
+        let clear = EditProvider {
+            key_ref: Some(None),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&clear).unwrap();
+        assert_eq!(json, r#"{"key_ref":null}"#);
+        assert_eq!(serde_json::from_str::<EditProvider>(&json).unwrap(), clear);
+        let untouched: EditProvider = serde_json::from_str(r#"{"label":"L"}"#).unwrap();
+        assert_eq!(untouched.key_ref, None);
     }
 }

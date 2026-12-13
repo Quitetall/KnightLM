@@ -9,6 +9,11 @@
 //! page, its fetches and its event streams are all authorised without any
 //! frontend change. Programmatic callers (the shell itself) send the
 //! `x-rbc-token` header. Browser mode passes no token and is unaffected.
+//!
+//! One exception: `POST /mcp` carrying a bearer token passes, so an MCP client
+//! can reach the desktop app. That route checks the bearer against MCP's own
+//! token itself, in constant time, and answers nothing else; a bearer opens no
+//! other route.
 
 use axum::{
     body::Body,
@@ -66,12 +71,33 @@ fn refuse() -> Response {
         .expect("static response")
 }
 
+/// Marks a request that came through the guard, so a handler can tell the
+/// desktop app from browser mode.
+#[derive(Clone, Copy, Debug)]
+pub struct Guarded;
+
+/// An MCP call: the one route whose own credential stands in for the launch
+/// token.
+fn mcp_call(request: &Request) -> bool {
+    request.method() == axum::http::Method::POST
+        && request.uri().path() == "/mcp"
+        && request
+            .headers()
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.starts_with("Bearer ") && value.len() > "Bearer ".len())
+}
+
 /// Middleware: only requests carrying the launch token get through.
 pub async fn require_token(
     State(token): State<std::sync::Arc<String>>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Response {
+    request.extensions_mut().insert(Guarded);
+    if mcp_call(&request) {
+        return next.run(request).await;
+    }
     let header_ok = request
         .headers()
         .get(TOKEN_HEADER)
@@ -192,6 +218,46 @@ mod tests {
         )
         .await;
         assert_eq!(s, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_bearer_opens_post_mcp_and_nothing_else() {
+        let t = "a".repeat(64);
+        let app = || {
+            Router::new()
+                .route("/mcp", axum::routing::post(|| async { "mcp" }))
+                .route("/api/health", get(|| async { "ok" }))
+                .layer(axum::middleware::from_fn_with_state(
+                    std::sync::Arc::new(t.clone()),
+                    require_token,
+                ))
+        };
+        let bearer = |method: &str, uri: &str, value: &str| {
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header(header::AUTHORIZATION, value)
+                .body(Body::empty())
+                .unwrap()
+        };
+        let (s, _) = status(app(), bearer("POST", "/mcp", "Bearer mcp-x")).await;
+        assert_eq!(s, StatusCode::OK);
+        for request in [
+            bearer("GET", "/api/health", "Bearer mcp-x"),
+            bearer("POST", "/api/health", "Bearer mcp-x"),
+            bearer("POST", "/mcp/", "Bearer mcp-x"),
+            bearer("POST", "/mcp", "Bearer "),
+            bearer("POST", "/mcp", "mcp-x"),
+            Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .body(Body::empty())
+                .unwrap(),
+        ] {
+            let what = format!("{} {}", request.method(), request.uri());
+            let (s, _) = status(app(), request).await;
+            assert_eq!(s, StatusCode::UNAUTHORIZED, "{what}");
+        }
     }
 
     #[tokio::test]

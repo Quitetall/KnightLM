@@ -7,7 +7,7 @@ use crate::explorer::build_opening_index;
 
 /// Current schema version. Bump this and add a `migrate_vN` step for changes
 /// that `CREATE ... IF NOT EXISTS` cannot express.
-pub const SCHEMA_VERSION: i64 = 14;
+pub const SCHEMA_VERSION: i64 = 15;
 
 /// One schema step: brings the database from the version before it to its own.
 type MigrationStep = fn(&Connection) -> Result<()>;
@@ -36,7 +36,7 @@ pub(crate) fn migrate(conn: &Connection) -> Result<()> {
     // fails leaves the database at the last finished step, and the next start
     // runs only what is left. (Recording the version once at the end re-ran
     // every step after a failure: v4 then cleared saved sessions again.)
-    let steps: [(i64, MigrationStep); 14] = [
+    let steps: [(i64, MigrationStep); 15] = [
         (1, migrate_v1),
         (2, migrate_v2),
         (3, migrate_v3),
@@ -51,6 +51,7 @@ pub(crate) fn migrate(conn: &Connection) -> Result<()> {
         (12, migrate_v12),
         (13, migrate_v13),
         (14, migrate_v14),
+        (15, migrate_v15),
     ];
     debug_assert_eq!(steps.last().map(|(v, _)| *v), Some(SCHEMA_VERSION));
     for (target, step) in steps {
@@ -384,6 +385,12 @@ pub(crate) fn migrate_v14(conn: &Connection) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// v15: what an approved write did when it was replayed, so a client polling
+/// the approval learns the revision it made or why it was refused.
+pub(crate) fn migrate_v15(conn: &Connection) -> Result<()> {
+    add_column(conn, "ai_approvals", "result_json", "TEXT")
 }
 
 /// v13: the latest engine review of each game, so accuracy and mistakes outlive

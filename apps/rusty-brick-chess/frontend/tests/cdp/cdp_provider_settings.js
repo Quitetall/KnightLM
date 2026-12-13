@@ -53,6 +53,25 @@ withLocal(() => withBrowser(async ({ base, command, evaluate, click, setField, d
   const missing=await add("Missing reference",providerUrl,"RBC_PARITY_PROVIDER_KEY_MISSING");
   assert.equal((await providers()).find(row=>row.id===missing).key_resolves,false);
   await test(missing,false);
+
+  // Edit keeps the id: a refused URL shows the server's reason in the row and
+  // changes nothing; a good one and a cleared key are stored.
+  await click(row(missing)+" .provider-edit");
+  await waitFor(()=>evaluate(`document.activeElement?.matches('${row(missing)} .provider-edit-label')`),"the edit form did not take focus");
+  assert.equal(await evaluate(`document.querySelector('${row(missing)} .provider-edit-key').value`),"RBC_PARITY_PROVIDER_KEY_MISSING");
+  await setField(row(missing)+" .provider-edit-url","ftp://not-a-model-server");
+  await click(row(missing)+" .provider-edit-save");
+  await waitFor(()=>evaluate(`document.querySelector('${row(missing)} .provider-edit-status')?.textContent.includes("http://")`),"the refused edit did not show the server's reason");
+  assert.equal((await providers()).find(row=>row.id===missing).base_url,providerUrl,"a refused edit changed the row");
+  await setField(row(missing)+" .provider-edit-label","Missing reference, edited");
+  await setField(row(missing)+" .provider-edit-url",providerUrl+"/");
+  await evaluate(`(() => { const box=document.querySelector('${row(missing)} .provider-edit-clear'); box.checked=true; box.dispatchEvent(new Event("change",{bubbles:true})); })()`);
+  await click(row(missing)+" .provider-edit-save");
+  await waitFor(async ()=>(await providers()).some(row=>row.id===missing && row.label==="Missing reference, edited"),"the edit was not stored");
+  const edited=(await providers()).find(row=>row.id===missing);
+  assert.equal(edited.base_url,providerUrl+"/");
+  assert.equal(edited.key_ref,null,"Clear key did not clear the reference");
+  await waitFor(()=>evaluate(`!document.querySelector('${row(missing)} .provider-edit-form') && document.querySelector('${row(missing)} .provider-key')?.textContent.trim()==="no key"`),"the row did not show the edit");
   await click(row(missing)+" .provider-delete");
   await waitFor(async ()=>(await providers()).every(row=>row.id!==missing),"missing provider was not removed");
 

@@ -363,17 +363,20 @@ fn prompts_get(params: &Value) -> Dispatched {
         .get("arguments")
         .cloned()
         .unwrap_or_else(|| json!({}));
-    let (id_name, text) = match name {
+    // Each names the resource its subject is read from.
+    let (id_name, text, resource) = match name {
         "analyze_position" => (
             "board_id",
             "Analyse this position. Give: the material balance, the pawn structure, \
              the three most forcing candidate moves with a line for each, and what \
              each side is trying to do.",
+            "rbc://board/",
         ),
         "review_game" => (
             "game_id",
             "Review this game. Name the turning points, the mistakes with the better \
              move and why, and the two or three themes worth practising.",
+            "rbc://game/",
         ),
         other => return Err(RpcError::invalid_params(format!("unknown prompt {other}"))),
     };
@@ -386,7 +389,10 @@ fn prompts_get(params: &Value) -> Dispatched {
         "description": format!("{name} for {value}"),
         "messages": [{
             "role": "user",
-            "content": {"type": "text", "text": format!("{text}\n\n({id_name}: {value})")},
+            "content": {
+                "type": "text",
+                "text": format!("{text}\n\n({id_name}: {value}; read it from {resource}{value})"),
+            },
         }],
     })))
 }

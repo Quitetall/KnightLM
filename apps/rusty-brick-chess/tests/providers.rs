@@ -221,3 +221,62 @@ async fn deleting_a_provider_removes_it_and_answers_once() {
         "the second delete has nothing to do"
     );
 }
+
+#[tokio::test]
+async fn editing_a_provider_changes_its_url_and_clears_its_key_but_keeps_its_id() {
+    let state = state();
+    let (_, body) = add(
+        state.clone(),
+        &format!(
+            r#"{{"label":"Typo","base_url":"http://127.0.0.1:9/v1","key_ref":"{OTHER_KEY_REF}"}}"#
+        ),
+    )
+    .await;
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let path = format!("/api/providers/{id}");
+    let (status, body) = call(
+        state.clone(),
+        "PUT",
+        &path,
+        Some(r#"{"base_url":"  http://127.0.0.1:11434/v1 ","key_ref":null}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let edited: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(edited["id"], id.as_str());
+    assert_eq!(edited["label"], "Typo", "an absent field stays");
+    assert_eq!(edited["base_url"], "http://127.0.0.1:11434/v1");
+    assert_eq!(edited["key_ref"], serde_json::Value::Null);
+    let (status, body) = call(state, "PUT", &path, Some(r#"{"base_url":"ftp://x"}"#)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("http://"), "the refusal says why: {body}");
+}
+
+#[tokio::test]
+async fn a_seat_may_name_the_default_model_but_not_another_bare_local_one() {
+    let state = state();
+    let (status, body) = call(
+        state.clone(),
+        "PUT",
+        "/api/model-seats",
+        Some(r#"{"white":{"provider":"local","model":"assistant"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, body) = call(state.clone(), "GET", "/api/model-seats", None).await;
+    assert!(
+        body.contains(r#""provider":"local","model":"assistant""#),
+        "{body}"
+    );
+    let (status, _) = call(
+        state,
+        "PUT",
+        "/api/model-seats",
+        Some(r#"{"white":{"provider":"local","model":"other"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
