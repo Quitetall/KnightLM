@@ -280,17 +280,15 @@ pub fn App() -> impl IntoView {
                 .ok()
         })
         .is_some_and(|navigation| navigation.type_() == web_sys::NavigationType::Reload);
-    Effect::new(move |_| {
-        if !session_restored.get() {
-            return;
-        }
-        let mut list = workspaces.get();
-        let active = active_ws.get();
-        let tab_now = tab.get();
-        let ply = tree_ply.get();
+    // A step only marks the session due: it is built, serialised and written
+    // once the steps pause, or at once when the page is hidden or left.
+    let session_due = StoredValue::new(false);
+    let session_now = move || {
+        let mut list = workspaces.get_untracked();
+        let active = active_ws.get_untracked();
         if let Some(ws) = list.iter_mut().find(|w| w.key == active) {
-            ws.ply = ply;
-            let pgn = selected_pgn.get();
+            ws.ply = tree_ply.get_untracked();
+            let pgn = selected_pgn.get_untracked();
             if !pgn.is_empty() {
                 ws.pgn = pgn;
             }
@@ -298,27 +296,60 @@ pub fn App() -> impl IntoView {
         let session = Session {
             workspaces: list,
             active,
-            seq: ws_seq.get(),
-            tab: tab_name(tab_now).to_owned(),
+            seq: ws_seq.get_untracked(),
+            tab: tab_name(tab.get_untracked()).to_owned(),
         };
-        let raw = serde_json::to_string(&session).unwrap_or_default();
+        serde_json::to_string(&session).unwrap_or_default()
+    };
+    Effect::new(move |_| {
+        if !session_restored.get() {
+            return;
+        }
+        workspaces.track();
+        active_ws.track();
+        tab.track();
+        tree_ply.track();
+        selected_pgn.track();
+        ws_seq.track();
+        session_due.set_value(true);
         let client = client.clone();
         let write = session_save.ticket();
-        write_session(&session);
         spawn_detached(async move {
             TimeoutFuture::new(350).await;
-            if write.current() {
-                // Kept in this browser either way; say when the server copy
-                // (what another window or the desktop app opens) is behind.
-                if let Err(error) = api::save_session(&client, &raw).await {
-                    status.set(format!(
-                        "{} ({error})",
-                        i18n::t(&language.get_untracked(), "status.session_save_failed")
-                    ));
-                }
+            if !write.current() {
+                return;
+            }
+            session_due.set_value(false);
+            let raw = session_now();
+            write_session(&raw);
+            // Kept in this browser either way; say when the server copy
+            // (what another window or the desktop app opens) is behind.
+            if let Err(error) = api::save_session(&client, &raw).await {
+                status.set(format!(
+                    "{} ({error})",
+                    i18n::t(&language.get_untracked(), "status.session_save_failed")
+                ));
             }
         });
     });
+    {
+        let flush = Closure::<dyn FnMut()>::new(move || {
+            if session_due.get_value() {
+                write_session(&session_now());
+            }
+        });
+        if let Some(window) = web_sys::window() {
+            let _ =
+                window.add_event_listener_with_callback("pagehide", flush.as_ref().unchecked_ref());
+            if let Some(document) = window.document() {
+                let _ = document.add_event_listener_with_callback(
+                    "visibilitychange",
+                    flush.as_ref().unchecked_ref(),
+                );
+            }
+        }
+        flush.forget();
+    }
 
     let apply_session = move |session: Session| {
         if session.workspaces.is_empty() {

@@ -702,8 +702,9 @@ pub fn write_recent_files(files: &[(String, usize)]) {
     store::set_json(RECENT_FILES_KEY, files);
 }
 
-pub fn write_session(session: &Session) {
-    store::set_json(SESSION_KEY, session);
+/// Keeps a serialised `Session` in this browser.
+pub fn write_session(raw: &str) {
+    store::set(SESSION_KEY, raw);
 }
 
 #[derive(Clone, Debug, PartialEq)]
