@@ -264,6 +264,19 @@ fn pasted_text_in_any_notation_puts_its_board_up() {
         w.fen()
             .starts_with("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq")
     );
+    // One operation makes six fields, the count of a full FEN.
+    let one_op = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - bm e5;";
+    let mut w = Widget::new();
+    load(&mut w, one_op);
+    assert!(
+        w.fen()
+            .starts_with("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq"),
+        "{}",
+        w.fen()
+    );
+    let mut w = Widget::new();
+    let events = w.apply(Command::LoadFen { fen: one_op.into() });
+    assert!(matches!(&events[0], Event::Position { .. }), "{events:?}");
     // Shredder-FEN of a Chess960 start: the board becomes a Chess960 one.
     let mut w = Widget::new();
     load(

@@ -57,7 +57,8 @@ fn start_state() -> GameState {
 
 fn state_from_fen(fen: &str, variant_name: &str) -> Result<GameState> {
     let fields: Vec<&str> = fen.split_whitespace().collect();
-    if fields.len() != 4 && fields.len() != 6 && detect(fen.as_bytes()) == Format::Epd {
+    // An EPD with one operation has six fields, like a FEN.
+    if detect(fen.as_bytes()) == Format::Epd {
         return state_from_fen(&epd_fen(fen)?, variant_name);
     }
     anyhow::ensure!(

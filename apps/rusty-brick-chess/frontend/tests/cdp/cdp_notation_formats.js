@@ -26,6 +26,12 @@ withBrowser(async ({ base, command, evaluate, click, clickText, setField, view, 
   await waitFor(async () => (await fen()).startsWith("bbrqnnkr/pppppppp/8/8/8/8/PPPPPPPP/BBRQNNKR w "), "a Shredder-FEN did not load");
   await paste('rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - bm e5; id "epd fixture";');
   await waitFor(async () => (await fen()).startsWith("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq -"), "an EPD did not load");
+  // One operation gives an EPD the six fields of a FEN; both boxes still read it.
+  await paste("rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - bm Nf3;");
+  await waitFor(async () => (await fen()).startsWith("rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -"), "a one-operation EPD did not paste");
+  await setField(board + " .load input", "rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq - bm d5;");
+  await click(board + " .load button");
+  await waitFor(async () => (await fen()).startsWith("rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq -"), "a one-operation EPD did not load in the FEN box");
 
   // A move that does not play is named by its ply, and the board stays.
   const before = await fen();
