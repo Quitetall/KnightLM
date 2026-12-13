@@ -441,9 +441,11 @@ async fn run_ai_turn(
             let cancel = cancel_for_turn;
             // Each event is stored as it happens, so a client watching the
             // stream sees a turn as it runs rather than all at once when it
-            // ends. Recording is best effort: a failing write must not lose
-            // the answer itself.
+            // ends; streamed text is stored in pieces, not token by token.
+            // Recording is best effort: a failing write must not lose the
+            // answer itself.
             let log = rbc_ai::events::EventLog::new(&db_for_turn);
+            let mut deltas = Deltas::default();
             // A message the model read is stored when it reads it, so the
             // transcript keeps the order the model saw.
             let mut steered = Vec::new();
@@ -463,8 +465,13 @@ async fn run_ai_turn(
                     {
                         steered.push(turn);
                     }
-                    let _ = log.append(&session_id, &event);
+                    for event in deltas.take(event, std::time::Instant::now()) {
+                        let _ = log.append(&session_id, &event);
+                    }
                 });
+            if let Some(event) = deltas.flush() {
+                let _ = log.append(&session_id, &event);
+            }
             Ok((outcome, steered))
         },
     )
@@ -854,6 +861,106 @@ fn legacy_context(
 
 fn spec_label(compiled: &rbc_context::CompiledContext) -> String {
     format!("{}@{}", compiled.spec_id, compiled.spec_version)
+}
+
+/// Streamed text not yet stored. Adjacent deltas of one kind are stored as
+/// one event, once it holds 512 bytes or 150 ms of text, or when anything
+/// else happens: each stored event is a committed write, and a model streams
+/// a token at a time.
+#[derive(Default)]
+struct Deltas {
+    text: String,
+    reasoning: bool,
+    since: Option<std::time::Instant>,
+}
+
+impl Deltas {
+    const BYTES: usize = 512;
+    const WAIT: std::time::Duration = std::time::Duration::from_millis(150);
+
+    /// Take `event` in, and give back what is to be stored now, in order.
+    fn take(
+        &mut self,
+        event: rbc_ai::protocol::AiEventPayload,
+        now: std::time::Instant,
+    ) -> Vec<rbc_ai::protocol::AiEventPayload> {
+        use rbc_ai::protocol::AiEventPayload;
+        let (text, reasoning) = match event {
+            AiEventPayload::ContentDelta { text } => (text, false),
+            AiEventPayload::ReasoningDelta { text } => (text, true),
+            other => return self.flush().into_iter().chain([other]).collect(),
+        };
+        let mut out = Vec::new();
+        if reasoning != self.reasoning {
+            out.extend(self.flush());
+            self.reasoning = reasoning;
+        }
+        let since = *self.since.get_or_insert(now);
+        self.text.push_str(&text);
+        if self.text.len() >= Self::BYTES || now.duration_since(since) >= Self::WAIT {
+            out.extend(self.flush());
+        }
+        out
+    }
+
+    /// The text held, as one event.
+    fn flush(&mut self) -> Option<rbc_ai::protocol::AiEventPayload> {
+        use rbc_ai::protocol::AiEventPayload;
+        self.since = None;
+        if self.text.is_empty() {
+            return None;
+        }
+        let text = std::mem::take(&mut self.text);
+        Some(if self.reasoning {
+            AiEventPayload::ReasoningDelta { text }
+        } else {
+            AiEventPayload::ContentDelta { text }
+        })
+    }
+}
+
+#[cfg(test)]
+mod delta_tests {
+    use super::Deltas;
+    use rbc_ai::protocol::AiEventPayload::{self, ContentDelta, ReasoningDelta, TurnDone};
+    use std::time::{Duration, Instant};
+
+    fn content(text: &str) -> AiEventPayload {
+        ContentDelta { text: text.into() }
+    }
+
+    fn reasoning(text: &str) -> AiEventPayload {
+        ReasoningDelta { text: text.into() }
+    }
+
+    #[test]
+    fn adjacent_deltas_of_a_kind_are_stored_as_one_and_order_is_kept() {
+        let now = Instant::now();
+        let mut deltas = Deltas::default();
+        assert!(deltas.take(reasoning("thi"), now).is_empty());
+        assert!(deltas.take(reasoning("nk"), now).is_empty());
+        assert_eq!(deltas.take(content("e4"), now), [reasoning("think")]);
+        assert!(deltas.take(content("!"), now).is_empty());
+        let done = TurnDone {
+            turn_id: "t".into(),
+            stop_reason: rbc_ai::protocol::StopReason::EndTurn,
+        };
+        assert_eq!(deltas.take(done.clone(), now), [content("e4!"), done]);
+        assert_eq!(deltas.flush(), None);
+    }
+
+    #[test]
+    fn text_is_stored_once_it_is_long_or_old() {
+        let now = Instant::now();
+        let mut deltas = Deltas::default();
+        let long = "x".repeat(Deltas::BYTES);
+        assert_eq!(deltas.take(content(&long), now), [content(&long)]);
+        assert!(deltas.take(content("a"), now).is_empty());
+        let later = now + Deltas::WAIT;
+        assert_eq!(deltas.take(content("b"), later), [content("ab")]);
+        assert!(deltas.take(content("c"), later).is_empty());
+        assert_eq!(deltas.flush(), Some(content("c")));
+    }
 }
 
 #[cfg(test)]
