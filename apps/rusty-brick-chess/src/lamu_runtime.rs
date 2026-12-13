@@ -40,13 +40,50 @@ pub(crate) fn base_url() -> Result<String> {
     Ok(format!("http://127.0.0.1:{}/v1", lamu_port()?))
 }
 
-pub(crate) async fn ensure_runtime(child: &Mutex<Option<Child>>) -> Result<String> {
+/// How long a LAMU this app started gets to stop its backends before it is killed.
+/// The desktop's SERVER_STOP_WAIT (src-tauri main.rs) is sized to outlast it; change both.
+const LAMU_STOP_WAIT: Duration = Duration::from_secs(10);
+
+/// A LAMU this app started. Dropping it asks LAMU to stop: on SIGTERM it stops the backends it
+/// started in their own process groups (and the GPU memory they hold) and removes its pidfile,
+/// which SIGKILL would skip. One that has not exited after [`LAMU_STOP_WAIT`] is killed.
+pub struct Lamu(Child);
+
+impl Lamu {
+    fn spawn(command: &mut Command) -> std::io::Result<Lamu> {
+        command.kill_on_drop(true).spawn().map(Lamu)
+    }
+}
+
+impl Drop for Lamu {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        if let Some(pid) = self.0.id().and_then(|pid| i32::try_from(pid).ok()) {
+            // SAFETY: kill(2) on our own child's pid, which `id` returns only until it is reaped.
+            unsafe { libc::kill(pid, libc::SIGTERM) };
+            let deadline = std::time::Instant::now() + LAMU_STOP_WAIT;
+            while matches!(self.0.try_wait(), Ok(None)) && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        // kill_on_drop kills one that is still running.
+    }
+}
+
+/// Empty the slot without blocking an async worker: dropping a running LAMU waits for it to stop.
+async fn discard(slot: &mut Option<Lamu>) {
+    if let Some(lamu) = slot.take() {
+        let _ = tokio::task::spawn_blocking(move || drop(lamu)).await;
+    }
+}
+
+pub(crate) async fn ensure_runtime(child: &Mutex<Option<Lamu>>) -> Result<String> {
     let port = lamu_port()?;
     let origin = format!("http://127.0.0.1:{port}");
     let mut child = child.lock().await;
     if !healthy(&origin).await {
         if let Some(process) = child.as_mut()
-            && process.try_wait()?.is_some()
+            && process.0.try_wait()?.is_some()
         {
             *child = None;
         }
@@ -65,13 +102,13 @@ pub(crate) async fn ensure_runtime(child: &Mutex<Option<Child>>) -> Result<Strin
             }
             let program = std::env::var_os("RBC_LAMU_BIN").unwrap_or_else(|| "lamu".into());
             *child = Some(
-                Command::new(program)
-                    .args(["serve", "--port", &port.to_string()])
-                    .env("LAMU_BIND_HOST", "127.0.0.1")
-                    .env("LAMU_NO_PRELOAD", "1")
-                    .kill_on_drop(true)
-                    .spawn()
-                    .context("could not start LAMU; install lamu or set RBC_LAMU_BIN")?,
+                Lamu::spawn(
+                    Command::new(program)
+                        .args(["serve", "--port", &port.to_string()])
+                        .env("LAMU_BIND_HOST", "127.0.0.1")
+                        .env("LAMU_NO_PRELOAD", "1"),
+                )
+                .context("could not start LAMU; install lamu or set RBC_LAMU_BIN")?,
             );
         }
         let started = tokio::time::timeout(Duration::from_secs(20), async {
@@ -79,7 +116,7 @@ pub(crate) async fn ensure_runtime(child: &Mutex<Option<Child>>) -> Result<Strin
                 if healthy(&origin).await {
                     return Ok(());
                 }
-                if let Some(status) = child.as_mut().expect("LAMU child started").try_wait()? {
+                if let Some(status) = child.as_mut().expect("LAMU child started").0.try_wait()? {
                     return Err(anyhow!("LAMU exited before becoming ready: {status}"));
                 }
                 tokio::time::sleep(Duration::from_millis(200)).await;
@@ -88,7 +125,7 @@ pub(crate) async fn ensure_runtime(child: &Mutex<Option<Child>>) -> Result<Strin
         .await
         .context("LAMU did not become ready within 20 seconds");
         if let Err(failure) = started.and_then(|result| result) {
-            *child = None;
+            discard(&mut child).await;
             return Err(failure);
         }
     }
@@ -102,7 +139,7 @@ pub(crate) fn upstream(error: anyhow::Error) -> ApiError {
 }
 
 /// LAMU owns model residency, but its chat gateway does not forward grammar.
-pub(crate) async fn knightlm_move_endpoint(child: &Mutex<Option<Child>>) -> Result<String> {
+pub(crate) async fn knightlm_move_endpoint(child: &Mutex<Option<Lamu>>) -> Result<String> {
     let base = ensure_runtime(child).await?;
     tokio::task::spawn_blocking(move || {
         let agent: ureq::Agent = crate::net::config(Duration::from_secs(4))
@@ -232,6 +269,76 @@ fn model_action(base: &str, action: LamuAction, model: &str) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::from_this_computer;
+
+    /// A stand-in LAMU running `script` once it has set its traps; it touches `ready` then.
+    #[cfg(unix)]
+    async fn stand_in(script: &str, ready: &std::path::Path) -> super::Lamu {
+        let script = format!(
+            "{script}; touch \"{}\"; while :; do sleep 0.05; done",
+            ready.display()
+        );
+        let lamu = super::Lamu::spawn(super::Command::new("sh").args(["-c", &script])).unwrap();
+        while !ready.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        lamu
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_lamu_this_app_started_is_asked_to_stop_before_it_is_killed() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("stopped");
+        let trap = format!(
+            "trap 'echo stopped > \"{}\"; exit 0' TERM",
+            marker.display()
+        );
+        drop(stand_in(&trap, &dir.path().join("ready")).await);
+        assert_eq!(std::fs::read_to_string(&marker).unwrap().trim(), "stopped");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_lamu_that_ignores_the_request_is_killed_after_the_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let lamu = stand_in("trap '' TERM", &dir.path().join("ready")).await;
+        let pid = lamu.0.id().unwrap();
+        let started = std::time::Instant::now();
+        drop(lamu);
+        assert!(started.elapsed() >= super::LAMU_STOP_WAIT);
+        // Killed: gone, or a zombie until the runtime reaps it.
+        let dead = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |stat| {
+                stat.rsplit(')')
+                    .next()
+                    .unwrap_or("")
+                    .trim_start()
+                    .starts_with('Z')
+            })
+        });
+        assert!(dead, "pid {pid} is still running");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn discarding_a_lamu_that_is_slow_to_stop_leaves_the_runtime_free() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut slot = Some(stand_in("trap '' TERM", &dir.path().join("ready")).await);
+        let ticks = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let counter = ticks.clone();
+        let ticker = tokio::spawn(async move {
+            loop {
+                counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        });
+        super::discard(&mut slot).await;
+        ticker.abort();
+        assert!(slot.is_none());
+        // On the only worker thread, a blocking drop would have stopped the ticker for 10 s.
+        assert!(ticks.load(std::sync::atomic::Ordering::Relaxed) >= 50);
+    }
 
     #[test]
     fn only_this_computer_addressed_by_a_local_name_may_manage_models() {
