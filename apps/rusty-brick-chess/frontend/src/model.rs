@@ -330,6 +330,13 @@ pub fn same_moves(a: &[String], b: &[String]) -> bool {
     a.len() == b.len() && a.iter().map(bare).eq(b.iter().map(bare))
 }
 
+/// Whether two FENs are one position: the same pieces and side to move. The
+/// other fields are spelled differently by different writers (a stored FEN may
+/// omit the counters or name an en passant square the board drops).
+pub fn same_start(a: &str, b: &str) -> bool {
+    a.split_whitespace().take(2).eq(b.split_whitespace().take(2))
+}
+
 /// A title for a line kept as a board: its first moves ("1. e4 e5 2. Nf3"),
 /// or None for a line with no moves.
 pub fn line_title(start_fen: &str, moves: &[String]) -> Option<String> {
@@ -379,6 +386,7 @@ impl Workspace {
             variant: default_variant(),
             preview_only: false,
             moves: Vec::new(),
+            start_fen: String::new(),
             boards: Vec::new(),
             active_board: 0,
             board_line: false,
@@ -394,6 +402,30 @@ impl Workspace {
             && self.game_id.is_none()
             && !self.board_line
             && !self.moves.is_empty()
+    }
+
+    /// The position the tab's line starts from. An older session kept it
+    /// only in a PGN tag, if at all.
+    pub fn line_start(&self) -> &str {
+        if !self.start_fen.is_empty() {
+            &self.start_fen
+        } else {
+            pgn_tag(&self.pgn, "FEN").unwrap_or(START_FEN)
+        }
+    }
+
+    /// The PGN that puts the tab's line back on the board. A line from a
+    /// set-up position or another variant is rebuilt from its kept start,
+    /// which the board's own PGN of it leaves out. A session from before the
+    /// start was kept restores its PGN as it is.
+    pub fn shown_pgn(&self) -> String {
+        let start = &self.start_fen;
+        let plain = same_start(start, START_FEN) && self.variant == "standard";
+        if self.game_id.is_some() || start.is_empty() || plain {
+            self.pgn.clone()
+        } else {
+            line_pgn(start, &self.moves, &self.variant)
+        }
     }
 
     /// The board this workspace is looking at, if it has any.
@@ -505,6 +537,10 @@ pub struct Workspace {
     pub preview_only: bool,
     #[serde(default)]
     pub moves: Vec<String>,
+    /// Where the tab's line starts. The board's PGN of a line carries no FEN
+    /// tag, so the start is kept beside it. Empty in older sessions.
+    #[serde(default)]
+    pub start_fen: String,
     #[serde(default)]
     pub boards: Vec<BoardRef>,
     #[serde(default)]
@@ -1301,5 +1337,49 @@ mod tests {
         assert_eq!(pgn_tag(&pgn, "FEN"), Some(fen));
         assert_eq!(pgn_tag(&pgn, "Variant"), Some("chess960"));
         assert_eq!(pgn_tag("1. e4 [FEN \"x\"] *", "FEN"), None);
+    }
+
+    #[test]
+    fn a_tab_knows_where_its_line_starts() {
+        let fen = "8/8/8/8/8/2k5/5R2/7K w - - 0 1";
+        let mut ws = Workspace::new(1, WorkspaceKind::Analysis, "Analysis".into());
+        assert_eq!(ws.line_start(), START_FEN);
+        // An older session kept it only in its PGN.
+        ws.pgn = line_pgn(fen, &[], "standard");
+        assert_eq!(ws.line_start(), fen);
+        // The board's PGN of a line has no FEN tag: the kept start wins.
+        ws.pgn = "[Event \"BrickChess\"]\n\n1. Rf8 *".into();
+        ws.start_fen = fen.into();
+        assert_eq!(ws.line_start(), fen);
+    }
+
+    #[test]
+    fn a_line_from_a_set_up_position_is_shown_from_that_position() {
+        let fen = "8/8/8/8/8/2k5/5R2/7K w - - 0 1";
+        let mut ws = Workspace::new(1, WorkspaceKind::Analysis, "Analysis".into());
+        ws.pgn = "[Event \"BrickChess\"]\n\n1. Rf8 *".into();
+        ws.moves = vec!["Rf8".into()];
+        ws.start_fen = fen.into();
+        let shown = ws.shown_pgn();
+        assert_eq!(pgn_tag(&shown, "FEN"), Some(fen));
+        assert!(shown.contains("Rf8"));
+        // From the standard start, the board's own PGN is put back unchanged.
+        ws.start_fen = START_FEN.into();
+        assert_eq!(ws.shown_pgn(), ws.pgn);
+        // An older session's PGN is its whole line.
+        ws.start_fen = String::new();
+        ws.moves = Vec::new();
+        ws.pgn = line_pgn(fen, &["Rf8".into()], "standard");
+        assert_eq!(ws.shown_pgn(), ws.pgn);
+    }
+
+    #[test]
+    fn one_position_is_one_start_however_its_fen_is_spelled() {
+        assert!(same_start(START_FEN, "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -"));
+        assert!(!same_start(START_FEN, "8/8/8/8/8/2k5/5R2/7K w - - 0 1"));
+        assert!(!same_start(
+            START_FEN,
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 1"
+        ));
     }
 }

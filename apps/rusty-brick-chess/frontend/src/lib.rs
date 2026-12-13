@@ -218,11 +218,16 @@ pub fn App() -> impl IntoView {
     let reopen_workspace = handlers::reopen_workspace(state);
 
     // A move on a stored board is written to it. The handler decides whether
-    // the line on screen is a board's and has moved on from it.
+    // the line on screen is a board's and has moved on from it. The position
+    // is followed too, as the board reports it: a position loaded on the board
+    // changes where the line starts.
     let save_board_line = handlers::save_board_line(state);
-    Effect::new(move |_| {
+    let position = state.analysis.fen;
+    Effect::new(move |seen: Option<String>| {
         selected_moves.track();
-        save_board_line();
+        let now = position.get();
+        save_board_line(seen.as_ref() != Some(&now));
+        now
     });
     // The assistant or an approval wrote a board: every tab's list is read
     // again, and a board on screen that moved on is drawn again.
@@ -358,7 +363,7 @@ pub fn App() -> impl IntoView {
                 active_ws.set(active);
             }
             if let Some(ws) = session.workspaces.iter().find(|w| w.key == active) {
-                selected_pgn.set(ws.pgn.clone());
+                selected_pgn.set(ws.shown_pgn());
                 selected_title.set(ws.title.clone());
                 selected_game_id.set(ws.game_id());
                 selected_moves.set(ws.moves.clone());

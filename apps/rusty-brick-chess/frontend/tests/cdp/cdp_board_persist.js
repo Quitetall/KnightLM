@@ -72,6 +72,37 @@ withBrowser(async ({ command, evaluate, click, press, setField, view, clickSquar
   await waitFor(async () => (await boards(second)).length === 2, "opening a new board lost the unsaved line");
   const lines = (await boards(second)).map(item => moves(item).join(" "));
   assert.ok(lines.includes("d4"), "the unsaved line was not kept: " + JSON.stringify(lines));
+
+  // A position loaded over an open board leaves the board as stored, and a
+  // line played from that position is kept from it, not from the start.
+  await setField(".ws-new", "analysis", "change");
+  let third;
+  await waitFor(async () => (third = (await workspaces()).find(item => item.id !== workspace && item.id !== second)?.id), "the third tab's workspace was not saved");
+  await waitFor(() => evaluate('[...document.querySelectorAll(".boards button")].some(b => b.textContent.trim() === "New board" && !b.disabled)'), "the third tab's strip is not ready");
+  await press(".boards button", "New board");
+  await waitFor(async () => (await boards(third)).length === 1 && (await active()).includes("r1"), "the third tab's board did not open");
+  const [plain] = await boards(third);
+  await square("e2");
+  await square("e4");
+  await waitFor(async () => (await load(plain.id)).revision === 2, "the move was not written to the third tab's board");
+  const rookEnding = "8/8/8/8/8/2k5/5R2/7K w - - 0 1";
+  await setField(".recorded-board .load input", rookEnding);
+  await click(".recorded-board .load button");
+  await waitFor(() => evaluate(`document.querySelector(".recorded-board .fen-line code")?.textContent === "${rookEnding}"`), "the position did not load");
+  await waitFor(() => evaluate('/another position/i.test(document.querySelector(".boards-msg")?.textContent || "")'), "leaving the board was not shown");
+  assert.ok(await evaluate('!document.querySelector(".board-chip.active")'), "the board still looks open");
+  await square("f2");
+  await square("f8");
+  await waitFor(() => evaluate('!!document.querySelector(".board-keep-line")'), "the line from the loaded position is not offered for keeping");
+  const untouched = await load(plain.id);
+  assert.equal(untouched.revision, 2, "loading a position wrote the board");
+  assert.deepEqual(moves(untouched), ["e4"]);
+  await click(".board-keep-line");
+  await waitFor(async () => (await boards(third)).length === 2, "the line from the loaded position was not kept");
+  const fromRook = (await boards(third)).find(item => item.id !== plain.id);
+  assert.equal(fromRook.start_fen, rookEnding, "the kept line lost its start position");
+  assert.deepEqual(moves(fromRook), ["Rf8"]);
+  assert.equal(fromRook.title, "1. Rf8");
   console.log("RBC_BOARD_PERSIST_PASS");
 }).catch(error => {
   console.error(error);

@@ -159,6 +159,7 @@ pub(crate) fn remember_workspace(
         update_workspace(workspaces, key, |ws| {
             ws.show_game(game_id, database);
             ws.title = title;
+            ws.start_fen = pgn_tag(&pgn, "FEN").unwrap_or(START_FEN).to_owned();
             ws.pgn = pgn;
             ws.moves = moves;
             ws.variant = variant;
@@ -375,6 +376,7 @@ fn show_line(s: AppState, board: &BoardRef) {
         |ws| {
             ws.pgn = pgn.clone();
             ws.moves = moves.clone();
+            ws.start_fen = board.start().to_owned();
             ws.variant = board.variant.clone();
             ws.ply = 0;
         },
@@ -449,14 +451,21 @@ fn keep_line(
 ) -> Option<impl std::future::Future<Output = Result<api::Board, String>> + 'static> {
     let ws = find_workspace(s.shell.workspaces, key)?;
     let pending = server_workspace(s.shell.workspaces, key)?;
-    let start = pgn_tag(&ws.pgn, "FEN").unwrap_or(START_FEN).to_owned();
-    let title = line_title(&start, &ws.moves).unwrap_or_else(|| say(s, "boards.unsaved_title"));
-    let content = with_moves("", &ws.moves);
+    let (start, title, content) = kept_line(&ws);
+    let title = title.unwrap_or_else(|| say(s, "boards.unsaved_title"));
     Some(async move {
         let server = pending.await?;
         let kind = WorkspaceKind::Analysis.as_str();
         api::create_board("workspace", &server, kind, &title, &start, &content).await
     })
+}
+
+/// What keeping a tab's own line stores: where it starts, its title (None
+/// for a line with no moves) and its content.
+fn kept_line(ws: &Workspace) -> (String, Option<String>, String) {
+    let start = ws.line_start().to_owned();
+    let title = line_title(&start, &ws.moves);
+    (start, title, with_moves("", &ws.moves))
 }
 
 /// The tab stops writing to its board: the line on screen stays, as the
@@ -471,12 +480,77 @@ fn leave_board(s: AppState, key: u32, message: String) {
 
 /// Keeps the active tab's line in the tab, and writes it to the tab's open
 /// board if it has moved on from what the board stores. Run whenever the
-/// line changes.
-pub(crate) fn save_board_line(s: AppState) -> impl Fn() + Copy + 'static {
+/// line changes; `moved` says the board has just shown another position.
+pub(crate) fn save_board_line(s: AppState) -> impl Fn(bool) + Copy + 'static {
     let save_workspace = save_workspace(s);
-    move || {
+    move |moved: bool| {
         save_workspace();
-        save_line(s, s.shell.active_ws.get_untracked());
+        let key = s.shell.active_ws.get_untracked();
+        if moved {
+            note_start(s, key);
+        }
+        save_line(s, key);
+    }
+}
+
+/// While the board shows the first position of its line, that position is
+/// where the line starts. It is how a position loaded on the board itself is
+/// heard of: the board's PGN of a line names no start. Only a position the
+/// board has just reported counts, not one set from here and not drawn yet.
+fn note_start(s: AppState, key: u32) {
+    let AnalysisState {
+        board_variant,
+        fen,
+        selected_moves,
+        tree_ply,
+        ..
+    } = s.analysis;
+    if s.shell.tab.get_untracked() != Tab::Analysis {
+        return;
+    }
+    let at_start = tree_ply.get_untracked() == 0 || selected_moves.with_untracked(Vec::is_empty);
+    let position = fen.get_untracked();
+    if !at_start || position.is_empty() {
+        return;
+    }
+    let variant = board_variant.get_untracked();
+    update_workspace(s.shell.workspaces, key, |ws| {
+        if ws.kind == WorkspaceKind::Analysis {
+            ws.start_fen = position;
+            ws.variant = variant;
+        }
+    });
+}
+
+/// What a new line on screen does to its tab's open board.
+#[derive(Debug, PartialEq)]
+enum LineWrite {
+    /// Nothing: the tab is on no board, or the board holds this line.
+    Keep,
+    /// The board refuses writes.
+    Locked(BoardRef),
+    /// The line no longer starts where the board does (another position was
+    /// loaded): it is not the board's line any more.
+    Elsewhere(BoardRef),
+    /// The line is written to the board.
+    Write(BoardRef),
+}
+
+fn line_write(ws: &Workspace, moves: &[String]) -> LineWrite {
+    if !ws.board_line || ws.kind != WorkspaceKind::Analysis || ws.game_id().is_some() {
+        return LineWrite::Keep;
+    }
+    let Some(board) = ws.active_board_ref().cloned() else {
+        return LineWrite::Keep;
+    };
+    if !same_start(ws.line_start(), board.start()) {
+        LineWrite::Elsewhere(board)
+    } else if same_moves(moves, &board.moves()) {
+        LineWrite::Keep
+    } else if board.locked() {
+        LineWrite::Locked(board)
+    } else {
+        LineWrite::Write(board)
     }
 }
 
@@ -493,25 +567,25 @@ fn save_line(s: AppState, key: u32) {
     let Some(ws) = find_workspace(s.shell.workspaces, key) else {
         return;
     };
-    if !ws.board_line || ws.kind != WorkspaceKind::Analysis || ws.game_id().is_some() {
-        return;
-    }
-    let Some(board) = ws.active_board_ref().cloned() else {
-        return;
-    };
     let moves = if s.shell.active_ws.get_untracked() == key {
         s.analysis.selected_moves.get_untracked()
     } else {
         ws.moves.clone()
     };
-    if same_moves(&moves, &board.moves()) {
-        return;
-    }
-    if board.locked() {
-        let message = say_with(s, "boards.locked_kept", &[("title", board.title.clone())]);
-        leave_board(s, key, message);
-        return;
-    }
+    let board = match line_write(&ws, &moves) {
+        LineWrite::Keep => return,
+        LineWrite::Locked(board) => {
+            let message = say_with(s, "boards.locked_kept", &[("title", board.title)]);
+            leave_board(s, key, message);
+            return;
+        }
+        LineWrite::Elsewhere(board) => {
+            let message = say_with(s, "boards.left_position", &[("title", board.title)]);
+            leave_board(s, key, message);
+            return;
+        }
+        LineWrite::Write(board) => board,
+    };
     SAVING.with(|saving| saving.set(Some(key)));
     let content = with_moves(&board.content_json, &moves);
     let reload_boards = crate::handlers::reload_boards(s);
@@ -923,13 +997,14 @@ pub(crate) fn activate_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
         // A tab on a board shows what the board stores, which the assistant
         // may have moved on since the tab was last seen.
         if let Some(board) = ws.open_board() {
+            let board = returning_line(board, &ws.moves, writing(key));
             let ply = ws.ply.min(board.moves().len());
-            show_line(s, board);
+            show_line(s, &board);
             tree_ply.set(ply);
             goto_sig.set(Some(ply));
             return;
         }
-        selected_pgn.set(ws.pgn.clone());
+        selected_pgn.set(ws.shown_pgn());
         selected_title.set(ws.title.clone());
         selected_game_id.set(ws.game_id());
         selected_moves.set(ws.moves.clone());
@@ -943,6 +1018,23 @@ pub(crate) fn activate_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static {
             load_game_extras(s, id);
         }
     }
+}
+
+/// Whether a move of tab `key` is being written, or waits to be.
+fn writing(key: u32) -> bool {
+    SAVING.with(|saving| saving.get() == Some(key))
+        || AGAIN.with(|again| again.borrow().contains(&key))
+}
+
+/// The line a tab returns to on its open board. While a move of it is being
+/// written the cached board does not hold that move yet: the tab's own line
+/// is the newer one, and drawing the cached board would write the move away.
+fn returning_line(board: &BoardRef, tab_moves: &[String], writing: bool) -> BoardRef {
+    let mut board = board.clone();
+    if writing {
+        board.content_json = with_moves(&board.content_json, tab_moves);
+    }
+    board
 }
 
 /// A closed tab's server workspace is archived, not deleted: its boards stay,
@@ -1117,6 +1209,7 @@ pub(crate) fn create_analysis_workspace(
         let key = next_ws_key(s);
         let active = active_ws.get_untracked();
         let mut ws = Workspace::new(key, WorkspaceKind::Analysis, title.clone());
+        ws.start_fen = pgn_tag(&pgn, "FEN").unwrap_or(START_FEN).to_owned();
         ws.pgn = pgn.clone();
         ws.ply = ply;
         ws.variant = variant.clone();
@@ -1561,7 +1654,7 @@ pub(crate) fn duplicate_workspace(s: AppState) -> impl Fn(u32) + Copy + 'static 
         }
         create_analysis_workspace(
             format!("{} (2)", ws.title),
-            ws.pgn,
+            ws.shown_pgn(),
             ws.moves,
             ws.variant,
             ws.ply,
@@ -1791,5 +1884,62 @@ mod tests {
         assert_eq!(take_boards(&mut ws, vec![board("a", 1)]), None);
         assert!(!ws.board_line);
         assert!(ws.unsaved_line(), "the moves are the tab's own now");
+    }
+
+    const ROOK_END: &str = "8/8/8/8/8/2k5/5R2/7K w - - 0 1";
+
+    fn moves(list: &[&str]) -> Vec<String> {
+        list.iter().map(|san| san.to_string()).collect()
+    }
+
+    fn stored(id: &str, start: &str, line: &[&str]) -> BoardRef {
+        let mut board = board(id, 2);
+        board.start_fen = start.into();
+        board.content_json = with_moves("", &moves(line));
+        board
+    }
+
+    #[test]
+    fn a_line_from_a_set_up_position_is_kept_from_that_position() {
+        let mut ws = Workspace::new(1, WorkspaceKind::Analysis, "T".into());
+        // The board's PGN of the line names no start; the tab keeps it.
+        ws.pgn = "[Event \"BrickChess\"]\n\n1. Rf8 *".into();
+        ws.moves = moves(&["Rf8"]);
+        ws.start_fen = ROOK_END.into();
+        let (start, title, content) = kept_line(&ws);
+        assert_eq!(start, ROOK_END);
+        assert_eq!(title.as_deref(), Some("1. Rf8"));
+        assert_eq!(content, with_moves("", &ws.moves));
+    }
+
+    #[test]
+    fn a_move_on_the_open_board_is_written_and_a_lock_refuses_it() {
+        let mut ws = tab_on("b", vec![stored("b", "", &["e4"])]);
+        ws.start_fen = START_FEN.into();
+        assert_eq!(line_write(&ws, &moves(&["e4+"])), LineWrite::Keep);
+        assert!(matches!(line_write(&ws, &moves(&["e4", "e5"])), LineWrite::Write(_)));
+        ws.boards[0].mutability = "locked".into();
+        assert!(matches!(line_write(&ws, &moves(&["e4", "e5"])), LineWrite::Locked(_)));
+    }
+
+    #[test]
+    fn a_position_loaded_over_a_board_leaves_the_board_as_stored() {
+        let mut ws = tab_on("b", vec![stored("b", "", &["e4", "e5"])]);
+        // The board reported another start: an empty line there is not the
+        // board's line emptied, and later moves are not the board's.
+        ws.start_fen = ROOK_END.into();
+        assert!(matches!(line_write(&ws, &[]), LineWrite::Elsewhere(_)));
+        assert!(matches!(line_write(&ws, &moves(&["Rf8"])), LineWrite::Elsewhere(_)));
+        // The board's own start, however its FEN is spelled, is its line.
+        ws.start_fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -".into();
+        assert!(matches!(line_write(&ws, &moves(&["e4", "e5", "Nf3"])), LineWrite::Write(_)));
+    }
+
+    #[test]
+    fn a_tab_returns_to_its_own_line_while_a_move_of_it_is_written() {
+        let cached = stored("b", "", &["e4"]);
+        let line = moves(&["e4", "e5"]);
+        assert_eq!(returning_line(&cached, &line, true).moves(), line);
+        assert_eq!(returning_line(&cached, &line, false).moves(), moves(&["e4"]));
     }
 }

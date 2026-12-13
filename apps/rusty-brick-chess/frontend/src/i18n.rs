@@ -1551,6 +1551,11 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "«{title}» está bloqueado, así que la jugada no se guardó. Tu línea sigue en esta pestaña: guárdala como tablero para conservarla.",
     ),
     (
+        "boards.left_position",
+        "Another position is on the board, so “{title}” was left as it is. This line stays in this tab.",
+        "Hay otra posición en el tablero, así que «{title}» quedó como estaba. Esta línea sigue en esta pestaña.",
+    ),
+    (
         "boards.no_server",
         "This workspace is not saved on the server yet",
         "Este espacio aún no está guardado en el servidor",
