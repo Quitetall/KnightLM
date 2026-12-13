@@ -199,9 +199,9 @@ pub async fn set_study_progress(
         board_id: board_id.into(),
         user: PROGRESS_USER.into(),
         completed,
-        attempts: 0,
+        attempts: None,
         score: None,
-        hints: 0,
+        hints: None,
         mastery: None,
     };
     put(&format!("/api/studies/{study_id}/progress"), &body)

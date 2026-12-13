@@ -211,6 +211,12 @@ pub fn competitor_id(provider: &str, model: &str, version: &str) -> String {
     format!("llm:{provider}:{model}:{version}")
 }
 
+/// The competitor a model seat plays as: the same in every tournament and
+/// watched game. A seat's model name is what carries its version.
+pub fn seat_competitor(provider: &str, model: &str) -> String {
+    format!("llm:{provider}:{model}")
+}
+
 /// How a game was played, which is what decides whether it feeds a rating.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GameKind {

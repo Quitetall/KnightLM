@@ -172,8 +172,11 @@ and accuracy.
   thinks; your next move clears them. ← → step through the game, Home and End
   jump to its ends.
 - **Sounds**: Lichess AGPL theme packs (`sfx`, `piano`, `nes`, `futuristic`)
-  for move/capture/check/checkmate/error/victory/draw/select, with
-  enable/theme/volume settings and a **custom sound upload** (files named
+  for move/capture/check/checkmate/error/draw/select on every board; in Play,
+  victory or defeat at the end of a game you played (from your side), a
+  low-time warning once per clock when your clock drops under 20 seconds, and
+  a confirmation when a move is taken back. Settings has enable, theme and
+  volume, and a **custom sound upload** (files named
   `Move.ogg`, `Capture.ogg`, … served from the data directory). Chess.com
   sounds are not bundled.
 - **Image import (optional vision)**: Settings shows the NAKST YOLOv8m chess
@@ -249,8 +252,9 @@ and accuracy.
   the current position (depth, score, line), **Export report** downloads the
   classification as Markdown, and **Annotate game** writes NAGs (`!`, `?`,
   `??`, `!?`) and accuracy comments onto the mainline.
-- **AI assistant with tools**: the right-hand dock chats with the configured
-  KnightLM model over an OpenAI-compatible `tools` API. The model can call
+- **AI assistant with tools**: the Assistant chats with the Model URL, a
+  provider registered in Settings, or KnightLM on LAMU, over an
+  OpenAI-compatible `tools` API. The model can call
   `get_position`, `legal_moves`, `analyze`, `draw_arrow`, `draw_circle`,
   `clear_shapes` and `play_move`; server-side tools run in the app, board tools
   come back as actions that draw real arrows/circles or play the move. Plain

@@ -1,8 +1,8 @@
 use super::*;
 use crate::api::lock;
 use rbc_wire::{
-    AiTurnReplayed, AiTurnSent, CompileContext, ContextSummary, CreateAiSession, RenameAiSession,
-    ReplayQuery, SendAiTurn, SetAiTarget,
+    AiSessionsQuery, AiTurnReplayed, AiTurnSent, CompileContext, ContextQuery, ContextSummary,
+    CreateAiSession, RenameAiSession, SendAiTurn, SetAiBudget, SetAiTarget, SteerAiTurn,
 };
 
 fn default_json_object() -> String {
@@ -11,8 +11,14 @@ fn default_json_object() -> String {
 
 pub async fn list_ai_sessions(
     State(state): State<AppState>,
+    Query(query): Query<AiSessionsQuery>,
 ) -> Result<Json<Vec<rbc_db::AiSession>>, ApiError> {
-    Ok(Json(state.with_db(|db| db.ai_sessions()).await?))
+    let sessions = if query.archived {
+        state.with_db(|db| db.archived_ai_sessions()).await?
+    } else {
+        state.with_db(|db| db.ai_sessions()).await?
+    };
+    Ok(Json(sessions))
 }
 
 pub async fn create_ai_session(
@@ -69,12 +75,41 @@ pub async fn set_ai_target(
     ))
 }
 
+/// `PUT /api/ai/sessions/{id}/budget`: the session's own token ceiling, or
+/// none.
+pub async fn set_ai_budget(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<SetAiBudget>,
+) -> Result<Json<rbc_db::AiSession>, ApiError> {
+    if body.tokens.is_some_and(|tokens| tokens <= 0) {
+        return Err(ApiError::BadRequest(
+            "a ceiling is a number of tokens above zero".into(),
+        ));
+    }
+    Ok(Json(
+        state
+            .with_db(move |db| db.set_ai_session_budget(&id, body.tokens))
+            .await?,
+    ))
+}
+
 pub async fn archive_ai_session(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<axum::http::StatusCode, ApiError> {
     state.with_db(move |db| db.archive_ai_session(&id)).await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+/// `POST /api/ai/sessions/{id}/restore`: an archived session back in the list.
+pub async fn restore_ai_session(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<rbc_db::AiSession>, ApiError> {
+    Ok(Json(
+        state.with_db(move |db| db.restore_ai_session(&id)).await?,
+    ))
 }
 
 pub async fn list_ai_turns(
@@ -189,25 +224,22 @@ pub async fn send_ai_turn(
     tokio::spawn(run_ai_turn(state, id, body)).await?
 }
 
-/// The one running turn of a session, and the token `POST /cancel` stops it
-/// with. Claiming refuses a second turn while one runs (their tokens would
+/// The one running turn of a session, and what reaches it from other requests:
+/// the token `POST /cancel` stops it with, the queue `POST /steer` adds to.
+/// Claiming refuses a second turn while one runs (their tokens would
 /// overwrite each other, and the first to finish removed the other's); the
 /// slot frees itself however the turn ends.
-struct TurnSlot {
-    registry: TurnRegistry,
+struct TurnSlot<T> {
+    registry: Registry<T>,
     key: String,
 }
 
-type TurnRegistry = std::sync::Arc<
-    std::sync::Mutex<std::collections::HashMap<String, rbc_ai::provider::Cancellation>>,
->;
+type Registry<T> = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, T>>>;
+#[cfg(test)]
+type TurnRegistry = Registry<rbc_ai::provider::Cancellation>;
 
-impl TurnSlot {
-    fn claim(
-        registry: &TurnRegistry,
-        key: &str,
-        cancel: rbc_ai::provider::Cancellation,
-    ) -> Result<Self, ApiError> {
+impl<T> TurnSlot<T> {
+    fn claim(registry: &Registry<T>, key: &str, value: T) -> Result<Self, ApiError> {
         let mut map = lock(registry);
         if map.contains_key(key) {
             return Err(ApiError::Conflict(
@@ -215,7 +247,7 @@ impl TurnSlot {
                     .into(),
             ));
         }
-        map.insert(key.to_owned(), cancel);
+        map.insert(key.to_owned(), value);
         Ok(Self {
             registry: registry.clone(),
             key: key.to_owned(),
@@ -223,7 +255,7 @@ impl TurnSlot {
     }
 }
 
-impl Drop for TurnSlot {
+impl<T> Drop for TurnSlot<T> {
     fn drop(&mut self) {
         // The map holds plain data, so a poisoned lock still frees the slot;
         // otherwise the session would refuse every later turn.
@@ -245,6 +277,8 @@ async fn run_ai_turn(
     // right behind it sees this turn's tokens.
     let cancel = rbc_ai::provider::Cancellation::new();
     let _slot = TurnSlot::claim(&state.turn_cancels, &id, cancel.clone())?;
+    let steering = rbc_ai::agent::Steering::default();
+    let _steer_slot = TurnSlot::claim(&state.turn_steering, &id, steering.clone())?;
     let session = {
         let id = id.clone();
         state.with_db(move |db| db.ai_session(&id)).await?
@@ -253,8 +287,9 @@ async fn run_ai_turn(
     // A session can carry its own ceiling. A spent budget refuses the turn with
     // a reason instead of half-running it.
     if !session.has_budget() {
-        return Err(ApiError::BadRequest(format!(
-            "this session has spent its {} token budget",
+        return Err(ApiError::Conflict(format!(
+            "this conversation has used {} of its {}-token ceiling; raise or clear the ceiling to send more",
+            session.tokens_used,
             session.token_budget.unwrap_or(0)
         )));
     }
@@ -262,34 +297,51 @@ async fn run_ai_turn(
     // Sessions store "{}" for their model, which reads as this default.
     let mut model: ModelRef = serde_json::from_str(&session.model_json)
         .unwrap_or_else(|_| ModelRef::new("openai_compatible", "knightlm"));
-    if let Some(id) = body
-        .model
-        .as_deref()
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-    {
-        model.model = id.to_owned();
+    let picked = |field: &Option<String>| {
+        field
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    if let Some(provider) = picked(&body.provider) {
+        // A provider's models are its own: the session's default id means
+        // nothing to it.
+        if picked(&body.model).is_none() {
+            return Err(ApiError::BadRequest(
+                "pick one of this provider's models".into(),
+            ));
+        }
+        model.provider = provider;
+    }
+    if let Some(id) = picked(&body.model) {
+        model.model = id;
     }
     let knightlm = model.model == rbc_wire::LAMU_KNIGHTLM_MODEL;
-    let url = if knightlm {
+    // The key goes no further than the provider's request header: model_json
+    // and every stored turn name the provider, never the key.
+    let (url, key) = if knightlm {
         // Picking the KnightLM model id routes an Assistant session to LAMU,
         // whatever provider it had.
         model.provider = rbc_wire::LAMU_PROVIDER.into();
         let base = crate::lamu_runtime::ensure_runtime(&state.lamu_child)
             .await
             .map_err(crate::lamu_runtime::upstream)?;
-        format!("{base}/chat/completions")
+        (format!("{base}/chat/completions"), None)
+    } else if let Some(target) = registered_seat(&state, &model).await? {
+        target
     } else {
-        settings
+        let url = settings
             .model_url
             .clone()
-            .ok_or(ApiError::Unavailable("model URL is not set"))?
+            .ok_or(ApiError::Unavailable("model URL is not set"))?;
+        (url, None)
     };
     let model_json = serde_json::to_string(&model)?;
     let compiled = {
         let (session, fen) = (session.clone(), body.fen);
         state
-            .with_db(move |db| chat_context(db, session_fen(db, &session, fen)?))
+            .with_db(move |db| session_context(db, &session, fen))
             .await?
     };
     let mut stored_context = compiled.data.clone();
@@ -344,8 +396,10 @@ async fn run_ai_turn(
     let engine_path = settings.engine_path.clone();
     let mut plan_for_turn = plan;
     let cancel_for_turn = cancel.clone();
-    let outcome =
-        tokio::task::spawn_blocking(move || -> Result<rbc_ai::agent::AgentOutcome, String> {
+    let steering_for_turn = steering.clone();
+    let steer_stored = stored.clone();
+    let outcome = tokio::task::spawn_blocking(
+        move || -> Result<(rbc_ai::agent::AgentOutcome, Vec<rbc_db::AiTurn>), String> {
             // Read with the turn, off the async workers: it loads the transcript.
             plan_for_turn.history =
                 history_messages(&db_for_turn, &plan_for_turn.session_id, user_turn.seq);
@@ -354,6 +408,10 @@ async fn run_ai_turn(
                 "openai_compatible",
                 plan_for_turn.model.model.clone(),
             );
+            let config = match key {
+                Some(key) => config.with_api_key(key),
+                None => config,
+            };
             let provider =
                 rbc_ai::provider::OpenAiProvider::new(config).map_err(|error| error.message)?;
             let provider = if knightlm {
@@ -386,22 +444,41 @@ async fn run_ai_turn(
             // ends. Recording is best effort: a failing write must not lose
             // the answer itself.
             let log = rbc_ai::events::EventLog::new(&db_for_turn);
-            let outcome = AgentLoop::new(&provider, &registry, &mut host).run(
-                &plan_for_turn,
-                &cancel,
-                &mut |event| {
-                    let _ = log.append(&plan_for_turn.session_id, &event);
-                },
-            );
-            Ok(outcome)
-        })
-        .await
-        // A panicking turn is stored like a failed provider call, so the
-        // question never stands without a reply. The default hook has printed
-        // the panic; its text is not sent.
-        .unwrap_or_else(|_| Err("the reply stopped with an internal error".to_owned()));
+            // A message the model read is stored when it reads it, so the
+            // transcript keeps the order the model saw.
+            let mut steered = Vec::new();
+            let session_id = plan_for_turn.session_id.clone();
+            let outcome = AgentLoop::new(&provider, &registry, &mut host)
+                .with_steering(steering_for_turn)
+                .run(&plan_for_turn, &cancel, &mut |event| {
+                    if let rbc_ai::protocol::AiEventPayload::Steered { text } = &event
+                        && let Ok(turn) = db_for_turn.append_ai_turn(
+                            &session_id,
+                            &rbc_db::AiTurnInput {
+                                role: "user".into(),
+                                content: text.clone(),
+                                ..steer_stored.clone()
+                            },
+                        )
+                    {
+                        steered.push(turn);
+                    }
+                    let _ = log.append(&session_id, &event);
+                });
+            Ok((outcome, steered))
+        },
+    )
+    .await
+    // A panicking turn is stored like a failed provider call, so the
+    // question never stands without a reply. The default hook has printed
+    // the panic; its text is not sent.
+    .unwrap_or_else(|_| Err("the reply stopped with an internal error".to_owned()));
+    // From here a steer is refused. What the turn never read is its next
+    // message only when it ended as it should: a person who pressed Stop, or a
+    // provider that failed, would only see it stopped or failing again.
+    let unread = steering.close();
 
-    let outcome = match outcome {
+    let (outcome, steered) = match outcome {
         Ok(outcome) => outcome,
         Err(message) => {
             let error_json = serde_json::json!({
@@ -423,12 +500,23 @@ async fn run_ai_turn(
             return Ok(Json(AiTurnSent {
                 user_turn,
                 assistant_turn,
+                steered: Vec::new(),
+                unread: Vec::new(),
+                unsent: unread,
                 reply: None,
                 tools: Vec::new(),
                 context: None,
                 error: Some(message),
             }));
         }
+    };
+
+    let (unread, unsent) = if outcome.error.is_none()
+        && outcome.stop_reason != rbc_ai::protocol::StopReason::Cancelled
+    {
+        (unread, Vec::new())
+    } else {
+        (Vec::new(), unread)
     };
 
     // One assistant turn records the whole loop: final text, every tool call
@@ -482,6 +570,9 @@ async fn run_ai_turn(
         return Ok(Json(AiTurnSent {
             user_turn,
             assistant_turn,
+            steered,
+            unread,
+            unsent,
             reply: None,
             tools,
             context: None,
@@ -492,17 +583,56 @@ async fn run_ai_turn(
     Ok(Json(AiTurnSent {
         user_turn,
         assistant_turn,
+        steered,
+        unread,
+        unsent,
         reply: Some(reply),
         tools,
-        context: Some(ContextSummary {
-            sha256: compiled.sha256,
-            spec_id: compiled.spec_id,
-            spec_version: compiled.spec_version,
-            tokens: compiled.tokens,
-            sections: compiled.sections,
-        }),
+        context: Some(summary(compiled)),
         error: None,
     }))
+}
+
+/// `POST /api/ai/sessions/{id}/steer`
+///
+/// Gives the session's running turn one more message, read before its next
+/// round. With no turn running, or one past its last round, the answer is 409
+/// and the client keeps the text.
+pub async fn steer_ai_turn(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<SteerAiTurn>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    let message = body.message.trim();
+    if message.is_empty() {
+        return Err(ApiError::BadRequest("write a message first".into()));
+    }
+    let steering = lock(&state.turn_steering).get(&id).cloned();
+    match steering {
+        Some(steering) if steering.push(message.to_owned()) => Ok(axum::http::StatusCode::ACCEPTED),
+        _ => Err(ApiError::Conflict(
+            "no reply is being written in this conversation now; send it as a new message".into(),
+        )),
+    }
+}
+
+/// `GET /api/ai/audit?limit=`: the newest audit rows, 50 unless asked.
+pub async fn list_ai_audit(
+    State(state): State<AppState>,
+    Query(query): Query<rbc_wire::AuditQuery>,
+) -> Result<Json<Vec<rbc_wire::AuditEntry>>, ApiError> {
+    let limit = query.limit.unwrap_or(50);
+    Ok(Json(state.with_db(move |db| db.audit_log(limit)).await?))
+}
+
+fn summary(compiled: rbc_context::CompiledContext) -> ContextSummary {
+    ContextSummary {
+        sha256: compiled.sha256,
+        spec_id: compiled.spec_id,
+        spec_version: compiled.spec_version,
+        tokens: compiled.tokens,
+        sections: compiled.sections,
+    }
 }
 
 async fn append_turn(
@@ -550,7 +680,7 @@ fn history_messages(
 pub async fn replay_ai_turn(
     State(state): State<AppState>,
     Path((id, seq)): Path<(String, i64)>,
-    Query(position): Query<ReplayQuery>,
+    Query(position): Query<ContextQuery>,
 ) -> Result<Json<AiTurnReplayed>, ApiError> {
     let (turn, compiled) = state
         .with_db(move |db| {
@@ -560,7 +690,11 @@ pub async fn replay_ai_turn(
             let Some(turn) = db.ai_turns(&id)?.into_iter().find(|turn| turn.seq == seq) else {
                 return Ok(None);
             };
-            let compiled = chat_context(db, session_fen(db, &session, position.fen)?)?;
+            let compiled = if turn.spec_version == LEGACY_CHAT_SPEC {
+                legacy_context(db, &session, position.fen)?
+            } else {
+                session_context(db, &session, position.fen)?
+            };
             Ok(Some((turn, compiled)))
         })
         .await?
@@ -583,29 +717,130 @@ pub async fn replay_ai_turn(
     }))
 }
 
-/// The position a session turn is about: the FEN sent, else the start of the
-/// session's target or home board, else the standard start.
-fn session_fen(
+/// `GET /api/ai/sessions/{id}/context?fen=`: the context a message sent now
+/// would carry. It is built by the call a send uses, so the inspector's Live
+/// view hashes the same as what was sent until something it reads changes.
+pub async fn live_ai_context(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(position): Query<ContextQuery>,
+) -> Result<Json<ContextSummary>, ApiError> {
+    let compiled = state
+        .with_db(move |db| match db.ai_session(&id)? {
+            Some(session) => session_context(db, &session, position.fen).map(Some),
+            None => Ok(None),
+        })
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    Ok(Json(summary(compiled)))
+}
+
+/// The spec every turn was sent with before turns read their board. Such a
+/// turn is rebuilt by [`legacy_context`], so its hash still matches.
+const LEGACY_CHAT_SPEC: &str = "chat-v1@1";
+
+/// Boards beside the target that a context lists. A workspace can hold many,
+/// and each costs a line of the prompt.
+const MAX_SIBLINGS: usize = 20;
+
+/// The context a turn is sent with; Live and Replay rebuild it with the same
+/// call. A conversation with a board reads that board as it is stored: its
+/// moves, its revision and the boards beside it, so a write can name it and a
+/// question about "this game" sees the game. One without a board reads the
+/// position the person has on screen, `fen`.
+fn session_context(
     db: &rbc_db::Db,
     session: &rbc_db::AiSession,
-    sent: Option<String>,
-) -> anyhow::Result<String> {
-    if let Some(fen) = sent.filter(|fen| !fen.trim().is_empty()) {
-        return Ok(fen);
-    }
+    fen: Option<String>,
+) -> anyhow::Result<rbc_context::CompiledContext> {
+    let mut input = rbc_context::ContextInput::default();
+    input.evidence.compare = compare_directory(db);
     let board_id = session
         .target_board_id
         .as_deref()
         .or(session.home_board_id.as_deref());
-    let start = match board_id {
-        Some(id) => db.board(id)?.map(|board| board.start_fen),
-        None => None,
-    };
-    Ok(start.unwrap_or_else(|| knightlm_core::state::START_FEN.to_owned()))
+    match board_id.map(|id| db.board(id)).transpose()?.flatten() {
+        Some(board) => {
+            let start = start_of(&board);
+            if start != knightlm_core::state::START_FEN || board.variant != "standard" {
+                input.start_fen = Some(start.to_owned());
+                input.variant = Some(board.variant.clone());
+            }
+            input.history = rbc_ai::board::BoardContent::parse(&board.content_json)
+                .unwrap_or_default()
+                .moves;
+            input.evidence.siblings = siblings(db, &board);
+            let locked = board.mutability == "locked" || board.lifecycle == "published";
+            input.board = Some(rbc_context::TargetBoard {
+                id: board.id,
+                title: board.title,
+                revision: board.revision,
+                mutability: if locked { "locked" } else { "mutable" }.to_owned(),
+            });
+        }
+        None => {
+            let fen = fen.filter(|fen| !fen.trim().is_empty());
+            input.fen = Some(fen.unwrap_or_else(|| knightlm_core::state::START_FEN.to_owned()));
+        }
+    }
+    rbc_context::compile(&rbc_context::ContextSpec::chat_v2(), &input)
 }
 
-/// The context a turn is sent with; replay rebuilds it with the same call.
-fn chat_context(db: &rbc_db::Db, fen: String) -> anyhow::Result<rbc_context::CompiledContext> {
+/// Where a board starts; a board stored without a start begins at the
+/// standard position.
+fn start_of(board: &rbc_db::Board) -> &str {
+    if board.start_fen.trim().is_empty() {
+        knightlm_core::state::START_FEN
+    } else {
+        &board.start_fen
+    }
+}
+
+/// The other boards in `board`'s workspace or chapter, each at the position
+/// it has reached.
+fn siblings(db: &rbc_db::Db, board: &rbc_db::Board) -> Vec<rbc_context::BoardSummary> {
+    db.boards(&board.parent_kind, &board.parent_id)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|other| other.id != board.id)
+        .take(MAX_SIBLINGS)
+        .map(|other| {
+            let content =
+                rbc_ai::board::BoardContent::parse(&other.content_json).unwrap_or_default();
+            let start = start_of(&other);
+            rbc_context::BoardSummary {
+                fen: content.fen(start).unwrap_or_else(|_| start.to_owned()),
+                ply: Some(content.moves.len() as u32),
+                id: other.id,
+                title: other.title,
+                note: None,
+            }
+        })
+        .collect()
+}
+
+/// The context of a turn sent under [`LEGACY_CHAT_SPEC`]: the position sent,
+/// else the start of the session's board, and the compare directory, which
+/// that spec leaves out.
+fn legacy_context(
+    db: &rbc_db::Db,
+    session: &rbc_db::AiSession,
+    sent: Option<String>,
+) -> anyhow::Result<rbc_context::CompiledContext> {
+    let fen = match sent.filter(|fen| !fen.trim().is_empty()) {
+        Some(fen) => fen,
+        None => {
+            let board_id = session
+                .target_board_id
+                .as_deref()
+                .or(session.home_board_id.as_deref());
+            let start = match board_id {
+                Some(id) => db.board(id)?.map(|board| board.start_fen),
+                None => None,
+            };
+            start.unwrap_or_else(|| knightlm_core::state::START_FEN.to_owned())
+        }
+    };
     let input = rbc_context::ContextInput {
         fen: Some(fen),
         evidence: rbc_context::Evidence {

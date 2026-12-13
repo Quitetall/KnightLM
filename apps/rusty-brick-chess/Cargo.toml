@@ -36,7 +36,6 @@ getrandom = { version = "0.4", features = ["std"] }
 tar = "0.4"
 flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
-knightlm-notation = { path = "../../crates/notation" }
 knightlm-engine = { path = "../../crates/engine" }
 
 [profile.release]

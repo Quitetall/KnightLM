@@ -1,5 +1,7 @@
 // A board chosen as the Assistant's target, and a write to it that appears in an
-// already open approval panel and applies only on approval. The model is
+// already open approval panel and applies only on approval; then a write an MCP
+// client asks for, counted on the closed Approvals button; and the history of
+// both in the panel's audit log. The model is
 // scripted here, on RBC_CDP_PROVIDER_PORT (8100 by default); the app's
 // MODEL_URL must point at it.
 const assert = require("node:assert/strict");
@@ -19,7 +21,7 @@ function reply(say, { sawTool }) {
 }
 
 withProvider(Number(process.env.RBC_CDP_PROVIDER_PORT || 8100), reply, () => withBrowser(async ({
-  evaluate, click, press, setField, view, open,
+  base, evaluate, click, press, setField, view, open,
 }) => {
   const chips = 'document.querySelectorAll(".board-chip")';
   const readBoard = async id => {
@@ -85,6 +87,34 @@ withProvider(Number(process.env.RBC_CDP_PROVIDER_PORT || 8100), reply, () => wit
   assert.ok(after.revision === 2 && JSON.stringify(after.moves) === '["e4"]', "approval did not play e4: " + JSON.stringify(after));
   const other = await readBoard(boardA.id);
   assert.ok(other.revision === boardA.revision && other.content === boardA.content_json, "the other board changed");
+
+  // An MCP client's write is counted on the closed button, with nothing on
+  // screen asking for the queue.
+  const approvalsButton = '[...document.querySelectorAll("button")].find(b => b.textContent.trim().startsWith("Approvals"))';
+  const counted = () => evaluate(`Number((${approvalsButton}?.textContent.match(/\\((\\d+)\\)/) || [])[1])`);
+  await evaluate(`${approvalsButton}.click()`);
+  await waitFor(() => evaluate('!document.querySelector(".approval-queue")'), "the approval panel did not close");
+  const waiting = await counted();
+  const { token } = await (await fetch(new URL("/api/mcp/config", base))).json();
+  const asked = await (await fetch(new URL("/mcp", base), {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: "Bearer " + token },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call",
+      params: { name: "play_move", arguments: { board_id: boardA.id, move: "d4", expected_revision: boardA.revision } } }),
+  })).json();
+  assert.equal(asked.result?.structuredContent?.code, "approval_required", "the MCP write was not queued: " + JSON.stringify(asked));
+  await waitFor(async () => await counted() === waiting + 1, "the closed Approvals button did not count the MCP request");
+  assert.ok(await evaluate('!document.querySelector(".approval-queue")'), "the count needed the panel open");
+
+  // The panel's history lists what was asked and answered, newest first.
+  await evaluate(`${approvalsButton}.click()`);
+  await waitFor(() => evaluate('!!document.querySelector(".approval-history")'), "the approval panel has no history");
+  await evaluate('document.querySelector(".approval-history summary").click()');
+  const audit = () => evaluate('[...document.querySelectorAll(".audit-row")].map(row => row.textContent.replace(/\\s+/g, " "))');
+  await waitFor(async () => (await audit()).length >= 3, "the history did not load");
+  const rows = await audit();
+  assert.match(rows[0], /MCP agent · play_move · asked to run/, "the MCP request is not the newest row: " + rows[0]);
+  assert.ok(rows.some(row => /Assistant · play_move · approved/.test(row)), "the approved in-app write is not listed: " + rows.join(" | "));
   console.log("AI_APPROVALS_PASS");
 }, { width: 1500, height: 1000 })).catch(error => {
   console.error(error);

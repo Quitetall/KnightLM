@@ -2,7 +2,7 @@
 //! session may take without asking.
 
 use leptos::prelude::*;
-use rbc_wire::{ApprovalRequest, PermissionScope};
+use rbc_wire::{ApprovalResolved, AuditEntry, PermissionScope};
 
 use super::Chat;
 use crate::ai_api;
@@ -14,7 +14,7 @@ use crate::views::AssistantState;
 #[derive(Clone, Copy)]
 pub(super) struct Approvals {
     open: RwSignal<bool>,
-    pending: RwSignal<Vec<ApprovalRequest>>,
+    assistant: AssistantState,
     message: RwSignal<String>,
     load_error: RwSignal<Option<String>>,
     /// Bumped after requests that can change the pending queue.
@@ -37,15 +37,13 @@ impl Approvals {
         } = assistant;
         let approvals = Self {
             open: RwSignal::new(false),
-            pending: RwSignal::new(Vec::new()),
+            assistant,
             message: RwSignal::new(String::new()),
             load_error: RwSignal::new(None),
             revision: RwSignal::new(0),
             grants: RwSignal::new(None),
         };
         let Self {
-            open: approvals_open,
-            pending,
             load_error: approvals_load_error,
             revision: refresh_approvals,
             grants: in_app_grants,
@@ -77,33 +75,35 @@ impl Approvals {
             });
         });
 
-        // Load on open and after requests that can change the pending queue.
+        // Read the queue when the Assistant opens and after requests that can
+        // change it, open or not: the closed button shows the count.
         Effect::new(move |_| {
-            let revision = refresh_approvals.get();
-            if !approvals_open.get_untracked() {
-                return;
-            }
+            refresh_approvals.track();
             tasks.spawn(async move {
-                let result = ai_api::list_approvals().await;
-                if refresh_approvals.try_get_untracked() != Some(revision) {
-                    return;
-                }
-                match result {
-                    Ok(list) => {
-                        pending.set(list);
-                        approvals_load_error.set(None);
-                    }
-                    Err(error) => approvals_load_error.set(Some(error)),
-                }
+                let result = assistant.reload_approvals().await;
+                approvals_load_error.set(result.err());
             });
         });
         approvals
     }
 
-    /// Read the queue again, if it is open: a request may have changed it.
+    /// Read the queue again: a request may have changed it.
     pub(super) fn refresh(self) {
         self.revision.update(|revision| *revision += 1);
     }
+
+    /// A write was applied to a stored board.
+    pub(super) fn board_written(self) {
+        self.assistant.boards_changed.update(|count| *count += 1);
+    }
+}
+
+/// Whether an approval's answer applied a write to a board.
+fn applied_a_write(resolved: &ApprovalResolved) -> bool {
+    resolved
+        .result
+        .as_ref()
+        .is_some_and(|result| result.ok && result.revision.is_some())
 }
 
 /// The scopes a session's stored permissions grant calls from the app. A scope
@@ -118,16 +118,109 @@ fn granted(permissions_json: &str) -> Vec<PermissionScope> {
         .collect()
 }
 
+/// An audit row as a person reads it: who, which tool, and what happened.
+fn audit_line(language: &str, entry: &AuditEntry) -> (String, String, String) {
+    let detail = |field: &str| entry.detail[field].as_str().unwrap_or_default().to_owned();
+    let origin = match (detail("origin").as_str(), entry.actor.as_str()) {
+        ("in_app", _) => i18n::t(language, "approvals.origin_in_app").to_string(),
+        ("mcp", _) => i18n::t(language, "approvals.origin_mcp").to_string(),
+        (_, "person") => i18n::t(language, "approvals.origin_person").to_string(),
+        (_, actor) => actor.to_owned(),
+    };
+    let tool = match detail("tool") {
+        tool if tool.is_empty() => detail("label"),
+        tool => tool,
+    };
+    let key = match entry.action.as_str() {
+        "approval.created" => Some("approvals.did_created"),
+        "approval.approved" => Some("approvals.did_approved"),
+        "approval.denied" => Some("approvals.did_denied"),
+        "approval.expired" => Some("approvals.did_expired"),
+        "provider.add" => Some("approvals.did_provider_add"),
+        "provider.delete" => Some("approvals.did_provider_delete"),
+        _ => None,
+    };
+    let what = key.map_or_else(
+        || entry.action.clone(),
+        |key| i18n::t(language, key).to_string(),
+    );
+    (origin, tool, what)
+}
+
+/// When an audit row was written, in the person's language and time zone.
+fn audit_time(language: &str, at: i64) -> String {
+    js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(at as f64 * 1000.0))
+        .to_locale_string(language, &wasm_bindgen::JsValue::UNDEFINED)
+        .as_string()
+        .unwrap_or_default()
+}
+
+/// The recent audit log, read each time it is opened.
+fn history(chat: Chat) -> impl IntoView {
+    let Chat {
+        tasks, language, ..
+    } = chat;
+    let rows = RwSignal::new(None::<Result<Vec<AuditEntry>, String>>);
+    let load = Latest::new();
+    view! {
+        <details
+            class="approval-history"
+            on:toggle=move |ev| {
+                let opened = event_target::<web_sys::HtmlDetailsElement>(&ev).open();
+                if !opened {
+                    return;
+                }
+                let ticket = load.ticket();
+                tasks.spawn(async move {
+                    let answer = ai_api::audit_log(50).await;
+                    if ticket.current() {
+                        rows.set(Some(answer));
+                    }
+                });
+            }
+        >
+            <summary>{move || i18n::t(&language.get(), "approvals.history")}</summary>
+            {move || {
+                let language = language.get();
+                match rows.get() {
+                    None => ().into_any(),
+                    Some(Err(error)) => view! { <div class="muted">{error}</div> }.into_any(),
+                    Some(Ok(list)) if list.is_empty() => view! {
+                        <div class="muted">{i18n::t(&language, "approvals.history_empty")}</div>
+                    }.into_any(),
+                    Some(Ok(list)) => view! {
+                        <ul class="audit-log">
+                            {list.into_iter().map(|entry| {
+                                let (origin, tool, what) = audit_line(&language, &entry);
+                                let when = audit_time(&language, entry.at);
+                                view! {
+                                    <li class="audit-row">
+                                        <span class="muted">{when}</span>
+                                        " · " {origin} " · "
+                                        <span class="tool-chip">{tool}</span>
+                                        " · " {what}
+                                    </li>
+                                }
+                            }).collect_view()}
+                        </ul>
+                    }.into_any(),
+                }
+            }}
+        </details>
+    }
+}
+
 /// The toolbar button that opens the queue, with its count.
 pub(super) fn toggle(approvals: Approvals, language: RwSignal<String>) -> impl IntoView {
     let Approvals {
         open: approvals_open,
-        pending: approvals,
+        assistant,
         message: approvals_msg,
         load_error: approvals_load_error,
         revision: refresh_approvals,
         ..
     } = approvals;
+    let approvals = assistant.pending_approvals;
     view! {
         <button
             aria-expanded=move || if approvals_open.get() { "true" } else { "false" }
@@ -141,9 +234,7 @@ pub(super) fn toggle(approvals: Approvals, language: RwSignal<String>) -> impl I
             }
         >
             {move || {
-                // The count is only known once the queue has been
-                // read; the label stays useful before that.
-                format!("{} ({})", i18n::t(&language.get(), "approvals.title"), approvals.get().len())
+                format!("{} ({})", i18n::t(&language.get(), "approvals.title"), approvals.with(Vec::len))
             }}
         </button>
     }
@@ -155,12 +246,14 @@ pub(super) fn queue(approvals: Approvals, chat: Chat) -> impl IntoView {
     } = chat;
     let Approvals {
         open: approvals_open,
-        pending: approvals,
+        assistant,
         message: approvals_msg,
         load_error: approvals_load_error,
         revision: refresh_approvals,
         grants: in_app_grants,
     } = approvals;
+    let board_written = move || approvals.board_written();
+    let approvals = assistant.pending_approvals;
     view! {
         {move || approvals_open.get().then(|| view! {
             <div class="approval-queue" style="max-height:200px;overflow-y:auto;font-size:.8rem;">
@@ -208,13 +301,17 @@ pub(super) fn queue(approvals: Approvals, chat: Chat) -> impl IntoView {
                                                 Ok(resolved) => {
                                                     approve.update(|list| list.retain(|a| a.id != id));
                                                     refresh_approvals.update(|revision| *revision += 1);
+                                                    if applied_a_write(&resolved) {
+                                                        board_written();
+                                                    }
+                                                    let language = language.get_untracked();
                                                     let applied = resolved
                                                         .result
                                                         .map(|result| {
-                                                            let summary = result.summary;
-                                                            if result.ok { format!("applied · {summary}") } else { format!("refused · {summary}") }
+                                                            let key = if result.ok { "approvals.applied" } else { "approvals.refused" };
+                                                            i18n::tf(&language, key, &[("summary", result.summary)])
                                                         })
-                                                        .unwrap_or_else(|| "approved".to_string());
+                                                        .unwrap_or_else(|| i18n::t(&language, "approvals.did_approved").to_string());
                                                     msg.set(applied);
                                                 }
                                                 Err(error) => msg.set(error),
@@ -253,13 +350,21 @@ pub(super) fn queue(approvals: Approvals, chat: Chat) -> impl IntoView {
                             spawn_detached(async move {
                                 let mut failed = 0;
                                 for id in ids {
-                                    if ai_api::resolve_approval(&id, true).await.is_err() {
-                                        failed += 1;
+                                    match ai_api::resolve_approval(&id, true).await {
+                                        Ok(resolved) if applied_a_write(&resolved) => board_written(),
+                                        Ok(_) => {}
+                                        Err(_) => failed += 1,
                                     }
                                 }
                                 refresh_approvals.update(|revision| *revision += 1);
                                 if failed > 0 {
-                                    msg.set(format!("{failed} approval(s) could not be answered"));
+                                    msg.set(i18n::tn(
+                                        &language.get_untracked(),
+                                        failed,
+                                        "approvals.unanswered_one",
+                                        "approvals.unanswered_many",
+                                        &[],
+                                    ));
                                 }
                             });
                         }>
@@ -316,6 +421,7 @@ pub(super) fn queue(approvals: Approvals, chat: Chat) -> impl IntoView {
                 <div class="muted" role="status">
                     {move || approvals_load_error.get().unwrap_or_else(|| approvals_msg.get())}
                 </div>
+                {history(chat)}
             </div>
         })}
     }
@@ -324,6 +430,43 @@ pub(super) fn queue(approvals: Approvals, chat: Chat) -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_audit_row_names_its_origin_tool_and_what_happened() {
+        let entry = |actor: &str, action: &str, detail: serde_json::Value| AuditEntry {
+            actor: actor.into(),
+            action: action.into(),
+            detail,
+            ..AuditEntry::default()
+        };
+        let asked = entry(
+            "approval",
+            "approval.created",
+            serde_json::json!({"tool": "play_move", "origin": "mcp"}),
+        );
+        assert_eq!(
+            audit_line("en", &asked),
+            (
+                "MCP agent".into(),
+                "play_move".into(),
+                "asked to run".into()
+            )
+        );
+        let added = entry(
+            "person",
+            "provider.add",
+            serde_json::json!({"label": "OpenAI"}),
+        );
+        assert_eq!(
+            audit_line("es", &added),
+            ("Tú".into(), "OpenAI".into(), "proveedor añadido".into())
+        );
+        let unknown = entry("agent", "rewind", serde_json::Value::Null);
+        assert_eq!(
+            audit_line("en", &unknown),
+            ("agent".into(), String::new(), "rewind".into())
+        );
+    }
 
     #[test]
     fn grants_are_read_from_the_in_app_list_and_unknown_scopes_are_left_out() {

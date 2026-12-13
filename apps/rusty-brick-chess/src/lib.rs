@@ -25,7 +25,7 @@ mod vision;
 use axum::{
     Router,
     extract::DefaultBodyLimit,
-    routing::{any, get, post},
+    routing::{any, get, post, put},
 };
 use tower_http::services::{ServeDir, ServeFile};
 
@@ -133,8 +133,13 @@ pub fn router(state: api::AppState) -> Router {
             "/api/studies/{id}/progress",
             get(domain_api::get_progress).put(domain_api::put_progress),
         )
+        .route(
+            "/api/studies/{id}/practice",
+            post(domain_api::record_practice),
+        )
         .route("/api/studies/{id}/lock", post(domain_api::lock_study))
         .route("/api/studies/{id}/branch", post(domain_api::branch_study))
+        .route("/api/studies/{id}/reopen", post(domain_api::reopen_study))
         .route(
             "/api/studies/{id}/versions",
             get(domain_api::list_study_versions),
@@ -143,6 +148,7 @@ pub fn router(state: api::AppState) -> Router {
             "/api/studies/{id}/bundle",
             get(domain_api::export_study_bundle),
         )
+        .route("/api/studies/{id}/pgn", get(domain_api::export_study_pgn))
         .route("/api/compare", get(domain_api::compare_studies))
         .route(
             "/api/compare/scope",
@@ -192,6 +198,14 @@ pub fn router(state: api::AppState) -> Router {
             post(domain_api::rename_ai_session),
         )
         .route(
+            "/api/ai/sessions/{id}/restore",
+            post(domain_api::restore_ai_session),
+        )
+        .route(
+            "/api/ai/sessions/{id}/budget",
+            axum::routing::put(domain_api::set_ai_budget),
+        )
+        .route(
             "/api/ai/sessions/{id}/target",
             post(domain_api::set_ai_target),
         )
@@ -205,6 +219,10 @@ pub fn router(state: api::AppState) -> Router {
             get(domain_api::replay_ai_turn),
         )
         .route(
+            "/api/ai/sessions/{id}/context",
+            get(domain_api::live_ai_context),
+        )
+        .route(
             "/api/ai/sessions/{id}/stream",
             get(domain_api::stream_ai_session),
         )
@@ -212,10 +230,15 @@ pub fn router(state: api::AppState) -> Router {
             "/api/ai/sessions/{id}/cancel",
             post(domain_api::cancel_ai_turn),
         )
+        .route(
+            "/api/ai/sessions/{id}/steer",
+            post(domain_api::steer_ai_turn),
+        )
         .route("/mcp", axum::routing::post(mcp::mcp_http))
         .route("/api/mcp/config", axum::routing::get(mcp::mcp_config))
         .route("/api/mcp/rotate", axum::routing::post(mcp::mcp_rotate))
         .route("/api/ai/approvals", get(domain_api::list_approvals))
+        .route("/api/ai/audit", get(domain_api::list_ai_audit))
         .route(
             "/api/ai/sessions/{id}/permissions",
             axum::routing::put(domain_api::set_ai_permissions),
@@ -234,6 +257,7 @@ pub fn router(state: api::AppState) -> Router {
             get(domain_api::list_matches).post(domain_api::create_match),
         )
         .route("/api/ai/ratings", get(domain_api::list_ratings))
+        .route("/api/ai/ratings/rebuild", post(domain_api::rebuild_ratings))
         .route("/api/ai/metrics", get(domain_api::list_metrics))
         .route(
             "/api/ai/tournaments",
@@ -243,6 +267,10 @@ pub fn router(state: api::AppState) -> Router {
         .route(
             "/api/ai/tournaments/{id}/pgn",
             get(domain_api::tournament_pgn),
+        )
+        .route(
+            "/api/ai/tournaments/{id}/budget",
+            put(domain_api::set_token_cap),
         )
         .route(
             "/api/ai/tournaments/{id}/{action}",

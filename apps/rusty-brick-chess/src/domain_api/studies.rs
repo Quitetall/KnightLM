@@ -2,8 +2,9 @@ use knightlm_core::state::START_FEN;
 
 use super::*;
 use rbc_wire::{
-    CreateChapter, CreateStudy, NewChapterBoard, PrimaryBoard, ProgressQuery, PublishStudy,
-    ReorderChapters, SetProgress, UpdateChapter, UpdateStudy,
+    BranchStudy, CreateChapter, CreateStudy, ImportStudyPgn, LockStudy, NewChapterBoard,
+    PracticeRun, PrimaryBoard, ProgressQuery, PublishStudy, ReorderChapters, SetProgress,
+    StudyImported, StudyVersionSummary, UpdateChapter, UpdateStudy,
 };
 
 pub async fn list_studies(State(state): State<AppState>) -> Result<Json<Vec<Study>>, ApiError> {
@@ -102,6 +103,20 @@ pub async fn put_progress(
     Ok(Json(serde_json::json!({ "saved": true })))
 }
 
+/// `POST /api/studies/{id}/practice` — a finished practice run on one board:
+/// the attempt, the hints taken and the first-try score.
+pub async fn record_practice(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<PracticeRun>,
+) -> Result<Json<StudyProgress>, ApiError> {
+    Ok(Json(
+        state
+            .with_db(move |db| db.record_practice(&id, &body))
+            .await?,
+    ))
+}
+
 // --- studies: editor operations -------------------------------------------
 
 /// `PUT /api/studies/{id}` — a study's own fields.
@@ -124,7 +139,8 @@ pub async fn update_study(
     ))
 }
 
-/// `DELETE /api/studies/{id}`.
+/// `DELETE /api/studies/{id}` — the study, and the boards that are its alone.
+/// A locked study is refused.
 pub async fn delete_study(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -220,12 +236,6 @@ pub async fn set_chapter_primary(
     ))
 }
 
-#[derive(Deserialize)]
-pub struct LockStudy {
-    /// Absent locks.
-    pub locked: Option<bool>,
-}
-
 /// `POST /api/studies/{id}/lock` — a manual lock, independent of publishing.
 pub async fn lock_study(
     State(state): State<AppState>,
@@ -239,13 +249,17 @@ pub async fn lock_study(
     ))
 }
 
-#[derive(Deserialize)]
-pub struct BranchStudy {
-    /// Absent, or not a version, branches from the latest.
-    pub version: Option<i64>,
+/// `POST /api/studies/{id}/reopen` — a published study back to a draft, to
+/// publish its next version.
+pub async fn reopen_study(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<rbc_db::Study>, ApiError> {
+    Ok(Json(state.with_db(move |db| db.reopen_study(&id)).await?))
 }
 
-/// `POST /api/studies/{id}/branch` — a new draft from a published version.
+/// `POST /api/studies/{id}/branch` — a new draft from a published version,
+/// the latest one unless the body names another.
 pub async fn branch_study(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -256,10 +270,15 @@ pub async fn branch_study(
             .with_db(move |db| {
                 let version = match body.version.filter(|version| *version > 0) {
                     Some(version) => version,
-                    None => db
-                        .study(&id)?
-                        .map(|study| study.current_version)
-                        .unwrap_or(0),
+                    None => {
+                        let latest = db.study_version_list(&id)?.pop();
+                        latest.map(|latest| latest.version).ok_or_else(|| {
+                            rbc_db::Refusal::Invalid(
+                                "this study has no published version to branch from; copy it instead"
+                                    .into(),
+                            )
+                        })?
+                    }
                 };
                 db.branch_study_from_version(&id, version)
             })
@@ -267,23 +286,13 @@ pub async fn branch_study(
     ))
 }
 
-/// `GET /api/studies/{id}/versions` — the versions a study has.
+/// `GET /api/studies/{id}/versions` — the versions a study has published.
 pub async fn list_study_versions(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<serde_json::Value>>, ApiError> {
-    let versions = state.with_db(move |db| db.study_versions(&id)).await?;
+) -> Result<Json<Vec<StudyVersionSummary>>, ApiError> {
     Ok(Json(
-        versions
-            .into_iter()
-            .map(|version| {
-                serde_json::json!({
-                    "id": version.id,
-                    "version": version.version,
-                    "created": version.created,
-                })
-            })
-            .collect(),
+        state.with_db(move |db| db.study_version_list(&id)).await?,
     ))
 }
 
@@ -309,138 +318,61 @@ pub async fn export_study_bundle(
     Ok(response)
 }
 
+/// `GET /api/studies/{id}/pgn` — the study as PGN, one game per chapter board.
+pub async fn export_study_pgn(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<axum::response::Response, ApiError> {
+    let pgn = state.with_db(move |db| db.study_pgn(&id)).await?;
+    let mut response = axum::response::IntoResponse::into_response(pgn);
+    let headers = response.headers_mut();
+    headers.insert(
+        axum::http::header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("application/x-chess-pgn"),
+    );
+    headers.insert(
+        axum::http::header::CONTENT_DISPOSITION,
+        axum::http::HeaderValue::from_static("attachment; filename=\"study.pgn\""),
+    );
+    Ok(response)
+}
+
 /// `POST /api/studies/import` — create a study from a `.rbcstudy` document.
 pub async fn import_study_bundle(
     State(state): State<AppState>,
     Json(body): Json<serde_json::Value>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    let parsed = rbc_ai::study_bundle::parse(&body)
-        .map_err(|error| ApiError::BadRequest(error.to_string()))?;
-    let chapters = parsed
-        .chapters
-        .iter()
-        .map(|chapter| rbc_db::NewChapter {
-            title: chapter.title.clone(),
-            start_fen: START_FEN.into(),
-            notes_md: chapter.notes_md.clone(),
-            content_json: None,
-            boards: chapter
-                .boards
-                .iter()
-                .map(|board| {
-                    // The bundle carries moves as PGN; the tokens are what a board stores.
-                    let san: Vec<&str> = board
-                        .pgn
-                        .lines()
-                        .filter(|line| !line.starts_with('['))
-                        .flat_map(|line| line.split_whitespace())
-                        .filter(|token| !token.chars().all(|c| c.is_ascii_digit() || c == '.'))
-                        .filter(|token| !matches!(*token, "1-0" | "0-1" | "1/2-1/2" | "*"))
-                        .collect();
-                    let content = serde_json::json!({
-                        "moves": san,
-                        "arrows": board.arrows,
-                        "circles": board.circles,
-                        "notes_md": board.notes_md,
-                    });
-                    rbc_db::NewBoard {
-                        title: "Imported".into(),
-                        start_fen: board.fen.clone().unwrap_or_else(|| START_FEN.into()),
-                        content_json: content.to_string(),
-                    }
-                })
-                .collect(),
-        })
-        .collect();
-    let study = rbc_db::NewStudy {
-        title: parsed.title,
-        description_md: parsed.description_md,
-        chapters,
-    };
-    let boards: usize = study
-        .chapters
-        .iter()
-        .map(|chapter| chapter.boards.len())
-        .sum();
-    let chapters = study.chapters.len();
-    let study = state.with_db(move |db| db.import_study(&study)).await?;
-    Ok(Json(serde_json::json!({
-        "study_id": study.id,
-        "title": study.title,
-        "chapters": chapters,
-        "boards": boards,
-        "unknown_fields": parsed.other.keys().collect::<Vec<_>>(),
-    })))
+) -> Result<Json<StudyImported>, ApiError> {
+    Ok(Json(
+        state
+            .with_db(move |db| rbc_ai::study_bundle::import(db, &body))
+            .await?,
+    ))
 }
 
 /// `POST /api/studies/import-pgn` — a Lichess study export, or any PGN with one
-/// game per chapter.
+/// game per chapter: each game's main line is its chapter's board, and each
+/// variation another board in that chapter.
 ///
-/// A Lichess study exports as PGN with the chapters numbered, so the adapter is
-/// "one game, one chapter": the game's headers become the chapter title and its
-/// movetext becomes the chapter board. Reading a study over Lichess's API instead
-/// needs a token and a network call, which belongs to a settings-driven fetch
-/// rather than to an import that must work offline.
-#[derive(serde::Deserialize)]
-pub struct ImportStudyPgn {
-    pub pgn: String,
-    #[serde(default)]
-    pub title: Option<String>,
-}
-
+/// Reading a study over Lichess's API instead needs a token and a network call,
+/// which belongs to a settings-driven fetch rather than to an import that must
+/// work offline.
 pub async fn import_study_pgn(
     State(state): State<AppState>,
     Json(body): Json<ImportStudyPgn>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    let games = knightlm_notation::pgn::parse_all(body.pgn.as_bytes())
-        .map_err(|error| ApiError::BadRequest(format!("not a PGN: {error}")))?;
-    if games.is_empty() {
-        return Err(ApiError::BadRequest("the PGN carries no games".into()));
-    }
-    let title = body
-        .title
-        .filter(|title| !title.trim().is_empty())
-        .unwrap_or_else(|| "Imported study".to_string());
-    let chapters = games
-        .iter()
-        .enumerate()
-        .map(|(index, raw)| {
-            let headers = &raw.tags;
-            let chapter_title = headers
-                .get("Event")
-                .map(|event| event.to_string())
-                .filter(|event| !event.trim().is_empty() && event != "?")
-                .unwrap_or_else(|| format!("Chapter {}", index + 1));
-            let start_fen = headers
-                .get("FEN")
-                .map(|fen| fen.to_string())
-                .unwrap_or_else(|| START_FEN.to_string());
-            // The movetext is the board's content, as SAN.
-            let movetext = raw
-                .movetext
-                .iter()
-                .map(|node| node.san.clone())
-                .collect::<Vec<_>>();
-            let content =
-                serde_json::json!({"moves": movetext, "arrows": [], "circles": [], "notes_md": ""});
-            rbc_db::NewChapter {
-                title: chapter_title,
-                start_fen,
-                notes_md: String::new(),
-                content_json: Some(content.to_string()),
-                boards: Vec::new(),
-            }
-        })
-        .collect();
-    let study = rbc_db::NewStudy {
-        title,
-        description_md: String::new(),
-        chapters,
-    };
-    let study = state.with_db(move |db| db.import_study(&study)).await?;
-    Ok(Json(serde_json::json!({
-        "study_id": study.id,
-        "title": study.title,
-        "chapters": games.len(),
-    })))
+) -> Result<Json<StudyImported>, ApiError> {
+    Ok(Json(
+        state
+            .with_db(move |db| {
+                let study = rbc_db::NewStudy::from_pgn(&body.pgn, body.title.as_deref())?;
+                let created = db.import_study(&study)?;
+                Ok(StudyImported {
+                    study_id: created.id,
+                    title: created.title,
+                    chapters: study.chapters.len(),
+                    boards: study.chapters.iter().map(|c| c.boards.len()).sum(),
+                    unknown_fields: Vec::new(),
+                })
+            })
+            .await?,
+    ))
 }

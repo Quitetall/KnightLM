@@ -50,6 +50,7 @@ use views::AppState;
 #[component]
 pub fn App() -> impl IntoView {
     let state = AppState::new();
+    state.assistant.watch_approvals();
     provide_context(board::BoardLook {
         theme: state.settings.settings_theme.into(),
         pieces: state.settings.settings_pieces.into(),

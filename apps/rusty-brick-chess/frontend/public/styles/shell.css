@@ -560,6 +560,22 @@ kbd {
 .competition-view h3 { font-size: 1.05rem; margin: 1.2rem 0 .5rem; }
 .tournament-form, .tournament-actions { display: flex; flex-wrap: wrap; gap: .45rem; margin-bottom: .5rem; }
 .tournament-create { background: var(--act); color: var(--act-ink); border-color: transparent; }
+.tournament-form label { display: inline-flex; flex-direction: column; gap: .2rem; font-size: .8rem; color: var(--muted); }
+.tournament-form label[hidden] { display: none; }
+.tournament-form input[type="number"] { width: 7rem; }
+.tournament-seats { display: flex; flex-wrap: wrap; gap: .35rem 1rem; margin: 0 0 .6rem; padding: .5rem .75rem; border: 1px solid var(--line); border-radius: var(--radius-s); }
+.tournament-seats legend { padding: 0 .3rem; font-size: .8rem; color: var(--muted); }
+.tournament-seats label { display: inline-flex; align-items: center; gap: .35rem; font-size: .85rem; color: var(--ink-2); }
+.tournament-budget { display: inline-flex; align-items: center; gap: .35rem; font-size: .8rem; color: var(--muted); }
+.tournament-budget input { width: 7rem; }
+.tournament-status { margin: .4rem 0; font-size: .85rem; color: var(--ink-2); }
+.tournament-round h4 { margin: .8rem 0 .3rem; font-size: .9rem; }
+.pairings { margin: 0; padding-left: 1.4rem; }
+.pairing { margin: .15rem 0; }
+.leaderboard-tools { display: flex; flex-wrap: wrap; gap: .45rem; margin-bottom: .5rem; }
+.leaderboard h4 { margin: 1rem 0 .4rem; font-size: .9rem; }
+/* Thirteen columns: the table scrolls inside its section, never the page. */
+.leaderboard { max-width: 100%; overflow-x: auto; }
 .color-choice .link { margin-left: auto; background: none; border: 0; padding: 0; color: var(--ink-2); text-decoration: underline; font-size: .78rem; cursor: pointer; }
 .color-choice .link[hidden] { display: none; }
 /* Assistant: the board takes the middle column; its move list goes under it. */

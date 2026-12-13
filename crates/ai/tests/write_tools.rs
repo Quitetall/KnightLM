@@ -161,10 +161,15 @@ fn write_tools_draw_shapes_and_clear_them() {
     ));
     assert!(again.ok, "{again:?}");
 
+    // They are drawn at the position after the last move, the start here.
     let content = content_of(&db, &board);
-    assert_eq!(content.arrows.len(), 1);
-    assert_eq!(content.circles.len(), 1);
-    assert_eq!(content.circles[0].square, "d5");
+    assert_eq!(
+        content.ply_shapes["0"],
+        [
+            serde_json::json!({"kind": "circle", "square": "d5", "color": "red"}),
+            serde_json::json!({"kind": "arrow", "from": "e2", "to": "e4", "color": "green"}),
+        ]
+    );
 
     let board = fresh(&db, &board);
     let cleared = host.call(&call(
@@ -173,8 +178,36 @@ fn write_tools_draw_shapes_and_clear_them() {
     ));
     assert!(cleared.ok, "{cleared:?}");
     let content = content_of(&db, &board);
+    assert!(content.ply_shapes.is_empty());
+}
+
+#[test]
+fn clearing_shapes_removes_old_whole_board_ones_and_keeps_kinds_it_does_not_draw() {
+    let highlight = serde_json::json!({"kind": "highlight", "squares": ["a1"], "color": "blue"});
+    let (db, board) = setup(
+        &serde_json::json!({
+            "moves": ["e4"],
+            "arrows": [{"from": "e2", "to": "e4", "color": "green"}],
+            "ply_shapes": {
+                "0": [{"kind": "circle", "square": "e4", "color": "red"}],
+                "1": [highlight],
+            },
+        })
+        .to_string(),
+    );
+    let mut host = BoardWriteHost::new(&db, "test");
+    let cleared = host.call(&call(
+        "clear_shapes",
+        edit_args(&board, serde_json::json!({})),
+    ));
+    assert!(cleared.ok, "{cleared:?}");
+    assert_eq!(cleared.summary, "cleared 2 shape(s)");
+    let content = content_of(&db, &board);
     assert!(content.arrows.is_empty());
-    assert!(content.circles.is_empty());
+    assert_eq!(
+        content.ply_shapes,
+        [("1".to_owned(), vec![highlight])].into_iter().collect()
+    );
 }
 
 #[test]
@@ -306,7 +339,10 @@ fn write_tools_preserve_content_fields_this_build_does_not_model() {
     let value: serde_json::Value = serde_json::from_str(&stored.content_json).expect("json");
     assert_eq!(value["tree"]["root"]["children"], serde_json::json!([]));
     assert_eq!(value["clock"]["base"], serde_json::json!(300));
-    assert_eq!(value["circles"][0]["square"], serde_json::json!("a1"));
+    assert_eq!(
+        value["ply_shapes"]["0"][0]["square"],
+        serde_json::json!("a1")
+    );
 }
 
 // --- create and copy -------------------------------------------------------
@@ -424,8 +460,8 @@ fn write_tools_get_board_reads_the_position_and_the_content() {
     assert_eq!(data["turn"], "black");
     assert_eq!(data["moves"], serde_json::json!(["e4"]));
     assert_eq!(
-        data["arrows"],
-        serde_json::json!([{"from": "e7", "to": "e5", "color": "green"}])
+        data["ply_shapes"],
+        serde_json::json!({"1": [{"kind": "arrow", "from": "e7", "to": "e5", "color": "green"}]})
     );
     assert_eq!(data["notes_md"], "a plan");
 }

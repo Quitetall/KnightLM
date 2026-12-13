@@ -16,6 +16,7 @@ mod repertoire;
 mod runtime;
 mod settings;
 mod studies;
+mod tournaments;
 mod you;
 
 /// One request to the server, read with `json`, `text` or `done`. Every
@@ -127,6 +128,7 @@ pub use repertoire::*;
 pub use runtime::*;
 pub use settings::*;
 pub use studies::*;
+pub use tournaments::*;
 pub use you::*;
 
 /// Percent-encodes one query value or path segment.
@@ -169,7 +171,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::{Filters, compare_query, encode, error_text, url_with};
-    use rbc_wire::{CompareQuery, GameQuery, OpeningQuery, ReplayQuery, YouQuery};
+    use rbc_wire::{CompareQuery, ContextQuery, GameQuery, OpeningQuery, YouQuery};
     use serde::{Serialize, de::DeserializeOwned};
 
     /// The URL `get_with` asks for, after checking that the server's `Query`
@@ -217,7 +219,7 @@ mod tests {
             url_read_back("/api/you", player),
             "/api/you?player=Anna+%26+Bo%2Bb%3F"
         );
-        let replay = ReplayQuery {
+        let replay = ContextQuery {
             fen: Some(fen.into()),
         };
         assert_eq!(

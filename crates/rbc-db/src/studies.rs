@@ -11,34 +11,71 @@ use uuid::Uuid;
 use crate::boards::{insert_board, read_board, read_boards, store_content};
 use crate::compare::end_comparison_with;
 use crate::refusal::not_found;
+use crate::study_pgn::board_game;
 use crate::{Db, NOW, Refusal};
 use rbc_wire::Board;
-use rbc_wire::{Chapter, Study, StudyProgress, StudyVersion};
+use rbc_wire::{Chapter, PracticeRun, Study, StudyProgress, StudyVersion, StudyVersionSummary};
 
 /// A study as an import brings it, written whole by [`Db::import_study`].
 #[derive(Debug, Clone)]
 pub struct NewStudy {
     pub title: String,
     pub description_md: String,
+    pub tags: Vec<String>,
+    /// The study's metadata object, as [`Study::metadata_json`] holds it.
+    pub metadata_json: String,
     pub chapters: Vec<NewChapter>,
 }
 
 #[derive(Debug, Clone)]
 pub struct NewChapter {
     pub title: String,
-    pub start_fen: String,
     pub notes_md: String,
-    /// What the chapter's own board shows; without it the board starts empty.
-    pub content_json: Option<String>,
-    /// Further boards in the chapter.
+    /// The chapter's boards, in order. A chapter given none gets an empty one
+    /// at the start position: every chapter shows a board.
     pub boards: Vec<NewBoard>,
+    /// Which of `boards` is the chapter's primary.
+    pub primary: usize,
 }
 
 #[derive(Debug, Clone)]
 pub struct NewBoard {
     pub title: String,
+    /// `standard` or `chess960`.
+    pub variant: String,
     pub start_fen: String,
     pub content_json: String,
+}
+
+impl NewBoard {
+    /// An empty board from `start_fen`, in the variant that position is.
+    fn empty(title: &str, start_fen: &str) -> Self {
+        Self {
+            title: title.to_owned(),
+            variant: study_variant(start_fen).to_owned(),
+            start_fen: start_fen.to_owned(),
+            content_json: "{}".to_owned(),
+        }
+    }
+
+    /// A copy of a stored board, for another chapter.
+    fn copy_of(board: &Board) -> Self {
+        Self {
+            title: board.title.clone(),
+            variant: board.variant.clone(),
+            start_fen: board.start_fen.clone(),
+            content_json: board.content_json.clone(),
+        }
+    }
+}
+
+/// The variant a study board from `start_fen` is played in: Chess960 when the
+/// position only reads with its castling rules, standard chess otherwise.
+pub(crate) fn study_variant(start_fen: &str) -> &'static str {
+    match knightlm_core::state::parse_chess(start_fen) {
+        Ok((_, mode)) if mode.is_chess960() => "chess960",
+        _ => "standard",
+    }
 }
 
 fn study_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Study> {
@@ -69,6 +106,21 @@ fn chapter_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Chapter> {
     })
 }
 
+fn progress_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StudyProgress> {
+    Ok(StudyProgress {
+        study_id: row.get(0)?,
+        chapter_id: row.get(1)?,
+        board_id: row.get(2)?,
+        user: row.get(3)?,
+        completed: row.get::<_, i64>(4)? != 0,
+        attempts: row.get(5)?,
+        score: row.get(6)?,
+        hints: row.get(7)?,
+        mastery: row.get(8)?,
+        last_seen: row.get(9)?,
+    })
+}
+
 fn version_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StudyVersion> {
     Ok(StudyVersion {
         id: row.get(0)?,
@@ -87,25 +139,43 @@ const CHAPTER_COLUMNS: &str = "id, study_id, ordinal, title, primary_board_id, \
 
 const VERSION_COLUMNS: &str = "id, study_id, version, bundle_json, created";
 
+/// Store a board in a chapter; `kind` says whether it is the primary.
+fn insert_study_board(
+    tx: &Connection,
+    chapter_id: &str,
+    kind: &str,
+    board: &NewBoard,
+) -> Result<Board> {
+    let mut stored = insert_board(
+        tx,
+        "study_chapter",
+        chapter_id,
+        kind,
+        &board.title,
+        &board.start_fen,
+        &board.content_json,
+    )?;
+    // insert_board stores every board as standard chess.
+    if stored.variant != board.variant {
+        tx.execute(
+            "UPDATE boards SET variant = ?1 WHERE id = ?2",
+            params![board.variant, stored.id],
+        )?;
+        stored.variant = board.variant.clone();
+    }
+    Ok(stored)
+}
+
 /// Add a chapter with its primary board at the end of a study.
 fn insert_chapter(
     tx: &Connection,
     study_id: &str,
     title: &str,
-    start_fen: &str,
     notes_md: &str,
-    content_json: &str,
+    primary: &NewBoard,
 ) -> Result<(Chapter, Board)> {
     let chapter_id = Uuid::new_v4().to_string();
-    let board = insert_board(
-        tx,
-        "study_chapter",
-        &chapter_id,
-        "study_primary",
-        title,
-        start_fen,
-        content_json,
-    )?;
+    let board = insert_study_board(tx, &chapter_id, "study_primary", primary)?;
     tx.execute(
         "INSERT INTO study_chapters
              (id, study_id, ordinal, title, primary_board_id, board_ids_json,
@@ -130,20 +200,10 @@ fn insert_chapter_board(
     tx: &Connection,
     study_id: &str,
     chapter_id: &str,
-    title: &str,
-    start_fen: &str,
-    content_json: &str,
+    board: &NewBoard,
 ) -> Result<Board> {
     let chapter = read_chapter(tx, study_id, chapter_id)?;
-    let board = insert_board(
-        tx,
-        "study_chapter",
-        chapter_id,
-        "study_additional",
-        title,
-        start_fen,
-        content_json,
-    )?;
+    let board = insert_study_board(tx, chapter_id, "study_additional", board)?;
     let mut ids = chapter.board_ids();
     ids.push(board.id.clone());
     tx.execute(
@@ -157,6 +217,7 @@ fn insert_study(
     conn: &Connection,
     title: &str,
     description_md: &str,
+    tags_json: &str,
     metadata_json: &str,
 ) -> Result<Study> {
     let id = Uuid::new_v4().to_string();
@@ -165,9 +226,9 @@ fn insert_study(
             "INSERT INTO studies
                  (id, title, description_md, lifecycle, current_version, tags_json,
                   metadata_json, created, updated)
-                 VALUES (?1, ?2, ?3, 'draft', 1, '[]', ?4, {NOW}, {NOW})"
+                 VALUES (?1, ?2, ?3, 'draft', 1, ?4, ?5, {NOW}, {NOW})"
         ),
-        params![id, title, description_md, metadata_json],
+        params![id, title, description_md, tags_json, metadata_json],
     )?;
     read_study(conn, &id)?.context("study just inserted")
 }
@@ -206,10 +267,11 @@ fn clone_study(
     tx: &Connection,
     title: &str,
     description_md: &str,
+    tags_json: &str,
     metadata_json: &str,
     chapters: &[ChapterContent],
 ) -> Result<Study> {
-    let study = insert_study(tx, title, description_md, metadata_json)?;
+    let study = insert_study(tx, title, description_md, tags_json, metadata_json)?;
     for content in chapters {
         let chapter = &content.chapter;
         let mut ids = vec![chapter.primary_board_id.clone()];
@@ -231,28 +293,13 @@ fn clone_study(
                 None => boards.extend(read_board(tx, &id)?),
             }
         }
-        let mut boards = boards.iter();
-        let (start_fen, content_json) = match boards.next() {
-            Some(board) => (board.start_fen.as_str(), board.content_json.as_str()),
-            None => (START_FEN, "{}"),
-        };
-        let (copy, _) = insert_chapter(
-            tx,
-            &study.id,
-            &chapter.title,
-            start_fen,
-            &chapter.notes_md,
-            content_json,
-        )?;
+        let mut boards = boards.iter().map(NewBoard::copy_of);
+        let primary = boards
+            .next()
+            .unwrap_or_else(|| NewBoard::empty(&chapter.title, START_FEN));
+        let (copy, _) = insert_chapter(tx, &study.id, &chapter.title, &chapter.notes_md, &primary)?;
         for board in boards {
-            insert_chapter_board(
-                tx,
-                &study.id,
-                &copy.id,
-                &board.title,
-                &board.start_fen,
-                &board.content_json,
-            )?;
+            insert_chapter_board(tx, &study.id, &copy.id, &board)?;
         }
     }
     Ok(study)
@@ -288,6 +335,34 @@ fn read_chapter(conn: &Connection, study_id: &str, chapter_id: &str) -> Result<C
     .ok_or_else(|| Refusal::NotFound(format!("no chapter {chapter_id} in study {study_id}")).into())
 }
 
+/// Whether `board`, shown by a chapter of `study_id`, is that study's alone: a
+/// chapter of it holds the board, or lists it while the chapter that held it
+/// is gone, and no other study's chapters or versions name it.
+fn only_in_study(conn: &Connection, study_id: &str, board: &Board) -> Result<bool> {
+    if board.parent_kind != "study_chapter" {
+        return Ok(false);
+    }
+    let holder: Option<String> = conn
+        .query_row(
+            "SELECT study_id FROM study_chapters WHERE id = ?1",
+            params![board.parent_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if holder.is_some_and(|holder| holder != study_id) {
+        return Ok(false);
+    }
+    let named_elsewhere: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM study_chapters WHERE study_id != ?1
+                 AND (primary_board_id = ?2 OR instr(board_ids_json, ?2) > 0))
+             OR EXISTS (SELECT 1 FROM study_versions WHERE study_id != ?1
+                 AND instr(bundle_json, ?2) > 0)",
+        params![study_id, board.id],
+        |row| row.get(0),
+    )?;
+    Ok(!named_elsewhere)
+}
+
 /// The study, if it may be edited now. Every write to a study's fields and
 /// chapters asks here under the write's own lock, whoever is writing. Writes to
 /// the boards in its chapters do not.
@@ -312,7 +387,7 @@ impl Db {
     }
 
     pub fn create_study(&self, title: &str, description_md: &str) -> Result<Study> {
-        self.write(|tx| insert_study(tx, title, description_md, "{}"))
+        self.write(|tx| insert_study(tx, title, description_md, "[]", "{}"))
     }
 
     pub fn study(&self, id: &str) -> Result<Option<Study>> {
@@ -344,7 +419,8 @@ impl Db {
     ) -> Result<(Chapter, Board)> {
         self.write(|tx| {
             editable_study(tx, study_id)?;
-            let added = insert_chapter(tx, study_id, title, start_fen, notes_md, "{}")?;
+            let primary = NewBoard::empty(title, start_fen);
+            let added = insert_chapter(tx, study_id, title, notes_md, &primary)?;
             tx.execute(
                 "UPDATE studies SET updated = CAST(strftime('%s','now') AS INTEGER)
                      WHERE id = ?1",
@@ -359,36 +435,55 @@ impl Db {
     /// import.
     pub fn import_study(&self, study: &NewStudy) -> Result<Study> {
         self.write(|tx| {
-            let created = insert_study(tx, &study.title, &study.description_md, "{}")?;
+            let created = insert_study(
+                tx,
+                &study.title,
+                &study.description_md,
+                &serde_json::to_string(&study.tags)?,
+                &study.metadata_json,
+            )?;
             for chapter in &study.chapters {
+                let Some((first, rest)) = chapter.boards.split_first() else {
+                    let empty = NewBoard::empty(&chapter.title, START_FEN);
+                    insert_chapter(tx, &created.id, &chapter.title, &chapter.notes_md, &empty)?;
+                    continue;
+                };
+                let unwritten = |board: &NewBoard| NewBoard {
+                    content_json: "{}".into(),
+                    ..board.clone()
+                };
                 let (added, board) = insert_chapter(
                     tx,
                     &created.id,
                     &chapter.title,
-                    &chapter.start_fen,
                     &chapter.notes_md,
-                    "{}",
+                    &unwritten(first),
                 )?;
-                if let Some(content) = &chapter.content_json {
-                    store_content(tx, &board.id, board.revision, content, Some("import"))?;
+                let mut stored = vec![(board, first)];
+                for extra in rest {
+                    let board =
+                        insert_chapter_board(tx, &created.id, &added.id, &unwritten(extra))?;
+                    stored.push((board, extra));
                 }
-                for extra in &chapter.boards {
-                    let board = insert_chapter_board(
-                        tx,
-                        &created.id,
-                        &added.id,
-                        &extra.title,
-                        &extra.start_fen,
-                        "{}",
-                    )?;
+                for (board, new) in &stored {
                     store_content(
                         tx,
                         &board.id,
                         board.revision,
-                        &extra.content_json,
+                        &new.content_json,
                         Some("import"),
                     )?;
                 }
+                let primary = stored.get(chapter.primary).ok_or_else(|| {
+                    Refusal::Invalid(format!(
+                        "chapter {} has no board {} to make its primary",
+                        chapter.title, chapter.primary
+                    ))
+                })?;
+                tx.execute(
+                    "UPDATE study_chapters SET primary_board_id = ?1 WHERE id = ?2",
+                    params![primary.0.id, added.id],
+                )?;
             }
             Ok(created)
         })
@@ -402,9 +497,13 @@ impl Db {
         start_fen: &str,
         content_json: &str,
     ) -> Result<Board> {
+        let board = NewBoard {
+            content_json: content_json.to_owned(),
+            ..NewBoard::empty(title, start_fen)
+        };
         self.write(|tx| {
             editable_study(tx, study_id)?;
-            insert_chapter_board(tx, study_id, chapter_id, title, start_fen, content_json)
+            insert_chapter_board(tx, study_id, chapter_id, &board)
         })
     }
 
@@ -484,13 +583,45 @@ impl Db {
         })
     }
 
-    /// Branch a new draft study from a published version: its chapters and boards
-    /// as the version froze them, and a `branched_from` record in its metadata so
-    /// the lineage is a fact in the data rather than a convention.
+    /// Make a published study a draft again, to change it and publish its next
+    /// version. The versions it has stay as they were published. A locked
+    /// study is refused; a draft is left as it is.
+    pub fn reopen_study(&self, id: &str) -> Result<Study> {
+        self.write(|tx| {
+            let study = read_study(tx, id)?.ok_or_else(|| not_found("study", id))?;
+            anyhow::ensure!(
+                !study.locked,
+                Refusal::Invalid("study is locked; unlock it to edit it".into())
+            );
+            if study.lifecycle == "draft" {
+                return Ok(study);
+            }
+            tx.execute(
+                "UPDATE studies SET lifecycle = 'draft',
+                 updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?1",
+                params![id],
+            )?;
+            read_study(tx, id)?.context("study just reopened")
+        })
+    }
+
+    /// Branch a new draft study from a published version: its description, tags,
+    /// chapters and boards as the version froze them, and a `branched_from`
+    /// record in its metadata so the lineage is a fact in the data rather than a
+    /// convention.
     pub fn branch_study_from_version(&self, study_id: &str, version: i64) -> Result<Study> {
         #[derive(Deserialize)]
         struct Bundle {
+            #[serde(default)]
+            study: Frozen,
             chapters: Vec<ChapterContent>,
+        }
+        // Versions published before the bundle carried the study have none of
+        // it; the parent's current fields stand in for them.
+        #[derive(Deserialize, Default)]
+        struct Frozen {
+            description_md: Option<String>,
+            tags_json: Option<String>,
         }
         self.write(|tx| {
             let parent = read_study(tx, study_id)?.ok_or_else(|| not_found("study", study_id))?;
@@ -508,32 +639,60 @@ impl Db {
             clone_study(
                 tx,
                 &format!("{} (draft)", parent.title),
-                &parent.description_md,
+                bundle
+                    .study
+                    .description_md
+                    .as_deref()
+                    .unwrap_or(&parent.description_md),
+                bundle
+                    .study
+                    .tags_json
+                    .as_deref()
+                    .unwrap_or(&parent.tags_json),
                 &json!({"branched_from": {"study_id": study_id, "version": version}}).to_string(),
                 &bundle.chapters,
             )
         })
     }
 
-    /// Delete a study, its chapters, the versions snapshotted from it, its
-    /// progress, and a Compare scope that names it.
-    ///
-    /// The boards a chapter created are left alone: they may be referenced from
-    /// elsewhere, and deleting chess positions because a document went away is
-    /// the kind of surprise a person does not forgive.
+    /// Delete a study a person asked to delete, draft or published: its
+    /// chapters, the versions published from it, its progress, a Compare
+    /// scope that names it, and the boards that are its alone, with their
+    /// revisions. A board another study's chapters or versions name is kept.
+    /// A locked study is refused: unlocking it first is the confirmation.
     pub fn delete_study(&self, id: &str) -> Result<bool> {
         self.write(|tx| {
-            let changed = tx.execute("DELETE FROM studies WHERE id = ?1", params![id])?;
-            if changed > 0 {
-                for table in ["study_chapters", "study_versions", "study_progress"] {
-                    tx.execute(
-                        &format!("DELETE FROM {table} WHERE study_id = ?1"),
-                        params![id],
-                    )?;
+            let Some(study) = read_study(tx, id)? else {
+                return Ok(false);
+            };
+            anyhow::ensure!(
+                !study.locked,
+                Refusal::Invalid("study is locked; unlock it to delete it".into())
+            );
+            let mut boards = Vec::new();
+            for chapter in read_chapters(tx, id)? {
+                for board in read_chapter_boards(tx, &chapter)? {
+                    if !boards.contains(&board.id) && only_in_study(tx, id, &board)? {
+                        boards.push(board.id);
+                    }
                 }
-                end_comparison_with(tx, id)?;
             }
-            Ok(changed > 0)
+            for table in ["study_chapters", "study_versions", "study_progress"] {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE study_id = ?1"),
+                    params![id],
+                )?;
+            }
+            for board in &boards {
+                tx.execute(
+                    "DELETE FROM board_revisions WHERE board_id = ?1",
+                    params![board],
+                )?;
+                tx.execute("DELETE FROM boards WHERE id = ?1", params![board])?;
+            }
+            tx.execute("DELETE FROM studies WHERE id = ?1", params![id])?;
+            end_comparison_with(tx, id)?;
+            Ok(true)
         })
     }
 
@@ -673,6 +832,8 @@ impl Db {
         })
     }
 
+    /// Publish the study as its next version, one past the highest it has, so
+    /// its first is version 1. It is read-only from then until it is reopened.
     pub fn publish_study(&self, study_id: &str, expected_version: i64) -> Result<StudyVersion> {
         self.write(|tx| {
             let study = editable_study(tx, study_id)?;
@@ -688,7 +849,11 @@ impl Db {
                 "study": study,
                 "chapters": study_content(tx, study_id)?,
             });
-            let version = study.current_version + 1;
+            let version: i64 = tx.query_row(
+                "SELECT COALESCE(MAX(version), 0) + 1 FROM study_versions WHERE study_id = ?1",
+                params![study_id],
+                |row| row.get(0),
+            )?;
             let id = Uuid::new_v4().to_string();
             tx.execute(
                 &format!(
@@ -721,6 +886,53 @@ impl Db {
             .collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// The study as one PGN game per chapter board, the chapter's primary
+    /// first, with comments, NAGs, shapes and notes, and the study and
+    /// chapter named in each game's tags as a Lichess study export names them.
+    pub fn study_pgn(&self, study_id: &str) -> Result<String> {
+        let conn = self.conn();
+        let study = read_study(&conn, study_id)?.ok_or_else(|| not_found("study", study_id))?;
+        let mut games = Vec::new();
+        for chapter in read_chapters(&conn, study_id)? {
+            let mut boards = read_chapter_boards(&conn, &chapter)?;
+            boards.sort_by_key(|board| board.id != chapter.primary_board_id);
+            for board in &boards {
+                let name = if board.id == chapter.primary_board_id {
+                    chapter.title.clone()
+                } else {
+                    format!("{}: {}", chapter.title, board.title)
+                };
+                let event = format!("{}: {name}", study.title);
+                let tags = [
+                    ("Event", event.as_str()),
+                    ("Site", "RustyBrickChess"),
+                    ("Result", "*"),
+                    ("StudyName", study.title.as_str()),
+                    ("ChapterName", name.as_str()),
+                ];
+                games.push(board_game(&tags, board));
+            }
+        }
+        Ok(games.join("\n"))
+    }
+
+    /// A study's published versions, oldest first, without what each froze.
+    pub fn study_version_list(&self, study_id: &str) -> Result<Vec<StudyVersionSummary>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, version, created FROM study_versions WHERE study_id = ?1 ORDER BY version",
+        )?;
+        Ok(stmt
+            .query_map(params![study_id], |row| {
+                Ok(StudyVersionSummary {
+                    id: row.get(0)?,
+                    version: row.get(1)?,
+                    created: row.get(2)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     pub fn copy_study(&self, study_id: &str) -> Result<Study> {
         self.write(|tx| {
             let study = read_study(tx, study_id)?.ok_or_else(|| not_found("study", study_id))?;
@@ -735,6 +947,7 @@ impl Db {
                 tx,
                 &format!("{} (copy)", study.title),
                 &study.description_md,
+                &study.tags_json,
                 &metadata.to_string(),
                 &chapters,
             )
@@ -742,7 +955,8 @@ impl Db {
     }
 
     /// Record a reader's progress. A published study takes progress too: it is
-    /// the reader's state, not the study's content.
+    /// the reader's state, not the study's content. A `None` keeps what is
+    /// stored, so ticking a chapter does not wipe its practice results.
     #[allow(clippy::too_many_arguments)]
     pub fn set_study_progress(
         &self,
@@ -751,9 +965,9 @@ impl Db {
         board_id: &str,
         user: &str,
         completed: bool,
-        attempts: i64,
+        attempts: Option<i64>,
         score: Option<f64>,
-        hints: i64,
+        hints: Option<i64>,
         mastery: Option<f64>,
     ) -> Result<()> {
         self.write(|tx| {
@@ -763,13 +977,13 @@ impl Db {
                     "INSERT INTO study_progress
                      (study_id, chapter_id, board_id, user, completed, attempts, score, hints,
                       mastery, last_seen)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, {NOW})
+                     VALUES (?1, ?2, ?3, ?4, ?5, COALESCE(?6, 0), ?7, COALESCE(?8, 0), ?9, {NOW})
                      ON CONFLICT(study_id, chapter_id, board_id, user) DO UPDATE SET
                        completed = excluded.completed,
-                       attempts = excluded.attempts,
-                       score = excluded.score,
-                       hints = excluded.hints,
-                       mastery = excluded.mastery,
+                       attempts = COALESCE(?6, attempts),
+                       score = COALESCE(?7, score),
+                       hints = COALESCE(?8, hints),
+                       mastery = COALESCE(?9, mastery),
                        last_seen = excluded.last_seen"
                 ),
                 params![
@@ -778,6 +992,62 @@ impl Db {
                 ],
             )?;
             Ok(())
+        })
+    }
+
+    /// Record a finished practice run on one board of a chapter: the board is
+    /// done, it has one more attempt, and its score is the share of the
+    /// reader's moves found at the first try, with the hints that took.
+    pub fn record_practice(&self, study_id: &str, run: &PracticeRun) -> Result<StudyProgress> {
+        anyhow::ensure!(
+            run.missed <= run.moves,
+            Refusal::Invalid("a practice run cannot miss more moves than it has".into())
+        );
+        let score =
+            (run.moves > 0).then(|| f64::from(run.moves - run.missed) / f64::from(run.moves));
+        self.write(|tx| {
+            let chapter = read_chapter(tx, study_id, &run.chapter_id)?;
+            anyhow::ensure!(
+                read_chapter_boards(tx, &chapter)?
+                    .iter()
+                    .any(|board| board.id == run.board_id),
+                Refusal::Invalid(format!(
+                    "board {} is not in chapter {}",
+                    run.board_id, run.chapter_id
+                ))
+            );
+            tx.execute(
+                &format!(
+                    "INSERT INTO study_progress
+                     (study_id, chapter_id, board_id, user, completed, attempts, score, hints,
+                      mastery, last_seen)
+                     VALUES (?1, ?2, ?3, ?4, 1, 1, ?5, ?6, NULL, {NOW})
+                     ON CONFLICT(study_id, chapter_id, board_id, user) DO UPDATE SET
+                       completed = 1,
+                       attempts = attempts + 1,
+                       score = COALESCE(excluded.score, score),
+                       hints = excluded.hints,
+                       last_seen = excluded.last_seen"
+                ),
+                params![
+                    study_id,
+                    run.chapter_id,
+                    run.board_id,
+                    run.user,
+                    score,
+                    run.hints
+                ],
+            )?;
+            let mut rows = tx.prepare(
+                "SELECT study_id, chapter_id, board_id, user, completed, attempts, score, hints,
+                        mastery, last_seen
+                 FROM study_progress
+                 WHERE study_id = ?1 AND chapter_id = ?2 AND board_id = ?3 AND user = ?4",
+            )?;
+            Ok(rows.query_row(
+                params![study_id, run.chapter_id, run.board_id, run.user],
+                progress_row,
+            )?)
         })
     }
 
@@ -792,20 +1062,7 @@ impl Db {
              ORDER BY chapter_id, board_id",
         )?;
         Ok(stmt
-            .query_map(params![study_id, user], |row| {
-                Ok(StudyProgress {
-                    study_id: row.get(0)?,
-                    chapter_id: row.get(1)?,
-                    board_id: row.get(2)?,
-                    user: row.get(3)?,
-                    completed: row.get::<_, i64>(4)? != 0,
-                    attempts: row.get(5)?,
-                    score: row.get(6)?,
-                    hints: row.get(7)?,
-                    mastery: row.get(8)?,
-                    last_seen: row.get(9)?,
-                })
-            })?
+            .query_map(params![study_id, user], progress_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?)
     }
 }

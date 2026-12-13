@@ -61,6 +61,8 @@ pub struct AppState {
     pub model_url: Option<String>,
     pub lamu_child: Arc<tokio::sync::Mutex<Option<tokio::process::Child>>>,
     pub tournament_actions: Arc<tokio::sync::Mutex<()>>,
+    /// The tournaments the server is playing on its own.
+    pub tournament_runs: crate::domain_api::TournamentRuns,
     pub default_depth: u32,
     /// Persistent UCI session used by the engine console.
     pub console: Arc<Mutex<Option<crate::console::Console>>>,
@@ -69,6 +71,8 @@ pub struct AppState {
     /// A turn is one blocking request; stopping it means reaching into the
     /// provider's read loop from another request, which is what this holds.
     pub turn_cancels: Arc<Mutex<std::collections::HashMap<String, rbc_ai::provider::Cancellation>>>,
+    /// Where a message sent while a session's turn runs goes, by session id.
+    pub turn_steering: Arc<Mutex<std::collections::HashMap<String, rbc_ai::agent::Steering>>>,
 }
 
 impl AppState {
@@ -83,9 +87,11 @@ impl AppState {
             model_url: None,
             lamu_child: Default::default(),
             tournament_actions: Default::default(),
+            tournament_runs: Default::default(),
             default_depth: 15,
             console: Default::default(),
             turn_cancels: Default::default(),
+            turn_steering: Default::default(),
         }
     }
 

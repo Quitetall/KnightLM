@@ -33,10 +33,11 @@ pub use accounts::{
     AccountImport, AccountImported, AccountProfile, AccountView, LinkAccount, UnlinkAccount,
 };
 pub use ai::{
-    AiEvent, AiEventPayload, AiMatch, AiSession, AiTurn, AiTurnReplayed, AiTurnSent, ApprovalQueue,
-    ApprovalRequest, ApprovalResolved, ApprovalStatus, Cancelled, CompileContext, CreateAiSession,
-    ErrorInfo, Origin, PermissionScope, RenameAiSession, ReplayQuery, SendAiTurn, SessionMode,
-    SetAiTarget, SetPermissions, StopReason, ToolResult, Usage,
+    AiEvent, AiEventPayload, AiMatch, AiSession, AiSessionsQuery, AiTurn, AiTurnReplayed,
+    AiTurnSent, ApprovalQueue, ApprovalRequest, ApprovalResolved, ApprovalStatus, AuditEntry,
+    AuditQuery, Cancelled, CompileContext, ContextQuery, CreateAiSession, ErrorInfo, Origin,
+    PermissionScope, RenameAiSession, SendAiTurn, SessionMode, SetAiBudget, SetAiTarget,
+    SetPermissions, SteerAiTurn, StopReason, ToolResult, Usage,
 };
 pub use analysis::{
     AnalyzeBody, AnalyzeReply, CloudQuery, ConsoleCommand, ConsoleOutput, ConsoleStart,
@@ -60,12 +61,12 @@ pub use games::{
     TreeMoveAdded, TreePath, TruncateMoves,
 };
 pub use play::{
-    ChatEntry, ClockState, CoachTools, CreateMatch, ENGINE_ELO_MAX, ENGINE_ELO_MIN, KnightLmVote,
-    LAMU_KNIGHTLM_MODEL, LAMU_PROVIDER, Mark, MarkColor, MatchChat, MatchChatReply, MatchConfig,
-    MatchMove, MatchResult, MatchState, MatchView, ModelMoveOptions, ModelMoveReply, ModelSeats,
-    Outcome, PlayMove, Player, Resign, RolledChat, STANDARD_RULESET, SeatRef, Side, TEST_BOT_MODEL,
-    TEST_BOT_PROVIDER, TakenBack, TimeControl, UiEffect, WatchPaused, WatchReset, WatchRun,
-    WatchSettings, WatchStep, WatchStepped,
+    CHESS960_RULESET, ChatEntry, ClockState, CoachTools, CreateMatch, ENGINE_ELO_MAX,
+    ENGINE_ELO_MIN, KnightLmVote, LAMU_KNIGHTLM_MODEL, LAMU_PROVIDER, Mark, MarkColor, MatchChat,
+    MatchChatReply, MatchConfig, MatchMove, MatchResult, MatchState, MatchView, ModelMoveOptions,
+    ModelMoveReply, ModelSeats, Outcome, PlayMove, Player, Resign, RolledChat, STANDARD_RULESET,
+    SeatRef, Side, TEST_BOT_MODEL, TEST_BOT_PROVIDER, TakenBack, TimeControl, UiEffect,
+    WatchPaused, WatchReset, WatchRun, WatchSettings, WatchStep, WatchStepped,
 };
 pub use providers::{
     LamuAction, LamuModel, LocalEndpoint, LocalScan, ModelCard, NewProvider, ProbeFailure,
@@ -78,14 +79,15 @@ pub use settings::{
     UI_LOOKS,
 };
 pub use studies::{
-    Chapter, CreateChapter, CreateStudy, DEFAULT_READER, NewChapterBoard, PrimaryBoard,
-    ProgressQuery, PublishStudy, ReorderChapters, SetProgress, Study, StudyProgress, StudyVersion,
-    UpdateChapter, UpdateStudy,
+    BranchStudy, Chapter, CreateChapter, CreateStudy, DEFAULT_READER, ImportStudyPgn, LockStudy,
+    NewChapterBoard, PlyAnnotation, PlyShape, PracticeRun, PrimaryBoard, ProgressQuery,
+    PublishStudy, ReorderChapters, SetProgress, Study, StudyImported, StudyProgress, StudyVersion,
+    StudyVersionSummary, UpdateChapter, UpdateStudy,
 };
 pub use tournaments::{
     CreateTournament, LeaderboardRow, ModelMetrics, ScheduledTournament, StandingRow, StartedGame,
-    TournamentDetail, TournamentGame, TournamentRound, TournamentRow, TournamentSchedule,
-    TournamentStep,
+    TokenCap, TournamentBudget, TournamentDetail, TournamentEntrant, TournamentGame,
+    TournamentMatch, TournamentRound, TournamentRow, TournamentSchedule, TournamentStep,
 };
 pub use training::{
     AttemptsQuery, CardReview, Imported, NewRepertoire, Puzzle, PuzzleAttempt, PuzzleCsv,

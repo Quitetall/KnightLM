@@ -141,20 +141,23 @@ fn a_failed_annotation_replace_keeps_the_old_annotation() {
 fn a_study_import_that_fails_part_way_stores_nothing() {
     let db = Db::open_memory().unwrap();
     let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    let board = |content: &str| rbc_db::NewBoard {
+        title: "Imported".into(),
+        variant: "standard".into(),
+        start_fen: start.into(),
+        content_json: content.into(),
+    };
     let chapter = |title: &str| rbc_db::NewChapter {
         title: title.into(),
-        start_fen: start.into(),
         notes_md: String::new(),
-        content_json: Some(r#"{"moves":["e4"]}"#.into()),
-        boards: vec![rbc_db::NewBoard {
-            title: "Imported".into(),
-            start_fen: start.into(),
-            content_json: r#"{"moves":["d4"]}"#.into(),
-        }],
+        boards: vec![board(r#"{"moves":["e4"]}"#), board(r#"{"moves":["d4"]}"#)],
+        primary: 0,
     };
     let study = rbc_db::NewStudy {
         title: "Imported study".into(),
         description_md: String::new(),
+        tags: Vec::new(),
+        metadata_json: "{}".into(),
         chapters: vec![chapter("One"), chapter("Two")],
     };
     let imported = db.import_study(&study).unwrap();

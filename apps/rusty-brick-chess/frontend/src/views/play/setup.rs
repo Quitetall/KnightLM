@@ -2,11 +2,11 @@
 //! makes them, and the recent games to go back to.
 
 use leptos::prelude::*;
-use rbc_wire::{Player, Side};
+use rbc_wire::{Player, Side, WatchSettings};
 use serde_json::{Value, json};
 
 use super::controller::Play;
-use super::models::ai_fields;
+use super::models::{ai_fields, watch_fields};
 use super::seats::*;
 use crate::i18n;
 
@@ -26,6 +26,18 @@ pub(super) struct Setup {
     pub(super) ai: RwSignal<String>,
     /// The AI model was chosen by the person (not defaulted).
     pub(super) ai_chosen: RwSignal<bool>,
+    /// A model was picked on this visit, so the stored seats, arriving after
+    /// it, do not replace it.
+    pub(super) picked: RwSignal<bool>,
+    /// A game against a model: "casual" or "competitive".
+    pub(super) mode: RwSignal<&'static str>,
+    /// A game against the engine or a person: "standard" or "chess960".
+    start: RwSignal<&'static str>,
+    /// White's model when two models play, a key like `ai`; Black's is `ai`.
+    pub(super) watch_white: RwSignal<String>,
+    /// Keep each side's reasoning when two models play.
+    pub(super) white_reasoning: RwSignal<bool>,
+    pub(super) black_reasoning: RwSignal<bool>,
 }
 
 impl Setup {
@@ -59,6 +71,24 @@ impl Setup {
             turn_board: RwSignal::new(stored["turn_board"].as_bool().unwrap_or(false)),
             ai: RwSignal::new(stored["ai"].as_str().unwrap_or("bot").to_string()),
             ai_chosen: RwSignal::new(stored["ai"].is_string()),
+            picked: RwSignal::new(false),
+            mode: RwSignal::new(match stored["mode"].as_str() {
+                Some("competitive") => "competitive",
+                _ => "casual",
+            }),
+            start: RwSignal::new(match stored["start"].as_str() {
+                Some("chess960") => "chess960",
+                _ => "standard",
+            }),
+            watch_white: RwSignal::new(
+                stored["watch_white"]
+                    .as_str()
+                    .or(stored["ai"].as_str())
+                    .unwrap_or("bot")
+                    .to_string(),
+            ),
+            white_reasoning: RwSignal::new(stored["white_reasoning"].as_bool().unwrap_or(true)),
+            black_reasoning: RwSignal::new(stored["black_reasoning"].as_bool().unwrap_or(true)),
         }
     }
 
@@ -70,6 +100,11 @@ impl Setup {
             "color": self.color.get_untracked(),
             "turn_board": self.turn_board.get_untracked(),
             "ai": self.ai_chosen.get_untracked().then(|| self.ai.get_untracked()),
+            "mode": self.mode.get_untracked(),
+            "start": self.start.get_untracked(),
+            "watch_white": self.watch_white.get_untracked(),
+            "white_reasoning": self.white_reasoning.get_untracked(),
+            "black_reasoning": self.black_reasoning.get_untracked(),
         });
         crate::store::set(SETUP_KEY, &value.to_string());
     }
@@ -83,9 +118,34 @@ impl Setup {
         }
     }
 
-    /// The side the board faces before a game: yours, or White while it is random.
+    /// The Chess960 position for the next game against the engine or a
+    /// person, picked at random; None for standard chess.
+    pub(super) fn chess960(self) -> Option<u32> {
+        (self.start.get_untracked() == "chess960"
+            && matches!(
+                self.opponent.get_untracked(),
+                Opponent::Person | Opponent::Engine
+            ))
+        .then(|| (js_sys::Math::random() * 960.0) as u32)
+    }
+
+    /// A game against a model is played as a competition.
+    pub(super) fn competitive(self) -> bool {
+        self.mode.get_untracked() == "competitive"
+    }
+
+    /// Which sides keep their reasoning when two models play.
+    pub(super) fn watch_settings(self) -> WatchSettings {
+        WatchSettings {
+            white_reasoning: self.white_reasoning.get_untracked(),
+            black_reasoning: self.black_reasoning.get_untracked(),
+        }
+    }
+
+    /// The side the board faces before a game: yours, or White while it is
+    /// random or two models play.
     pub(super) fn facing(self) -> Side {
-        if self.color.get() == "black" {
+        if self.color.get() == "black" && self.opponent.get() != Opponent::Watch {
             Side::Black
         } else {
             Side::White
@@ -94,7 +154,7 @@ impl Setup {
 }
 
 /// A row of choices where one is on.
-fn chips(
+pub(super) fn chips(
     class: &'static str,
     choices: Vec<(&'static str, String)>,
     current: RwSignal<&'static str>,
@@ -135,6 +195,12 @@ pub(super) fn setup_panel(play: Play) -> impl IntoView {
             "play.opp_engine_note",
         ),
         (Opponent::Ai, "wN", "play.opp_ai", "play.opp_ai_note"),
+        (
+            Opponent::Watch,
+            "bN",
+            "play.opp_watch",
+            "play.opp_watch_note",
+        ),
     ];
     let lang = language.get_untracked();
     let time_choices = TIME_CONTROLS
@@ -156,11 +222,24 @@ pub(super) fn setup_panel(play: Play) -> impl IntoView {
     .into_iter()
     .map(|(value, key)| (value, i18n::t(&lang, key).to_string()))
     .collect();
-    let start_blocked = move || {
-        play.busy.get()
-            || (setup.opponent.get() == Opponent::Ai
-                && setup.ai.get() == "knightlm"
-                && models.runtime.not_ready())
+    let start_choices = [
+        ("standard", "play.start_standard"),
+        ("chess960", "play.start_chess960"),
+    ]
+    .into_iter()
+    .map(|(value, key)| (value, i18n::t(&lang, key).to_string()))
+    .collect();
+    let waits_for_knightlm = move || match setup.opponent.get() {
+        Opponent::Ai => setup.ai.get() == "knightlm",
+        Opponent::Watch => setup.ai.get() == "knightlm" || setup.watch_white.get() == "knightlm",
+        Opponent::Person | Opponent::Engine => false,
+    };
+    let start_blocked =
+        move || play.busy.get() || (waits_for_knightlm() && models.runtime.not_ready());
+    let start_label = move || match (play.busy.get(), setup.opponent.get()) {
+        (true, _) => "play.starting",
+        (false, Opponent::Watch) => "play.watch_start",
+        (false, _) => "play.play",
     };
     view! {
         <div class="play-setup">
@@ -204,20 +283,26 @@ pub(super) fn setup_panel(play: Play) -> impl IntoView {
                     </div>
                 }.into_any(),
                 Opponent::Ai => ai_fields(play).into_any(),
+                Opponent::Watch => watch_fields(play).into_any(),
             }}
 
-            <div class="field" hidden=move || setup.opponent.get() == Opponent::Ai>
+            <div class="field" hidden=move || matches!(setup.opponent.get(), Opponent::Ai | Opponent::Watch)>
                 <span class="lab">{t("play.time")}</span>
                 {chips("play-time", time_choices, setup.time, save)}
             </div>
-            <div class="field">
+            <div class="field" hidden=move || setup.opponent.get() == Opponent::Watch>
                 <span class="lab">{move || i18n::t(&language.get(), if setup.opponent.get() == Opponent::Person { "play.board_faces" } else { "play.you_play" })}</span>
                 {chips("play-color", color_choices, setup.color, save)}
+            </div>
+            <div class="field" hidden=move || matches!(setup.opponent.get(), Opponent::Ai | Opponent::Watch)>
+                <span class="lab">{t("play.start_position")}</span>
+                {chips("play-start-position", start_choices, setup.start, save)}
+                <p class="hint">{t("play.chess960_note")}</p>
             </div>
             <button type="button" class="btn primary big play-start"
                 disabled=start_blocked
                 on:click=move |_| play.start()>
-                {move || i18n::t(&language.get(), if play.busy.get() { "play.starting" } else { "play.play" })}
+                {move || i18n::t(&language.get(), start_label())}
             </button>
             <p class="match-error" role="alert">{move || play.message.get()}</p>
             {move || play.offer_bot.get().then(|| view! {
@@ -239,11 +324,15 @@ fn recent_games(play: Play) -> impl IntoView {
                     if rows.is_empty() {
                         return view! { <li class="hint">{move || i18n::t(&language.get(), "play.empty")}</li> }.into_any();
                     }
+                    let lang = language.get();
                     rows.into_iter().take(12).map(|row| {
                         let seat = |seat: &Option<Player>| {
-                            seat.as_ref().map(seat_name).unwrap_or_default()
+                            seat.as_ref().map(|seat| seat_name(&lang, seat)).unwrap_or_default()
                         };
-                        let label = format!("{} vs {}", seat(&row.white), seat(&row.black));
+                        let label = i18n::tf(&lang, "db.vs", &[
+                            ("white", seat(&row.white)),
+                            ("black", seat(&row.black)),
+                        ]);
                         let ended = row.ended.is_some();
                         let id = row.id;
                         let open = id.clone();

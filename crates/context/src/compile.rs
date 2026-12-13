@@ -85,6 +85,11 @@ pub fn compile(spec: &ContextSpec, input: &ContextInput) -> Result<CompiledConte
                 true,
                 render::system(spec, input, &position)?,
             )),
+            SectionId::Board => {
+                if let Some(board) = &input.board {
+                    candidates.push(Candidate::new(*id, false, render::board(board)?));
+                }
+            }
             SectionId::Position => {
                 candidates.push(Candidate::new(*id, true, render::position(&position)?))
             }

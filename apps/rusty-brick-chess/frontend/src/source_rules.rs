@@ -216,7 +216,7 @@ const VIEW_LIFETIMES: [(&str, &str); 14] = [
     ("views/review.rs", "review_game"), // one game's review, drawn again for the next game
     ("views/settings.rs", "settings"),
     ("views/study/mod.rs", "study"),
-    ("views/tournaments.rs", "tournaments"),
+    ("views/tournaments/mod.rs", "tournaments"),
     ("views/you.rs", "your_chess"), // drawn by home outside any block
 ];
 

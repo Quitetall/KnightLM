@@ -41,6 +41,6 @@ pub use evidence::{
     BoardSummary, DatabaseEvidence, DatabaseGame, EngineEvidence, EngineLine, Evidence, OpeningRow,
     OpeningsEvidence,
 };
-pub use input::{ContextInput, Mode, Side, Turn, TurnRole};
+pub use input::{ContextInput, Mode, Side, TargetBoard, Turn, TurnRole};
 pub use output::CompiledContext;
 pub use spec::{ContextSpec, PROMPT_TEMPLATE_VERSION, SCHEMA, SectionId, TOKENIZER_ESTIMATE_V1};

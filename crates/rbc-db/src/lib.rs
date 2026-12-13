@@ -31,6 +31,7 @@ mod refusal;
 mod repertoire;
 mod settings;
 mod studies;
+mod study_pgn;
 mod tree;
 mod workspaces;
 
@@ -51,6 +52,7 @@ pub use rbc_wire::{
 };
 pub use refusal::Refusal;
 pub use studies::{NewBoard, NewChapter, NewStudy};
+pub use study_pgn::study_board_from_pgn;
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, TransactionBehavior};

@@ -2,7 +2,7 @@
 //! while the model answers, and where the stored answer lands.
 
 use leptos::prelude::*;
-use rbc_wire::{AiEvent, AiEventPayload};
+use rbc_wire::{AiEvent, AiEventPayload, SendAiTurn};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
@@ -22,13 +22,22 @@ pub(super) struct Turn {
     pub(super) text: RwSignal<String>,
     pub(super) reasoning: RwSignal<String>,
     pub(super) tools: RwSignal<Vec<String>>,
+    /// Messages sent while the turn runs, and whether the model has read each.
+    pub(super) steers: RwSignal<Vec<(String, bool)>>,
     /// Bumped when a streamed turn finishes, to reload the stored transcript.
     pub(super) finished: RwSignal<u32>,
+    /// The composer's draft, which outlives this view.
+    draft: RwSignal<String>,
     source: StoredValue<Option<web_sys::EventSource>>,
 }
 
 impl Turn {
-    pub(super) fn new(chat: Chat, inspector: Inspector, approvals: Approvals) -> Self {
+    pub(super) fn new(
+        chat: Chat,
+        inspector: Inspector,
+        approvals: Approvals,
+        draft: RwSignal<String>,
+    ) -> Self {
         let source = StoredValue::new(None::<web_sys::EventSource>);
         // Leaving the panel closes a turn's event stream with it.
         on_cleanup(move || {
@@ -45,21 +54,16 @@ impl Turn {
             text: RwSignal::new(String::new()),
             reasoning: RwSignal::new(String::new()),
             tools: RwSignal::new(Vec::new()),
+            steers: RwSignal::new(Vec::new()),
             finished: RwSignal::new(0),
+            draft,
             source,
         }
     }
 
-    /// Send `message` to session `id`, about `fen`; without a `model`, the
-    /// session's own answers.
-    pub(super) fn send(
-        self,
-        id: String,
-        message: String,
-        fen: Option<String>,
-        temperature: f32,
-        model: Option<String>,
-    ) {
+    /// Send `body` to session `id`.
+    pub(super) fn send(self, id: String, body: SendAiTurn) {
+        let this = self;
         let Self {
             chat,
             inspector,
@@ -67,7 +71,9 @@ impl Turn {
             text: live_text,
             reasoning: live_reasoning,
             tools: live_tools,
+            steers,
             finished: refresh,
+            draft,
             source,
         } = self;
         let Chat {
@@ -83,6 +89,7 @@ impl Turn {
         live_text.set(String::new());
         live_reasoning.set(String::new());
         live_tools.set(Vec::new());
+        steers.set(Vec::new());
 
         // Watch the session's event stream while the turn runs. The server
         // picks where the stream starts, and it may replay turns the
@@ -124,6 +131,17 @@ impl Turn {
                         AiEventPayload::ToolCall { name, .. } if live => {
                             live_tools.update(|list| list.push(name));
                         }
+                        AiEventPayload::Steered { text } if live => steers.update(|list| {
+                            if let Some(steer) = list
+                                .iter_mut()
+                                .find(|(queued, read)| !read && *queued == text)
+                            {
+                                steer.1 = true;
+                            }
+                        }),
+                        // Shown as it happens, not when the turn ends.
+                        AiEventPayload::BoardAction { .. } if live => approvals.board_written(),
+                        AiEventPayload::ApprovalRequired { .. } if live => approvals.refresh(),
                         AiEventPayload::TurnDone { .. } if live => {
                             live = false;
                             source.with_value(|held| {
@@ -157,20 +175,34 @@ impl Turn {
 
         // Outlives the view: a write is finished even if the view closes.
         spawn_detached(async move {
-            let result = ai_api::send_ai_message(
-                &id,
-                &message,
-                fen.as_deref(),
-                Some(temperature),
-                model.as_deref(),
-            )
-            .await;
+            let result = ai_api::send_turn(&id, &body).await;
+            let (unread, unsent) = result
+                .as_ref()
+                .map(|response| (response.unread.join("\n\n"), response.unsent.join("\n\n")))
+                .unwrap_or_default();
+            // A stopped or failed turn hands back what it never read: the
+            // person decides whether to ask it again.
+            give_back(draft, &unsent);
+            // Boards outlive this view, and a stream that dropped missed the write.
+            if let Ok(response) = &result
+                && wrote_a_board(&response.assistant_turn.tool_results_json)
+            {
+                approvals.board_written();
+            }
             if !alive.current() {
+                // Nothing is left to send it on; it waits in the draft.
+                give_back(draft, &unread);
                 return;
             }
             in_flight.set(None);
             // The turn may have queued a write while the panel stayed open.
             approvals.refresh();
+            // What it spent counts toward the conversation's ceiling.
+            if let Ok(session) = ai_api::get_ai_session(&id).await
+                && alive.current()
+            {
+                chat.update_session(session);
+            }
             source.with_value(|held| {
                 if let Some(stream) = held {
                     stream.close();
@@ -179,13 +211,25 @@ impl Turn {
             live_text.set(String::new());
             live_reasoning.set(String::new());
             live_tools.set(Vec::new());
+            steers.set(Vec::new());
+            // The person meant the turn to read these; it ended first, so
+            // they are its next question, answered the same way.
+            if !unread.is_empty() {
+                let next = SendAiTurn {
+                    message: unread,
+                    ..body
+                };
+                this.send(id.clone(), next);
+            }
             if selected.get_untracked().as_deref() != Some(id.as_str()) {
                 return;
             }
             match result {
                 Ok(response) => {
                     turns.update(|list| {
-                        list.extend([response.user_turn, response.assistant_turn]);
+                        list.push(response.user_turn);
+                        list.extend(response.steered);
+                        list.push(response.assistant_turn);
                     });
                     if let Some(context) = response.context {
                         inspector.show_sent(context);
@@ -197,5 +241,65 @@ impl Turn {
                 Err(e) => error.set(e),
             }
         });
+    }
+
+    /// Show `message`, sent to the running turn, until the turn reads it.
+    pub(super) fn queue(self, message: String) {
+        self.steers.update(|list| list.push((message, false)));
+    }
+}
+
+/// Puts `text` back in the draft, after whatever the person has typed since.
+fn give_back(draft: RwSignal<String>, text: &str) {
+    if !text.is_empty() {
+        draft.update(|typed| *typed = with_given_back(typed, text));
+    }
+}
+
+fn with_given_back(typed: &str, text: &str) -> String {
+    if typed.trim().is_empty() {
+        text.to_owned()
+    } else {
+        format!("{}\n\n{text}", typed.trim_end())
+    }
+}
+
+/// Whether a stored turn's tool results include a write that changed a board.
+fn wrote_a_board(tool_results_json: &str) -> bool {
+    serde_json::from_str::<Vec<rbc_wire::ToolResult>>(tool_results_json)
+        .unwrap_or_default()
+        .iter()
+        .any(|result| result.ok && result.revision.is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{with_given_back, wrote_a_board};
+
+    #[test]
+    fn a_message_given_back_follows_what_the_person_typed_since() {
+        assert_eq!(with_given_back("", "only the Najdorf"), "only the Najdorf");
+        assert_eq!(
+            with_given_back("  \n", "only the Najdorf"),
+            "only the Najdorf"
+        );
+        assert_eq!(
+            with_given_back("and the Dragon?\n", "only the Najdorf"),
+            "and the Dragon?\n\nonly the Najdorf"
+        );
+    }
+
+    #[test]
+    fn only_an_applied_write_with_a_revision_counts_as_a_board_change() {
+        let result = |ok: bool, revision: &str| {
+            format!(
+                r#"[{{"call_id":"c","tool":"play_move","ok":{ok},"code":"applied","summary":"","revision":{revision}}}]"#
+            )
+        };
+        assert!(wrote_a_board(&result(true, "3")));
+        assert!(!wrote_a_board(&result(true, "null")), "a read");
+        assert!(!wrote_a_board(&result(false, "3")), "a refusal");
+        assert!(!wrote_a_board("[]"));
+        assert!(!wrote_a_board("not json"));
     }
 }

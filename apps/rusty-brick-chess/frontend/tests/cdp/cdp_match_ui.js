@@ -5,15 +5,14 @@ const { playHelpers } = require("./play");
 
 withBrowser(async (ctx) => {
   const { evaluate, click, view } = ctx;
-  const { text, status, current, game, openSetup, opponent, chooseAi, choose, start, move, openCard } = playHelpers(ctx);
+  const { text, status, current, game, openSetup, opponent, chooseWatch, start, move, openCard } = playHelpers(ctx);
   const plies = () => evaluate('document.querySelectorAll(".scoresheet .ply").length');
   await view("home");
 
   // Watch the configured model play itself, two steps through the UI.
   await openSetup();
-  await chooseAi("default");
-  await evaluate('document.querySelector(".play-ai-more").open = true');
-  await click(".play-watch");
+  await chooseWatch("default", "default");
+  await start();
   await waitFor(async () => !!(await current()) && await evaluate('!!document.querySelector(".match-step")'), "watch game did not open");
   if (!(await text(".play-game h2"))?.includes(" vs ")) throw new Error("watch title does not name both seats");
   await click(".match-step");
@@ -91,7 +90,7 @@ withBrowser(async (ctx) => {
   await click(".match-rematch");
   await waitFor(async () => { const id = await current(); return id && id !== shortMatch.id && await plies() === 0; }, "rematch did not open a fresh game");
   await click(".match-pause");
-  await waitFor(async () => (await status())?.includes("paused"), "pause did not reach the status");
+  await waitFor(async () => /paused/i.test(await status()), "pause did not reach the status");
 
   // Two people at one board.
   await openSetup();
@@ -105,6 +104,19 @@ withBrowser(async (ctx) => {
   if (friendGame.white.kind !== "human" || friendGame.black.kind !== "human" || friendGame.moves.map(m => m.san).join(" ") !== "e4 e5") {
     throw new Error("person game was not recorded: " + JSON.stringify(friendGame.moves));
   }
+
+  // Knights out and back twice: the position after 1. e4 e5 stands a third
+  // time, and a draw can be claimed instead of agreed.
+  const shuffle = [["g1", "f3"], ["g8", "f6"], ["f3", "g1"], ["f6", "g8"]];
+  for (const [index, [from, to]] of [...shuffle, ...shuffle].entries()) {
+    if (await evaluate('!!document.querySelector(".match-claim-draw")')) throw new Error("a draw was claimable before the third repetition");
+    await move(from, to);
+    await waitFor(async () => await plies() === 3 + index, `shuffle move ${from}${to} did not land`);
+  }
+  await waitFor(() => evaluate('!!document.querySelector(".match-claim-draw") && !document.querySelector(".match-draw")'), "the threefold repetition offered no claim");
+  await click(".match-claim-draw");
+  await waitFor(async () => (await text(".result-head")) === "Draw" && (await text(".result-why"))?.includes("threefold"), "the claimed draw did not end the game");
+  if ((await game(friendId)).result?.termination !== "threefold repetition") throw new Error("the claim was not recorded");
   console.log("AI_MATCH_UI_PASS");
 }).catch(error => {
   console.error(error);

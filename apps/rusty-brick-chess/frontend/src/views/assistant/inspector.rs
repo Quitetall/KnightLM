@@ -28,8 +28,13 @@ pub(super) struct Inspector {
 }
 
 impl Inspector {
-    pub(super) fn new(chat: Chat, fen: RwSignal<String>) -> Self {
-        let Chat { tasks, error, .. } = chat;
+    pub(super) fn new(chat: Chat, fen: RwSignal<String>, boards_changed: RwSignal<u64>) -> Self {
+        let Chat {
+            tasks,
+            error,
+            selected,
+            ..
+        } = chat;
         let inspector = Self {
             open: RwSignal::new(false),
             sent: RwSignal::new(None),
@@ -46,24 +51,23 @@ impl Inspector {
             ..
         } = inspector;
 
-        // While the inspector is live, rebuild the context for the current board so
-        // it can be compared with what was actually sent. Only the newest applies.
+        // While the inspector is live, the server builds the context a message
+        // sent now would carry, the way a send builds it, so it can be compared
+        // with what was actually sent. Only the newest applies.
         let live_load = Latest::new();
         Effect::new(move |_| {
             let ticket = live_load.ticket();
             if !context_live.get() || !inspector_open.get() {
                 return;
             }
+            boards_changed.track();
+            let Some(id) = selected.get() else {
+                live_context.set(None);
+                return;
+            };
             let fen = fen.get();
-            let fen = (!fen.trim().is_empty()).then_some(fen);
             tasks.spawn(async move {
-                let answer = ai_api::compile_context(
-                    fen.as_deref(),
-                    rbc_wire::SessionMode::Chat,
-                    None,
-                    "chat-v1",
-                )
-                .await;
+                let answer = ai_api::live_context(&id, &fen).await;
                 if !ticket.current() {
                     return;
                 }
@@ -233,7 +237,15 @@ pub(super) fn panel(inspector: Inspector, language: RwSignal<String>) -> impl In
                             .collect::<Vec<_>>()
                             .join("\n\n");
                         view! {
-                            <div class="muted">{format!("{sha} · {tokens} tokens · {} sections", context.sections.len())}</div>
+                            <div class="muted">{i18n::tf(
+                                &language.get(),
+                                "assistant.context_summary",
+                                &[
+                                    ("sha", sha),
+                                    ("tokens", tokens.to_string()),
+                                    ("sections", context.sections.len().to_string()),
+                                ],
+                            )}</div>
                             <div class="context-sections">
                                 {context.sections.iter().map(|section| {
                                     let id = section.id.clone();
@@ -245,13 +257,13 @@ pub(super) fn panel(inspector: Inspector, language: RwSignal<String>) -> impl In
                                         <div class=if included { "context-section" } else { "context-section skipped" }>
                                             <span class="tool-chip">{id}</span>
                                             <span class="muted">
-                                                {if truncated {
-                                                    format!("{chars} chars · truncated")
-                                                } else {
-                                                    format!("{chars} chars")
-                                                }}
+                                                {i18n::tf(
+                                                    &language.get_untracked(),
+                                                    if truncated { "assistant.section_truncated" } else { "assistant.section_chars" },
+                                                    &[("chars", chars.to_string())],
+                                                )}
                                             </span>
-                                            {required.then(|| view! { <span class="muted">"required"</span> })}
+                                            {required.then(|| view! { <span class="muted">{i18n::t(&language.get_untracked(), "assistant.section_required")}</span> })}
                                         </div>
                                     }
                                 }).collect_view()}

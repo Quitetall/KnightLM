@@ -1,4 +1,4 @@
-//! The managed KnightLM runtime: its state, getting it and starting it.
+//! The managed KnightLM runtime: its state, getting it, starting and stopping it.
 
 use super::*;
 
@@ -16,4 +16,9 @@ pub async fn install_knightlm_runtime() -> Result<RuntimeStatus, String> {
 /// Answers once the model is up.
 pub async fn start_knightlm_runtime() -> Result<RuntimeStatus, String> {
     post_empty("/api/knightlm/runtime/start").json().await
+}
+
+/// Stops the model, or a start in flight; answers with the state after it.
+pub async fn stop_knightlm_runtime() -> Result<RuntimeStatus, String> {
+    post_empty("/api/knightlm/runtime/stop").json().await
 }

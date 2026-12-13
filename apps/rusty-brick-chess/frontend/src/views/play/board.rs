@@ -28,21 +28,27 @@ fn bar_seat(play: Play, top: bool) -> (Player, Side, Option<i64>, bool) {
         None => {
             let you = play.setup.facing();
             let side = if top { you.other() } else { you };
+            // A model chosen by its key, before the seat behind it is resolved.
+            let model = |key: String| match key.as_str() {
+                "bot" => model_seat(TEST_BOT_PROVIDER, TEST_BOT_MODEL),
+                "knightlm" | "lamu" => model_seat("", "knightlm"),
+                _ => model_seat("", i18n::t(&play.language.get(), "play.ai_model")),
+            };
             let seat = match play.setup.opponent.get() {
                 Opponent::Person => person(match side {
                     Side::White => "White",
                     Side::Black => "Black",
                 }),
+                Opponent::Watch => model(match side {
+                    Side::White => play.setup.watch_white.get(),
+                    Side::Black => play.setup.ai.get(),
+                }),
                 _ if side == you => person("You"),
                 Opponent::Engine => engine_seat(play.setup.elo.get()),
-                Opponent::Ai => match play.setup.ai.get().as_str() {
-                    "bot" => model_seat(TEST_BOT_PROVIDER, TEST_BOT_MODEL),
-                    "knightlm" | "lamu" => model_seat("", "knightlm"),
-                    _ => model_seat("", "AI model"),
-                },
+                Opponent::Ai => model(play.setup.ai.get()),
             };
             let clock = match play.setup.opponent.get() {
-                Opponent::Ai => None,
+                Opponent::Ai | Opponent::Watch => None,
                 _ => time_control(play.setup.time.get())
                     .and_then(|control| i64::try_from(control.initial_ms).ok()),
             };
@@ -53,8 +59,9 @@ fn bar_seat(play: Play, top: bool) -> (Player, Side, Option<i64>, bool) {
 
 pub(super) fn player_bar(play: Play, top: bool) -> impl IntoView {
     let (seat, side, clock, running) = bar_seat(play, top);
+    let lang = play.language.get();
     let piece = seat_piece(&seat, side);
-    let low = clock.is_some_and(|ms| ms < 20_000);
+    let low = clock.is_some_and(|ms| ms < LOW_TIME_MS);
     let clock_class = match (running, low) {
         (true, true) => "play-clock run low",
         (true, false) => "play-clock run",
@@ -64,8 +71,8 @@ pub(super) fn player_bar(play: Play, top: bool) -> impl IntoView {
         <div class=if top { "player-bar top" } else { "player-bar bottom" } data-color=side.as_str()>
             <span class="player-avatar" inner_html=crate::board::piece_icon(&piece)></span>
             <span class="player-who">
-                <b class="player-name">{seat_name(&seat)}</b>
-                <small class="player-detail">{seat_detail(&seat)}</small>
+                <b class="player-name">{seat_name(&lang, &seat)}</b>
+                <small class="player-detail">{seat_detail(&lang, &seat)}</small>
             </span>
             {clock.map(|ms| view! {
                 <span class=clock_class data-clock=side.as_str() role="timer">{clock_text(ms)}</span>
@@ -122,6 +129,8 @@ pub(super) fn play_keys(play: Play) {
 #[derive(Clone, PartialEq)]
 struct BoardState {
     fen: String,
+    /// The board's rules: "chess960" castles the Chess960 way.
+    variant: &'static str,
     facing: Side,
     locked: bool,
     premoving: bool,
@@ -202,8 +211,14 @@ fn board_state(play: Play) -> Option<BoardState> {
         })
         .collect();
     let locked = !premoving && (read_only || play.busy.get());
+    let variant = if payload.ruleset == rbc_wire::CHESS960_RULESET {
+        "chess960"
+    } else {
+        "standard"
+    };
     Some(BoardState {
         fen,
+        variant,
         facing,
         locked,
         premoving,
@@ -218,13 +233,12 @@ fn board_state(play: Play) -> Option<BoardState> {
 pub(super) fn board(play: Play) -> impl IntoView {
     let language = play.language;
     if play.detail.with_untracked(Option::is_none) {
-        let facing = play.setup.facing();
         return view! {
             <div class="play-board">
                 <Board
                     pgn=Signal::derive(String::new)
                     load_fen=Signal::derive(move || Some((START_FEN.to_string(), "standard".into())))
-                    orientation=Signal::derive(move || facing.as_str().to_string())
+                    orientation=Signal::derive(move || play.setup.facing().as_str().to_string())
                     board_only=true
                     resize_key="play"
                     read_only=true
@@ -234,7 +248,9 @@ pub(super) fn board(play: Play) -> impl IntoView {
         .into_any();
     }
     let state = Memo::new(move |_| board_state(play));
-    let fen = Memo::new(move |_| state.with(|s| s.as_ref().map(|s| s.fen.clone())));
+    let position = Memo::new(move |_| {
+        state.with(|s| s.as_ref().map(|s| (s.fen.clone(), s.variant.to_string())))
+    });
     let premoving = move || state.with(|s| s.as_ref().is_some_and(|s| s.premoving));
     let queued_count = move || play.premove.with(Vec::len);
     view! {
@@ -256,7 +272,7 @@ pub(super) fn board(play: Play) -> impl IntoView {
             })}
             <Board
                 pgn=Signal::derive(String::new)
-                load_fen=Signal::derive(move || fen.get().map(|fen| (fen, "standard".into())))
+                load_fen=Signal::derive(move || position.get())
                 orientation=Signal::derive(move || {
                     state.with(|s| s.as_ref().map_or(Side::White, |s| s.facing)).as_str().to_string()
                 })

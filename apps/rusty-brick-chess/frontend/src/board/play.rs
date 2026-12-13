@@ -17,11 +17,13 @@ pub(super) fn sound_for(events: &[brick_chess::Event]) -> Option<SoundEvent> {
                     SoundEvent::Move
                 });
             }
+            // The board cannot tell a win from a loss: who "you" are is the
+            // page's to know (Play sounds that). A decisive end sounds as one.
             brick_chess::Event::GameOver { result, .. } => {
                 sound = Some(if result == "1/2-1/2" {
                     SoundEvent::Draw
                 } else {
-                    SoundEvent::Victory
+                    SoundEvent::Checkmate
                 });
             }
             brick_chess::Event::Error { .. } => sound = Some(SoundEvent::Error),
@@ -250,7 +252,18 @@ pub(super) fn display_xy(square: &str, orientation: Orientation) -> Option<(f64,
 
 #[cfg(test)]
 mod tests {
-    use super::{game_over, premove_uci, uci_squares};
+    use super::{SoundEvent, game_over, premove_uci, sound_for, uci_squares};
+
+    #[test]
+    fn a_board_sounds_an_end_without_taking_a_side() {
+        let over = |result: &str| brick_chess::Event::GameOver {
+            result: result.into(),
+            reason: "x".into(),
+        };
+        assert_eq!(sound_for(&[over("0-1")]), Some(SoundEvent::Checkmate));
+        assert_eq!(sound_for(&[over("1-0")]), Some(SoundEvent::Checkmate));
+        assert_eq!(sound_for(&[over("1/2-1/2")]), Some(SoundEvent::Draw));
+    }
     use brick_chess::scene::{Color, Kind, PlacedPiece, name_to_index};
 
     #[test]

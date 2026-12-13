@@ -389,6 +389,11 @@ pub enum AiEventPayload {
         approval_id: String,
         changeset_summary: String,
     },
+    /// A message the person sent while the turn ran, given to the model
+    /// before its next round.
+    Steered {
+        text: String,
+    },
     Usage {
         #[serde(flatten)]
         usage: Usage,
@@ -431,6 +436,35 @@ pub struct CreateAiSession {
     pub mode: SessionMode,
 }
 
+/// `GET /api/ai/sessions?archived=true` lists the archived sessions instead
+/// of the open ones.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AiSessionsQuery {
+    #[serde(default)]
+    pub archived: bool,
+}
+
+/// `GET /api/ai/audit?limit=`: the newest rows of the audit log.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AuditQuery {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+/// One row of the audit log: who did what, to which target. An approval's
+/// row names its tool and origin in `detail`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AuditEntry {
+    pub id: String,
+    /// Unix seconds.
+    pub at: i64,
+    pub actor: String,
+    pub action: String,
+    pub target_kind: String,
+    pub target_id: String,
+    pub detail: serde_json::Value,
+}
+
 /// `POST /api/ai/sessions/{id}/rename`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RenameAiSession {
@@ -443,6 +477,13 @@ pub struct SetAiTarget {
     pub board_id: Option<String>,
 }
 
+/// `PUT /api/ai/sessions/{id}/budget`: the most tokens the session may spend,
+/// or null for no ceiling of its own.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetAiBudget {
+    pub tokens: Option<i64>,
+}
+
 /// `POST /api/ai/sessions/{id}/send`: one message of a session.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SendAiTurn {
@@ -453,6 +494,17 @@ pub struct SendAiTurn {
     pub temperature: Option<f32>,
     /// Model id for this turn. Absent means the session's configured model.
     pub model: Option<String>,
+    /// `provider:<id>` to answer with a provider registered in Settings, and
+    /// then `model` names one of its models. Absent means the Model URL, or
+    /// LAMU for the KnightLM model.
+    #[serde(default)]
+    pub provider: Option<String>,
+}
+
+/// `POST /api/ai/sessions/{id}/steer`: a message for the turn running now.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SteerAiTurn {
+    pub message: String,
 }
 
 /// The answer to a [`SendAiTurn`]: the question and the answer as stored, and
@@ -462,6 +514,17 @@ pub struct AiTurnSent {
     pub user_turn: AiTurn,
     /// When the model failed, this turn carries the error.
     pub assistant_turn: AiTurn,
+    /// Messages sent while the turn ran that the model read, as stored.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steered: Vec<AiTurn>,
+    /// Messages sent while the turn ran that it ended before reading. Nothing
+    /// stored them; the client sends them on as the next message.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<String>,
+    /// Messages a stopped or failed turn never read. Nothing stored them; the
+    /// client gives them back to the person rather than asking again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsent: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply: Option<String>,
     /// The tools the turn ran, by name.
@@ -474,11 +537,10 @@ pub struct AiTurnSent {
     pub error: Option<String>,
 }
 
-/// `GET /api/ai/sessions/{id}/replay/{seq}`: the position to rebuild the
-/// turn's context for. Left out or blank, it is where the session's board
-/// starts.
+/// `GET /api/ai/sessions/{id}/context` and `/replay/{seq}`: the position on
+/// screen, which a context is built for when its conversation has no board.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ReplayQuery {
+pub struct ContextQuery {
     pub fen: Option<String>,
 }
 
@@ -636,6 +698,9 @@ mod tests {
         let failed = serde_json::to_value(AiTurnSent {
             user_turn: AiTurn::default(),
             assistant_turn: AiTurn::default(),
+            steered: Vec::new(),
+            unread: Vec::new(),
+            unsent: Vec::new(),
             reply: None,
             tools: Vec::new(),
             context: None,

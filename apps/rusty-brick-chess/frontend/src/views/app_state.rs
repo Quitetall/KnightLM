@@ -828,8 +828,8 @@ impl OpeningState {
     }
 }
 
-/// The Assistant's conversation, and the board it writes to, which the board
-/// strip marks.
+/// The Assistant's conversation, the board it writes to, which the board
+/// strip marks, and the writes waiting for a person.
 #[derive(Clone, Copy)]
 pub struct AssistantState {
     /// The assistant composer draft, shared so another view can prefill it.
@@ -838,7 +838,18 @@ pub struct AssistantState {
     pub ai_session_id: RwSignal<Option<String>>,
     /// The board the assistant is writing to, when it is not the visible one.
     pub ai_target_board: RwSignal<Option<String>>,
+    /// Bumped after the assistant or an approval writes a stored board, so
+    /// whatever shows boards reads them again.
+    pub boards_changed: RwSignal<u64>,
+    /// Writes waiting for a person, from the Assistant and from MCP clients,
+    /// oldest first. `len()` is the count a badge shows.
+    pub pending_approvals: RwSignal<Vec<rbc_wire::ApprovalRequest>>,
+    approvals_load: crate::latest::Latest,
 }
+
+/// How often the approval queue is read while the app is open. A request
+/// expires after 15 minutes, so a person sees it long before then.
+const APPROVALS_POLL_MS: u32 = 15_000;
 
 impl AssistantState {
     fn new() -> Self {
@@ -846,7 +857,36 @@ impl AssistantState {
             assistant_draft: RwSignal::new(String::new()),
             ai_session_id: RwSignal::new(read_active_ai_session()),
             ai_target_board: RwSignal::new(None::<String>),
+            boards_changed: RwSignal::new(0),
+            pending_approvals: RwSignal::new(Vec::new()),
+            approvals_load: crate::latest::Latest::new(),
         }
+    }
+
+    /// Read the approval queue again. Only the newest read applies, and an
+    /// unchanged queue is not set again, so an open list keeps its focus.
+    pub async fn reload_approvals(self) -> Result<(), String> {
+        let ticket = self.approvals_load.ticket();
+        let list = crate::ai_api::list_approvals().await?;
+        if ticket.current()
+            && self
+                .pending_approvals
+                .with_untracked(|shown| *shown != list)
+        {
+            self.pending_approvals.set(list);
+        }
+        Ok(())
+    }
+
+    /// Keep the approval queue current for as long as the app is open: an MCP
+    /// client's request arrives without anything on screen asking for it.
+    pub fn watch_approvals(self) {
+        crate::latest::spawn_detached(async move {
+            loop {
+                let _ = self.reload_approvals().await;
+                gloo_timers::future::TimeoutFuture::new(APPROVALS_POLL_MS).await;
+            }
+        });
     }
 }
 

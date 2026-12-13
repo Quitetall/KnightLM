@@ -188,6 +188,12 @@ request arrives. Set `RBC_LAMU_BIN` if `lamu` is outside the app's `PATH`, and
 uses text replies in the Assistant. Other model IDs use the endpoint from
 **Settings**. Model discovery in Play reads the runtime's catalog.
 
+To chat with a provider registered under **Settings → Providers**, pick it in
+the composer's **Provider** list. The **Model** field then offers the models
+fetched for it in Settings. The key its key reference names is sent only to
+that provider, and never stored with the conversation. **Model URL
+(Settings)** in the same list uses the Model URL.
+
 The verified LAMU build of the KnightLM pilot merges the PEFT adapter into its
 pinned SmolVLM base and serves the resulting GGUF under the model ID
 `knightlm-smolvlm-500m`. Register that ID in LAMU before using the Assistant
@@ -209,8 +215,23 @@ Engines, Tournaments, Assistant, Compare and Stats. A few things that are easy t
   explain a move or answer a question.
 - **Study.** Each move takes a comment and a mark. Arrows drawn with a right-drag are kept with
   their position. **Practise this line** asks you for the study's moves.
+- **Compare.** Pick one study as A and one as B, then **Compare**. Open a changed chapter (click
+  it, or Enter) to read what changed: note lines, the moves after the two sides part, shapes and
+  comments only one side has. **Show on the boards** steps both boards together. **Export
+  Markdown** and **Export JSON** save the comparison.
 - **Colours.** Settings → Highlight and arrow colours changes the last-move, selection, premove
   and check highlights and the four arrow brushes for every look.
+- **Tournaments.** Tick at least two models (the list Play offers: the test bot, KnightLM,
+  LAMU, the default endpoint, local and registered models), pick a format, and optionally Swiss
+  rounds, games at once and a token cap. **Run** plays it on the server, with the window closed
+  too; **Pause** stops it at the next move, and **Step** then plays one move per game by hand.
+  A model that gives no legal move loses its game; one whose provider fails forfeits it, and that
+  game is not rated. The tournament pauses when it reaches its token cap; raise or clear the cap
+  beside the token count and Run goes on. After a restart it comes back paused. Each pairing opens its game in Play.
+- **Leaderboard.** When a round ends its games are rated (Glicko-2). The leaderboard shows rating,
+  RD, the change of the last period, games, legal-move rate, retried moves, errors, latency and
+  time, lists models that played without a rating, exports CSV or JSON, and **Recompute ratings**
+  works every rating out again from the rated games.
 
 ## Other commands
 

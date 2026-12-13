@@ -132,7 +132,7 @@ fn publishing_a_study_closes_it_to_further_writes() {
         serde_json::json!({"study_id": study_id, "expected_version": 1}),
     );
     assert!(published.ok, "{}", published.summary);
-    assert_eq!(data(&published)["version"], serde_json::json!(2));
+    assert_eq!(data(&published)["version"], serde_json::json!(1));
 
     // Every write is refused now, and the refusal says why and what to do.
     for (name, arguments) in [
@@ -150,7 +150,7 @@ fn publishing_a_study_closes_it_to_further_writes() {
         ),
         (
             "publish_study",
-            serde_json::json!({"study_id": study_id, "expected_version": 2}),
+            serde_json::json!({"study_id": study_id, "expected_version": 1}),
         ),
     ] {
         let refusal = call(&mut host, name, arguments);

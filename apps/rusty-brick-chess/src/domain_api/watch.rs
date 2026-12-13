@@ -116,8 +116,16 @@ pub async fn watch_step(
         .and_then(|Json(body)| body.plies)
         .unwrap_or(1)
         .clamp(1, 20);
+    let was_over = game.result().is_some();
     let (game, steps) = watch_match_steps(&state, game, plies).await?;
     save_match_after(&state, &id, &row.state_json, &game).await?;
+    // A watched game is a rating period of its own; close it once, on the step
+    // that ended it. Games the pool cannot rate are left out by close_period.
+    if !was_over && let Some(rated) = rbc_ai::ratings::RatingGame::of_match(&game) {
+        state
+            .with_db(move |db| rbc_ai::ratings::close_period(db, &[rated]).map(drop))
+            .await?;
+    }
     Ok(Json(WatchStepped {
         view: match_payload(&id, &game),
         steps,

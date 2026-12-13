@@ -9,10 +9,10 @@ pub use rbc_wire::{
 };
 use rbc_wire::{
     AiSession, AiTurn, AiTurnReplayed, AiTurnSent, ApprovalQueue, ApprovalRequest,
-    ApprovalResolved, Cancelled, CompileContext, ContextSummary, CreateAiSession, CreateMatch,
-    CreateTournament, MatchChat, MatchChatReply, MatchConfig, ModelMoveOptions, ModelMoveReply,
-    PermissionScope, PlayMove, RenameAiSession, Resign, SendAiTurn, SessionMode, SetAiTarget,
-    SetPermissions, Side, TakenBack, WatchPaused, WatchReset, WatchRun, WatchStepped,
+    ApprovalResolved, Cancelled, ContextSummary, CreateAiSession, CreateMatch, CreateTournament,
+    MatchChat, MatchChatReply, MatchConfig, ModelMoveOptions, ModelMoveReply, PermissionScope,
+    PlayMove, RenameAiSession, Resign, SendAiTurn, SessionMode, SetAiTarget, SetPermissions, Side,
+    TakenBack, WatchPaused, WatchReset, WatchRun, WatchStepped,
 };
 
 pub async fn list_ai_sessions() -> Result<Vec<AiSession>, String> {
@@ -44,6 +44,25 @@ pub async fn archive_ai_session(id: &str) -> Result<(), String> {
     delete(&format!("/api/ai/sessions/{id}")).done().await
 }
 
+/// Cap what a session may spend, or with `None` lift its cap.
+pub async fn set_ai_budget(id: &str, tokens: Option<i64>) -> Result<AiSession, String> {
+    let body = rbc_wire::SetAiBudget { tokens };
+    put(&format!("/api/ai/sessions/{id}/budget"), &body)
+        .json()
+        .await
+}
+
+pub async fn list_archived_ai_sessions() -> Result<Vec<AiSession>, String> {
+    let query = rbc_wire::AiSessionsQuery { archived: true };
+    get_with("/api/ai/sessions", &query).json().await
+}
+
+pub async fn restore_ai_session(id: &str) -> Result<AiSession, String> {
+    post_empty(&format!("/api/ai/sessions/{id}/restore"))
+        .json()
+        .await
+}
+
 pub async fn set_ai_target(id: &str, board_id: Option<&str>) -> Result<AiSession, String> {
     let body = SetAiTarget {
         board_id: board_id.map(str::to_owned),
@@ -64,36 +83,39 @@ pub async fn send_ai_message(
     temperature: Option<f32>,
     model: Option<&str>,
 ) -> Result<AiTurnSent, String> {
-    // To hundredths: a person who set 0.9 should see 0.9 in the transcript of
-    // the call, not what a slider's arithmetic left in the last bits.
     let body = SendAiTurn {
         message: message.into(),
         fen: fen.map(str::to_owned),
         depth: None,
-        temperature: temperature.map(|t| (t * 100.0).round() / 100.0),
+        temperature,
         model: model.map(str::to_owned),
+        provider: None,
+    };
+    send_turn(id, &body).await
+}
+
+/// Send one message of a session, as the composer sets it up.
+pub async fn send_turn(id: &str, body: &SendAiTurn) -> Result<AiTurnSent, String> {
+    // To hundredths: a person who set 0.9 should see 0.9 in the transcript of
+    // the call, not what a slider's arithmetic left in the last bits.
+    let body = SendAiTurn {
+        temperature: body.temperature.map(|t| (t * 100.0).round() / 100.0),
+        ..body.clone()
     };
     post(&format!("/api/ai/sessions/{id}/send"), &body)
         .json()
         .await
 }
 
-pub async fn compile_context(
-    fen: Option<&str>,
-    mode: SessionMode,
-    side: Option<Side>,
-    preset: &str,
-) -> Result<ContextSummary, String> {
-    let body = CompileContext {
-        fen: fen.map(str::to_owned),
-        history: Vec::new(),
-        mode: Some(mode),
-        side,
-        variant: None,
-        preset: Some(preset.into()),
-        token_budget: None,
+/// The context a message sent now would carry: built for the conversation's
+/// board, or for `fen` when it has none.
+pub async fn live_context(id: &str, fen: &str) -> Result<ContextSummary, String> {
+    let query = rbc_wire::ContextQuery {
+        fen: Some(fen.into()),
     };
-    post("/api/ai/context/compile", &body).json().await
+    get_with(&format!("/api/ai/sessions/{id}/context"), &query)
+        .json()
+        .await
 }
 
 /// Stop the turn running in a session: whether one was running.
@@ -104,6 +126,17 @@ pub async fn cancel_ai_turn(id: &str) -> Result<bool, String> {
     Ok(answer.cancelled)
 }
 
+/// Give the turn running in a session one more message, read before its next
+/// round. Refused once the turn has ended.
+pub async fn steer_ai_turn(id: &str, message: &str) -> Result<(), String> {
+    let body = rbc_wire::SteerAiTurn {
+        message: message.into(),
+    };
+    post(&format!("/api/ai/sessions/{id}/steer"), &body)
+        .done()
+        .await
+}
+
 /// The event stream of a session. No cursor is given, so the server decides how
 /// far back it starts; the view ignores events of turns it already shows.
 pub fn stream_url(id: &str) -> String {
@@ -112,7 +145,7 @@ pub fn stream_url(id: &str) -> String {
 
 /// Rebuild a stored turn's context and compare it with what was sent.
 pub async fn replay_ai_turn(id: &str, seq: i64, fen: &str) -> Result<AiTurnReplayed, String> {
-    let query = rbc_wire::ReplayQuery {
+    let query = rbc_wire::ContextQuery {
         fen: Some(fen.into()),
     };
     get_with(&format!("/api/ai/sessions/{id}/replay/{seq}"), &query)
@@ -124,6 +157,12 @@ pub async fn replay_ai_turn(id: &str, seq: i64, fen: &str) -> Result<AiTurnRepla
 pub async fn list_approvals() -> Result<Vec<ApprovalRequest>, String> {
     let queue: ApprovalQueue = get("/api/ai/approvals").json().await?;
     Ok(queue.pending)
+}
+
+/// The newest `limit` rows of the audit log.
+pub async fn audit_log(limit: i64) -> Result<Vec<rbc_wire::AuditEntry>, String> {
+    let query = rbc_wire::AuditQuery { limit: Some(limit) };
+    get_with("/api/ai/audit", &query).json().await
 }
 
 /// Answer a pending approval. The answer carries what the approved write did.
@@ -268,19 +307,8 @@ pub async fn list_tournaments() -> Result<Vec<TournamentRow>, String> {
     get("/api/ai/tournaments").json().await
 }
 
-pub async fn create_tournament(
-    name: &str,
-    format: &str,
-    competitors: &[String],
-) -> Result<TournamentRow, String> {
-    let body = CreateTournament {
-        name: name.into(),
-        format: format.into(),
-        rounds: None,
-        competitors: competitors.to_vec(),
-        concurrency: None,
-    };
-    post("/api/ai/tournaments", &body).json().await
+pub async fn create_tournament(body: &CreateTournament) -> Result<TournamentRow, String> {
+    post("/api/ai/tournaments", body).json().await
 }
 
 /// Post to a tournament sub-route: `step`, `pause` or `resume`.

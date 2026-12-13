@@ -9,18 +9,19 @@
 use std::collections::BTreeMap;
 
 use anyhow::Result;
-use rbc_db::rating::{CurrentRating, LedgerRow, RatedGame};
+use rbc_db::rating::{CurrentRating, LedgerRow, PeriodOpening, RatedGame};
 
-use crate::glicko::{Game, GameKind, GlickoConfig, Rating, is_rateable, unrateable_reason};
+use crate::game::{Match, MatchConfig, MatchResult, Player};
+use crate::glicko::{
+    Game, GameKind, GlickoConfig, Rating, is_rateable, seat_competitor, unrateable_reason,
+};
 
 /// One pool per ruleset; only `standard-v1` exists today.
 pub const RATED_RULESET: &str = "standard-v1";
 
-/// What a game needs to be staged.
+/// A finished game as the pool sees it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RatingGame {
-    /// When this game happened, as a period number.
-    pub period: i64,
     pub white: String,
     pub black: String,
     pub kind: GameKind,
@@ -28,129 +29,155 @@ pub struct RatingGame {
     pub score: f64,
 }
 
-/// Refuse a game that must not feed the pool, saying why.
-pub fn stage(db: &rbc_db::Db, game: &RatingGame) -> Result<()> {
+impl RatingGame {
+    /// A finished match as the pool sees it, or `None` while it is played. A
+    /// stand-alone game (a watched one) is closed as a period of its own with
+    /// [`close_period`].
+    pub fn of_match(game: &Match) -> Option<Self> {
+        let result = game.result()?;
+        let config = game.config();
+        let id = |player: &Player| match player {
+            Player::Model { provider, model } => seat_competitor(provider, model),
+            Player::Human { name } => format!("human:{name}"),
+            Player::Engine { engine, .. } => format!("engine:{engine}"),
+        };
+        Some(Self {
+            white: id(&config.white),
+            black: id(&config.black),
+            kind: match_kind(config, result),
+            score: result.score.white_score(),
+        })
+    }
+}
+
+/// How a finished match counts for the pool: by its seats, whether it was
+/// played rated, and how it ended.
+pub fn match_kind(config: &MatchConfig, result: &MatchResult) -> GameKind {
+    let seats = [&config.white, &config.black];
+    if seats
+        .iter()
+        .any(|seat| matches!(seat, Player::Human { .. }))
+    {
+        GameKind::Human
+    } else if seats
+        .iter()
+        .any(|seat| matches!(seat, Player::Engine { .. }))
+    {
+        GameKind::ToolAssisted
+    } else if result.termination == crate::play::PROVIDER_FAILURE {
+        GameKind::ProviderFailed
+    } else if !config.rated || config.ruleset != RATED_RULESET {
+        GameKind::Casual
+    } else {
+        GameKind::ModelVsModel
+    }
+}
+
+/// The staged rows for the rateable `games`: both sides, each from its own
+/// point of view.
+pub(crate) fn sides(period: i64, games: &[RatingGame]) -> Vec<RatedGame> {
+    games
+        .iter()
+        .filter(|game| is_rateable(game.kind, RATED_RULESET))
+        .flat_map(|game| {
+            [
+                (&game.white, &game.black, game.score),
+                (&game.black, &game.white, 1.0 - game.score),
+            ]
+            .map(|(competitor, opponent, score)| RatedGame {
+                period,
+                competitor: competitor.clone(),
+                opponent: opponent.clone(),
+                score,
+                ruleset: RATED_RULESET.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// Stage a game in period `period`, refusing one that must not feed the pool
+/// and saying why.
+pub fn stage(db: &rbc_db::Db, period: i64, game: &RatingGame) -> Result<()> {
     if !is_rateable(game.kind, RATED_RULESET) {
         anyhow::bail!(
             "{}",
             unrateable_reason(game.kind, RATED_RULESET).unwrap_or_else(|| "not rateable".into())
         );
     }
-    // Both sides, from their own point of view.
-    let white = RatedGame {
-        period: game.period,
-        competitor: game.white.clone(),
-        opponent: game.black.clone(),
-        score: game.score,
-        ruleset: RATED_RULESET.to_string(),
-    };
-    let black = RatedGame {
-        period: game.period,
-        competitor: game.black.clone(),
-        opponent: game.white.clone(),
-        score: 1.0 - game.score,
-        ruleset: RATED_RULESET.to_string(),
-    };
-    db.stage_rated_game(&white)?;
-    db.stage_rated_game(&black)?;
+    for side in sides(period, std::slice::from_ref(game)) {
+        db.stage_rated_game(&side)?;
+    }
     Ok(())
 }
 
-/// Apply one period: one update per competitor, from the whole period.
-pub fn apply_period(db: &rbc_db::Db, period: i64) -> Result<Vec<LedgerRow>> {
+/// One period's update: one per competitor, from the whole period, measured
+/// against the state as the period opens so the order games were staged in
+/// cannot change the answer.
+pub(crate) fn rate(opening: &PeriodOpening) -> Result<Vec<LedgerRow>> {
+    let opening_state = |who: &str| {
+        opening
+            .anchors
+            .get(who)
+            .or_else(|| opening.ratings.get(who))
+            .map(|&(r, rd, vol)| Rating::new(r, rd, vol))
+            .unwrap_or_default()
+    };
     // One pool per ruleset: a row for another variant must not leak into it.
-    let staged: Vec<_> = db
-        .rated_games(period)?
-        .into_iter()
-        .filter(|game| game.ruleset == RATED_RULESET)
-        .collect();
-    if staged.is_empty() {
-        return Ok(Vec::new());
-    }
-    let anchors: BTreeMap<String, Rating> = db
-        .rating_anchors()?
-        .into_iter()
-        .map(|(who, (r, rd, vol))| (who, Rating::new(r, rd, vol)))
-        .collect();
-
-    // Everything is measured against the state as the period opens, so the order
-    // games were staged in cannot change the answer.
-    let mut opening: BTreeMap<String, Rating> = BTreeMap::new();
-    for game in &staged {
-        for who in [&game.competitor, &game.opponent] {
-            if !opening.contains_key(who) {
-                let state = match anchors.get(who) {
-                    Some(anchor) => *anchor,
-                    None => db
-                        .rating_of(who)?
-                        .map(|(r, rd, vol)| Rating::new(r, rd, vol))
-                        .unwrap_or_default(),
-                };
-                opening.insert(who.clone(), state);
-            }
-        }
-    }
-
-    let mut by_competitor: BTreeMap<String, Vec<&RatedGame>> = BTreeMap::new();
-    for game in &staged {
+    let mut by_competitor: BTreeMap<&str, Vec<&RatedGame>> = BTreeMap::new();
+    for game in opening.games.iter().filter(|g| g.ruleset == RATED_RULESET) {
         by_competitor
-            .entry(game.competitor.clone())
+            .entry(game.competitor.as_str())
             .or_default()
             .push(game);
     }
-
+    let triple = |r: Rating| (r.rating, r.deviation, r.volatility);
     let mut ledger = Vec::new();
     for (competitor, games) in by_competitor {
-        let before = opening[&competitor];
+        let before = opening_state(competitor);
         let played: Vec<Game> = games
             .iter()
             .map(|game| Game {
-                opponent: opening[&game.opponent],
+                opponent: opening_state(&game.opponent),
                 score: game.score,
             })
             .collect();
-        let computed = crate::glicko::update(before, &played, GlickoConfig::default());
         // An anchor's own rating never moves; its opponents still feel the game.
-        let after = if anchors.contains_key(&competitor) {
+        let after = if opening.anchors.contains_key(competitor) {
             before
         } else {
-            computed
+            crate::glicko::update(before, &played, GlickoConfig::default())
         };
-
-        if !anchors.contains_key(&competitor) {
-            db.upsert_rating(
-                &competitor,
-                (after.rating, after.deviation, after.volatility),
-                games.len() as i64,
-                period,
-            )?;
-        }
-        for game in &games {
-            let row = LedgerRow {
-                period,
-                competitor: competitor.clone(),
-                opponent: game.opponent.clone(),
-                score: game.score,
-                before: (before.rating, before.deviation, before.volatility),
-                after: (after.rating, after.deviation, after.volatility),
-            };
-            db.append_rating_ledger(&row)?;
-            ledger.push(row);
-        }
+        ledger.extend(games.iter().map(|game| LedgerRow {
+            period: opening.period,
+            competitor: competitor.to_string(),
+            opponent: game.opponent.clone(),
+            score: game.score,
+            before: triple(before),
+            after: triple(after),
+        }));
     }
     Ok(ledger)
 }
 
-/// Rebuild the cache and the ledger from the staged history.
+/// Apply one staged period, in one transaction.
+pub fn apply_period(db: &rbc_db::Db, period: i64) -> Result<Vec<LedgerRow>> {
+    db.apply_rating_period(period, rate)
+}
+
+/// Rate `games` as a new period of their own, staged and applied in one
+/// transaction. A tournament closes one per round, and a stand-alone game is
+/// one by itself. Games that are not rateable are left out.
+pub fn close_period(db: &rbc_db::Db, games: &[RatingGame]) -> Result<Vec<LedgerRow>> {
+    db.close_rating_period(|period| sides(period, games), rate)
+}
+
+/// Rebuild the cache and the ledger from the staged history, in one
+/// transaction.
 ///
 /// If the cache and a replay ever disagree, the replay is right: the staging
 /// rows are the record, `ratings` is only a cache over them.
 pub fn rebuild(db: &rbc_db::Db) -> Result<Vec<CurrentRating>> {
-    db.clear_ratings()?;
-    for period in db.rating_periods()? {
-        apply_period(db, period)?;
-    }
-    db.current_ratings()
+    db.rebuild_ratings(rate)
 }
 
 // --- the leaderboard and its metrics ---------------------------------------

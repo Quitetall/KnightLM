@@ -10,7 +10,9 @@
 //! 4. feeds each result back to the model and asks again, up to
 //!    [`TurnLimits::max_rounds`] rounds and [`TurnLimits::max_tool_calls`] calls;
 //! 5. stops early when the caller cancels — and, crucially, executes no further
-//!    writes once cancelled.
+//!    writes once cancelled;
+//! 6. gives the model, before each round, any message the person sent while
+//!    the turn ran ([`Steering`]).
 //!
 //! The loop owns no I/O of its own beyond the provider: board and study writes
 //! go through [`ToolHost`], which the server implements over the repository.
@@ -22,6 +24,7 @@
 //! that fails ends the turn with an [`ErrorInfo`] the transcript can render.
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::{Value, json};
 
@@ -162,6 +165,46 @@ pub trait ToolHost {
     }
 }
 
+/// Messages a person sends while a turn runs. The loop reads them before
+/// each round; the caller closes the queue when the turn ends, and gets back
+/// what the loop never read.
+#[derive(Debug, Clone, Default)]
+pub struct Steering(Arc<Mutex<SteerQueue>>);
+
+#[derive(Debug, Default)]
+struct SteerQueue {
+    messages: Vec<String>,
+    closed: bool,
+}
+
+impl Steering {
+    /// Queue a message for the running turn; false once the turn has ended.
+    pub fn push(&self, message: String) -> bool {
+        let mut queue = self.queue();
+        if !queue.closed {
+            queue.messages.push(message);
+        }
+        !queue.closed
+    }
+
+    /// Take no more messages, and hand back those the loop never read.
+    pub fn close(&self) -> Vec<String> {
+        let mut queue = self.queue();
+        queue.closed = true;
+        std::mem::take(&mut queue.messages)
+    }
+
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut self.queue().messages)
+    }
+
+    /// The queue holds plain strings, so one a panicking writer left behind
+    /// is still whole.
+    fn queue(&self) -> MutexGuard<'_, SteerQueue> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 /// One assistant turn produced by the loop.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TurnDraft {
@@ -208,6 +251,7 @@ pub struct AgentLoop<'a> {
     provider: &'a dyn Provider,
     registry: &'a ToolRegistry,
     host: &'a mut dyn ToolHost,
+    steering: Steering,
 }
 
 impl<'a> AgentLoop<'a> {
@@ -221,7 +265,14 @@ impl<'a> AgentLoop<'a> {
             provider,
             registry,
             host,
+            steering: Steering::default(),
         }
+    }
+
+    /// Read messages from `steering` before each round.
+    pub fn with_steering(mut self, steering: Steering) -> Self {
+        self.steering = steering;
+        self
     }
 
     /// Tools this session may even be offered.
@@ -275,6 +326,10 @@ impl<'a> AgentLoop<'a> {
                 break;
             }
             outcome.rounds += 1;
+            for text in self.steering.take() {
+                events(AiEventPayload::Steered { text: text.clone() });
+                messages.push(ChatMessage::user(text));
+            }
 
             let request = CompletionRequest::new(plan.model.model.clone(), messages.clone())
                 .with_tools(tools.clone())

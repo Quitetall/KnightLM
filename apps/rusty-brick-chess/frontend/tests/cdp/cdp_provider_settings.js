@@ -1,7 +1,18 @@
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
+const { withProvider } = require("./mock_provider");
 
-withBrowser(async ({ base, command, evaluate, click, setField, destination, view }) => {
+// The local scan probes LAMU on RBC_LAMU_PORT, where the harness starts no
+// runtime; a scripted OpenAI-compatible endpoint answers there, so the scan has
+// one responsive endpoint to find whatever else runs on this machine. Without
+// RBC_LAMU_PORT the scan needs a real local endpoint.
+const lamuPort = Number(process.env.RBC_LAMU_PORT || 0);
+const localModels = (say, { url }) => url.endsWith("/models")
+  ? say.json(200, { object: "list", data: [{ id: "fixture-local" }] })
+  : say.json(404, { error: { message: "only models are scripted" } });
+const withLocal = test => lamuPort ? withProvider(lamuPort, localModels, test) : test();
+
+withLocal(() => withBrowser(async ({ base, command, evaluate, click, setField, destination, view }) => {
   await view("home");
   await destination("settings");
   await view("settings");
@@ -76,7 +87,7 @@ withBrowser(async ({ base, command, evaluate, click, setField, destination, view
   await view("settings");
   await waitFor(()=>evaluate(`!document.querySelector('${row(valid)}') && !document.querySelector('${row(local.id)}')`),"removed providers returned after reload");
   console.log("RBC_PROVIDER_SETTINGS_PASS");
-}).catch(error=>{
+})).catch(error=>{
   console.error(error);
   console.log("RBC_PROVIDER_SETTINGS_FAIL");
   process.exitCode=1;

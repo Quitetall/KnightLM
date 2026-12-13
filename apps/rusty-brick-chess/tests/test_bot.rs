@@ -131,3 +131,29 @@ async fn a_competitive_game_refuses_test_bot_chat() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_finished_rated_watched_game_rates_both_models_once() {
+    let state = state();
+    let seat = |model: &str| json!({"kind": "model", "provider": BOT, "model": model});
+    let game = new_match(
+        &state,
+        json!({"white": seat("bot-a"), "black": seat("bot-b"), "rated": true, "max_plies": 4}),
+    )
+    .await;
+    for _ in 0..2 {
+        let (status, run) = call(
+            &state,
+            "POST",
+            &format!("/api/ai/matches/{game}/watch/step"),
+            Some(json!({"plies": 4})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{run}");
+    }
+    let (status, ratings) = call(&state, "GET", "/api/ai/ratings", None).await;
+    assert_eq!(status, StatusCode::OK, "{ratings}");
+    let rows = ratings.as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{ratings}");
+    assert!(rows.iter().all(|row| row["games"] == 1), "{ratings}");
+}

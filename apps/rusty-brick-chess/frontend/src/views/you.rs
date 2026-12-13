@@ -178,7 +178,12 @@ fn hero(page: Page, last: Option<YourGame>) -> AnyView {
         .into_any();
     };
     let id = game.id.clone();
-    let title = format!("{} – {}", seat_name(&game.white), seat_name(&game.black));
+    let lang = ctx.settings.language.get();
+    let title = format!(
+        "{} – {}",
+        seat_name(&lang, &game.white),
+        seat_name(&lang, &game.black)
+    );
     let number = (game.moves.len() / 2 + 1).to_string();
     let turn = match your_side(&game) {
         Some(you) if you == game.turn => "you.move_yours",
