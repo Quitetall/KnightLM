@@ -195,10 +195,8 @@ mod tests {
         let refused = switching.await.unwrap();
         assert!(matches!(refused, Err(ApiError::Conflict(_))));
         assert!(!b.exists());
-        assert_eq!(
-            canonical(std::path::Path::new(&state.db.path())),
-            canonical(&a)
-        );
+        let open = state.with_db(|db| Ok(db.path())).await.unwrap();
+        assert_eq!(canonical(std::path::Path::new(&open)), canonical(&a));
     }
 
     #[tokio::test]
