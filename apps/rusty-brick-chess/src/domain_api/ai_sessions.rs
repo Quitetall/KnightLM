@@ -923,7 +923,7 @@ impl Deltas {
 mod delta_tests {
     use super::Deltas;
     use rbc_ai::protocol::AiEventPayload::{self, ContentDelta, ReasoningDelta, TurnDone};
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     fn content(text: &str) -> AiEventPayload {
         ContentDelta { text: text.into() }
