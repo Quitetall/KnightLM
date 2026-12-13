@@ -228,11 +228,11 @@ pub fn database(ctx: AppState) -> impl IntoView {
                         prop:value=move || sort_by.get()
                         on:change=move |ev| sort_by.set(event_target_value(&ev))
                     >
-                        <option value="newest">"Newest"</option>
+                        <option value="newest">{move || i18n::t(&language.get(), "db.sort_newest")}</option>
                         <option value="oldest">{move || i18n::t(&language.get(), "db.sort_oldest")}</option>
                         <option value="date">{move || i18n::t(&language.get(), "db.sort_date")}</option>
-                        <option value="white">"White"</option>
-                        <option value="black">"Black"</option>
+                        <option value="white">{move || i18n::t(&language.get(), "common.white")}</option>
+                        <option value="black">{move || i18n::t(&language.get(), "common.black")}</option>
                         <option value="length">{move || i18n::t(&language.get(), "db.sort_longest")}</option>
                     </select>
                 </label>
@@ -246,7 +246,7 @@ pub fn database(ctx: AppState) -> impl IntoView {
                     .map(|e| {
                         view! {
                             <div class="muted">
-                                {format!("Event: {e}")}
+                                {i18n::tf(&language.get(), "db.event_filter", &[("event", e.clone())])}
                                 <button
                                     class="link"
                                     on:click=move |_| {
@@ -254,7 +254,7 @@ pub fn database(ctx: AppState) -> impl IntoView {
                                         reload();
                                     }
                                 >
-                                    "clear"
+                                    {move || i18n::t(&language.get(), "db.clear")}
                                 </button>
                             </div>
                         }
@@ -395,7 +395,7 @@ pub fn database(ctx: AppState) -> impl IntoView {
                                 .map(|(name, games)| {
                                     view! {
                                         <div class="muted">
-                                            {format!("{name} · {games} game(s)")}
+                                            {i18n::tn(&language.get(), games, "db.file_games_1", "db.file_games", &[("name", name)])}
                                         </div>
                                     }
                                 })

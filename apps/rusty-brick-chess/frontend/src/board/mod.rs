@@ -962,10 +962,14 @@ pub fn Board(
                     rank_label,
                     file_label
                 );
-                let label = match piece {
-                    Some(p) => format!("{}, {}", index_to_name(idx), piece_name(p.kind, p.color)),
-                    None => format!("{}, empty", index_to_name(idx)),
-                };
+                let label = format!(
+                    "{}, {}",
+                    index_to_name(idx),
+                    match piece {
+                        Some(p) => piece_label(&lang(), p.kind, p.color),
+                        None => crate::i18n::t(&lang(), "board.empty"),
+                    }
+                );
                 let tint = tints
                     .get(&index_to_name(idx))
                     .map(|tint| format!("background-image: linear-gradient({tint}, {tint})"));
@@ -1052,7 +1056,7 @@ pub fn Board(
                                     view! {
                                         <button
                                             class="promo-btn"
-                                            aria-label=piece_name(kind, color)
+                                            aria-label=piece_label(&lang(), kind, color)
                                             inner_html=html
                                             on:click=move |_| {
                                                 play_by_hand(&format!("{from_name}{to_name}{letter}"));
@@ -1177,7 +1181,7 @@ pub fn Board(
                     view! {
                         <button
                             class=if active { "pocket-piece active" } else { "pocket-piece" }
-                            title=format!("Drop {letter}")
+                            title=crate::i18n::tf(&lang(), "board.drop", &[("piece", piece_label(&lang(), kind, color).to_owned())])
                             on:click=move |_| {
                                 if active {
                                     drop_role.set(Some(letter));
@@ -1306,7 +1310,7 @@ pub fn Board(
                             )
                         }
                         role="group"
-                        aria-label="Chess board"
+                        aria-label=move || crate::i18n::t(&lang(), "board.label")
                         style=move || {
                             let light = light_color
                                 .map(|value| value.get())
@@ -1549,6 +1553,25 @@ fn write_board_px(key: &str, px: Option<f64>) {
         Some(px) => crate::store::set(&item, &format!("{px:.0}")),
         None => crate::store::remove(&item),
     }
+}
+
+/// A piece's name, for screen readers.
+fn piece_label(lang: &str, kind: Kind, color: Color) -> &'static str {
+    let key = match (kind, color) {
+        (Kind::King, Color::White) => "board.white_king",
+        (Kind::Queen, Color::White) => "board.white_queen",
+        (Kind::Rook, Color::White) => "board.white_rook",
+        (Kind::Bishop, Color::White) => "board.white_bishop",
+        (Kind::Knight, Color::White) => "board.white_knight",
+        (Kind::Pawn, Color::White) => "board.white_pawn",
+        (Kind::King, Color::Black) => "board.black_king",
+        (Kind::Queen, Color::Black) => "board.black_queen",
+        (Kind::Rook, Color::Black) => "board.black_rook",
+        (Kind::Bishop, Color::Black) => "board.black_bishop",
+        (Kind::Knight, Color::Black) => "board.black_knight",
+        (Kind::Pawn, Color::Black) => "board.black_pawn",
+    };
+    crate::i18n::t(lang, key)
 }
 
 /// The colour a square highlight tints its square: the look's own last-move and

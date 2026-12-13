@@ -181,7 +181,9 @@ fn save_pgn(ctx: AppState) -> impl IntoView {
 /// move.
 fn game_report(ctx: AppState) -> impl IntoView {
     let report = ctx.analysis.report;
+    let language = ctx.settings.language;
     move || {
+        let lang = language.get();
         report.get().map(|r| {
             let n = r.moves.len().max(2) as f64;
             // White's chances after each move, so the line reads one way.
@@ -199,27 +201,16 @@ fn game_report(ctx: AppState) -> impl IntoView {
             view! {
                 <div class="report">
                     <div class="acc">
-                        {format!(
-                            "White {:.1}% · Black {:.1}%",
-                            r.white_accuracy.unwrap_or(0.0),
-                            r.black_accuracy.unwrap_or(0.0),
-                        )}
+                        {i18n::tf(&lang, "analysis.report_accuracy", &[
+                            ("white", format!("{:.1}", r.white_accuracy.unwrap_or(0.0))),
+                            ("black", format!("{:.1}", r.black_accuracy.unwrap_or(0.0))),
+                        ])}
                     </div>
                     <div class="muted">
-                        {format!(
-                            "Lichess — inacc {} · mistakes {} · blunders {}",
-                            r.lichess_counts.inaccuracy,
-                            r.lichess_counts.mistake,
-                            r.lichess_counts.blunder,
-                        )}
+                        {i18n::tf(&lang, "analysis.report_lichess", &counts(&r.lichess_counts))}
                     </div>
                     <div class="muted">
-                        {format!(
-                            "Expected points — inacc {} · mistakes {} · blunders {}",
-                            r.expected_points_counts.inaccuracy,
-                            r.expected_points_counts.mistake,
-                            r.expected_points_counts.blunder,
-                        )}
+                        {i18n::tf(&lang, "analysis.report_expected", &counts(&r.expected_points_counts))}
                     </div>
                     <svg class="spark" viewBox="0 0 400 100" preserveAspectRatio="none">
                         <polyline points=points fill="none" stroke-width="2"></polyline>
@@ -239,6 +230,15 @@ fn game_report(ctx: AppState) -> impl IntoView {
             }
         })
     }
+}
+
+/// A report's error counts, for its count lines.
+fn counts(counts: &api::LabelCounts) -> [(&'static str, String); 3] {
+    [
+        ("inaccuracies", counts.inaccuracy.to_string()),
+        ("mistakes", counts.mistake.to_string()),
+        ("blunders", counts.blunder.to_string()),
+    ]
 }
 
 /// The selected game's moves as PGN text, to edit and save, and the cut

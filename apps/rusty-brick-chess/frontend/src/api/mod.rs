@@ -5,6 +5,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::i18n;
+
 mod accounts;
 mod analysis;
 mod boards;
@@ -18,6 +20,16 @@ mod settings;
 mod studies;
 mod tournaments;
 mod you;
+
+/// The language the page is shown in, for words written where no signal can
+/// be read (a request answered after its view is gone).
+fn page_lang() -> String {
+    web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.document_element())
+        .and_then(|root| root.get_attribute("lang"))
+        .unwrap_or_default()
+}
 
 /// One request to the server, read with `json`, `text` or `done`. Every
 /// request of the app is one of these, so every failure goes through
@@ -102,7 +114,11 @@ async fn checked(resp: Response) -> Result<Response, String> {
     let status = resp.status();
     let text = error_text(resp.text().await.unwrap_or_default());
     Err(if text.trim().is_empty() {
-        format!("The request failed (HTTP {status}).")
+        i18n::tf(
+            &page_lang(),
+            "api.request_failed",
+            &[("status", status.to_string())],
+        )
     } else {
         text
     })
