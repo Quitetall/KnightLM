@@ -126,9 +126,6 @@ pub async fn model_match_move(
     .await?
 }
 
-/// What a stopped model call answers: nothing was played or said.
-const STOPPED: &str = "Stopped before the model answered.";
-
 async fn run_model_move(
     state: AppState,
     id: String,
@@ -333,7 +330,7 @@ pub async fn chat_match(
 /// A failed model call's answer: that it stopped, when Stop stopped it.
 fn stopped_or(cancel: &rbc_ai::provider::Cancellation, message: String) -> ApiError {
     if cancel.is_cancelled() {
-        ApiError::Conflict(STOPPED.into())
+        ApiError::Conflict(rbc_wire::MODEL_CALL_STOPPED.into())
     } else {
         ApiError::BadRequest(message)
     }

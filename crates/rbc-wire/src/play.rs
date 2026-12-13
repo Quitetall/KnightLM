@@ -15,6 +15,12 @@ pub const TEST_BOT_MODEL: &str = "rbc-test-bot";
 pub const LAMU_PROVIDER: &str = "local:LAMU";
 /// The model id LAMU serves the KnightLM checkpoint under.
 pub const LAMU_KNIGHTLM_MODEL: &str = "knightlm-smolvlm-500m";
+/// The 409 message of a model call that Stop ended. The client knows it, so
+/// it can say it in the person's language and treat it as no failure.
+pub const MODEL_CALL_STOPPED: &str = "Stopped before the model answered.";
+/// The 409 message of a model call asked for while the game waits on another.
+pub const MODEL_CALL_BUSY: &str =
+    "This game is already waiting for a model. Wait for it, or stop it.";
 
 /// Stockfish's `UCI_Elo` range. An engine seat's strength is kept inside it;
 /// other engines that honour the option clamp it themselves.

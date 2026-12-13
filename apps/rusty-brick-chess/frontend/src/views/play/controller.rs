@@ -41,6 +41,9 @@ pub(super) struct Play {
     pub(super) message: RwSignal<String>,
     /// After a model failed: offer the test bot instead.
     pub(super) offer_bot: RwSignal<bool>,
+    /// The game waits on a model call this view did not start (one asked for
+    /// before it was reopened): Stop is offered for it.
+    pub(super) waiting_elsewhere: RwSignal<bool>,
     /// The config of the game on the board, for a rematch.
     last_config: RwSignal<Option<MatchConfig>>,
     pub(super) replay_ply: RwSignal<Option<usize>>,
@@ -99,6 +102,7 @@ impl Play {
             busy: RwSignal::new(false),
             message: RwSignal::new(String::new()),
             offer_bot: RwSignal::new(false),
+            waiting_elsewhere: RwSignal::new(false),
             last_config: RwSignal::new(None),
             replay_ply: RwSignal::new(None),
             vote: RwSignal::new(None),
@@ -124,8 +128,14 @@ impl Play {
 
     /// Show a failure in words, in the page's language.
     fn fail(self, error: &str) {
-        self.message
-            .set(plain(&self.language.get_untracked(), error));
+        let language = self.language.get_untracked();
+        self.waiting_elsewhere
+            .set(error == rbc_wire::MODEL_CALL_BUSY);
+        self.message.set(match error {
+            rbc_wire::MODEL_CALL_STOPPED => i18n::t(&language, "play.stopped").to_string(),
+            rbc_wire::MODEL_CALL_BUSY => i18n::t(&language, "play.call_busy").to_string(),
+            _ => plain(&language, error),
+        });
     }
 
     pub(super) fn id(self) -> Option<String> {
@@ -185,6 +195,7 @@ impl Play {
         self.saved_id.set(None);
         self.message.set(String::new());
         self.offer_bot.set(false);
+        self.waiting_elsewhere.set(false);
     }
 
     /// What a model turn brings back: the marks and pointer the coach drew,
@@ -261,7 +272,11 @@ impl Play {
                     let bot = matches!(payload.seat(payload.turn),
                         Player::Model { provider, .. } if provider == TEST_BOT_PROVIDER);
                     self.fail(&error);
-                    self.offer_bot.set(route == "model-move" && !bot);
+                    // Stop, or a call already running, is no failure of the model.
+                    let model_failed = ![rbc_wire::MODEL_CALL_STOPPED, rbc_wire::MODEL_CALL_BUSY]
+                        .contains(&error.as_str());
+                    self.offer_bot
+                        .set(route == "model-move" && !bot && model_failed);
                     return;
                 }
             }

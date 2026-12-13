@@ -413,6 +413,16 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("play.step", "Step", "Paso"),
     ("play.step5", "5 plies", "5 jugadas"),
     ("play.stop", "Stop", "Detener"),
+    (
+        "play.stopped",
+        "Stopped before the model answered.",
+        "Detenido antes de que el modelo respondiera.",
+    ),
+    (
+        "play.call_busy",
+        "This game is already waiting for a model. Wait for it, or stop it.",
+        "Esta partida ya espera a un modelo. Espera o detenlo.",
+    ),
     ("play.resume", "Resume", "Continuar"),
     ("play.takeback", "Take back", "Deshacer"),
     ("play.rematch", "Rematch", "Revancha"),

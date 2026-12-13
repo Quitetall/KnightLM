@@ -184,7 +184,7 @@ pub(super) fn game_panel(play: Play, payload: MatchView) -> impl IntoView {
                         on:click=move |_| play.ask_move()>{t("play.ask_move")}</button>
                 })}
                 {(has_model && !tournament).then(|| view! {
-                    <button type="button" class="btn match-stop" hidden=move || !play.busy.get()
+                    <button type="button" class="btn match-stop" hidden=move || !play.busy.get() && !play.waiting_elsewhere.get()
                         on:click=move |_| stop(play)>{t("play.stop")}</button>
                 })}
                 {(!watching && !competitive && !tournament).then(|| view! {
@@ -229,6 +229,7 @@ pub(super) fn game_panel(play: Play, payload: MatchView) -> impl IntoView {
 /// it played, so this only asks.
 fn stop(play: Play) {
     let Some(id) = play.id() else { return };
+    play.waiting_elsewhere.set(false);
     // Outlives the view: a stop asked for is sent even if the view closes.
     spawn_detached(async move {
         let _ = crate::api::post_empty(&format!("/api/ai/matches/{id}/stop"))

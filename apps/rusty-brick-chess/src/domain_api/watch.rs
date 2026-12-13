@@ -129,10 +129,14 @@ pub(super) fn claim_call(state: &AppState, key: &str) -> Result<ClaimedCall, Api
         cancel: cancel.clone(),
         ended,
     };
-    let busy = "This game is already waiting for a model. Wait for it, or stop it first.";
     Ok(ClaimedCall {
         cancel,
-        _slot: super::ai_sessions::TurnSlot::claim(&state.match_calls, key, call, busy)?,
+        _slot: super::ai_sessions::TurnSlot::claim(
+            &state.match_calls,
+            key,
+            call,
+            rbc_wire::MODEL_CALL_BUSY,
+        )?,
         _ended: ended_sender,
     })
 }

@@ -129,6 +129,66 @@ async fn pause_stops_a_stalled_step_and_keeps_the_plies_played() {
     assert_eq!(view["state"], "paused", "{view}");
 }
 
+/// The served KnightLM move server (`POST /v1/move`) answering White's first
+/// move and never answering the next request.
+async fn stalling_move_server() -> (String, Arc<AtomicUsize>) {
+    let seen = Arc::new(AtomicUsize::new(0));
+    let answer = |State(seen): State<Arc<AtomicUsize>>| async move {
+        if seen.fetch_add(1, Ordering::SeqCst) >= 1 {
+            std::future::pending::<()>().await;
+        }
+        axum::Json(json!({"move": "e2e4", "legal": true, "raw_reply": "e2e4"}))
+    };
+    let app = axum::Router::new()
+        .route("/v1/move", post(answer))
+        .with_state(seen.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1/move", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (url, seen)
+}
+
+/// The same pause for two served KnightLM seats, whose provider reads the
+/// move server's single answer rather than a stream.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pause_stops_a_stalled_served_knightlm_step_and_keeps_the_plies_played() {
+    let (url, seen) = stalling_move_server().await;
+    // SAFETY: no other test in this binary has a served seat; only the
+    // endpoint resolver reads this.
+    unsafe { std::env::set_var("RBC_KNIGHTLM_SERVE_URL", &url) };
+    let state = state();
+    let served =
+        json!({"kind": "model", "provider": "local:knightlm-serve", "model": "knightlm-serve"});
+    let game = new_match(&state, json!({"white": served, "black": served})).await;
+    let step = running(
+        &state,
+        format!("/api/ai/matches/{game}/watch/step"),
+        Some(json!({"plies": 5})),
+    );
+    wait_for_requests(&seen, 2).await;
+
+    let started = Instant::now();
+    let (status, paused) = call(
+        &state,
+        "POST",
+        &format!("/api/ai/matches/{game}/watch/pause"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{paused}");
+    let (status, stepped) = tokio::time::timeout(Duration::from_secs(3), step)
+        .await
+        .expect("the step was still waiting for the move server")
+        .unwrap();
+    assert!(started.elapsed() < Duration::from_secs(3));
+    assert_eq!(status, StatusCode::OK, "{stepped}");
+    assert_eq!(stepped["steps"].as_array().unwrap().len(), 1, "{stepped}");
+
+    let (_, view) = call(&state, "GET", &format!("/api/ai/matches/{game}"), None).await;
+    assert_eq!(view["moves"].as_array().unwrap().len(), 1, "{view}");
+    assert_eq!(view["state"], "paused", "{view}");
+}
+
 /// Stop ends a model move that waits on a stalled provider; while it waits,
 /// a second move on the same game is refused rather than run beside it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -157,6 +217,7 @@ async fn stop_ends_a_model_move_waiting_on_a_stalled_provider() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{again}");
+    assert_eq!(again["error"], rbc_wire::MODEL_CALL_BUSY);
     assert_eq!(
         seen.load(Ordering::SeqCst),
         1,
@@ -178,10 +239,13 @@ async fn stop_ends_a_model_move_waiting_on_a_stalled_provider() {
         .unwrap();
     assert!(started.elapsed() < Duration::from_secs(3));
     assert_eq!(status, StatusCode::CONFLICT, "{stopped}");
+    assert_eq!(stopped["error"], rbc_wire::MODEL_CALL_STOPPED);
 
     let (_, view) = call(&state, "GET", &format!("/api/ai/matches/{game}"), None).await;
     assert_eq!(view["moves"].as_array().unwrap().len(), 1, "{view}");
-    // Stopped, the game goes on: the model can be asked again.
+    // Stopped, the game goes on: the model is asked again.
+    let asking = running(&state, format!("/api/ai/matches/{game}/model-move"), None);
+    wait_for_requests(&seen, 2).await;
     let (status, _) = call(
         &state,
         "POST",
@@ -190,6 +254,11 @@ async fn stop_ends_a_model_move_waiting_on_a_stalled_provider() {
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, stopped) = tokio::time::timeout(Duration::from_secs(3), asking)
+        .await
+        .expect("the second move was still waiting for the provider")
+        .unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{stopped}");
 }
 
 /// A turn the model answers in text starts no engine: one that never speaks

@@ -43,8 +43,21 @@ withProvider(0, reply, model => withServer({}, url => withBrowser(async ({ evalu
   await click(".match-stop");
   await waitFor(async () => !await shown(".match-stop") && await shown(".match-model-move"), "Stop did not end the wait");
   await waitFor(() => evaluate('document.querySelector(".play-game .match-error")?.textContent.trim().length > 0'), "the stopped move is not reported");
+  assert.equal(await evaluate('document.querySelector(".play-game .match-error").textContent.trim()'),
+    "Stopped before the model answered.", "the stop is reported as a failure");
+  assert.equal(await evaluate('!!document.querySelector(".playai-use-bot")'), false, "a deliberate stop offers the test bot");
   const moves = await evaluate(`fetch("/api/ai/matches/${game}").then(r => r.json()).then(view => view.moves.length)`);
   assert.equal(moves, 1, "a stopped move changed the game");
+
+  // A move asked for elsewhere (before this view was reopened) keeps the game
+  // waiting; asking again says so and offers Stop for it.
+  await evaluate(`(fetch("/api/ai/matches/${game}/model-move", {method: "POST", headers: {"content-type": "application/json"}, body: "{}"}).catch(() => {}), true)`);
+  await new Promise(resolve => setTimeout(resolve, 1000));
+  await click(".match-model-move");
+  await waitFor(() => evaluate('document.querySelector(".play-game .match-error")?.textContent.includes("already waiting")'), "the waiting game is not reported");
+  await waitFor(() => shown(".match-stop"), "Stop is not offered for the call already running");
+  await click(".match-stop");
+  await waitFor(async () => !await shown(".match-stop"), "Stop stayed after stopping the other call");
   console.log("PLAY_STOP_PASS");
 }, { url, width: 1400, height: 900 }))).catch(error => {
   console.error(error);
