@@ -76,8 +76,9 @@ impl Db {
     /// Import every game of `pgn` that can be stored, [`IMPORT_BATCH`] at a
     /// time. A game that cannot be replayed is skipped. Returns the new ids,
     /// how many games were skipped and why the first [`REASONS_KEPT`] were,
-    /// each named by its number in the text and its players. A PGN with no
-    /// game that can be stored is refused, with the first reason.
+    /// each named by its number in the text and its players. Text that cannot
+    /// be read as PGN counts as one skipped game and ends the import. A PGN
+    /// with no game that can be stored is refused, with the first reason.
     ///
     /// Each batch is a transaction of its own, so the writer is free between
     /// batches and only one batch is held in memory; a failed write leaves the
@@ -87,12 +88,25 @@ impl Db {
             .enumerate()
             .peekable();
         let (mut ids, mut skipped, mut reasons) = (Vec::new(), 0, Vec::new());
-        while games.peek().is_some() {
+        let mut cut = false;
+        while !cut && games.peek().is_some() {
             let mut batch = Vec::new();
             while batch.len() < IMPORT_BATCH
                 && let Some((index, game)) = games.next()
             {
-                let game = game.map_err(invalid)?;
+                // Text the reader cannot follow (a truncated download) ends
+                // the import there: the reader cannot resume past it.
+                let game = match game {
+                    Ok(game) => game,
+                    Err(error) => {
+                        skipped += 1;
+                        if reasons.len() < REASONS_KEPT {
+                            reasons.push(format!("game {}: {error}", index + 1));
+                        }
+                        cut = true;
+                        break;
+                    }
+                };
                 let who = |tag: &str| game.tags.get(tag).map_or("?", String::as_str).to_owned();
                 let name = format!("game {} ({} - {})", index + 1, who("White"), who("Black"));
                 match prepare_import(game) {
@@ -437,6 +451,28 @@ mod tests {
             .query_row("SELECT count(*) FROM player_stats", [], |row| row.get(0))
             .unwrap();
         assert_eq!(players, (IMPORT_BATCH + 10 + 1) as i64);
+    }
+
+    #[test]
+    fn a_batched_import_cut_off_mid_game_keeps_the_games_before_the_cut() {
+        let db = Db::open_memory().unwrap();
+        let mut pgn = String::new();
+        for n in 0..IMPORT_BATCH + 3 {
+            pgn.push_str(&game(&format!("P{n}"), "1. e4 e5"));
+        }
+        // A truncated download: the last game ends inside a comment.
+        pgn.push_str("[White \"Cut\"]\n[Black \"B\"]\n[Result \"*\"]\n\n1. e4 {the download st");
+        let (ids, skipped, reasons) = db.import_pgn_batched(&pgn).unwrap();
+        assert_eq!(ids.len(), IMPORT_BATCH + 3);
+        assert_eq!(skipped, 1);
+        assert!(
+            reasons[0].starts_with(&format!("game {}: ", IMPORT_BATCH + 4)),
+            "{reasons:?}"
+        );
+        assert_eq!(db.count().unwrap(), (IMPORT_BATCH + 3) as i64);
+        // Unreadable text before any game is stored is still refused.
+        let error = db.import_pgn_batched("1. e4 {cut").unwrap_err();
+        assert!(error.downcast_ref::<Refusal>().is_some(), "{error:#}");
     }
 
     #[test]
