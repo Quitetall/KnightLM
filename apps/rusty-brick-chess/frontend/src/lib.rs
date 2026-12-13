@@ -40,7 +40,6 @@ use crate::views::AccountsState;
 use crate::views::AnalysisState;
 use crate::views::ClockState;
 use crate::views::LibraryState;
-use crate::views::PracticeState;
 use crate::views::PuzzlesState;
 use crate::views::SettingsState;
 use crate::views::ShellState;
@@ -119,7 +118,6 @@ pub fn App() -> impl IntoView {
         ..
     } = state.clock;
     let PuzzlesState { puzzle_themes, .. } = state.puzzles;
-    let PracticeState { practice_mode, .. } = state.practice;
     let AccountsState { accounts, .. } = state.accounts;
     let LibraryState {
         home_recent,
@@ -846,20 +844,11 @@ pub fn App() -> impl IntoView {
                         state, Tab::Workbench, &[Tab::Review, Tab::Analysis, Tab::Database, Tab::Engines, Tab::Tournaments, Tab::Assistant, Tab::Compare, Tab::Stats],
                     ).into_any(),
                     Tab::Engines => view! {
-                        <section class="panel destination-hub">
-                            <h1>{move || i18n::t(&language.get(), "settings.engines")}</h1>
-                            <div class="destination-grid">
-                                <button on:click=move |_| switch_tab(Tab::Settings)>
-                                    {move || i18n::t(&language.get(), "settings.configure")}
-                                </button>
-                                <button on:click=move |_| {
-                                    practice_mode.set(PracticeMode::Engine);
-                                    switch_tab(Tab::Practice);
-                                }>{move || i18n::t(&language.get(), "practice.match")}</button>
-                                <button on:click=move |_| switch_tab(Tab::Play)>
-                                    {move || i18n::t(&language.get(), "nav.play")}
-                                </button>
+                        <section class="panel">
+                            <div class="panel-head">
+                                <h2>{move || i18n::t(&language.get(), "settings.engines")}</h2>
                             </div>
+                            <div class="settings-form">{views::settings::engine_card(state)}</div>
                         </section>
                     }.into_any(),
                     Tab::Tournaments => views::tournaments::tournaments(state).into_any(),

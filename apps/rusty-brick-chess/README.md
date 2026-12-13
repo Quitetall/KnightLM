@@ -115,8 +115,8 @@ and accuracy.
 
 - five destinations: Home, Play, Train (Puzzles, Openings, Study, Practice), Workbench
   (Game review, Analysis, Database, Engines, Tournaments, Assistant, Compare, Stats) and Settings.
-  Engines is a short page that leads to the engine list in Settings, Practice's Engine match and
-  Play.
+  Engines is the engine manager: the analysis engine and its limits, the engine list (add,
+  configure, test, choose, remove) and the vision model; Settings shows the same card.
 - **Database**: PGN import, search, game table; click a game to analyze it
 - **Analysis**: BrickChess board + move list + engine panel (eval, best move,
   PV, nodes) via `POST /api/analyze`; **Lines** shows 3 MultiPV lines;

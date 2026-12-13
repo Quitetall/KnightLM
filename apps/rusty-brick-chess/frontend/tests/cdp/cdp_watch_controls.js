@@ -22,8 +22,7 @@ withBrowser(async (ctx) => {
   const reasoning = () => text(".ply-reasoning");
   const count = () => evaluate('document.querySelectorAll(".scoresheet .ply").length');
   await view("home");
-  await open("workbench", "engines");
-  await clickText(".destination-grid button", "Play");
+  await destination("play");
   await view("play");
   const first = await openWatch("bot", "default");
   const title = await text(".play-game h2");
