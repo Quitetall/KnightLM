@@ -240,12 +240,24 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
         palette.set(None);
     };
 
-    // A person can type a mention before the reference requests finish.
+    // A person can type a mention before the reference requests finish. The
+    // lists land one by one, so the entry a person has moved to stays
+    // highlighted: otherwise Enter would attach whatever landed first.
     Effect::new(move |_| {
         reference_source.track();
         let text = draft.get_untracked();
         if text.contains('@') {
+            let before = matches!(palette.get_untracked(), Some(Palette::Mention))
+                .then(|| palette_items.get_untracked());
+            let index = palette_index.get_untracked();
             refresh_palette(&text);
+            if let Some(before) = before
+                && matches!(palette.get_untracked(), Some(Palette::Mention))
+            {
+                palette_index.set(
+                    palette_items.with_untracked(|after| still_highlighted(&before, index, after)),
+                );
+            }
         }
     });
 
@@ -777,6 +789,19 @@ fn budget(chat: Chat) -> impl IntoView {
 /// The last question asked. A message steered into a running turn is stored
 /// as a user turn right after the question it qualified; asking it alone
 /// would drop that question.
+/// Where the entry highlighted at `index` of `before` sits in `after`, or the
+/// first entry when it is gone.
+fn still_highlighted(
+    before: &[(String, String)],
+    index: usize,
+    after: &[(String, String)],
+) -> usize {
+    before
+        .get(index)
+        .and_then(|(key, _)| after.iter().position(|(k, _)| k == key))
+        .unwrap_or(0)
+}
+
 fn last_question(turns: &[rbc_wire::AiTurn]) -> Option<String> {
     let last = turns.iter().rposition(|turn| turn.role == "user")?;
     let first = turns[..last]
@@ -788,7 +813,25 @@ fn last_question(turns: &[rbc_wire::AiTurn]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::last_question;
+    use super::{last_question, still_highlighted};
+
+    #[test]
+    fn a_reference_list_landing_keeps_the_highlighted_entry() {
+        let entry = |key: &str| (key.to_owned(), key.to_owned());
+        let before = [entry("study:1"), entry("board:a"), entry("board:b")];
+        // Another workspace's boards land ahead of the highlighted one.
+        let after = [
+            entry("study:1"),
+            entry("board:z"),
+            entry("board:a"),
+            entry("board:b"),
+        ];
+        assert_eq!(still_highlighted(&before, 2, &after), 3);
+        assert_eq!(still_highlighted(&before, 0, &after), 0);
+        // Filtered away, or nothing was highlighted: back to the first.
+        assert_eq!(still_highlighted(&before, 1, &[entry("board:b")]), 0);
+        assert_eq!(still_highlighted(&[], 0, &after), 0);
+    }
 
     fn turn(role: &str, content: &str) -> rbc_wire::AiTurn {
         rbc_wire::AiTurn {
