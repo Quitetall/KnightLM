@@ -1986,8 +1986,8 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("keys.flip", "Flip the board", "Girar el tablero"),
     (
         "keys.cycle",
-        "Next and previous tab",
-        "Pestaña siguiente y anterior",
+        "Next and previous tab (desktop app only: a browser keeps Ctrl+Tab)",
+        "Pestaña siguiente y anterior (solo en la aplicación de escritorio: el navegador reserva Ctrl+Tab)",
     ),
     (
         "keys.position",
@@ -2006,8 +2006,8 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     (
         "keys.mouse",
-        "Tabs: double-click to rename, middle-click to close, drag to reorder, right-click for more. Board: right-drag draws arrows (Shift red, Alt blue, both yellow).",
-        "Pestañas: doble clic para renombrar, clic central para cerrar, arrastra para ordenar, clic derecho para más. Tablero: arrastre con botón derecho dibuja flechas (Mayús rojo, Alt azul, ambos amarillo).",
+        "Tabs: double-click to rename, middle-click to close, drag to reorder, right-click for more. Board: right-drag draws arrows (Shift red, Alt blue, Ctrl yellow).",
+        "Pestañas: doble clic para renombrar, clic central para cerrar, arrastra para ordenar, clic derecho para más. Tablero: arrastre con botón derecho dibuja flechas (Mayús rojo, Alt azul, Ctrl amarillo).",
     ),
     (
         "db.add_to_collection",

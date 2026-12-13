@@ -133,10 +133,11 @@ and accuracy.
   Close others); middle-click closes; drag reorders (‹ › on hover do the same).
   Closing the last tab leaves a New tab, and an analysis tab with moves that
   are not in the Library asks before it closes (save, discard or cancel).
-  Ctrl+W closes, Ctrl+Tab / Ctrl+Shift+Tab cycle, Ctrl+1–9 picks by position
-  (9 is the last); in a browser, which keeps those for itself, Alt does the
-  same. The whole session (kinds, names, order, active tab) is restored after
-  a reload.
+  Ctrl+T opens, Ctrl+W closes and Ctrl+1–9 picks by position (9 is the last);
+  in a browser, which keeps those for itself, Alt+T, Alt+W and Alt+1–9 do the
+  same. Ctrl+Tab / Ctrl+Shift+Tab cycle tabs only in the desktop app: a browser
+  keeps Ctrl+Tab and has no Alt stand-in for it. The whole session (kinds,
+  names, order, active tab) is restored after a reload.
 - **Command bar**: `/` or Ctrl+K opens it. Type to go to any page, open or
   close a tab, switch the look, or play a move on the Analysis board as text
   (`Nf3`, `e2e4`, `0-0`). `?` lists every shortcut, with the board keys as you
