@@ -307,6 +307,13 @@ fn server_workspace(
         let created = api::create_workspace(&ws.title, ws.kind.as_str()).await;
         drop(claim);
         let id = created?.id;
+        if find_workspace(workspaces, key).is_none() {
+            // The tab closed while its workspace was being made: it is closed
+            // on the server too, so no list names a workspace without a tab.
+            // The tab is gone, so there is no one to tell: the error is empty.
+            api::archive_workspace(&id).await?;
+            return Err(String::new());
+        }
         let mut renamed = None;
         update_workspace(workspaces, key, |now| {
             now.server_id = Some(id.clone());
@@ -1046,6 +1053,11 @@ fn archive_server_side(s: AppState, key: u32) {
     spawn_detached(async move {
         if let Err(error) = api::archive_workspace(&server).await {
             s.shell.status.set(error);
+            return;
+        }
+        // The Closed workspaces list may be open: it shows this one at once.
+        if let Ok(list) = api::archived_workspaces().await {
+            s.shell.closed_workspaces.set(list);
         }
     });
 }
