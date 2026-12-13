@@ -12,6 +12,14 @@ use rusty_brick_chess::api::AppState;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+thread_local! {
+    /// The data folders of this thread's states. Each test runs on a thread of
+    /// its own, so they are removed when it ends.
+    static DATA_DIRS: std::cell::RefCell<Vec<tempfile::TempDir>> = const {
+        std::cell::RefCell::new(Vec::new())
+    };
+}
+
 /// A state over a new in-memory database, with no engine and no model, and a
 /// data folder of its own: the install's config lives there, and a shared one
 /// would carry one test's MCP token or engine into another.
@@ -19,12 +27,13 @@ pub fn state() -> AppState {
     let data = tempfile::Builder::new()
         .prefix("rbc-data-")
         .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
-        .expect("data folder")
-        .keep();
+        .expect("data folder");
+    let path = data.path().to_owned();
+    DATA_DIRS.with(|dirs| dirs.borrow_mut().push(data));
     AppState::new(
         rbc_db::Db::open_memory().expect("memory database"),
         std::env::temp_dir(),
-        data,
+        path,
     )
 }
 
