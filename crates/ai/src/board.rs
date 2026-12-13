@@ -248,6 +248,35 @@ struct OneBoard {
 #[serde(deny_unknown_fields)]
 struct ListBoards {
     workspace_id: Option<String>,
+    #[serde(default)]
+    offset: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListStudies {
+    #[serde(default)]
+    offset: usize,
+}
+
+/// Rows a list tool answers with at once. A whole library would not fit a
+/// small model's context, and every round of a turn sends it again.
+const LIST_PAGE: usize = 50;
+
+/// The rows from `offset`, at most [`LIST_PAGE`], and a summary that says how
+/// many there are in all.
+fn page(rows: Vec<Value>, offset: usize, noun: &str) -> (String, Value) {
+    let total = rows.len();
+    let shown: Vec<Value> = rows.into_iter().skip(offset).take(LIST_PAGE).collect();
+    let summary = if shown.len() == total {
+        format!("{total} {noun}")
+    } else {
+        format!(
+            "{} of {total} {noun} from offset {offset}; pass offset to read others",
+            shown.len()
+        )
+    };
+    (summary, Value::Array(shown))
 }
 
 #[derive(Deserialize)]
@@ -508,16 +537,21 @@ impl BoardWriteHost<'_> {
                 .db
                 .boards("workspace", id)
                 .map_err(|error| failed(call, "list boards", error))?;
-            rows.extend(boards.iter().map(board_data));
+            // get_board has the start position; a list is for finding a board.
+            rows.extend(boards.iter().map(|board| {
+                let mut row = board_data(board);
+                if let Some(row) = row.as_object_mut() {
+                    row.remove("start_fen");
+                }
+                row
+            }));
         }
-        Ok(ok(
-            call,
-            format!("{} board(s)", rows.len()),
-            Value::Array(rows),
-        ))
+        let (summary, rows) = page(rows, a.offset, "board(s)");
+        Ok(ok(call, summary, rows))
     }
 
     fn list_studies(&self, call: &ToolCall) -> Answer {
+        let a: ListStudies = args(call)?;
         let studies = self
             .db
             .studies()
@@ -533,11 +567,8 @@ impl BoardWriteHost<'_> {
                 })
             })
             .collect();
-        Ok(ok(
-            call,
-            format!("{} study/studies", rows.len()),
-            Value::Array(rows),
-        ))
+        let (summary, rows) = page(rows, a.offset, "study/studies");
+        Ok(ok(call, summary, rows))
     }
 
     fn get_study(&self, call: &ToolCall) -> Answer {
@@ -1055,4 +1086,47 @@ fn created(call: &ToolCall, board: &Board, more: Value) -> ToolResult {
         format!("created board {}", board.title),
         with(board_data(board), more),
     )
+}
+
+#[cfg(test)]
+mod list_tests {
+    use super::*;
+
+    /// A library of a thousand boards is listed a page at a time, small
+    /// enough to send a model every round, and the page says how many in all.
+    #[test]
+    fn a_large_library_is_listed_a_page_at_a_time() {
+        let db = Db::open_memory().unwrap();
+        for workspace in 0..5 {
+            let workspace = db
+                .create_workspace(&format!("Prep {workspace}"), "analysis")
+                .unwrap();
+            for board in 0..200 {
+                db.create_board(
+                    "workspace",
+                    &workspace.id,
+                    "analysis",
+                    &format!("Board {board}"),
+                    START_FEN,
+                    "",
+                )
+                .unwrap();
+            }
+        }
+        let mut host = BoardWriteHost::new(&db, "test");
+        let mut list = |arguments: Value| {
+            let result = ToolHost::call(&mut host, &ToolCall::new("c", "list_boards", arguments));
+            assert!(result.ok, "{}", result.summary);
+            result
+        };
+        let first = list(json!({}));
+        let size = serde_json::to_string(&first).unwrap().len();
+        assert!(size < 20_000, "{size} bytes for one list");
+        assert!(first.summary.contains("of 1000"), "{}", first.summary);
+        let rows = first.data.as_ref().unwrap().as_array().unwrap();
+        assert_eq!(rows.len(), LIST_PAGE);
+        assert!(rows[0].get("start_fen").is_none(), "{}", rows[0]);
+        let last = list(json!({"offset": 990}));
+        assert_eq!(last.data.unwrap().as_array().unwrap().len(), 10);
+    }
 }

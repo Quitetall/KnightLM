@@ -463,7 +463,7 @@ impl<'a> AgentLoop<'a> {
 
                 messages.push(ChatMessage::tool_result(
                     call.id.clone(),
-                    serde_json::to_string(&result).unwrap_or_default(),
+                    tool_message(&result),
                 ));
                 draft.tool_results.push(result.clone());
                 outcome.tool_results.push(result);
@@ -625,5 +625,65 @@ fn add_usage(total: Usage, next: Usage) -> Usage {
         tokens_in: total.tokens_in.saturating_add(next.tokens_in),
         tokens_out: total.tokens_out.saturating_add(next.tokens_out),
         latency_ms: total.latency_ms.saturating_add(next.latency_ms),
+    }
+}
+
+/// The most of one tool result a model reads. Every later round of the turn
+/// sends it again, so one large answer would fill a small model's context;
+/// the turn's record keeps the result whole.
+const TOOL_MESSAGE_BYTES: usize = 16 * 1024;
+
+/// A tool result as the model reads it: its JSON, cut at
+/// [`TOOL_MESSAGE_BYTES`] with a note saying so.
+fn tool_message(result: &ToolResult) -> String {
+    let mut text = serde_json::to_string(result).unwrap_or_default();
+    let total = text.len();
+    if total > TOOL_MESSAGE_BYTES {
+        let mut end = TOOL_MESSAGE_BYTES;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        text.push_str(&format!(
+            "\n[cut at {end} of {total} bytes; ask for less, such as a narrower query or one page]"
+        ));
+    }
+    text
+}
+
+#[cfg(test)]
+mod tool_message_tests {
+    use super::*;
+
+    fn result(data: Value) -> ToolResult {
+        ToolResult {
+            call_id: "c".into(),
+            tool: "get_board".into(),
+            ok: true,
+            code: "ok".into(),
+            summary: "read".into(),
+            data: Some(data),
+            revision: None,
+            audit_id: None,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn a_large_tool_result_reaches_the_model_cut_with_a_note() {
+        // Two-byte characters, so the cut has to find a character boundary.
+        let message = tool_message(&result(Value::String("é".repeat(60_000))));
+        assert!(
+            message.len() < TOOL_MESSAGE_BYTES + 200,
+            "{}",
+            message.len()
+        );
+        assert!(
+            message.ends_with("or one page]"),
+            "{}",
+            &message[message.len() - 120..]
+        );
+        let small = result(serde_json::json!({"fen": "8/8/8/8/8/8/8/K6k w - - 0 1"}));
+        assert_eq!(tool_message(&small), serde_json::to_string(&small).unwrap());
     }
 }

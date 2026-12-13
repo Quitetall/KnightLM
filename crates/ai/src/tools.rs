@@ -748,10 +748,11 @@ fn builtin_specs() -> Vec<ToolSpec> {
         ),
         read(
             "list_boards",
-            "List boards, optionally scoped to one workspace.",
+            "List boards 50 at a time, optionally scoped to one workspace; offset skips that many.",
             object(
                 json!({
-                    "workspace_id": optional_id_prop()
+                    "workspace_id": optional_id_prop(),
+                    "offset": {"type": "integer", "minimum": 0}
                 }),
                 &[],
             ),
@@ -768,8 +769,8 @@ fn builtin_specs() -> Vec<ToolSpec> {
         ),
         read(
             "list_studies",
-            "List studies with ids, titles and current versions.",
-            object(json!({}), &[]),
+            "List studies with ids, titles and current versions, 50 at a time; offset skips that many.",
+            object(json!({"offset": {"type": "integer", "minimum": 0}}), &[]),
         ),
         read(
             "get_study",
