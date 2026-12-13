@@ -461,16 +461,21 @@ pub(crate) fn open_pasted_game(s: AppState) -> impl Fn(String) + Copy + 'static 
         import_busy.set(true);
         spawn_detached(async move {
             let opened = async {
-                let ids = api::import_pgn_ids(&pgn).await?;
-                let first = *ids.first().ok_or_else(|| {
+                let done = api::import_pgn(&pgn).await?;
+                let first = *done.imported.first().ok_or_else(|| {
                     i18n::t(&language.get_untracked(), "analysis.paste_no_game").to_owned()
                 })?;
-                api::get_game(first).await
+                Ok::<_, String>((api::get_game(first).await?, done))
             };
             match opened.await {
-                Ok(game) => {
+                Ok((game, done)) => {
                     open_game(game);
-                    status.set(i18n::t(&language.get_untracked(), "analysis.paste_saved").into());
+                    let lang = language.get_untracked();
+                    status.set(if done.skipped == 0 {
+                        i18n::t(&lang, "analysis.paste_saved").into()
+                    } else {
+                        imported_status(&lang, &done, None)
+                    });
                     reload();
                 }
                 Err(e) => status.set(e),
