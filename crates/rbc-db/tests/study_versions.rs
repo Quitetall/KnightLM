@@ -85,6 +85,22 @@ fn a_branch_records_where_it_came_from() {
 }
 
 #[test]
+fn a_branch_takes_the_description_and_tags_its_version_froze() {
+    let db = Db::open_memory().expect("db");
+    let id = study_with_a_chapter(&db);
+    db.update_study(&id, None, None, Some(&["open".to_string()]))
+        .expect("tag");
+    db.publish_study(&id, 1).expect("publish");
+    db.reopen_study(&id).expect("reopen");
+    db.update_study(&id, None, Some("rewritten"), Some(&["closed".to_string()]))
+        .expect("retag");
+
+    let branch = db.branch_study_from_version(&id, 1).expect("branch");
+    assert_eq!(branch.tags_json, r#"["open"]"#);
+    assert_eq!(branch.description_md, "a study");
+}
+
+#[test]
 fn a_lock_refuses_writes_without_publishing_anything() {
     let db = Db::open_memory().expect("db");
     let id = study_with_a_chapter(&db);

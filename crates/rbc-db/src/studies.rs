@@ -605,13 +605,23 @@ impl Db {
         })
     }
 
-    /// Branch a new draft study from a published version: its chapters and boards
-    /// as the version froze them, and a `branched_from` record in its metadata so
-    /// the lineage is a fact in the data rather than a convention.
+    /// Branch a new draft study from a published version: its description, tags,
+    /// chapters and boards as the version froze them, and a `branched_from`
+    /// record in its metadata so the lineage is a fact in the data rather than a
+    /// convention.
     pub fn branch_study_from_version(&self, study_id: &str, version: i64) -> Result<Study> {
         #[derive(Deserialize)]
         struct Bundle {
+            #[serde(default)]
+            study: Frozen,
             chapters: Vec<ChapterContent>,
+        }
+        // Versions published before the bundle carried the study have none of
+        // it; the parent's current fields stand in for them.
+        #[derive(Deserialize, Default)]
+        struct Frozen {
+            description_md: Option<String>,
+            tags_json: Option<String>,
         }
         self.write(|tx| {
             let parent = read_study(tx, study_id)?.ok_or_else(|| not_found("study", study_id))?;
@@ -629,8 +639,16 @@ impl Db {
             clone_study(
                 tx,
                 &format!("{} (draft)", parent.title),
-                &parent.description_md,
-                &parent.tags_json,
+                bundle
+                    .study
+                    .description_md
+                    .as_deref()
+                    .unwrap_or(&parent.description_md),
+                bundle
+                    .study
+                    .tags_json
+                    .as_deref()
+                    .unwrap_or(&parent.tags_json),
                 &json!({"branched_from": {"study_id": study_id, "version": version}}).to_string(),
                 &bundle.chapters,
             )
