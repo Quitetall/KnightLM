@@ -53,6 +53,7 @@ Chess truth comes only from the Rust rules core (`crates/core`, `crates/notation
 | `model.corpus.s0` | the S0 rules-QA corpora, one per arm, answers only from the compiler | gate, Build the corpora; [graph text](graph-text.md) |
 | `model.corpus.s0_token_cost` | token counts of matched S0 arms | gate, Build the corpora |
 | `model.corpus.reasoning2` | reasoning v2 corpora (variants a and b) from compiler facts | [reasoning v2](reasoning-v2.md); gate A9, A10 |
+| `model/coach/`, `model.coach.build` | the code-written coach (stage 1; its text is what the model later learns to say): Stockfish's lines and the rules facts (`knightlm position-facts`) into sentences, each held to the claim checker | [one model](one-model.md), step 1; [strength baseline](strength-baseline.md) (claim types) |
 | `model.corpus.rejection` | rejection sampling: keep only reasonings the rules oracle accepts | [reasoning v2](reasoning-v2.md) |
 | `model.corpus.book`, `model.corpus.commentary` | corpus v3 pilot adapters (public-domain book, annotated PGN) | [corpus v3](corpus-v3.md) |
 | `model.corpus.cgt_token_cost` | token cost of Chess Graph Text against the FEN packet | [graph text](graph-text.md) |
