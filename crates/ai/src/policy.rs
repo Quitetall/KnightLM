@@ -198,6 +198,7 @@ mod tests {
             "evaluate",
             "opening_explorer",
             "search_database",
+            "get_game",
             "tablebase",
         ] {
             let spec = registry.get(name).unwrap();

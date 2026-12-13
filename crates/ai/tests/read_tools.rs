@@ -14,8 +14,8 @@ use fixture::call;
 use rbc_ai::agent::ToolHost;
 use rbc_ai::protocol::result_code;
 use rbc_ai::reads::{
-    Engine, EngineLine, GameSample, Games, OpeningMove, Openings, ReadHost, Tablebase,
-    TablebaseEntry,
+    Engine, EngineLine, GameDetail, GameSample, Games, OpeningMove, Openings, ReadHost,
+    Tablebase, TablebaseEntry,
 };
 use rbc_db::{Board, Db};
 
@@ -87,6 +87,18 @@ impl Games for FakeGames {
             year: Some(2023),
             moves: "1. e4 e5".into(),
         }])
+    }
+
+    fn game(&self, id: &str) -> Result<Option<GameDetail>, String> {
+        Ok((id == "42").then(|| GameDetail {
+            id: "42".into(),
+            headers: [("White", "Carlsen, M"), ("Black", "Nakamura, H")]
+                .into_iter()
+                .map(|(tag, value)| (tag.into(), value.into()))
+                .collect(),
+            moves: vec!["e4".into(), "e5".into()],
+            pgn: "[White \"Carlsen, M\"]\n\n1. e4 e5 1-0\n".into(),
+        }))
     }
 }
 
@@ -292,6 +304,34 @@ fn read_tools_search_database_returns_samples() {
     assert_eq!(data["count"], serde_json::json!(1));
     assert_eq!(data["samples"][0]["white"], serde_json::json!("Carlsen, M"));
     assert_eq!(data["samples"][0]["result"], serde_json::json!("1-0"));
+}
+
+#[test]
+fn read_tools_get_game_follows_a_search_sample() {
+    let (db, _board) = setup(&[]);
+    let mut host = ReadHost::new(&db).with_games(&FakeGames);
+
+    let result = host.call(&call("get_game", serde_json::json!({"game_id": "42"})));
+
+    assert!(result.ok, "{result:?}");
+    let data = result.data.as_ref().expect("data");
+    assert_eq!(data["headers"]["White"], serde_json::json!("Carlsen, M"));
+    assert_eq!(data["moves"], serde_json::json!(["e4", "e5"]));
+    assert!(data["pgn"].as_str().unwrap().contains("1. e4 e5"));
+}
+
+#[test]
+fn read_tools_get_game_refuses_an_unknown_id_and_is_not_offered_without_a_database() {
+    let (db, _board) = setup(&[]);
+    let mut host = ReadHost::new(&db).with_games(&FakeGames);
+    let result = host.call(&call("get_game", serde_json::json!({"game_id": "7"})));
+    assert!(!result.ok, "{result:?}");
+    assert_eq!(result.code, result_code::NOT_FOUND);
+
+    let mut bare = ReadHost::new(&db);
+    assert!(!bare.serves("get_game"));
+    let result = bare.call(&call("get_game", serde_json::json!({"game_id": "42"})));
+    assert!(!result.ok, "{result:?}");
 }
 
 #[test]

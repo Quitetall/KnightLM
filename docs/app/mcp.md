@@ -138,6 +138,8 @@ The read tools answer from the app's own sources:
   Lichess token from Settings when there is one.
 - `search_database` takes a FEN (the games that reached that position) or a
   player's name; each sample carries its `game_id`.
+- `get_game` reads one of those games by its `game_id`: its tags, SAN main line
+  and PGN, the same game `rbc://game/{id}` serves.
 - `tablebase` is listed only when Settings names a Syzygy path; it covers
   standard chess positions of up to 7 pieces that the tables on that path hold.
 

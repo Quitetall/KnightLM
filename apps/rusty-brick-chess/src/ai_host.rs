@@ -14,8 +14,8 @@ use rbc_ai::board::{BoardContent, BoardWriteHost};
 use rbc_ai::policy::Origin;
 use rbc_ai::protocol::{ToolCall, ToolResult};
 use rbc_ai::reads::{
-    Engine, EngineLine, GameSample, Games, OpeningMove, Openings, ReadHost, Tablebase,
-    TablebaseEntry,
+    Engine, EngineLine, GameDetail, GameSample, Games, OpeningMove, Openings, ReadHost,
+    Tablebase, TablebaseEntry,
 };
 use rbc_db::Db;
 use shakmaty::{CastlingMode, Chess, Position, fen::Fen, san::SanPlus};
@@ -324,6 +324,51 @@ impl Games for AppGames<'_> {
                 moves: game.moves,
             })
             .collect())
+    }
+
+    fn game(&self, id: &str) -> Result<Option<GameDetail>, String> {
+        // Ids are the Library's row numbers; anything else names no game.
+        let Ok(number) = id.trim().parse::<i64>() else {
+            return Ok(None);
+        };
+        let Some(game) = self.db.get(number).map_err(|error| error.to_string())? else {
+            return Ok(None);
+        };
+        let pgn = self
+            .db
+            .export_pgn(number)
+            .map_err(|error| error.to_string())?
+            .unwrap_or_default();
+        let mut headers: std::collections::BTreeMap<String, String> =
+            game.other.clone().unwrap_or_default();
+        let named = [
+            ("Event", game.event.clone()),
+            ("Site", game.site.clone()),
+            ("Date", game.date.clone()),
+            ("Round", game.round.clone()),
+            ("White", Some(game.white.clone())),
+            ("Black", Some(game.black.clone())),
+            ("Result", Some(game.result.clone())),
+            ("WhiteElo", game.white_elo.map(|elo| elo.to_string())),
+            ("BlackElo", game.black_elo.map(|elo| elo.to_string())),
+            ("TimeControl", game.time_control.clone()),
+            ("Variant", game.variant.clone()),
+        ];
+        for (tag, value) in named {
+            if let Some(value) = value {
+                headers.insert(tag.to_owned(), value);
+            }
+        }
+        if game.fen != knightlm_core::state::START_FEN {
+            headers.insert("SetUp".to_owned(), "1".to_owned());
+            headers.insert("FEN".to_owned(), game.fen.clone());
+        }
+        Ok(Some(GameDetail {
+            id: game.id.to_string(),
+            headers,
+            moves: game.sans(),
+            pgn,
+        }))
     }
 }
 

@@ -76,10 +76,25 @@ pub struct GameSample {
     pub moves: String,
 }
 
+/// One game in full, as `get_game` answers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GameDetail {
+    pub id: String,
+    /// PGN tag name to value, for the tags the game has.
+    pub headers: std::collections::BTreeMap<String, String>,
+    /// The main line in SAN.
+    pub moves: Vec<String>,
+    /// The whole game with its variations and comments.
+    pub pgn: String,
+}
+
 /// The game database.
 pub trait Games {
     /// Aggregate answer for a query, with a few sample games.
     fn search(&self, query: &str) -> Result<Vec<GameSample>, String>;
+
+    /// The game with this id, or None when there is none.
+    fn game(&self, id: &str) -> Result<Option<GameDetail>, String>;
 }
 
 /// A Syzygy answer.
@@ -107,6 +122,10 @@ impl<T: Openings + ?Sized> Openings for &T {
 impl<T: Games + ?Sized> Games for &T {
     fn search(&self, query: &str) -> Result<Vec<GameSample>, String> {
         (**self).search(query)
+    }
+
+    fn game(&self, id: &str) -> Result<Option<GameDetail>, String> {
+        (**self).game(id)
     }
 }
 
@@ -172,6 +191,7 @@ impl ToolHost for ReadHost<'_> {
             "evaluate" => self.evaluate(call),
             "opening_explorer" => self.opening_explorer(call),
             "search_database" => self.search_database(call),
+            "get_game" => self.get_game(call),
             "tablebase" => self.tablebase(call),
             "list_workspaces" => self.list_workspaces(call),
             other => refused(
@@ -185,7 +205,7 @@ impl ToolHost for ReadHost<'_> {
     fn serves(&self, tool: &str) -> bool {
         match tool {
             "opening_explorer" => self.openings.is_some(),
-            "search_database" => self.games.is_some(),
+            "search_database" | "get_game" => self.games.is_some(),
             "tablebase" => self.tablebase.is_some(),
             // The engine stays offered: it is a setting a person can fix, and
             // the answer without one says so.
@@ -363,6 +383,35 @@ impl ReadHost<'_> {
                     serde_json::json!({"query": query, "count": rows.len(), "samples": rows}),
                 )
             }
+            Err(message) => refused(call, result_code::INTERNAL, message),
+        }
+    }
+
+    fn get_game(&mut self, call: &ToolCall) -> ToolResult {
+        let Some(games) = self.games.as_deref() else {
+            return unavailable(call, "the game database");
+        };
+        let Some(id) = call.arguments.get("game_id").and_then(Value::as_str) else {
+            return refused(call, result_code::INVALID_ARGUMENTS, "game_id is required");
+        };
+        match games.game(id) {
+            Ok(Some(game)) => ok(
+                call,
+                format!(
+                    "game {}: {} - {}, {} ply/plies",
+                    game.id,
+                    game.headers.get("White").map_or("?", String::as_str),
+                    game.headers.get("Black").map_or("?", String::as_str),
+                    game.moves.len()
+                ),
+                serde_json::json!({
+                    "game_id": game.id,
+                    "headers": game.headers,
+                    "moves": game.moves,
+                    "pgn": game.pgn,
+                }),
+            ),
+            Ok(None) => refused(call, result_code::NOT_FOUND, format!("no game {id}")),
             Err(message) => refused(call, result_code::INTERNAL, message),
         }
     }
