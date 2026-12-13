@@ -9,7 +9,7 @@ use rbc_wire::TournamentDetail;
 use super::{Page, competitor_name, seat_name, status_key};
 use crate::latest::spawn_detached;
 use crate::model::Tab;
-use crate::{ai_api, i18n};
+use crate::{ai_api, api, i18n};
 
 /// How a tournament game ended, in words, when the app knows the ending.
 fn ending_key(termination: &str) -> Option<&'static str> {
@@ -75,6 +75,13 @@ pub(super) fn controls(page: Page) -> impl IntoView {
             if page.selected.try_get_untracked().flatten().as_deref() == Some(&id) {
                 match response {
                     Ok(done) => {
+                        // Until the follow below lands, the buttons go by
+                        // the status the action left.
+                        page.detail.update(|detail| {
+                            if let Some(detail) = detail {
+                                detail.tournament = done.tournament;
+                            }
+                        });
                         let line = match action {
                             "step" => i18n::tf(
                                 &lang,
@@ -98,6 +105,37 @@ pub(super) fn controls(page: Page) -> impl IntoView {
                             lines.extend(done.errors);
                         });
                         page.follow(id);
+                    }
+                    Err(error) => page.message.set(error),
+                }
+            }
+            page.busy.set(false);
+        });
+    };
+    let cap = RwSignal::new(String::new());
+    let save_cap = move |_| {
+        if page.busy.get_untracked() {
+            return;
+        }
+        let Some(id) = page.selected.get_untracked() else {
+            return;
+        };
+        let max_tokens = cap.get_untracked().trim().parse().ok();
+        page.busy.set(true);
+        // Outlives the view: a write is finished even if the view closes.
+        spawn_detached(async move {
+            let saved = api::set_token_cap(&id, max_tokens).await;
+            if page.selected.try_get_untracked().flatten().as_deref() == Some(&id) {
+                match saved {
+                    Ok(tournament) => {
+                        page.detail.update(|detail| {
+                            if let Some(detail) = detail {
+                                detail.tournament = tournament;
+                            }
+                        });
+                        cap.set(String::new());
+                        let lang = page.language.get_untracked();
+                        page.message.set(i18n::t(&lang, "tour.cap_saved").to_string());
                     }
                     Err(error) => page.message.set(error),
                 }
@@ -145,6 +183,24 @@ pub(super) fn controls(page: Page) -> impl IntoView {
                 on:click=move |_| act("step")
             >
                 {t("play.step")}
+            </button>
+            <label class="tournament-budget">
+                {t("tour.cap")}
+                <input
+                    type="number"
+                    min="1"
+                    class="tournament-cap-edit"
+                    placeholder=t("tour.no_cap")
+                    prop:value=move || cap.get()
+                    on:input=move |event| cap.set(event_target_value(&event))
+                />
+            </label>
+            <button
+                class="tournament-cap-save"
+                disabled=move || page.busy.get() || status().is_none_or(|s| s == "Finished")
+                on:click=save_cap
+            >
+                {t("tour.set_cap")}
             </button>
             <button
                 class="tournament-export"

@@ -575,6 +575,8 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Tokens: {spent} of {cap}",
         "Tokens: {spent} de {cap}",
     ),
+    ("tour.set_cap", "Set cap", "Fijar límite"),
+    ("tour.cap_saved", "Token cap saved", "Límite de tokens guardado"),
     ("tour.stopped", "Stopped: {error}", "Detenido: {error}"),
     ("tour.round", "Round {n}", "Ronda {n}"),
     ("tour.bye", "{name}: bye", "{name}: descansa"),

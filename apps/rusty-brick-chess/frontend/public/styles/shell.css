@@ -566,6 +566,8 @@ kbd {
 .tournament-seats { display: flex; flex-wrap: wrap; gap: .35rem 1rem; margin: 0 0 .6rem; padding: .5rem .75rem; border: 1px solid var(--line); border-radius: var(--radius-s); }
 .tournament-seats legend { padding: 0 .3rem; font-size: .8rem; color: var(--muted); }
 .tournament-seats label { display: inline-flex; align-items: center; gap: .35rem; font-size: .85rem; color: var(--ink-2); }
+.tournament-budget { display: inline-flex; align-items: center; gap: .35rem; font-size: .8rem; color: var(--muted); }
+.tournament-budget input { width: 7rem; }
 .tournament-status { margin: .4rem 0; font-size: .85rem; color: var(--ink-2); }
 .tournament-round h4 { margin: .8rem 0 .3rem; font-size: .9rem; }
 .pairings { margin: 0; padding-left: 1.4rem; }

@@ -1,7 +1,8 @@
 // A tournament as a person runs one: models picked from the list Play offers
 // (here a registered provider), Run plays it on the server, Pause stops it at
-// the next move, Step advances it by hand, a token cap pauses it, a provider
-// that fails forfeits its game, and a pairing opens its game in Play.
+// the next move, Step advances it by hand, a token cap pauses it until it is
+// cleared, a provider that fails forfeits its game, and a pairing opens its
+// game in Play.
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 const { withProvider } = require("./mock_provider");
@@ -95,7 +96,7 @@ withProvider(0, reply, port => withBrowser(async ({ base, evaluate, click, setFi
 
   // Run plays on the server; Pause stops it at the next move.
   await action("resume");
-  assert.ok(await evaluate('document.querySelector(".tournament-step").disabled'), "Step waits for Pause");
+  await waitFor(() => evaluate('document.querySelector(".tournament-step").disabled'), "Step waits for Pause");
   const game = cup.id + "-r1-b1";
   await waitFor(async () => (await call("GET", "/api/ai/matches")).some(row => row.id === game) && await plies(game) >= 1, "Run did not play");
   await action("pause");
@@ -125,6 +126,12 @@ withProvider(0, reply, port => withBrowser(async ({ base, evaluate, click, setFi
   assert.equal(stopped.tournament.schedule.rounds.flatMap(round => round.games).filter(game => game.outcome).length, 1);
   assert.ok(await evaluate('document.querySelector(".tournament-resume").disabled && document.querySelector(".tournament-step").disabled'),
     "a spent budget offers neither Run nor Step");
+  // Clearing the cap lets it go on to the end.
+  await setField(".tournament-cap-edit", "");
+  await click(".tournament-cap-save");
+  await waitFor(() => evaluate('/Tokens: \\d+$/.test(document.querySelector(".tournament-tokens")?.textContent.trim() || "")'), "the cap was not cleared");
+  await action("resume");
+  await waitFor(async () => (await detail(capped.id)).tournament.status === "Finished", "the uncapped tournament never finished", 60000);
 
   // A provider that fails forfeits its game, and the tournament still ends.
   const failing = await call("POST", "/api/ai/tournaments", {
