@@ -38,6 +38,13 @@ impl Seen {
     }
 }
 
+/// Whether what is shown can stay, dimmed, while the next position loads.
+/// Only a table can: an empty answer or an error would read as the new
+/// position's.
+fn dims(shown: &Option<Result<api::Explorer, String>>) -> bool {
+    matches!(shown, Some(Ok(answer)) if !answer.continuations.is_empty())
+}
+
 pub(super) fn explorer(ctx: AppState, tasks: Tasks, shown: RwSignal<Pane>) -> impl IntoView {
     let play_uci = ctx.analysis.play_uci;
     let language = ctx.settings.language;
@@ -46,6 +53,12 @@ pub(super) fn explorer(ctx: AppState, tasks: Tasks, shown: RwSignal<Pane>) -> im
     let pending = RwSignal::new(false);
     let seen = StoredValue::new(Seen::default());
     let explore = Latest::new();
+    // Recorded moves and imported games change the counts of positions seen.
+    Effect::new(move |_| {
+        ctx.analysis.game_detail.track();
+        ctx.library.games.track();
+        seen.set_value(Seen::default());
+    });
     Effect::new(move |_| {
         let ticket = explore.ticket();
         if shown.get() != Pane::Explorer {
@@ -61,6 +74,9 @@ pub(super) fn explorer(ctx: AppState, tasks: Tasks, shown: RwSignal<Pane>) -> im
             return;
         }
         pending.set(true);
+        if !explored.with_untracked(dims) {
+            explored.set(None);
+        }
         tasks.spawn(async move {
             // A position stepped past at once is never asked about.
             TimeoutFuture::new(150).await;
@@ -165,5 +181,22 @@ mod tests {
         assert!(seen.get("0").is_some() && seen.get("new").is_some());
         assert_eq!(seen.answers.len(), Seen::KEEP);
         assert_eq!(seen.order.len(), Seen::KEEP);
+    }
+
+    #[test]
+    fn only_a_table_stays_on_screen_while_the_next_position_loads() {
+        let mut table = answer("table");
+        table.continuations.push(rbc_wire::Continuation {
+            uci: "e2e4".into(),
+            san: "e4".into(),
+            games: 1,
+            white: 1,
+            draw: 0,
+            black: 0,
+        });
+        assert!(dims(&Some(Ok(table))));
+        assert!(!dims(&Some(Ok(answer("empty")))));
+        assert!(!dims(&Some(Err("offline".into()))));
+        assert!(!dims(&None));
     }
 }
