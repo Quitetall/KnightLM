@@ -29,7 +29,7 @@ withBrowser(async ({ command, evaluate, clickText, destination, setField, view, 
   const values = () => evaluate(`[...document.querySelectorAll(${JSON.stringify(dialogFields)})].map(input => input.value)`);
   if ((await values()).slice(1,3).join(",") !== "3,2") throw new Error("legacy options did not load with canonical precedence");
   await clickText(".engine-dialog button", "Test engine");
-  await waitFor(() => evaluate('document.querySelector(".engine-test .error")?.textContent.includes("could not start engine")'), "failed UCI handshake did not show an error");
+  await waitFor(() => evaluate('document.querySelector(".engine-test .error")?.textContent.includes("Could not start the engine")'), "failed UCI handshake did not show an error");
   await clickText(".engine-dialog button", "Close");
 
   await setField('input[placeholder="Engine name"]', "New fixture");
