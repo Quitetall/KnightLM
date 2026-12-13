@@ -231,9 +231,11 @@ pub fn router(state: api::AppState) -> Router {
             "/api/ai/sessions/{id}/target",
             post(domain_api::set_ai_target),
         )
+        // Read only: a stored turn is replayed to the model as history, so only
+        // turns the server ran are written.
         .route(
             "/api/ai/sessions/{id}/turns",
-            get(domain_api::list_ai_turns).post(domain_api::append_ai_turn),
+            get(domain_api::list_ai_turns),
         )
         .route("/api/ai/sessions/{id}/send", post(domain_api::send_ai_turn))
         .route(
