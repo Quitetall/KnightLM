@@ -116,10 +116,7 @@ pub(super) fn editor(ctx: AppState) -> impl IntoView {
                                         prop:value=move || editor_variant.get()
                                         on:change=move |ev| editor_variant.set(event_target_value(&ev))
                                     >
-                                        {VARIANTS
-                                            .into_iter()
-                                            .map(|(value, label)| view! { <option value=value>{label}</option> })
-                                            .collect_view()}
+                                        {crate::views::database::variant_options(language)}
                                     </select>
                                 </label>
                             </div>

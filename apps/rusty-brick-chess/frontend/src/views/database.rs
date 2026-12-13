@@ -219,7 +219,7 @@ pub fn database(ctx: AppState) -> impl IntoView {
                         on:change=move |ev| filter_variant.set(event_target_value(&ev))
                     >
                         <option value="any">{move || i18n::t(&language.get(), "db.any")}</option>
-                        {variant_options()}
+                        {variant_options(language)}
                     </select>
                 </label>
                 <label>
@@ -271,7 +271,7 @@ pub fn database(ctx: AppState) -> impl IntoView {
                     prop:value=move || position_variant.get()
                     on:change=move |ev| position_variant.set(event_target_value(&ev))
                 >
-                    {variant_options()}
+                    {variant_options(language)}
                 </select>
                 <label class="checkline">
                     <input
@@ -591,11 +591,14 @@ pub fn database(ctx: AppState) -> impl IntoView {
     .into_any()
 }
 
-/// One `<option>` per variant the board plays, in the order every picker shows.
-fn variant_options() -> impl IntoView {
+/// One `<option>` per variant the board plays, in the order every picker
+/// shows, named in the page's language; the value stays the stored name.
+pub(crate) fn variant_options(language: RwSignal<String>) -> impl IntoView {
     crate::model::VARIANTS
         .into_iter()
-        .map(|(value, label)| view! { <option value=value>{label}</option> })
+        .map(|(value, _)| {
+            view! { <option value=value>{move || crate::model::variant_label(&language.get(), value)}</option> }
+        })
         .collect_view()
 }
 
