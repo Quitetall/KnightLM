@@ -81,10 +81,17 @@ pub fn boards_bar(ctx: AppState) -> impl IntoView {
     let history_open = RwSignal::new(false);
     let history = RwSignal::new(None::<Result<Vec<BoardRevision>, String>>);
     let open_id = Memo::new(move |_| open.with(|board| board.as_ref().map(|b| b.id.clone())));
-    Effect::new(move |_| {
-        open_id.track();
-        history_open.set(false);
-        history.set(None);
+    // Read, not only tracked: a toggle reads `open_id` untracked, and a memo
+    // that was only tracked could still hold an earlier board's id (or none),
+    // which left the first History press doing nothing. Only a change of
+    // board closes the history.
+    Effect::new(move |before: Option<Option<String>>| {
+        let id = open_id.get();
+        if before.is_some_and(|before| before != id) {
+            history_open.set(false);
+            history.set(None);
+        }
+        id
     });
     let toggle_history = move || {
         if history_open.get_untracked() {
