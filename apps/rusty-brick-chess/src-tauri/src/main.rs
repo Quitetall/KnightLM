@@ -249,7 +249,7 @@ fn start_server() -> Result<Server, Box<dyn std::error::Error>> {
             drop(runtime);
             let _ = done_tx.send(());
         })?;
-    wait_for_server(port, &token)?;
+    wait_for_server(port, &token, &done_rx, LOCAL_API)?;
     Ok(Server {
         port,
         token,
@@ -269,10 +269,25 @@ fn local_agent() -> ureq::Agent {
         .into()
 }
 
-fn wait_for_server(port: u16, token: &str) -> Result<(), String> {
-    let agent = local_agent();
+/// Wait until the server answers, for at most `limit` in all. `finished` hears from the server
+/// thread when it has ended, which before this answers means it could not start.
+fn wait_for_server(
+    port: u16,
+    token: &str,
+    finished: &std::sync::mpsc::Receiver<()>,
+    limit: Duration,
+) -> Result<(), String> {
+    // Short tries: one that hangs must not use up the whole wait.
+    let agent: ureq::Agent = rusty_brick_chess::net::config(Duration::from_secs(5))
+        .http_status_as_error(false)
+        .build()
+        .into();
     let health = format!("http://127.0.0.1:{port}/api/health");
-    for _ in 0..150 {
+    let deadline = std::time::Instant::now() + limit;
+    while std::time::Instant::now() < deadline {
+        if finished.try_recv().is_ok() {
+            return Err("the server stopped while starting".into());
+        }
         if agent
             .get(&health)
             .header(TOKEN_HEADER, token)
@@ -741,6 +756,31 @@ fn pick_file(app: &AppHandle, label: &str, extensions: &[&str]) -> Option<PathBu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_server_thread_that_ended_is_reported_at_once() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (done, finished) = std::sync::mpsc::channel();
+        done.send(()).unwrap();
+        let started = std::time::Instant::now();
+        let error = wait_for_server(port, "t", &finished, LOCAL_API).expect_err("ended");
+        assert!(error.contains("stopped"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_server_that_never_answers_is_reported_after_the_limit() {
+        // Accepts connections (the backlog does) and never reads them.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (_done, finished) = std::sync::mpsc::channel();
+        let started = std::time::Instant::now();
+        let error =
+            wait_for_server(port, "t", &finished, Duration::from_secs(1)).expect_err("silent");
+        assert!(error.contains("did not answer"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(15));
+    }
 
     #[test]
     fn only_the_exact_web_flag_opens_a_browser() {
