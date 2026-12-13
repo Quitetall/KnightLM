@@ -141,3 +141,49 @@ fn svg_and_ascii_render() {
     assert!(ascii.contains("FEN:"));
     assert!(ascii.contains('P'));
 }
+
+#[test]
+fn pgn_export_names_its_start_and_variant() {
+    let mut w = Widget::new();
+    let plain = w.to_pgn();
+    assert!(!plain.contains("[FEN "), "{plain}");
+    assert!(!plain.contains("[Variant "), "{plain}");
+
+    let fen = "4k3/8/8/8/8/8/4P3/4K3 b - - 0 12";
+    w.apply(Command::LoadFen { fen: fen.into() });
+    play(&mut w, "Kd7");
+    play(&mut w, "e4");
+    let pgn = w.to_pgn();
+    assert!(pgn.contains(&format!("[SetUp \"1\"]\n[FEN \"{fen}\"]")), "{pgn}");
+    assert!(pgn.contains("12... Kd7 13. e4 *"), "{pgn}");
+
+    let mut back = Widget::new();
+    back.apply(Command::LoadPgn { pgn });
+    assert_eq!(back.fen(), w.fen());
+}
+
+#[test]
+fn pgn_export_of_a_chess960_line_replays() {
+    let start = "bbrqnnkr/pppppppp/8/8/8/8/PPPPPPPP/BBRQNNKR w KQkq - 0 1";
+    let mut w = Widget::new();
+    w.apply(Command::SetVariant {
+        variant: "chess960".into(),
+    });
+    w.apply(Command::LoadFen { fen: start.into() });
+    play(&mut w, "Ng3");
+    play(&mut w, "Ng6");
+    // The board castles by moving the king onto its rook.
+    let castled = w.apply(Command::Play {
+        san: None,
+        uci: Some("g1h1".into()),
+    });
+    assert!(matches!(&castled[0], Event::Move { san, .. } if san == "O-O"), "{castled:?}");
+    let pgn = w.to_pgn();
+    assert!(pgn.contains("[Variant \"Chess960\"]"), "{pgn}");
+    assert!(pgn.contains(&format!("[FEN \"{start}\"]")), "{pgn}");
+    let mut back = Widget::new();
+    back.apply(Command::LoadPgn { pgn });
+    assert_eq!(back.variant(), "chess960");
+    assert_eq!(back.fen(), w.fen());
+    assert!(w.fen().contains("/BBRQNRK1 b"), "{}", w.fen());
+}

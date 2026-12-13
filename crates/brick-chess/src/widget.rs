@@ -435,8 +435,11 @@ impl Widget {
         }
     }
 
+    /// The line as PGN, with the tags a reader needs to replay it: the variant
+    /// when it is not standard chess, and the start when it is not the usual one.
     pub fn to_pgn(&self) -> String {
         let sans = self.san_moves();
+        let start = self.history[0].record().initial_fen.clone();
         let mut out = String::new();
         out.push_str("[Event \"BrickChess\"]\n[Site \"?\"]\n[Date \"????.??.??\"]\n");
         out.push_str("[White \"?\"]\n[Black \"?\"]\n");
@@ -447,13 +450,31 @@ impl Widget {
                 _ => "*".to_owned(),
             })
             .unwrap_or_else(|| "*".to_owned());
-        out.push_str(&format!("[Result \"{}\"]\n\n", result));
+        out.push_str(&format!("[Result \"{}\"]\n", result));
+        match self.variant.as_str() {
+            "standard" | "chess" => {}
+            "chess960" => out.push_str("[Variant \"Chess960\"]\n"),
+            other => out.push_str(&format!("[Variant \"{other}\"]\n")),
+        }
+        if start != START_FEN {
+            out.push_str(&format!("[SetUp \"1\"]\n[FEN \"{start}\"]\n"));
+        }
+        out.push('\n');
+        let mut fields = start.split_whitespace().skip(1);
+        let mut white = fields.next() != Some("b");
+        let mut number: u32 = fields.nth(3).and_then(|n| n.parse().ok()).unwrap_or(1);
         for (i, san) in sans.iter().enumerate() {
-            if i % 2 == 0 {
-                out.push_str(&format!("{}. ", i / 2 + 1));
+            if white {
+                out.push_str(&format!("{number}. "));
+            } else if i == 0 {
+                out.push_str(&format!("{number}... "));
             }
             out.push_str(san);
             out.push(' ');
+            if !white {
+                number += 1;
+            }
+            white = !white;
         }
         out.push_str(&result);
         out.push('\n');

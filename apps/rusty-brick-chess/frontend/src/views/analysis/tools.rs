@@ -15,8 +15,6 @@ pub(super) fn tools(ctx: AppState) -> impl IntoView {
         annotating,
         report,
         reporting,
-        selected_game_id,
-        selected_title,
         variant_only,
         ..
     } = ctx.analysis;
@@ -54,24 +52,7 @@ pub(super) fn tools(ctx: AppState) -> impl IntoView {
                     }
                 }}
             </button>
-            <a
-                class="link"
-                href=move || {
-                    selected_game_id.get().map(api::game_pgn_url).unwrap_or_default()
-                }
-                download=move || {
-                    let title = selected_title.get();
-                    let name: String = title
-                        .chars()
-                        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-                        .collect();
-                    format!("{name}.pgn")
-                }
-                target="_blank"
-                rel="noopener"
-            >
-                {move || i18n::t(&language.get(), "db.save_pgn")}
-            </a>
+            {save_pgn(ctx)}
             <button on:click=delete_current>{move || i18n::t(&language.get(), "common.delete")}</button>
         </div>
         <div class="row-btns">
@@ -138,6 +119,51 @@ pub(super) fn tools(ctx: AppState) -> impl IntoView {
                 {move || i18n::t(&language.get(), "analysis.add_game")}
             </button>
         </div>
+    }
+}
+
+/// Save PGN: a Library game is saved as the server writes it, with its whole
+/// tree; any other line as the board holds it, with its variant and start.
+fn save_pgn(ctx: AppState) -> impl IntoView {
+    let AnalysisState {
+        selected_game_id,
+        selected_moves,
+        selected_pgn,
+        selected_title,
+        ..
+    } = ctx.analysis;
+    let language = ctx.settings.language;
+    let file_name = move || {
+        let name: String = selected_title
+            .get()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        format!("{}.pgn", if name.is_empty() { "line".to_owned() } else { name })
+    };
+    let nothing_to_save = move || {
+        selected_moves.with(Vec::is_empty)
+            && selected_pgn.with(|pgn| !pgn.contains("[FEN ") && !pgn.contains("[Variant "))
+    };
+    move || match selected_game_id.get() {
+        Some(id) => view! {
+            <a class="link" href=api::game_pgn_url(id) download=file_name target="_blank" rel="noopener">
+                {move || i18n::t(&language.get(), "db.save_pgn")}
+            </a>
+        }
+        .into_any(),
+        None => view! {
+            <button
+                class="save-line-pgn"
+                disabled=nothing_to_save
+                on:click=move |_| {
+                    crate::model::download(&file_name(), &selected_pgn.get_untracked());
+                }
+            >
+                {move || i18n::t(&language.get(), "db.save_pgn")}
+            </button>
+        }
+        .into_any(),
     }
 }
 
