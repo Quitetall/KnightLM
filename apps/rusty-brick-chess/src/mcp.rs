@@ -217,13 +217,9 @@ pub async fn mcp_config(
         .map_or_else(crate::addr_from_env, str::to_owned);
     // The desktop app serves behind its launch guard and ships no server
     // binary, so there is no stdio command to give.
-    let stdio = guarded.is_none().then(|| {
-        let db = crate::db_path_from_env().display().to_string();
-        format!(
-            "RBC_DB='{}' rusty-brick-chess mcp",
-            db.replace('\'', r"'\''")
-        )
-    });
+    let stdio = guarded
+        .is_none()
+        .then(|| stdio_command(&crate::db_path_from_env()));
     Ok(Json(rbc_wire::McpConfig {
         http: format!("http://{addr}/mcp"),
         stdio,
@@ -234,6 +230,17 @@ pub async fn mcp_config(
         connections: rate_limit().connections(),
         auto_approve,
     }))
+}
+
+/// The command an agent runs to reach this database over stdio. The path is
+/// made absolute: the agent starts it from its own working directory, where a
+/// relative RBC_DB would open another, empty database.
+fn stdio_command(db: &std::path::Path) -> String {
+    let db = std::path::absolute(db).unwrap_or_else(|_| db.to_path_buf());
+    format!(
+        "RBC_DB='{}' rusty-brick-chess mcp",
+        db.display().to_string().replace('\'', r"'\''")
+    )
 }
 
 /// `PUT /api/mcp/scopes` — every scope MCP may take without asking. An
@@ -509,6 +516,23 @@ mod tests {
 
     fn rbc_core_fen() -> &'static str {
         knightlm_core::state::START_FEN
+    }
+
+    #[test]
+    fn the_stdio_command_names_the_database_from_anywhere() {
+        let here = std::env::current_dir().expect("cwd");
+        let command = stdio_command(std::path::Path::new("games.db"));
+        assert_eq!(
+            command,
+            format!(
+                "RBC_DB='{}' rusty-brick-chess mcp",
+                here.join("games.db").display()
+            )
+        );
+        assert_eq!(
+            stdio_command(std::path::Path::new("/data/it's.db")),
+            r"RBC_DB='/data/it'\''s.db' rusty-brick-chess mcp"
+        );
     }
 
     #[test]

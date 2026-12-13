@@ -180,7 +180,7 @@ A refusal means nothing was written: re-read the board and ask again. Nothing
 runs while a request is pending.
 
 The approval card says what the write would change ("adds arrow e2-e4",
-"annotates move 4: ?! …", "rewrites the notes"), worked out by the same code
+"annotates Nf3 (ply 3): ?! …", "rewrites the notes"), worked out by the same code
 the write runs.
 
 A person may let MCP make some writes without asking, in Settings → MCP

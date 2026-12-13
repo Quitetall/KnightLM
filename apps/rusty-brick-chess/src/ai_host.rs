@@ -502,7 +502,7 @@ mod tests {
             (
                 "annotate",
                 serde_json::json!({"ply": 0, "nag": "!", "comment": "best by test"}),
-                "annotate: annotates move 1: ! best by test",
+                "annotate: annotates ply 1: ! best by test",
             ),
             (
                 "write_note",

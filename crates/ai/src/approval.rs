@@ -145,11 +145,14 @@ fn note_changes(before: &BoardContent, after: &BoardContent) -> Vec<String> {
                 .flatten()
                 .collect::<Vec<_>>()
                 .join(" ");
-            notes.push(format!(
-                "annotates move {}: {}",
-                annotation.ply + 1,
-                shortened(&mark)
-            ));
+            // Named by its move and half-move count: a board may start from
+            // any position, so a move number could name the wrong move.
+            let ply = annotation.ply as usize + 1;
+            let at = match after.moves.get(annotation.ply as usize) {
+                Some(san) => format!("{san} (ply {ply})"),
+                None => format!("ply {ply}"),
+            };
+            notes.push(format!("annotates {at}: {}", shortened(&mark)));
         }
     }
     if before.notes_md != after.notes_md {
@@ -477,6 +480,19 @@ mod tests {
                 .iter()
                 .any(|note| note == "rewrites the notes (6 chars): a plan")
         );
+    }
+
+    #[test]
+    fn approvals_changeset_names_the_annotated_move_by_its_san() {
+        let mut after = content(&["e4", "e5"]);
+        after.annotations.push(rbc_wire::PlyAnnotation {
+            ply: 1,
+            nag: Some("?!".into()),
+            comment: None,
+        });
+        let changeset =
+            Changeset::for_board("b1", "Board", 1, "annotate", content(&["e4", "e5"]), after);
+        assert_eq!(changeset.notes, vec!["annotates e5 (ply 2): ?!"]);
     }
 
     fn queued(store: &ApprovalStore<'_>) -> ApprovalRequest {
