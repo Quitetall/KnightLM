@@ -11,6 +11,8 @@ use crate::api;
 use crate::i18n;
 use crate::latest::spawn_detached;
 use crate::views::{AnalysisState, AppState, SettingsState};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 /// A reference the model should see in the turn: a board, a study, a game, a
 /// player. Nothing is uploaded; each is a label and a value the message
@@ -139,25 +141,56 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
         provider.set(reference);
     };
 
-    // The reference list behind `@`: boards and studies, loaded once.
-    tasks.spawn(async move {
-        let mut refs = Vec::new();
-        if let Ok(studies) = api::list_studies().await {
-            for study in studies {
-                refs.push((format!("study:{}", study.id), study.title));
-            }
+    // The reference list behind `@`: studies and boards, read the first time a
+    // draft mentions something, every workspace's boards at once. Each answer
+    // updates the list as it lands, studies first, boards in workspace order.
+    let references_asked = StoredValue::new(false);
+    let load_references = move || {
+        if references_asked.get_value() {
+            return;
         }
-        if let Ok(workspaces) = api::list_workspaces().await {
-            for workspace in workspaces {
-                if let Ok(boards) = api::list_boards(&workspace.id).await {
-                    for board in boards {
-                        refs.push((format!("board:{}", board.id), board.title));
+        references_asked.set_value(true);
+        type Refs = Vec<(String, String)>;
+        let parts: Rc<RefCell<(Refs, Vec<Refs>)>> = Rc::default();
+        let publish = move |parts: &Rc<RefCell<(Refs, Vec<Refs>)>>| {
+            let (studies, boards) = &*parts.borrow();
+            reference_source.set(
+                studies
+                    .iter()
+                    .chain(boards.iter().flatten())
+                    .cloned()
+                    .collect(),
+            );
+        };
+        let studies = parts.clone();
+        tasks.spawn(async move {
+            if let Ok(list) = api::list_studies().await {
+                studies.borrow_mut().0 = list
+                    .into_iter()
+                    .map(|study| (format!("study:{}", study.id), study.title))
+                    .collect();
+                publish(&studies);
+            }
+        });
+        tasks.spawn(async move {
+            let Ok(workspaces) = api::list_workspaces().await else {
+                return;
+            };
+            parts.borrow_mut().1 = vec![Vec::new(); workspaces.len()];
+            for (slot, workspace) in workspaces.into_iter().enumerate() {
+                let parts = parts.clone();
+                tasks.spawn(async move {
+                    if let Ok(boards) = api::list_boards(&workspace.id).await {
+                        parts.borrow_mut().1[slot] = boards
+                            .into_iter()
+                            .map(|board| (format!("board:{}", board.id), board.title))
+                            .collect();
+                        publish(&parts);
                     }
-                }
+                });
             }
-        }
-        reference_source.set(refs);
-    });
+        });
+    };
 
     // Recompute the palette from what has just been typed.
     let refresh_palette = move |text: &str| {
@@ -187,6 +220,7 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
             return;
         }
         if let Some(at) = trimmed.rfind('@') {
+            load_references();
             let needle = trimmed[at + 1..].to_lowercase();
             if !needle.contains(' ') {
                 let items: Vec<(String, String)> = reference_source
