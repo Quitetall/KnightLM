@@ -1060,6 +1060,40 @@ fn a_review_is_kept_until_its_game_changes() {
     assert!(db.review(id).unwrap().is_none(), "no such game");
 }
 
+/// A kept review is offered again only at its own depth and only with the
+/// evals of every position it was worked out from.
+#[test]
+fn a_stored_review_needs_its_depth_and_every_eval() {
+    let db = Db::open_memory().unwrap();
+    let id = db.import_pgn(PGN, None).unwrap()[0];
+    let game = db.get(id).unwrap().unwrap();
+    let plies = game.moves.split_whitespace().count();
+    let evals: Vec<_> = (0..=plies as i64)
+        .map(|ply| (ply, Some(10), None))
+        .collect();
+    assert!(db.save_report_if(&game, 12, &evals, "{}").unwrap());
+    assert_eq!(
+        db.stored_review(id, 12, plies).unwrap().as_deref(),
+        Some("{}")
+    );
+    assert_eq!(
+        db.stored_review(id, 8, plies).unwrap(),
+        None,
+        "another depth"
+    );
+    assert_eq!(
+        db.stored_review(id, 12, plies + 1).unwrap(),
+        None,
+        "a ply short"
+    );
+    db.save_evals(id, 12, &evals[..plies]).unwrap();
+    assert_eq!(
+        db.stored_review(id, 12, plies).unwrap(),
+        None,
+        "an eval is missing"
+    );
+}
+
 /// A change computed from a state that has since moved on is refused, so an
 /// engine move that took seconds cannot undo a resignation made meanwhile.
 #[test]

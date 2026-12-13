@@ -34,6 +34,23 @@ impl Db {
             .optional()?)
     }
 
+    /// A game's kept review at `depth`, as JSON, when the evals kept with it
+    /// cover every position from the start through ply `plies`: the review
+    /// is shown with them.
+    pub fn stored_review(&self, game_id: i64, depth: u32, plies: usize) -> Result<Option<String>> {
+        let conn = self.conn();
+        Ok(conn
+            .query_row(
+                "SELECT report_json FROM game_reviews
+                 WHERE game_id = ?1 AND depth = ?2
+                   AND (SELECT COUNT(*) FROM evals
+                        WHERE game_id = ?1 AND depth = ?2 AND ply BETWEEN 0 AND ?3) = ?3 + 1",
+                params![game_id, depth, plies as i64],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     pub fn save_evals(
         &self,
         game_id: i64,
