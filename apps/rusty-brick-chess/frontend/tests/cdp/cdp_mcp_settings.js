@@ -73,6 +73,16 @@ withBrowser(async ({ base, evaluate, click, destination, view }) => {
   await waitFor(async () => (await config()).auto_approve.length === 0, "board-write was not taken back");
   assert.equal((await play("e5", 2)).code, "approval_required");
 
+  // Two boxes ticked before the first write returns: both are kept.
+  await toggle('.mcp-scope[data-scope="board-write"]');
+  await toggle('.mcp-scope[data-scope="study-content"]');
+  await waitFor(async () => (await config()).auto_approve.length === 2, "a quick second tick lost the first");
+  assert.deepEqual((await config()).auto_approve, ["board-write", "study-content"]);
+  await waitFor(() => evaluate('[...document.querySelectorAll(".mcp-scope")].filter(box => box.checked).length === 2'), "the boxes do not show both scopes");
+  await toggle('.mcp-scope[data-scope="board-write"]');
+  await toggle('.mcp-scope[data-scope="study-content"]');
+  await waitFor(async () => (await config()).auto_approve.length === 0, "the two scopes were not taken back");
+
   // The card is reachable from the keyboard and reads in Spanish.
   await evaluate('document.querySelector(".mcp-rotate").focus()');
   assert.ok(await evaluate('document.activeElement?.classList.contains("mcp-rotate")'), "Rotate cannot take focus");

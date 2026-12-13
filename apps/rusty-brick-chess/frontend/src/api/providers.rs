@@ -1,7 +1,9 @@
 //! Model providers, chat seats and the MCP connection.
 
 use super::*;
-pub use rbc_wire::{EditProvider, LocalEndpoint, McpConfig, Provider, ProviderTest};
+pub use rbc_wire::{
+    EditProvider, LocalEndpoint, McpConfig, PermissionScope, Provider, ProviderTest,
+};
 use rbc_wire::{
     LocalScan, McpScopes, McpToken, ModelSeats, NewProvider, ProviderList, SeatRef, Side,
 };

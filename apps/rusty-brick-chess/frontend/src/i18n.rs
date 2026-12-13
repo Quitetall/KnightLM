@@ -2826,9 +2826,18 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     (
         "settings.key_unresolved",
-        "key unresolved ({source})",
-        "clave sin resolver ({source})",
+        "key not found",
+        "clave no encontrada",
     ),
+    (
+        "settings.key_unusable",
+        "key reference not usable",
+        "referencia de clave no utilizable",
+    ),
+    ("settings.key_ok_plain", "key ok", "clave correcta"),
+    ("settings.key_from_env", "environment", "entorno"),
+    ("settings.key_from_keyring", "keyring", "llavero"),
+    ("settings.uploading", "uploading…", "subiendo…"),
     ("settings.models_one", "{n} model", "{n} modelo"),
     ("settings.models_many", "{n} models", "{n} modelos"),
     (

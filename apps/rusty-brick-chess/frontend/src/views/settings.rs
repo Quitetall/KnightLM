@@ -349,7 +349,7 @@ pub fn settings(ctx: AppState) -> impl IntoView {
                         </label>
                         <span class="muted">{move || piece_set_msg.get()}</span>
                         <span class="status">
-                            {move || if piece_upload_busy.get() { "uploading…" } else { "" }}
+                            {move || if piece_upload_busy.get() { i18n::t(&language.get(), "settings.uploading") } else { "" }}
                         </span>
                     </div>
                     <div class="muted">
@@ -838,13 +838,7 @@ pub fn settings(ctx: AppState) -> impl IntoView {
                             let id_save = provider.id.clone();
                             let editing_this = editing.get().as_deref() == Some(provider.id.as_str());
                             let for_edit = provider.clone();
-                            let key_state = if provider.key_ref.is_none() {
-                                i18n::t(&language_now, "settings.no_key").to_string()
-                            } else if provider.key_resolves {
-                                i18n::tf(&language_now, "settings.key_ok", &[("source", provider.key_source.clone())])
-                            } else {
-                                i18n::tf(&language_now, "settings.key_unresolved", &[("source", provider.key_source.clone())])
-                            };
+                            let key_state = key_state(&language_now, &provider);
                             let model_count = provider.models.len();
                             view! {
                                 <li class="provider-row" data-provider=provider.id.clone()>
@@ -1028,16 +1022,47 @@ const MCP_SCOPES: [(&str, &str); 3] = [
     ("destructive", "settings.mcp_scope_destructive"),
 ];
 
+/// What a provider row says about its key. The server names the key's source
+/// in English words; they are translated here.
+fn key_state(language: &str, provider: &api::Provider) -> String {
+    if provider.key_ref.is_none() {
+        return i18n::t(language, "settings.no_key").to_string();
+    }
+    if !provider.key_resolves {
+        let key = match provider.key_source.as_str() {
+            "unusable" => "settings.key_unusable",
+            _ => "settings.key_unresolved",
+        };
+        return i18n::t(language, key).to_string();
+    }
+    let source = match provider.key_source.as_str() {
+        "Env" => "settings.key_from_env",
+        "Keyring" => "settings.key_from_keyring",
+        _ => return i18n::t(language, "settings.key_ok_plain").to_string(),
+    };
+    i18n::tf(
+        language,
+        "settings.key_ok",
+        &[("source", i18n::t(language, source).to_string())],
+    )
+}
+
 /// How an agent connects over MCP, the token it needs, and what it may do
 /// without asking. Takes the page's `tasks`: it is drawn inside the page.
 fn mcp_settings(language: RwSignal<String>, tasks: Tasks) -> impl IntoView {
     let config = RwSignal::new(None::<api::McpConfig>);
     let status = RwSignal::new(String::new());
     let show_token = RwSignal::new(false);
+    // A scope write in flight, and a change it has not sent yet.
+    let saving = StoredValue::new(false);
+    let pending = StoredValue::new(false);
     let tr = move |key: &'static str| i18n::t(&language.get(), key);
     let load = move || {
         tasks.spawn(async move {
             match api::mcp_config().await {
+                // A reply older than a scope write would undo the boxes; the
+                // write reloads when it is done.
+                Ok(_) if saving.get_value() => {}
                 Ok(loaded) => config.set(Some(loaded)),
                 Err(error) => status.set(error),
             }
@@ -1062,23 +1087,52 @@ fn mcp_settings(language: RwSignal<String>, tasks: Tasks) -> impl IntoView {
             }
         });
     };
+    // The boxes change at once and one write is in flight at a time, always
+    // sending the boxes as they stand: a second tick before the first write
+    // returns must not undo the first, and replies cannot land out of order.
     let set_scope = move |scope: &'static str, on: bool| {
-        let mut scopes: Vec<String> = config
-            .get_untracked()
-            .map(|config| config.auto_approve.iter().map(|s| s.to_string()).collect())
-            .unwrap_or_default();
-        scopes.retain(|name| name != scope);
-        if on {
-            scopes.push(scope.to_owned());
-        }
-        spawn_detached(async move {
-            match api::set_mcp_scopes(scopes).await {
-                Ok(_) => {
-                    status.set(i18n::t(&language.get_untracked(), "settings.mcp_saved").to_string())
+        let Some(scope) = api::PermissionScope::parse(scope) else {
+            return;
+        };
+        let mut loaded = false;
+        config.update(|config| {
+            if let Some(config) = config {
+                config.auto_approve.retain(|granted| *granted != scope);
+                if on {
+                    config.auto_approve.push(scope);
                 }
-                // The server names what it refused; the boxes show what is stored.
-                Err(error) => status.set(error),
+                loaded = true;
             }
+        });
+        // Not loaded yet: there is no stored list to change.
+        if !loaded {
+            return;
+        }
+        pending.set_value(true);
+        if saving.get_value() {
+            return;
+        }
+        saving.set_value(true);
+        spawn_detached(async move {
+            while pending.get_value() {
+                pending.set_value(false);
+                let scopes = config.with_untracked(|config| {
+                    config.as_ref().map_or_else(Vec::new, |config| {
+                        config
+                            .auto_approve
+                            .iter()
+                            .map(|s| s.as_str().to_owned())
+                            .collect()
+                    })
+                });
+                match api::set_mcp_scopes(scopes).await {
+                    Ok(_) => status
+                        .set(i18n::t(&language.get_untracked(), "settings.mcp_saved").to_string()),
+                    // The server names what it refused; the reload shows what is stored.
+                    Err(error) => status.set(error),
+                }
+            }
+            saving.set_value(false);
             load();
         });
     };
@@ -1207,7 +1261,50 @@ fn board_colors(language: RwSignal<String>) -> impl IntoView {
 
 #[cfg(test)]
 mod tests {
-    use super::dialog_after_removal;
+    use super::{dialog_after_removal, key_state};
+    use crate::api::Provider;
+
+    fn provider(key_ref: Option<&str>, key_resolves: bool, key_source: &str) -> Provider {
+        Provider {
+            id: "p".into(),
+            label: "P".into(),
+            kind: "openai".into(),
+            base_url: "http://127.0.0.1:1".into(),
+            key_ref: key_ref.map(str::to_owned),
+            key_resolves,
+            key_source: key_source.into(),
+            models: Vec::new(),
+            created: 0,
+            updated: 0,
+        }
+    }
+
+    #[test]
+    fn a_key_state_is_told_in_the_chosen_language() {
+        let cases = [
+            (provider(None, false, "no reference"), "sin clave"),
+            (
+                provider(Some("K"), false, "unresolved"),
+                "clave no encontrada",
+            ),
+            (
+                provider(Some("K"), false, "unusable"),
+                "referencia de clave no utilizable",
+            ),
+            (provider(Some("K"), true, "Env"), "clave correcta (entorno)"),
+            (
+                provider(Some("K"), true, "Keyring"),
+                "clave correcta (llavero)",
+            ),
+        ];
+        for (provider, spanish) in cases {
+            assert_eq!(key_state("es", &provider), spanish);
+        }
+        assert_eq!(
+            key_state("en", &provider(Some("K"), true, "Env")),
+            "key ok (environment)"
+        );
+    }
 
     #[test]
     fn the_engine_dialog_stays_on_its_engine_when_a_row_goes() {
