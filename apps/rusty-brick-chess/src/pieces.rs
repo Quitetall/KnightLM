@@ -2,7 +2,9 @@
 //!
 //! A set is a directory of twelve SVGs (`K Q R B N P k q r b n p`) under
 //! `data_dir/pieces/<name>`. They are served read-only and referenced from the
-//! board as `<img>` (image contexts never execute SVG scripts).
+//! board as `<img>` (image contexts never execute SVG scripts). A set may still
+//! carry script, so the route serves each file under a sandboxing CSP in case
+//! it is opened as a page.
 
 use anyhow::{Context, Result, bail, ensure};
 use rbc_db::Refusal;
