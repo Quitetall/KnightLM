@@ -460,7 +460,7 @@ impl rbc_ai::mcp::Resources for BoardResources<'_> {
                 ))
             }
             ["match", id] => {
-                let row = self.db.ai_match(id).ok()??;
+                let row = crate::domain_api::sealed_row(self.db.ai_match(id).ok()??);
                 Some(json_resource(
                     uri,
                     serde_json::json!({"id": row.id, "pgn": row.pgn, "state": row.state_json}),
@@ -468,7 +468,7 @@ impl rbc_ai::mcp::Resources for BoardResources<'_> {
                 ))
             }
             ["match", id, "pgn"] => {
-                let row = self.db.ai_match(id).ok()??;
+                let row = crate::domain_api::sealed_row(self.db.ai_match(id).ok()??);
                 Some(rbc_ai::mcp::ResourceContent {
                     uri: uri.to_string(),
                     mime_type: "application/x-chess-pgn".into(),

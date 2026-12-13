@@ -3,18 +3,10 @@ use rbc_wire::{CreateMatch, PlayMove, Resign, Side};
 
 pub(super) fn match_payload(id: &str, game: &Match) -> rbc_wire::MatchView {
     // A competitive game keeps the model's reasoning for after the game.
-    let mut moves = game.moves().to_vec();
-    let pgn = if sealed(game) {
-        let mut quiet = game.clone();
-        for mv in &mut moves {
-            if mv.comment.take().is_some() {
-                quiet.annotate_ply(mv.ply, "");
-            }
-        }
-        quiet.pgn()
-    } else {
-        game.pgn()
-    };
+    let quiet = quiet(game);
+    let game = quiet.as_ref().unwrap_or(game);
+    let moves = game.moves().to_vec();
+    let pgn = game.pgn();
     rbc_wire::MatchView {
         id: id.to_owned(),
         tournament: id.starts_with("tour-"),
@@ -38,6 +30,39 @@ pub(super) fn match_payload(id: &str, game: &Match) -> rbc_wire::MatchView {
 /// once it is over.
 pub(super) fn sealed(game: &Match) -> bool {
     game.config().competitive && game.result().is_none()
+}
+
+/// The game without its ply comments while they are sealed, else `None`.
+fn quiet(game: &Match) -> Option<Match> {
+    sealed(game).then(|| {
+        let mut quiet = game.clone();
+        for mv in game.moves() {
+            if mv.comment.is_some() {
+                quiet.annotate_ply(mv.ply, "");
+            }
+        }
+        quiet
+    })
+}
+
+/// A stored match as anyone outside the game may read it: while its
+/// reasoning is sealed, its PGN and state carry none.
+pub(crate) fn sealed_row(mut row: rbc_db::AiMatch) -> rbc_db::AiMatch {
+    let readable = stored_game(&row);
+    match readable.as_ref().map(quiet) {
+        Ok(Some(quiet)) => {
+            row.pgn = quiet.pgn();
+            row.state_json = serde_json::to_string(&quiet.snapshot()).unwrap_or_default();
+        }
+        Ok(None) => {}
+        // A row that does not read as a game goes by its columns.
+        Err(_) if row.result_json.is_none() && row.config.as_ref().is_none_or(|c| c.competitive) => {
+            row.pgn.clear();
+            row.state_json.clear();
+        }
+        Err(_) => {}
+    }
+    row
 }
 
 pub async fn create_match(
@@ -292,5 +317,6 @@ pub(super) async fn save_match_after(
 pub async fn list_matches(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<rbc_db::AiMatch>>, ApiError> {
-    Ok(Json(state.with_db(|db| db.ai_matches(50)).await?))
+    let rows = state.with_db(|db| db.ai_matches(50)).await?;
+    Ok(Json(rows.into_iter().map(sealed_row).collect()))
 }
