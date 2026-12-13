@@ -37,9 +37,13 @@ withBrowser(async ({ command, evaluate, click, setField, destination, view, open
       body: JSON.stringify({name: "Walk repertoire", color: "white"})}).then(r => r.json());
     const cards = await fetch("/api/repertoires/" + rep.id + "/import", {method: "POST", headers: {"content-type": "application/json"},
       body: JSON.stringify({pgn: '[Result "*"]\\n\\n1. e4 e5 2. Nf3 *'})});
-    return {game: game.imported?.[0], rep: rep.id, cards: cards.ok};
+    // Practice names the configured engines; only the name is shown, so the
+    // path need not exist and the suite needs no Stockfish.
+    const engines = await fetch("/api/settings", {method: "PUT", headers: {"content-type": "application/json"},
+      body: JSON.stringify({engines: [{name: "Walk engine", path: "/rbc-walk-missing-engine", options: {}}]})});
+    return {game: game.imported?.[0], rep: rep.id, cards: cards.ok, engines: engines.ok};
   })()`);
-  assert.ok(seeded.game && seeded.rep && seeded.cards, "fixtures not created: " + JSON.stringify(seeded));
+  assert.ok(seeded.game && seeded.rep && seeded.cards && seeded.engines, "fixtures not created: " + JSON.stringify(seeded));
   await command("Page.reload");
   await view("home");
 
@@ -56,7 +60,7 @@ withBrowser(async ({ command, evaluate, click, setField, destination, view, open
     await setField(profileSelect, player, "change");
     await reads(".profile-card", ["1G · 0T · 0P", "de puntuación · 1 partida", "con blancas", "sin terminar"], ["score", "as White", "unfinished"]);
 
-    // Practice: Guess the move, then the engine match's counter.
+    // Practice: Guess the move, Spar's colour choice, then the engine match.
     await open("train", "practice");
     await clickNth(".practice-modes button", 0);
     await waitFor(() => evaluate(`!!document.querySelector('.practice-row select option[value="${seeded.game}"]')`), "the fixture game is not offered");
@@ -64,14 +68,17 @@ withBrowser(async ({ command, evaluate, click, setField, destination, view, open
     await setField(".practice-row select", String(seeded.game), "change");
     await clickNth(".practice-row button", 0);
     await reads(".practice .engine-body", ["Jugada 1 / 7", "0 acertadas · 0 falladas"], ["Move ", "correct", "missed"]);
+    await clickNth(".practice-modes button", 1);
+    await reads(".practice-row select", ["Jugar con blancas", "Jugar con negras"], ["Play White", "Play Black"]);
     await clickNth(".practice-modes button", 2);
     await reads(".practice .engine-body .muted", ["0 jugadas"], ["moves"]);
-    if (await evaluate('!!document.querySelector(".practice-row select option")')) {
-      await reads(".practice-row", ["Blancas: ", "Negras: "], ["White: ", "Black: "]);
-    }
+    await reads(".practice-row", ["Blancas: Walk engine", "Negras: Walk engine"], ["White: ", "Black: "]);
 
-    // Openings: the repertoire row, the colour choice and a training card.
+    // Openings: the explorer's column heads, then the repertoire row, the
+    // colour choice and a training card.
     await open("train", "openings");
+    await clickNth(".opening-shell .panel-head .chip", 0);
+    await reads(".opening-shell .table.open .row.head", ["Blancas", "Negras"], ["White", "Black"]);
     await clickNth(".opening-shell .panel-head .chip", 1);
     await reads(".rep-list", ["Blancas", "tarjetas", "pendientes"], ["cards", "due", "white"]);
     await reads('.opening-shell select:has(option[value="white"])', ["Blancas", "Negras"], ["White", "Black"]);
