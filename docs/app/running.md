@@ -183,7 +183,8 @@ adjust how many replies it generates and how much they vary. Turn off
 For Assistant chat, select **KnightLM (LAMU)** in the composer and send a
 message. RBC uses the local LAMU service if it is healthy. Otherwise it
 starts `lamu serve` on loopback, and LAMU loads the registered model when the
-request arrives. Set `RBC_LAMU_BIN` if `lamu` is outside the app's `PATH`, and
+request arrives. A LAMU that RBC started is asked to stop when RBC exits, so
+it can stop its model backends and free their GPU memory. Set `RBC_LAMU_BIN` if `lamu` is outside the app's `PATH`, and
 `RBC_LAMU_PORT` to override the default LAMU port of `8020`. KnightLM
 uses text replies in the Assistant. Other model IDs use the endpoint from
 **Settings**. Model discovery in Play reads the runtime's catalog.

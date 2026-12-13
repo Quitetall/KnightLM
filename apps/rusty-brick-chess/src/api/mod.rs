@@ -59,7 +59,7 @@ pub struct AppState {
     pub data_dir: std::path::PathBuf,
     pub engine_path: Option<String>,
     pub model_url: Option<String>,
-    pub lamu_child: Arc<tokio::sync::Mutex<Option<tokio::process::Child>>>,
+    pub lamu_child: Arc<tokio::sync::Mutex<Option<crate::lamu_runtime::Lamu>>>,
     pub tournament_actions: Arc<tokio::sync::Mutex<()>>,
     /// The tournaments the server is playing on its own.
     pub tournament_runs: crate::domain_api::TournamentRuns,

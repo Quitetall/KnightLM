@@ -1946,6 +1946,7 @@ dependencies = [
  "image",
  "knightlm-core",
  "knightlm-engine",
+ "libc",
  "parquet",
  "rbc-ai",
  "rbc-context",
