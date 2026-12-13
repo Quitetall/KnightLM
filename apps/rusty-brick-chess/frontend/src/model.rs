@@ -23,6 +23,24 @@ pub const VARIANTS: [(&str, &str); 9] = [
     ("horde", "Horde"),
 ];
 
+/// A variant's name in the person's language; a value no picker lists is
+/// shown as it is.
+pub fn variant_label<'a>(lang: &str, value: &'a str) -> &'a str {
+    let key = match value {
+        "standard" => "variant.standard",
+        "chess960" => "variant.chess960",
+        "atomic" => "variant.atomic",
+        "antichess" => "variant.antichess",
+        "kingofthehill" => "variant.kingofthehill",
+        "3check" => "variant.3check",
+        "crazyhouse" => "variant.crazyhouse",
+        "racingkings" => "variant.racingkings",
+        "horde" => "variant.horde",
+        _ => return value,
+    };
+    crate::i18n::t(lang, key)
+}
+
 /// Whether White is to move at `fen`; a FEN without a side field counts as
 /// White's move.
 pub fn white_to_move(fen: &str) -> bool {
@@ -1243,6 +1261,15 @@ mod tests {
         let fresh: serde_json::Value =
             serde_json::from_str(&with_moves("", &["e4".into()])).unwrap();
         assert_eq!(fresh, serde_json::json!({"moves": ["e4"]}));
+    }
+
+    #[test]
+    fn every_listed_variant_has_a_name_in_both_languages() {
+        for (value, english) in VARIANTS {
+            assert_eq!(variant_label("en", value), english);
+            assert!(!variant_label("es", value).is_empty());
+        }
+        assert_eq!(variant_label("es", "fischerandom"), "fischerandom");
     }
 
     #[test]
