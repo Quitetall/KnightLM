@@ -200,6 +200,7 @@ async fn the_tournament_answers_read_as_the_frontend_reads_them() {
     let stepped: rbc_wire::TournamentStep =
         serde_json::from_value(step(&state, &id).await).unwrap();
     assert_eq!(stepped.started.len(), 1);
+    assert_eq!(stepped.tournament.status, "Paused");
     let Json(list) = domain_api::list_tournaments(State(state.clone()))
         .await
         .unwrap();
@@ -523,6 +524,42 @@ async fn the_budget_pauses_at_its_cap_and_refuses_another_run() {
     let stepped = step(&state, &id).await;
     assert!(stepped["started"].as_array().unwrap().is_empty());
     assert_eq!(stepped["errors"][0], "the token budget is spent");
+
+    // Raising the cap lets it go on; clearing it lets it finish.
+    let budget = format!("/api/ai/tournaments/{id}/budget");
+    let (status, _) = common::call(&state, "PUT", &budget, Some(json!({"max_tokens": 0}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, raised) =
+        common::call(&state, "PUT", &budget, Some(json!({"max_tokens": 1000}))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(raised["budget"]["max_tokens"], 1000);
+    let (status, cleared) = common::call(&state, "PUT", &budget, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cleared["budget"]["max_tokens"], Value::Null);
+    act(&state, &id, "resume").await.unwrap();
+    let done = reaches(&state, &id, "Finished").await;
+    assert_eq!(done["tournament"]["budget"]["spent_tokens"], 2 * 4 * 44);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn step_lets_go_of_the_tournament_lock_while_a_model_thinks() {
+    let (state, delay) = with_fake(state()).await;
+    let id = round_robin(&state, "Ann", "Bob", None).await;
+    let other = round_robin(&state, "Cy", "Di", None).await;
+    step(&state, &id).await;
+    delay.store(1500, Ordering::Relaxed);
+    let stepping = tokio::spawn({
+        let (state, id) = (state.clone(), id.clone());
+        async move { step(&state, &id).await }
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let paused = tokio::time::timeout(Duration::from_millis(700), act(&state, &other, "pause"))
+        .await
+        .expect("another tournament's Pause waits for no model");
+    assert_eq!(paused.unwrap()["status"], "paused");
+    let stepped = stepping.await.unwrap();
+    assert_eq!(stepped["advanced"], 1, "{stepped}");
+    assert_eq!(plies(&state, &format!("{id}-r1-b1")), 1);
 }
 
 #[tokio::test]

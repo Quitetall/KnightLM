@@ -5,7 +5,7 @@ use super::*;
 use rbc_ai::play::{ModelPly, PROVIDER_FAILURE, WatchSeats};
 use rbc_ai::provider::Cancellation;
 use rbc_ai::tournament::{Entrant, Outcome, Pairing, Running, SeatRef, Status};
-use rbc_wire::{CreateTournament, StartedGame, TournamentMatch};
+use rbc_wire::{CreateTournament, StartedGame, TokenCap, TournamentMatch};
 
 // --- leaderboard and metrics ----------------------------------------------
 
@@ -510,9 +510,11 @@ struct Report {
 }
 
 /// One manual advance: the next games start, and each one already started
-/// plays one ply.
+/// plays one ply. `lock`, the tournament lock, is let go while the models
+/// think, so a slow model holds up no run, Pause or database switch.
 async fn step(
     state: &AppState,
+    lock: tokio::sync::MutexGuard<'_, ()>,
     running: &mut Running,
     report: &mut Report,
 ) -> Result<(), ApiError> {
@@ -523,11 +525,13 @@ async fn step(
         report.errors.push("the token budget is spent".into());
         return Ok(());
     }
+    let path = state.with_db(|db| Ok(db.path())).await?;
     let batch = running.next_batch();
     // Persist the round before inserting any match. A retry uses the same
     // round and board IDs even if only some inserts succeeded.
     save_tournament(state, running).await?;
     let mut ended = Vec::new();
+    let mut moving = Vec::new();
     for (pairing, match_id) in batch_games(running, &batch) {
         let Some(row) = open_match(state, running, &match_id, &pairing).await? else {
             report.started.push(StartedGame {
@@ -538,41 +542,65 @@ async fn step(
             continue;
         };
         let game = stored_game(&row)?;
-        if let Some(result) = game.result() {
-            ended.push(Ended {
+        match game.result() {
+            Some(result) => ended.push(Ended {
                 outcome: Some(result.score),
                 pairing,
                 tokens: 0,
-            });
-            continue;
+            }),
+            None => moving.push((pairing, match_id, row.state_json, game)),
         }
+    }
+    drop(lock);
+    let mut moved = Vec::new();
+    for (pairing, match_id, read, game) in moving {
         let ply = match seats_of(state, &game).await {
             Ok(seats) => play_ply(Arc::new(seats), game, Cancellation::new()).await,
             Err(error) => Err(error),
         };
-        let (game, ply) = match ply {
-            Ok(played) => played,
-            Err(error) => {
-                let message = said(error);
-                report
-                    .errors
-                    .push(format!("{} vs {}: {message}", pairing.white, pairing.black));
-                continue;
-            }
-        };
-        save_match_after(state, &match_id, &row.state_json, &game).await?;
-        report.advanced += 1;
-        if let Some(failure) = ply.failure {
-            report.errors.push(format!(
+        match ply {
+            Ok((game, ply)) => moved.push((pairing, match_id, read, game, ply)),
+            Err(error) => report.errors.push(format!(
                 "{} vs {}: {}",
-                pairing.white, pairing.black, failure.message
-            ));
+                pairing.white,
+                pairing.black,
+                said(error)
+            )),
         }
-        ended.push(Ended {
-            outcome: game.result().map(|result| result.score),
-            pairing,
-            tokens: ply.tokens,
-        });
+    }
+    let _action = state.tournament_actions.lock().await;
+    if !same_database(state, &path).await? {
+        report
+            .errors
+            .push("another database was opened, so the step was not saved".into());
+        return Ok(());
+    }
+    for (pairing, match_id, read, game, ply) in moved {
+        let versus = format!("{} vs {}", pairing.white, pairing.black);
+        match save_match_after(state, &match_id, &read, &game).await {
+            Ok(()) => {
+                report.advanced += 1;
+                if let Some(failure) = ply.failure {
+                    report.errors.push(format!("{versus}: {}", failure.message));
+                }
+                ended.push(Ended {
+                    outcome: game.result().map(|result| result.score),
+                    pairing,
+                    tokens: ply.tokens,
+                });
+            }
+            // A run or another step moved this game meanwhile; the provider
+            // still spent the tokens.
+            Err(ApiError::Conflict(message)) => {
+                report.errors.push(format!("{versus}: {message}"));
+                ended.push(Ended {
+                    outcome: None,
+                    pairing,
+                    tokens: ply.tokens,
+                });
+            }
+            Err(error) => return Err(error),
+        }
     }
     let id = running.id.clone();
     report.completed = state.with_db(move |db| record(db, &id, &ended)).await?;
@@ -585,7 +613,7 @@ pub async fn tournament_action(
     State(state): State<AppState>,
     Path((id, action)): Path<(String, String)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let _action = state.tournament_actions.lock().await;
+    let lock = state.tournament_actions.lock().await;
     let mut running = load_tournament(&state, &id).await?;
     let mut report = Report::default();
     match action.as_str() {
@@ -612,7 +640,7 @@ pub async fn tournament_action(
                     "the tournament is running; pause it to step it".into(),
                 ));
             }
-            step(&state, &mut running, &mut report).await?;
+            step(&state, lock, &mut running, &mut report).await?;
         }
         other => return Err(ApiError::BadRequest(format!("unknown action {other}"))),
     }
@@ -625,6 +653,26 @@ pub async fn tournament_action(
         "errors": report.errors,
         "tournament": running,
     })))
+}
+
+/// `PUT /api/ai/tournaments/{id}/budget` — set, raise or clear the token cap,
+/// so a tournament paused at its cap can go on. A running tournament stops
+/// starting games once it is past a lowered cap.
+pub async fn set_token_cap(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<TokenCap>,
+) -> Result<Json<Running>, ApiError> {
+    if body.max_tokens == Some(0) {
+        return Err(ApiError::BadRequest(
+            "a token cap must be more than zero".into(),
+        ));
+    }
+    let _action = state.tournament_actions.lock().await;
+    let mut running = load_tournament(&state, &id).await?;
+    running.budget.max_tokens = body.max_tokens;
+    save_tournament(&state, &running).await?;
+    Ok(Json(shown(&state, running)))
 }
 
 // --- the runner ------------------------------------------------------------

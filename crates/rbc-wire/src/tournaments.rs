@@ -28,6 +28,14 @@ pub struct CreateTournament {
     pub max_tokens: Option<u64>,
 }
 
+/// `PUT /api/ai/tournaments/{id}/budget`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TokenCap {
+    /// The tokens the tournament may spend before it pauses; absent is no cap.
+    #[serde(default)]
+    pub max_tokens: Option<u64>,
+}
+
 /// One projected standing.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StandingRow {
@@ -135,6 +143,8 @@ pub struct TournamentStep {
     pub advanced: u64,
     pub completed: u64,
     pub errors: Vec<String>,
+    /// The tournament after the action.
+    pub tournament: ScheduledTournament,
 }
 
 /// One leaderboard row (`GET /api/ai/ratings`).

@@ -216,8 +216,8 @@ Engines, Tournaments, Assistant, Compare and Stats. A few things that are easy t
   rounds, games at once and a token cap. **Run** plays it on the server, with the window closed
   too; **Pause** stops it at the next move, and **Step** then plays one move per game by hand.
   A model that gives no legal move loses its game; one whose provider fails forfeits it, and that
-  game is not rated. The tournament pauses when it reaches its token cap, and after a restart it
-  comes back paused. Each pairing opens its game in Play.
+  game is not rated. The tournament pauses when it reaches its token cap; raise or clear the cap
+  beside the token count and Run goes on. After a restart it comes back paused. Each pairing opens its game in Play.
 - **Leaderboard.** When a round ends its games are rated (Glicko-2). The leaderboard shows rating,
   RD, the change of the last period, games, legal-move rate, retried moves, errors, latency and
   time, lists models that played without a rating, exports CSV or JSON, and **Recompute ratings**
