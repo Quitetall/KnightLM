@@ -109,7 +109,7 @@ MSVC build and PowerShell launch still need verification on a Windows host.
 
 ```bash
 cd apps/rusty-brick-chess
-frontend/deploy.sh                 # cargo leptos build, then copy into public/
+frontend/deploy.sh                 # cargo leptos build --release, then copy into public/
 cargo build --release --locked
 ./target/release/rusty-brick-chess --open
 ```

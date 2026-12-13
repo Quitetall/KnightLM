@@ -39,5 +39,10 @@ any_spawner = "0.3"
 [profile.dev]
 opt-level = 1
 
+# deploy.sh ships this profile. Size wins: every launch downloads and compiles
+# the wasm, while search and analysis run on the server.
 [profile.release]
-opt-level = 2
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

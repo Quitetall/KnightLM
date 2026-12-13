@@ -339,7 +339,8 @@ and accuracy.
 Build and deploy:
 
 ```bash
-cd frontend && ./deploy.sh
+cd frontend && ./deploy.sh                       # size-optimized release build, as shipped
+cd frontend && RBC_FRONTEND_DEV=1 ./deploy.sh    # faster unoptimized build while iterating
 ```
 
 The server serves `frontend/public` at `/`.
