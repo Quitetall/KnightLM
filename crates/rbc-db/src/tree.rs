@@ -638,12 +638,13 @@ mod tests {
                 (
                     refused(db.import_pgn(&deep, None).unwrap_err()),
                     refused(db.update_pgn_tree(id, &deep).unwrap_err()),
+                    refused(db.import_pgn_lenient(&deep, None).unwrap_err()),
                 )
             })
             .unwrap()
             .join()
             .unwrap();
-        for refusal in [refusals.0, refusals.1] {
+        for refusal in [refusals.0, refusals.1, refusals.2] {
             assert!(
                 matches!(&refusal, Refusal::Invalid(why) if why.contains("nested")),
                 "{refusal:?}"
