@@ -3,6 +3,7 @@ use rbc_wire::{
     AnalyzeBody, AnalyzeReply, CloudQuery, EngineAnalysis, EngineLine, Engines, GameOver,
     OpeningQuery, ReportQuery,
 };
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What the engines say about a position.
 pub async fn analyze(
@@ -197,8 +198,19 @@ fn wire_line(line: knightlm_engine::Analysis) -> EngineLine {
     }
 }
 
+/// Set when the request it belongs to is dropped, as it is when the client
+/// leaves, so the engine work it started stops and frees its slot.
+struct Abandoned(Arc<AtomicBool>);
+
+impl Drop for Abandoned {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 /// Replay a stored game, evaluate every position with Stockfish, and classify
-/// the moves with Lichess labels + clean-room Expected Points V2.
+/// the moves with Lichess labels + clean-room Expected Points V2. A review kept
+/// at the same depth is answered as it is: editing the moves deletes it.
 pub async fn game_report(
     State(state): State<AppState>,
     Path(id): Path<i64>,
@@ -211,8 +223,25 @@ pub async fn game_report(
     let settings = effective(&state).await?;
     let variant = rbc_db::normalize_variant(game.variant.as_deref());
     let depth = q.depth.unwrap_or(settings.depth).clamp(1, 20);
+    let plies = game.moves.split_whitespace().count();
+    let stored = state
+        .with_db(move |db| db.stored_review(id, depth, plies))
+        .await?
+        .and_then(|json| serde_json::from_str::<brick_chess_analysis::GameReport>(&json).ok())
+        .filter(|report| {
+            report
+                .moves
+                .iter()
+                .map(|played| played.san.as_str())
+                .eq(game.moves.split_whitespace())
+        });
+    if let Some(report) = stored {
+        return Ok(Json(ReportResponse { report }));
+    }
     let (path, options) = engine_for(&settings, &game.fen, &variant, None)?;
     let (start, moves) = (game.fen.clone(), game.moves.clone());
+    let abandoned = Abandoned(Arc::new(AtomicBool::new(false)));
+    let left = abandoned.0.clone();
     let (report, eval_rows) = engine_task(move || {
         let variant_type = knightlm_core::state::variant_for_name(&variant);
         let mode = if variant_type == shakmaty::variant::Variant::Chess {
@@ -238,6 +267,7 @@ pub async fn game_report(
         let mut engine = knightlm_engine::Engine::spawn_with(&path, 120, options)?;
         let mut evals = Vec::with_capacity(fens.len());
         for f in &fens {
+            anyhow::ensure!(!left.load(Ordering::Relaxed), "the review was left");
             let terminal = knightlm_core::state::parse_variant_fen(f, variant_type, mode)
                 .ok()
                 .filter(|(pos, _)| pos.legal_moves().is_empty())
@@ -295,6 +325,7 @@ pub async fn game_report(
         ))
     })
     .await?;
+    drop(abandoned);
     let report_json = serde_json::to_string(&report)?;
     let kept = state
         .with_db(move |db| db.save_report_if(&game, depth, &eval_rows, &report_json))
