@@ -95,8 +95,8 @@ impl AppState {
         }
     }
 
-    /// Database work, on the blocking pool: a call can wait on the one
-    /// connection behind an import or a migration, and an async worker must not.
+    /// Database work, on the blocking pool: a call can wait on the writer
+    /// behind an import or a migration, and an async worker must not.
     pub(crate) async fn with_db<T: Send + 'static>(
         &self,
         work: impl FnOnce(&Db) -> anyhow::Result<T> + Send + 'static,
@@ -106,8 +106,8 @@ impl AppState {
     }
 }
 
-/// Run `work` on the blocking pool. The database is one connection behind a
-/// mutex, and a keyring lookup can wait on a person: either would otherwise
+/// Run `work` on the blocking pool. A database write waits for the one writer,
+/// and a keyring lookup can wait on a person: either would otherwise
 /// hold an async worker, and every request queued behind it, while it waits.
 ///
 /// Work that panicked answers "internal error": the panic hook has printed its

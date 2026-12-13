@@ -90,7 +90,7 @@ impl Db {
         } else {
             format!("WHERE {}", filters.join(" AND "))
         };
-        let conn = self.conn();
+        let conn = self.read();
         let total: i64 = conn.query_row(
             &format!("SELECT COUNT(*) FROM games {where_sql}"),
             params_from_iter(args.clone()),
@@ -121,7 +121,7 @@ impl Db {
     }
 
     pub fn get(&self, id: i64) -> Result<Option<Game>> {
-        let conn = self.conn();
+        let conn = self.read();
         get_game(&conn, id)
     }
 
@@ -133,7 +133,7 @@ impl Db {
             return Ok(PlayerRecord::default());
         }
         let marks = vec!["?"; names.len()].join(",");
-        let conn = self.conn();
+        let conn = self.read();
         Ok(conn.query_row(
             &format!(
                 "SELECT COUNT(*),
@@ -168,7 +168,7 @@ impl Db {
     }
 
     pub fn count(&self) -> Result<i64> {
-        let conn = self.conn();
+        let conn = self.read();
         Ok(conn.query_row("SELECT COUNT(*) FROM games", [], |row| row.get(0))?)
     }
 

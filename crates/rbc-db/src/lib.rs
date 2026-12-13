@@ -55,8 +55,8 @@ pub use studies::{NewBoard, NewChapter, NewStudy};
 pub use study_pgn::study_board_from_pgn;
 
 use anyhow::{Context, Result};
-use rusqlite::{Connection, TransactionBehavior};
-use std::sync::{Arc, Mutex, MutexGuard};
+use rusqlite::{Connection, OpenFlags, TransactionBehavior};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use migrate::{migrate, stored_version};
 use puzzles::seed_puzzles;
@@ -222,9 +222,63 @@ CREATE TABLE IF NOT EXISTS explorer_cache (
 );
 "#;
 
+/// Connections that only read, beside the one that writes. More would rarely
+/// be busy at once in a local app.
+const READERS: usize = 3;
+
 #[derive(Clone)]
 pub struct Db {
+    // Declared before `conn` so they close first: the last connection to close
+    // checkpoints the write-ahead log and deletes it, and a read-only one cannot.
+    readers: Arc<Mutex<Readers>>,
     conn: Arc<Mutex<Connection>>,
+}
+
+/// The idle read-only connections. `generation` changes when `switch_to` replaces
+/// them, so one checked out before is dropped instead of coming back.
+struct Readers {
+    generation: u64,
+    idle: Vec<Connection>,
+}
+
+/// A connection for reading: one of the readers, or the writer when none is
+/// free (a database in memory or not in WAL mode has none).
+pub(crate) enum Reader<'a> {
+    Pooled {
+        db: &'a Db,
+        generation: u64,
+        conn: Option<Connection>,
+    },
+    Writer(MutexGuard<'a, Connection>),
+}
+
+impl std::ops::Deref for Reader<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        match self {
+            Reader::Pooled { conn, .. } => conn.as_ref().unwrap_or_else(|| unreachable!()),
+            Reader::Writer(conn) => conn,
+        }
+    }
+}
+
+impl Drop for Reader<'_> {
+    fn drop(&mut self) {
+        if let Reader::Pooled {
+            db,
+            generation,
+            conn,
+        } = self
+        {
+            let mut readers = db.readers();
+            if readers.generation == *generation
+                && let Some(conn) = conn.take()
+            {
+                readers.idle.push(conn);
+            }
+        }
+    }
 }
 
 impl Db {
@@ -235,6 +289,17 @@ impl Db {
     fn open_file(path: &std::path::Path) -> Result<Self> {
         let mut conn =
             Connection::open(path).with_context(|| format!("open {}", path.display()))?;
+        // Readers then never wait for the writer, nor it for them, and a commit
+        // appends to the log instead of writing a journal and syncing three times.
+        // A file system that cannot share memory keeps the mode it had.
+        let wal = conn
+            .pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))
+            .is_ok_and(|mode| mode.eq_ignore_ascii_case("wal"));
+        if wal {
+            // In WAL mode this cannot corrupt the file; a power cut can lose the
+            // last commits, which FULL would have kept.
+            conn.pragma_update(None, "synchronous", "NORMAL")?;
+        }
         // Another process may be writing the same file. SQLite waits for it when a
         // transaction starts by writing, but not when one that has read goes on to
         // write: that fails at once. So every transaction takes the write lock first.
@@ -242,7 +307,25 @@ impl Db {
         conn.execute_batch(SCHEMA).context("create schema")?;
         migrate(&conn)?;
         seed_puzzles(&mut conn)?;
+        // Without WAL a reader's lock would hold up every commit until it ends.
+        let idle = if wal {
+            (0..READERS)
+                .map(|_| {
+                    Connection::open_with_flags(
+                        path,
+                        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+                    )
+                    .with_context(|| format!("open {} to read", path.display()))
+                })
+                .collect::<Result<_>>()?
+        } else {
+            Vec::new()
+        };
         Ok(Self {
+            readers: Arc::new(Mutex::new(Readers {
+                generation: 0,
+                idle,
+            })),
             conn: Arc::new(Mutex::new(conn)),
         })
     }
@@ -269,6 +352,29 @@ impl Db {
             self.conn.clear_poison();
             conn
         })
+    }
+
+    /// A connection for work that only reads, so a long read does not hold up
+    /// the writer or other readers. Each statement sees what was committed when
+    /// it started; a bulk load's open transaction is not visible.
+    pub(crate) fn read(&self) -> Reader<'_> {
+        let mut readers = self.readers();
+        match readers.idle.pop() {
+            Some(conn) => Reader::Pooled {
+                db: self,
+                generation: readers.generation,
+                conn: Some(conn),
+            },
+            None => {
+                drop(readers);
+                Reader::Writer(self.conn())
+            }
+        }
+    }
+
+    /// The pool holds only idle connections, so a panic elsewhere leaves it sound.
+    fn readers(&self) -> MutexGuard<'_, Readers> {
+        self.readers.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Run `work` as one transaction under the lock, committed if it succeeds
@@ -301,7 +407,11 @@ impl Db {
     /// leaves the handle where it was.
     pub fn switch_to(&self, path: &std::path::Path) -> Result<()> {
         let ready = Self::open_file(path)?;
-        std::mem::swap(&mut *self.conn(), &mut *ready.conn());
+        let mut conn = self.conn();
+        std::mem::swap(&mut *conn, &mut *ready.conn());
+        let mut readers = self.readers();
+        std::mem::swap(&mut readers.idle, &mut ready.readers().idle);
+        readers.generation += 1;
         Ok(())
     }
 
@@ -314,5 +424,102 @@ impl Db {
     #[doc(hidden)]
     pub fn connection_for_test(&self) -> MutexGuard<'_, Connection> {
         self.conn()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("rbc-db-lib-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn db(&self, file: &str) -> Db {
+            Db::open(self.0.join(file).to_str().unwrap()).unwrap()
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    const GAME: &str = "[White \"A\"]\n[Black \"B\"]\n[Result \"1-0\"]\n\n1. e4 e5 1-0\n";
+
+    #[test]
+    fn a_file_is_written_ahead_and_read_beside_the_writer() {
+        let scratch = Scratch::new("wal");
+        let db = scratch.db("a.db");
+        let mode: String = db
+            .connection_for_test()
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode, "wal");
+        assert!(matches!(db.read(), Reader::Pooled { .. }));
+        assert!(matches!(
+            Db::open_memory().unwrap().read(),
+            Reader::Writer(_)
+        ));
+    }
+
+    #[test]
+    fn a_write_does_not_wait_for_a_read_in_progress() {
+        let scratch = Scratch::new("concurrent");
+        let db = scratch.db("a.db");
+        db.import_pgn(&GAME.repeat(3), None).unwrap();
+        let reader = db.read();
+        let mut stmt = reader.prepare("SELECT id FROM games").unwrap();
+        let mut rows = stmt.query([]).unwrap();
+        assert!(rows.next().unwrap().is_some());
+
+        let (done, finished) = std::sync::mpsc::channel();
+        let writer = db.clone();
+        std::thread::spawn(move || {
+            writer.set_setting("k", "v").unwrap();
+            let _ = done.send(writer.setting("k").unwrap());
+        });
+        let seen = finished.recv_timeout(Duration::from_secs(10));
+        assert_eq!(seen.unwrap().as_deref(), Some("v"));
+        assert!(rows.next().unwrap().is_some());
+    }
+
+    #[test]
+    fn a_read_sees_the_write_before_it_and_follows_a_switch() {
+        let scratch = Scratch::new("switch");
+        let db = scratch.db("a.db");
+        let clone = db.clone();
+        db.import_pgn(GAME, None).unwrap();
+        assert_eq!(clone.count().unwrap(), 1);
+        let held = clone.read();
+        db.switch_to(&scratch.0.join("b.db")).unwrap();
+        assert_eq!(db.count().unwrap(), 0);
+        assert_eq!(clone.count().unwrap(), 0);
+        drop(held);
+        for _ in 0..=READERS {
+            assert_eq!(clone.count().unwrap(), 0);
+        }
+        assert_eq!(db.readers().idle.len(), READERS);
+    }
+
+    #[test]
+    fn closing_the_database_leaves_no_log_behind() {
+        let scratch = Scratch::new("close");
+        let db = scratch.db("a.db");
+        db.import_pgn(GAME, None).unwrap();
+        assert_eq!(db.count().unwrap(), 1);
+        drop(db);
+        assert!(!scratch.0.join("a.db-wal").exists());
+        assert_eq!(scratch.db("a.db").count().unwrap(), 1);
     }
 }
