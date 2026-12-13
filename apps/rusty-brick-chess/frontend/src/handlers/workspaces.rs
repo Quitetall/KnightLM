@@ -469,10 +469,15 @@ fn leave_board(s: AppState, key: u32, message: String) {
     s.shell.boards_msg.set(message);
 }
 
-/// Writes the active tab's line to its open board, if it has moved on from
-/// what the board stores. Run whenever the line changes.
+/// Keeps the active tab's line in the tab, and writes it to the tab's open
+/// board if it has moved on from what the board stores. Run whenever the
+/// line changes.
 pub(crate) fn save_board_line(s: AppState) -> impl Fn() + Copy + 'static {
-    move || save_line(s, s.shell.active_ws.get_untracked())
+    let save_workspace = save_workspace(s);
+    move || {
+        save_workspace();
+        save_line(s, s.shell.active_ws.get_untracked());
+    }
 }
 
 fn save_line(s: AppState, key: u32) {
