@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::ai_api;
 use crate::api;
 use crate::i18n;
-use crate::model::BoardRef;
+use crate::model::{BoardRef, variant_label};
 use crate::views::AppState;
 use crate::views::AssistantState;
 use crate::views::SettingsState;
@@ -401,6 +401,9 @@ fn chip(
         (false, false) => "board-chip",
     };
     let mut label = format!("{}  r{}", board.title, board.revision);
+    if board.variant != "standard" {
+        label.push_str(&format!(" · {}", variant_label(lang, &board.variant)));
+    }
     if board.locked() {
         label.push_str(&format!(" · {}", i18n::t(lang, "boards.chip_locked")));
     }
