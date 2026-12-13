@@ -14,6 +14,8 @@ use super::seats::*;
 use super::setup::Setup;
 use crate::ai_api::{self, MatchAction};
 use crate::api as db_api;
+use crate::i18n;
+use crate::sound::{self, SoundEvent};
 use crate::views::AppState;
 
 /// The game on the board, and everything that changes it. Which game is on
@@ -65,6 +67,10 @@ pub(super) struct Play {
     /// The game this page last showed in progress. Only a game seen to finish
     /// here is saved by itself; reopening an old one does not import it again.
     live: RwSignal<Option<String>>,
+    /// The game whose end this page sounded, so it sounds once.
+    ended: RwSignal<Option<String>>,
+    /// The clocks (game, side) whose running low this page sounded.
+    low_sounded: RwSignal<Vec<(String, Side)>>,
     /// Wall-clock time, refreshed while a timed game runs.
     pub(super) now: RwSignal<i64>,
     /// The game and ply a timeout was reported for, and the time (ms) before
@@ -84,7 +90,7 @@ impl Play {
             alive,
             language: ctx.settings.language,
             setup: Setup::load(),
-            models: Models::new(tasks),
+            models: Models::new(tasks, ctx.settings.language),
             selected: selected.read_only(),
             set_selected: selected.write_only(),
             detail,
@@ -109,9 +115,17 @@ impl Play {
             saved_id: RwSignal::new(None),
             saving: RwSignal::new(false),
             live: RwSignal::new(None),
+            ended: RwSignal::new(None),
+            low_sounded: RwSignal::new(Vec::new()),
             now: RwSignal::new(now_ms()),
             flagged: RwSignal::new(None),
         }
+    }
+
+    /// Show a failure in words, in the page's language.
+    fn fail(self, error: &str) {
+        self.message
+            .set(plain(&self.language.get_untracked(), error));
     }
 
     pub(super) fn id(self) -> Option<String> {
@@ -151,7 +165,7 @@ impl Play {
                 Ok(value) => self.show(&id, value),
                 Err(error) => {
                     if self.on_board(&id) {
-                        self.message.set(plain(&error));
+                        self.fail(&error);
                     }
                 }
             }
@@ -246,7 +260,7 @@ impl Play {
                 Err(error) => {
                     let bot = matches!(payload.seat(payload.turn),
                         Player::Model { provider, .. } if provider == TEST_BOT_PROVIDER);
-                    self.message.set(plain(&error));
+                    self.fail(&error);
                     self.offer_bot.set(route == "model-move" && !bot);
                     return;
                 }
@@ -284,7 +298,7 @@ impl Play {
                     self.reload_list();
                     self.drive(id).await;
                 }
-                Err(error) => self.message.set(plain(&error)),
+                Err(error) => self.fail(&error),
             }
         });
     }
@@ -295,14 +309,23 @@ impl Play {
             return;
         }
         let opponent = self.setup.opponent.get_untracked();
+        let competitive = self.setup.competitive();
         let you = self.setup.your_side();
         let time = time_for(opponent, self.setup.time.get_untracked());
+        let chess960 = self.setup.chess960();
         self.setup.save();
         match opponent {
-            Opponent::Person => self.create(match_config(opponent, person("Black"), you, time)),
+            Opponent::Person => self.create(match_config(
+                opponent,
+                person("Black"),
+                you,
+                time,
+                false,
+                chess960,
+            )),
             Opponent::Engine => {
                 let seat = engine_seat(self.setup.elo.get_untracked());
-                self.create(match_config(opponent, seat, you, time));
+                self.create(match_config(opponent, seat, you, time, false, chess960));
             }
             Opponent::Ai => {
                 let key = self.setup.ai.get_untracked();
@@ -314,38 +337,44 @@ impl Play {
                     let seat = self.models.seat_for(&key, &default_model, &lang).await;
                     self.busy.set(false);
                     match seat {
-                        Ok(seat) => self.create(match_config(opponent, seat, you, time)),
+                        Ok(seat) => {
+                            self.create(match_config(opponent, seat, you, time, competitive, None))
+                        }
                         Err(error) => {
-                            self.message.set(plain(&error));
+                            self.fail(&error);
                             self.offer_bot.set(key != "bot");
                         }
                     }
                 });
             }
+            Opponent::Watch => self.watch(),
         }
     }
 
-    /// Two models play each other; the game is stepped by hand.
-    pub(super) fn watch(self) {
-        if self.busy.get_untracked() {
-            return;
-        }
-        let key = self.setup.ai.get_untracked();
+    /// Two models play each other, White's and Black's as the setup chose
+    /// them; the game is stepped by hand.
+    fn watch(self) {
+        let (white, black) = (
+            self.setup.watch_white.get_untracked(),
+            self.setup.ai.get_untracked(),
+        );
+        let watch = self.setup.watch_settings();
         let default_model = self.ctx.settings.settings_model.get_untracked();
         let lang = self.language.get_untracked();
         self.busy.set(true);
         self.message.set(String::new());
         self.tasks.spawn(async move {
-            let seat = self.models.seat_for(&key, &default_model, &lang).await;
+            let seats = async {
+                let white = self.models.seat_for(&white, &default_model, &lang).await?;
+                let black = self.models.seat_for(&black, &default_model, &lang).await?;
+                Ok::<_, String>((white, black))
+            }
+            .await;
             // Back to idle first: `create` does nothing while Play is busy.
             self.busy.set(false);
-            match seat {
-                Ok(seat) => {
-                    let mut config = match_config(Opponent::Ai, seat.clone(), Side::White, "none");
-                    config.white = seat;
-                    self.create(config);
-                }
-                Err(error) => self.message.set(plain(&error)),
+            match seats {
+                Ok((white, black)) => self.create(watch_config(white, black, watch)),
+                Err(error) => self.fail(&error),
             }
         });
     }
@@ -379,7 +408,7 @@ impl Play {
                     self.drive(id).await;
                 }
                 Err(error) => {
-                    self.message.set(plain(&error));
+                    self.fail(&error);
                     self.load_detail(id);
                 }
             }
@@ -415,7 +444,7 @@ impl Play {
                 }
                 Err(error) => {
                     if current {
-                        self.message.set(plain(&error));
+                        self.fail(&error);
                     }
                 }
             }
@@ -444,14 +473,17 @@ impl Play {
                 match reply {
                     Ok(taken) => last = Some(taken.view),
                     Err(error) => {
-                        self.message.set(plain(&error));
+                        self.fail(&error);
                         break;
                     }
                 }
             }
             self.busy.set(false);
             match last {
-                Some(next) => self.show(&id, next),
+                Some(next) => {
+                    sound::play(SoundEvent::Confirmation);
+                    self.show(&id, next);
+                }
                 None => self.load_detail(id),
             }
         });
@@ -476,7 +508,8 @@ impl Play {
             })
         });
         let Some(mut config) = config else {
-            self.message.set("This game has no stored setup.".into());
+            self.message
+                .set(i18n::t(&self.language.get_untracked(), "play.no_setup").into());
             return;
         };
         if is_person(&config.white) != is_person(&config.black) {
@@ -502,8 +535,8 @@ impl Play {
     }
 
     /// The panel shows `payload`. A game in progress is marked as seen live;
-    /// one seen live goes to the Library by itself when it ends. Tournament
-    /// games are kept by the tournament.
+    /// one seen live sounds its end once, and goes to the Library by itself.
+    /// Tournament games are kept by the tournament.
     pub(super) fn shown(self, payload: &MatchView) {
         if payload.result.is_none() {
             self.live.set(self.selected.get_untracked());
@@ -511,6 +544,12 @@ impl Play {
         }
         let seen_live = self.live.get_untracked().is_some()
             && self.live.get_untracked() == self.selected.get_untracked();
+        if seen_live && self.ended.get_untracked().as_ref() != Some(&payload.id) {
+            self.ended.set(Some(payload.id.clone()));
+            if let Some(end) = end_sound(payload) {
+                sound::play(end);
+            }
+        }
         if !payload.tournament
             && !payload.moves.is_empty()
             && seen_live
@@ -525,13 +564,13 @@ impl Play {
         let Some(payload) = self.detail.get_untracked() else {
             return;
         };
-        let pgn = named_pgn(&payload);
+        let lang = self.language.get_untracked();
+        let pgn = named_pgn(&lang, &payload);
         let ply = self
             .replay_ply
             .get_untracked()
             .unwrap_or(payload.moves.len());
         let ctx = self.ctx;
-        let lang = self.language.get_untracked();
         // Outlives the view: a write is finished even if the view closes.
         spawn_detached(async move {
             // Saving finishes after you leave Play, so reads here may find the
@@ -548,12 +587,13 @@ impl Play {
                     self.saving.set(false);
                     match imported {
                         Ok(ids) if ids.is_empty() => {
-                            self.message.set("Nothing was saved.".into());
+                            self.message
+                                .set(i18n::t(&lang, "play.nothing_saved").into());
                             return;
                         }
                         Ok(ids) => ids[0],
                         Err(error) => {
-                            self.message.set(plain(&error));
+                            self.fail(&error);
                             return;
                         }
                     }
@@ -570,7 +610,7 @@ impl Play {
                     crate::handlers::open_review(ctx)((id, title));
                 }
                 Ok(game) => crate::handlers::open_game_at(ctx)((game, ply)),
-                Err(error) => self.message.set(plain(&error)),
+                Err(error) => self.fail(&error),
             }
         });
     }
@@ -608,9 +648,28 @@ impl Play {
                         .update(|log| log.push(("assistant".into(), answer.reply)));
                     self.chat_ctx.set(answer.chat);
                 }
-                Err(error) => self.message.set(plain(&error)),
+                Err(error) => self.fail(&error),
             }
         });
+    }
+
+    /// Called as the clocks run: a person's clock that runs low warns once.
+    pub(super) fn check_low_time(self) {
+        let Some(payload) = self.detail.get_untracked() else {
+            return;
+        };
+        let Some(side) = low_clock(&payload, now_ms()) else {
+            return;
+        };
+        let clock = (payload.id, side);
+        if self
+            .low_sounded
+            .with_untracked(|done| done.contains(&clock))
+        {
+            return;
+        }
+        self.low_sounded.update(|done| done.push(clock));
+        sound::play(SoundEvent::LowTime);
     }
 
     /// Called as the clocks run: report a flag once, so the server ends the game.
@@ -664,7 +723,7 @@ impl Play {
                 }
                 Err(error) => {
                     if self.on_board(&id) {
-                        self.message.set(plain(&error));
+                        self.fail(&error);
                     }
                 }
             }

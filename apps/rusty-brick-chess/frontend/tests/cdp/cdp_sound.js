@@ -1,5 +1,5 @@
 // RBCUI-CFG-04. Sound enable, theme, volume, custom upload, failure feedback
-// and move/capture/game-ending playback.
+// and move/capture/game-ending playback; in Play, a loss and a clock running low.
 //
 // The page's real HTMLAudioElement.play is wrapped to record every call and
 // its outcome. A playback counts only if the promise resolves and the media
@@ -8,8 +8,10 @@
 // silent on a shared workstation.
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
+const { playHelpers } = require("./play");
 
-withBrowser(async ({ base, evaluate, click, clickText, setField, destination, view, open, clickSquare }) => {
+withBrowser(async (ctx) => {
+  const { base, evaluate, click, setField, destination, view, open, clickSquare } = ctx;
   {
     await view("home");
     await evaluate(`(() => {
@@ -94,6 +96,44 @@ withBrowser(async ({ base, evaluate, click, clickText, setField, destination, vi
     await loadFen("rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2");
     list = await play("d8", "h4");
     assertAudible(list, /\/sounds\/sfx\/(Checkmate|Victory)\.ogg$/, 0.7);
+
+    // Play: losing sounds like a loss, from the side you played.
+    const playing = playHelpers(ctx);
+    const settled = async pattern => {
+      await waitFor(async () => (await plays()).some(p => pattern.test(p.src)), "no sound matching " + pattern);
+      await waitFor(async () => (await plays()).every(p => p.ok !== null), "play() outcome unknown");
+      await settle();
+      return plays();
+    };
+    await playing.openSetup();
+    await playing.chooseAi("bot");
+    await playing.choose("play-color", "white");
+    await playing.start();
+    await clear();
+    await click(".match-resign");
+    await waitFor(async () => (await playing.text(".result-head")) === "You lost", "resigning did not lose the game");
+    list = await settled(/\/(Defeat|Victory)\.ogg$/);
+    assertAudible(list, /\/sounds\/sfx\/Defeat\.ogg$/, 0.7);
+    assert.ok(!list.some(p => /\/Victory\.ogg$/.test(p.src)), "a loss played Victory: " + JSON.stringify(list));
+
+    // A clock under 20 seconds warns once, then the other clock once when it runs.
+    const lowTimes = async () => (await plays()).filter(p => /\/LowTime\.ogg$/.test(p.src));
+    const timed = await evaluate(`fetch("/api/ai/matches", {method: "POST", headers: {"content-type": "application/json"},
+      body: JSON.stringify({config: {start_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        white: {kind: "human", name: "White"}, black: {kind: "human", name: "Black"}, max_plies: 300,
+        time_control: {initial_ms: 23000, increment_ms: 0}}})}).then(r => r.json()).then(m => m.id)`);
+    await clear();
+    await playing.openCard(timed);
+    await waitFor(async () => (await lowTimes()).length === 1, "White's low clock did not warn", 15000);
+    await waitFor(async () => (await lowTimes()).every(p => p.ok !== null), "play() outcome unknown");
+    await settle();
+    assertAudible(await lowTimes(), /\/sounds\/sfx\/LowTime\.ogg$/, 0.7);
+    await new Promise(done => setTimeout(done, 1500));
+    assert.equal((await lowTimes()).length, 1, "a low clock warned more than once");
+    await playing.move("e2", "e4");
+    await waitFor(async () => (await lowTimes()).length === 2, "Black's low clock did not warn", 15000);
+    await new Promise(done => setTimeout(done, 1500));
+    assert.equal((await lowTimes()).length, 2, "Black's low clock warned more than once");
 
     // Quiet path: volume 0 plays nothing; theme and volume change are honoured.
     await settings();

@@ -45,6 +45,12 @@ registered provider; the existing `local:<name>` seats keep working. A third sea
 not scan for, is a 400). Deleting a provider clears a stored seat that names it. A model move or chat
 request may carry its own `coach` and `chat`, which win over the stored values.
 
+Play keeps its model choices in `white` and `black`, so they follow you to another browser: the
+model you play against (and Black when two models play) is `black`, and White's model when two
+models play is `white`. Picking one stores it; opening Play reads them, and they win over what
+the browser remembered, which stands in while a seat is empty. A choice no seat can name (the
+Settings model, `local/assistant`, or KnightLM before it is first registered) empties the seat.
+
 The chat toggle sits with the play controls on the Play tab.
 
 | Chat | What the model gets | What comes back |
@@ -92,7 +98,7 @@ on the Play screen.
 Play (`frontend/src/views/play/`) is one screen: the board with a player bar above and below it
 (name, what the seat is, clock), and a side panel that is the game setup until a game starts,
 the game (scoresheet, actions, chat) while it runs, and the result afterwards (rematch, analyse
-this game, save to library, export PGN, new game). The opponent is one of three:
+this game, save to library, export PGN, new game). The setup offers four choices:
 
 - **A person**, on this device: both seats are human; an option turns the board after each move.
   Two people can agree a draw (`POST /api/ai/matches/{id}/draw`, refused if either seat is not
@@ -101,8 +107,29 @@ this game, save to library, export PGN, new game). The opponent is one of three:
 - **An AI model**: KnightLM, the test bot, the endpoint from Settings ("Default model"), a model
   found on this computer, or a registered provider. Games against a model have no clock, because
   the model's turn refuses one (the pilot plays untimed chess). Chat with the coach is on by
-  default; the coach can be a different model. **Watch two models** seats models on
-  both sides, stepped by hand.
+  default; the coach can be a different model. The game is **Casual** (take backs and chat) or
+  **Competitive** (`competitive: true`): the server refuses takeback and chat, the panel shows
+  neither, and the model's reasoning is kept on its plies but held back (absent from the match's
+  moves, PGN and the `model-move` answer) until the game is over, when the result panel shows it.
+  A game with a person is never rated.
+- **Two models**: you watch. A White and a Black model are chosen from the same list, each with
+  its own **Show reasoning** toggle (`watch.white_reasoning`, `watch.black_reasoning`); the game
+  is untimed and rated (`rated: true`), and is stepped by hand (Step, 5 plies, Pause, Resume,
+  Reset; `POST .../watch/step|pause|resume|reset`). The reasoning a side keeps is the comment on
+  its ply: a dot marks those plies on the scoresheet, and the panel under it shows the reasoning
+  for the move on the board (the latest, or the one picked).
+
+Start position: a game with a person or the engine starts from the standard position or, with
+**Chess960**, from one of the 960 positions picked at random (`ruleset: "chess960-v1"`, the
+position in `start_fen`). Castling is the Chess960 kind, the engine is told `UCI_Chess960`, and
+the PGN carries `[Variant "Chess960"]` and the start FEN. The server refuses a Chess960 game with
+a model seat (models play standard chess only) and a rated one.
+
+Repetition: a position that stands for the fifth time ends any game as a draw. A position that
+stands for the third time ends a game between two models as a draw; in a game with a person the
+panel offers **Claim a draw (threefold repetition)**, which is the same `POST .../draw` (answered
+400 when there is nothing to claim). The match answers `can_claim_draw` while a claim is open.
+These rules apply to moves played from now on: a game stored before them loads as it was.
 
 Timed games: the clocks count down in the browser between moves; when the side to move reaches
 zero the screen calls `POST /api/ai/matches/{id}/tick`, which charges the clock and ends the game
@@ -128,7 +155,7 @@ its choices need nothing set up:
 | `GET /api/knightlm/runtime` | `phase.state` is `not_installed`, `downloading` (`bytes`, `total`, `file`), `verifying`, `setting_up` (`step`), `ready`, `starting`, `running` (`url`) or `error` (`code`, `message`); also `python`, `python_download_bytes` (what a private Python would add, 0 if a usable one exists), `python_downloadable`, `device_note` (GPU or CPU), `provider_id`, `mode` (`real` or `fake`) |
 | `POST .../install` | starts the download in the background and returns at once |
 | `POST .../start` | starts `python -m model.serve.server`, waits for `/v1/models`, registers or updates the `knightlm` provider row |
-| `POST .../stop` | stops it |
+| `POST .../stop` | stops it (or a start in flight); Play's KnightLM panel shows **Stop the model** while it runs or starts, to free its memory, and the next game starts it again |
 
 What it fetches is pinned in `apps/rusty-brick-chess/src/knightlm_manifest.json`: the nine base
 files of `HuggingFaceTB/SmolVLM-500M-Instruct` at revision `a7da5b986cb59b408707209984f360a5f4ad7e47`
@@ -220,7 +247,7 @@ downloading; they are still hash-checked), `RBC_KNIGHTLM_PYTHON`.
   Chrome, offline, with the test bot and the fake runtime. `cdp_match_ui.js`,
   `cdp_play_recovery.js`, `cdp_play_match_list.js`, `cdp_play_local_layout.js` and
   `cdp_watch_controls.js` cover the rest of the screen; `tests/cdp/play.js` holds their shared steps.
-- `apps/rusty-brick-chess/tests/match_routes.rs`: agreed draws and the clock tick.
+- `apps/rusty-brick-chess/tests/match_routes.rs`: agreed and claimed draws and the clock tick.
 - `apps/rusty-brick-chess/tests/model_wiring.rs`: a scripted fake OpenAI server on a
   loopback port, driven through the real router: provider settings, typed errors,
   seats, coach turn versus play harness, marks, rolling chat.

@@ -2,6 +2,19 @@ use super::*;
 use rbc_wire::{CreateMatch, PlayMove, Resign, Side};
 
 pub(super) fn match_payload(id: &str, game: &Match) -> rbc_wire::MatchView {
+    // A competitive game keeps the model's reasoning for after the game.
+    let mut moves = game.moves().to_vec();
+    let pgn = if sealed(game) {
+        let mut quiet = game.clone();
+        for mv in &mut moves {
+            if mv.comment.take().is_some() {
+                quiet.annotate_ply(mv.ply, "");
+            }
+        }
+        quiet.pgn()
+    } else {
+        game.pgn()
+    };
     rbc_wire::MatchView {
         id: id.to_owned(),
         tournament: id.starts_with("tour-"),
@@ -10,23 +23,45 @@ pub(super) fn match_payload(id: &str, game: &Match) -> rbc_wire::MatchView {
         black: game.config().black.clone(),
         fen: game.fen(),
         turn: rbc_ai::game::side(game.turn()),
-        moves: game.moves().to_vec(),
+        moves,
         legal_moves: game.legal_moves(),
         result: game.result().cloned(),
         clock: game.clock().copied(),
-        pgn: game.pgn(),
+        pgn,
+        can_claim_draw: game.can_claim_draw(),
+        competitive: play_policy(game).kind == rbc_ai::play::MatchKind::Competitive,
+        ruleset: game.config().ruleset.clone(),
     }
+}
+
+/// Whether the model's reasoning is held back: a competitive game shows it
+/// once it is over.
+pub(super) fn sealed(game: &Match) -> bool {
+    game.config().competitive && game.result().is_none()
 }
 
 pub async fn create_match(
     State(state): State<AppState>,
     Json(body): Json<CreateMatch>,
 ) -> Result<Json<rbc_wire::MatchView>, ApiError> {
-    let ruleset = &body.config.ruleset;
-    if ruleset != rbc_ai::game::STANDARD_RULESET {
+    let config = &body.config;
+    let ruleset = &config.ruleset;
+    if ruleset == rbc_wire::CHESS960_RULESET {
+        let model = |seat: &Player| matches!(seat, Player::Model { .. });
+        if model(&config.white) || model(&config.black) {
+            return Err(ApiError::BadRequest(
+                "Chess960 is played against the engine or another person: models play standard chess only.".into(),
+            ));
+        }
+        // The rating pool is standard chess only.
+        if config.rated {
+            return Err(ApiError::BadRequest("A Chess960 game is not rated.".into()));
+        }
+    } else if ruleset != rbc_ai::game::STANDARD_RULESET {
         return Err(ApiError::BadRequest(format!(
-            "unsupported ruleset {ruleset}; only {} is played",
-            rbc_ai::game::STANDARD_RULESET
+            "unsupported ruleset {ruleset}; {} and {} are played",
+            rbc_ai::game::STANDARD_RULESET,
+            rbc_wire::CHESS960_RULESET
         )));
     }
     // A bad start FEN is the only way a config fails to make a match.
@@ -129,23 +164,29 @@ pub async fn engine_match_move(
 
 /// `POST /api/ai/matches/{id}/draw`
 ///
-/// A draw by agreement. Only two people sharing a board can agree: an engine or
-/// a model seat has no way to accept, so the offer is refused there.
+/// A draw claimed on a threefold repetition, by a person in the game; or else a
+/// draw by agreement. Only two people sharing a board can agree: an engine or a
+/// model seat has no way to accept, so the offer is refused there.
 pub async fn draw_match(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<rbc_wire::MatchView>, ApiError> {
     let (row, mut game) = interactive_match(&state, &id).await?;
-    let both_people = matches!(game.config().white, Player::Human { .. })
-        && matches!(game.config().black, Player::Human { .. });
-    if !both_people {
-        return Err(ApiError::BadRequest(
-            "a draw can only be agreed between two people".into(),
-        ));
-    }
+    let people = [&game.config().white, &game.config().black]
+        .into_iter()
+        .filter(|seat| matches!(seat, Player::Human { .. }))
+        .count();
     game.tick(now_ms());
-    if !game.agree_draw() {
-        return Err(ApiError::BadRequest("the game is over".into()));
+    let claimed = people > 0 && game.claim_draw();
+    if !claimed {
+        if people < 2 {
+            return Err(ApiError::BadRequest(
+                "a draw can only be agreed between two people, or claimed when a position stands for the third time".into(),
+            ));
+        }
+        if !game.agree_draw() {
+            return Err(ApiError::BadRequest("the game is over".into()));
+        }
     }
     save_match_after(&state, &id, &row.state_json, &game).await?;
     Ok(Json(match_payload(&id, &game)))
@@ -189,13 +230,23 @@ pub async fn resign_match(
 
 // --- playing a match -------------------------------------------------------
 
-/// Casual games are the unrated ones; a rated match is competitive, so the
-/// moves-only policy follows from the config a match was created with.
+/// Casual games are the rest; a rated or competitive match is moves only, so
+/// the policy follows from the config a match was created with. A competitive
+/// game with a person still asks for the model's reasoning, to show it after
+/// the game.
 pub(super) fn play_policy(game: &Match) -> rbc_ai::play::PlayPolicy {
-    if game.config().rated {
-        rbc_ai::play::PlayPolicy::competitive()
+    use rbc_ai::play::PlayPolicy;
+    let config = game.config();
+    if config.competitive {
+        PlayPolicy {
+            request_reasoning: true,
+            show_reasoning: true,
+            ..PlayPolicy::competitive()
+        }
+    } else if config.rated {
+        PlayPolicy::competitive()
     } else {
-        rbc_ai::play::PlayPolicy::casual()
+        PlayPolicy::casual()
     }
 }
 

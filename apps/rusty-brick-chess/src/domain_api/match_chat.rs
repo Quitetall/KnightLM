@@ -231,7 +231,20 @@ pub async fn model_match_move(
     .await?
     .map_err(ApiError::BadRequest)?;
 
-    let (game, played, vote, harness_report) = playing;
+    let (mut game, played, vote, harness_report) = playing;
+    // Kept on the ply, as a watched game keeps it, and held back until the end.
+    let reasoning = if game.config().competitive {
+        if let Some(text) = played
+            .reasoning
+            .as_deref()
+            .filter(|text| !text.trim().is_empty())
+        {
+            game.annotate_ply(played.mv.ply, text);
+        }
+        played.reasoning.filter(|_| !sealed(&game))
+    } else {
+        played.reasoning
+    };
     save_match_after(&state, &id, &row.state_json, &game).await?;
     // The chat after this turn: the coach's reply joins the history, then it is
     // rolled again so the client can send it back next time.
@@ -252,7 +265,7 @@ pub async fn model_match_move(
         chat_on,
         view: match_payload(&id, &game),
         mv: played.mv,
-        reasoning: played.reasoning,
+        reasoning,
         attempts: played.attempts,
         knightlm_vote: vote,
         tools: harness_report.map(|h| CoachTools {

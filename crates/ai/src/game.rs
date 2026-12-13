@@ -13,8 +13,8 @@ use shakmaty::{CastlingMode, Chess, Color, EnPassantMode, Position};
 
 use rbc_wire::Outcome;
 pub use rbc_wire::{
-    ClockState, MatchConfig, MatchMove, MatchResult, MatchState, Player, STANDARD_RULESET, Side,
-    TimeControl, WatchSettings,
+    CHESS960_RULESET, ClockState, MatchConfig, MatchMove, MatchResult, MatchState, Player,
+    STANDARD_RULESET, Side, TimeControl, WatchSettings,
 };
 
 /// The side `color` names.
@@ -60,6 +60,8 @@ pub struct Match {
     clock: Option<ClockState>,
     position: Chess,
     mode: CastlingMode,
+    /// The start position as `fen` writes it, for counting repetitions.
+    start: String,
 }
 
 impl Match {
@@ -72,6 +74,7 @@ impl Match {
         let clock = config
             .time_control
             .map(|control| ClockState::start(&control));
+        let start = Fen::from_position(&position, EnPassantMode::Legal).to_string();
         Ok(Self {
             config,
             state,
@@ -80,6 +83,7 @@ impl Match {
             clock,
             position,
             mode,
+            start,
         })
     }
 
@@ -171,6 +175,15 @@ impl Match {
     /// Apply one move in an untimed match, or in a timed one whose clock this
     /// caller does not run.
     pub fn apply(&mut self, input: &str) -> Result<MatchMove> {
+        let record = self.play(input)?;
+        self.end_on_repetition();
+        Ok(record)
+    }
+
+    /// A move, ended by the rules every game has always had. Repetition is
+    /// left to `apply`, so replaying a stored game never ends it earlier than
+    /// it ended when it was played.
+    fn play(&mut self, input: &str) -> Result<MatchMove> {
         if self.state == MatchState::Finished {
             bail!("match is finished");
         }
@@ -235,7 +248,7 @@ impl Match {
     fn replay(config: MatchConfig, log: &[MatchMove]) -> Result<Self> {
         let mut game = Self::new(config)?;
         for logged in log {
-            game.apply(&logged.uci)?;
+            game.play(&logged.uci)?;
             if let Some(record) = game.moves.last_mut() {
                 record.comment.clone_from(&logged.comment);
                 record.attempts = logged.attempts;
@@ -258,6 +271,49 @@ impl Match {
         } else {
             self.state = self.awaiting_state();
         }
+    }
+
+    /// How many times the position on the board has stood there, this time
+    /// included. A position is its placement, side to move, castling rights and
+    /// a legal en passant capture: the FEN without its two move counters.
+    fn occurrences(&self) -> usize {
+        let key = |fen: &str| fen.split(' ').take(4).collect::<Vec<_>>().join(" ");
+        let now = key(&self.fen());
+        std::iter::once(self.start.as_str())
+            .chain(self.moves.iter().map(|mv| mv.fen.as_str()))
+            .filter(|fen| key(fen) == now)
+            .count()
+    }
+
+    /// Fivefold repetition ends any game. Threefold is a person's claim, so it
+    /// ends a game by itself only when no person sits at the board.
+    fn end_on_repetition(&mut self) {
+        if self.result.is_some() {
+            return;
+        }
+        let seen = self.occurrences();
+        let person = matches!(self.config.white, Player::Human { .. })
+            || matches!(self.config.black, Player::Human { .. });
+        if seen >= 5 {
+            self.finish(Outcome::Draw, "fivefold repetition");
+        } else if seen >= 3 && !person {
+            self.finish(Outcome::Draw, "threefold repetition");
+        }
+    }
+
+    /// Whether the position stands for the third time, so a draw may be claimed.
+    pub fn can_claim_draw(&self) -> bool {
+        self.result.is_none() && self.occurrences() >= 3
+    }
+
+    /// A draw claimed on a threefold repetition. Refused when there is none to
+    /// claim or the game is over.
+    pub fn claim_draw(&mut self) -> bool {
+        if !self.can_claim_draw() {
+            return false;
+        }
+        self.finish(Outcome::Draw, "threefold repetition");
+        true
     }
 
     /// Take back the last move, returning it.
@@ -421,6 +477,10 @@ impl Match {
         }
         out.push_str(&pgn_tag("White", &white));
         out.push_str(&pgn_tag("Black", &black));
+        if self.config.ruleset == CHESS960_RULESET {
+            out.push_str(&pgn_tag("Variant", "Chess960"));
+        }
+        out.push_str(&pgn_setup_tags(&self.config.start_fen));
         let score = self.result.as_ref().map_or("*", |r| r.score.pgn());
         out.push_str(&format!("[Result \"{score}\"]\n"));
         out.push_str(&format!(
@@ -562,5 +622,146 @@ mod tests {
         assert_eq!(stored("1-0").unwrap().score, Outcome::White);
         assert_eq!(stored("0-1").unwrap().score, Outcome::Black);
         assert!(stored("2-0").is_err());
+    }
+
+    /// Knights out and back: every four plies the start position stands again.
+    const SHUFFLE: [&str; 4] = ["Nf3", "Nf6", "Ng1", "Ng8"];
+
+    fn shuffled(config: MatchConfig, plies: usize) -> Match {
+        let mut game = Match::new(config).unwrap();
+        for mv in SHUFFLE.iter().cycle().take(plies) {
+            game.apply(mv).unwrap();
+        }
+        game
+    }
+
+    fn models() -> MatchConfig {
+        let model = |name: &str| Player::Model {
+            provider: "local:rbc-test-bot".into(),
+            model: name.into(),
+        };
+        MatchConfig {
+            white: model("a"),
+            black: model("b"),
+            ..MatchConfig::default()
+        }
+    }
+
+    #[test]
+    fn a_threefold_repetition_is_a_persons_claim() {
+        let mut game = shuffled(MatchConfig::default(), 4);
+        assert!(!game.can_claim_draw(), "the start has stood twice");
+        assert!(!game.claim_draw());
+        let mut game = shuffled(MatchConfig::default(), 8);
+        assert_eq!(game.result(), None, "a person's game goes on");
+        assert!(game.can_claim_draw());
+        assert!(game.claim_draw());
+        let result = game.result().expect("claimed");
+        assert_eq!(
+            (result.score, result.termination.as_str()),
+            (Outcome::Draw, "threefold repetition")
+        );
+        assert!(
+            !game.claim_draw(),
+            "a finished game cannot be claimed again"
+        );
+    }
+
+    #[test]
+    fn a_fivefold_repetition_ends_any_game() {
+        let game = shuffled(MatchConfig::default(), 15);
+        assert_eq!(game.result(), None);
+        let game = shuffled(MatchConfig::default(), 16);
+        let result = game.result().expect("drawn");
+        assert_eq!(
+            (result.score, result.termination.as_str()),
+            (Outcome::Draw, "fivefold repetition")
+        );
+        assert_eq!(game.state(), &MatchState::Finished);
+    }
+
+    #[test]
+    fn two_models_draw_on_a_threefold_repetition() {
+        assert_eq!(shuffled(models(), 7).result(), None);
+        let game = shuffled(models(), 8);
+        assert_eq!(
+            game.result().map(|result| result.termination.as_str()),
+            Some("threefold repetition")
+        );
+        assert!(!game.can_claim_draw());
+    }
+
+    /// A game stored before repetition ended games loads as it was, and the
+    /// next move is judged by the rules of now.
+    #[test]
+    fn an_old_game_that_repeated_still_loads_and_goes_on() {
+        let played = shuffled(
+            MatchConfig {
+                white: Player::Human {
+                    name: "White".into(),
+                },
+                black: Player::Human {
+                    name: "Black".into(),
+                },
+                ..MatchConfig::default()
+            },
+            12,
+        );
+        let stored = MatchSnapshot {
+            config: models(),
+            ..played.snapshot()
+        };
+        let mut game = Match::from_snapshot(stored).expect("the old game loads");
+        assert_eq!(game.result(), None);
+        assert_eq!(game.moves().len(), 12);
+        game.apply("Nf3").unwrap();
+        assert_eq!(
+            game.result().map(|result| result.termination.as_str()),
+            Some("threefold repetition")
+        );
+    }
+
+    #[test]
+    fn a_takeback_does_not_end_the_game() {
+        let mut game = shuffled(MatchConfig::default(), 9);
+        assert!(game.takeback().is_some());
+        assert_eq!(game.result(), None);
+        assert!(game.can_claim_draw());
+    }
+
+    #[test]
+    fn a_chess960_game_castles_with_the_rook_it_names_and_says_so_in_its_pgn() {
+        let fen = "4k3/8/8/8/8/8/8/RK6 w Q - 0 1";
+        let mut game = Match::new(MatchConfig {
+            start_fen: fen.into(),
+            ruleset: CHESS960_RULESET.into(),
+            white: Player::Human {
+                name: "White".into(),
+            },
+            black: Player::Human {
+                name: "Black".into(),
+            },
+            ..MatchConfig::default()
+        })
+        .unwrap();
+        // The king takes its own rook: the way a Chess960 engine writes castling.
+        game.apply("b1a1").unwrap();
+        assert!(
+            game.fen().starts_with("4k3/8/8/8/8/8/8/2KR4 b"),
+            "{}",
+            game.fen()
+        );
+        assert_eq!(game.moves()[0].san, "O-O-O");
+        let pgn = game.pgn();
+        assert!(pgn.contains("[Variant \"Chess960\"]\n"), "{pgn}");
+        assert!(
+            pgn.contains(&format!("[SetUp \"1\"]\n[FEN \"{fen}\"]\n")),
+            "{pgn}"
+        );
+        let standard = Match::new(MatchConfig::default()).unwrap().pgn();
+        assert!(
+            !standard.contains("[Variant") && !standard.contains("[FEN"),
+            "{standard}"
+        );
     }
 }

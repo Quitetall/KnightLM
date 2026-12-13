@@ -2,7 +2,7 @@
 
 use super::*;
 pub use rbc_wire::{LocalEndpoint, Provider, ProviderTest};
-use rbc_wire::{LocalScan, ModelSeats, NewProvider, ProviderList, SeatRef};
+use rbc_wire::{LocalScan, ModelSeats, NewProvider, ProviderList, SeatRef, Side};
 
 pub async fn list_providers() -> Result<Vec<Provider>, String> {
     let list: ProviderList = get("/api/providers").json().await?;
@@ -35,7 +35,8 @@ pub async fn add_provider_preset(preset: &str) -> Result<Provider, String> {
     Ok(row)
 }
 
-async fn model_seats() -> Result<ModelSeats, String> {
+/// The stored seats and chat toggle, for a view that starts up.
+pub async fn model_seats() -> Result<ModelSeats, String> {
     get("/api/model-seats").json().await
 }
 
@@ -50,11 +51,15 @@ pub async fn save_chat_seats(chat: bool, coach: Option<(String, String)>) -> Res
     put("/api/model-seats", &seats).done().await
 }
 
-/// The stored chat toggle and coach seat, for a view that starts up.
-pub async fn load_chat_seats() -> Result<(Option<bool>, Option<(String, String)>), String> {
-    let seats = model_seats().await?;
-    let coach = seats.coach.map(|coach| (coach.provider, coach.model));
-    Ok((seats.chat, coach))
+/// Remember the model in Play's White or Black seat (none empties it). The
+/// other seats are left as they are.
+pub async fn save_play_seat(side: Side, seat: Option<SeatRef>) -> Result<(), String> {
+    let mut seats = model_seats().await?;
+    match side {
+        Side::White => seats.white = seat,
+        Side::Black => seats.black = seat,
+    }
+    put("/api/model-seats", &seats).done().await
 }
 
 pub async fn delete_provider(id: &str) -> Result<(), String> {

@@ -20,14 +20,24 @@ function playHelpers({ evaluate, click, clickSquare, destination, view }) {
     await waitFor(() => evaluate('!!document.querySelector(".play-setup")'), "setup panel did not open");
   };
   const opponent = kind => click(`[data-opponent="${kind}"]`);
-  const chooseAi = async key => {
-    await opponent("ai");
-    await waitFor(() => evaluate(`!!document.querySelector('.play-ai-model option[value="${key}"]')`), "AI choice missing: " + key);
+  // Pick `key` in the model list `select`, once the list offers it.
+  const pick = async (select, key) => {
+    await waitFor(() => evaluate(`!!document.querySelector('${select} option[value="${key}"]')`), `model choice missing in ${select}: ${key}`);
     await evaluate(`(() => {
-      const select = document.querySelector(".play-ai-model");
+      const select = document.querySelector(${JSON.stringify(select)});
       select.value = ${JSON.stringify(key)};
       select.dispatchEvent(new Event("change", {bubbles:true}));
     })()`);
+  };
+  const chooseAi = async key => {
+    await opponent("ai");
+    await pick(".play-ai-model", key);
+  };
+  // "Two models": a model for each side.
+  const chooseWatch = async (white, black) => {
+    await opponent("watch");
+    await pick(".play-watch-white", white);
+    await pick(".play-watch-black", black);
   };
   const choose = (group, value) => click(`.${group} [data-choice="${value}"]`);
   // Start and wait for a new game to be on the board.
@@ -50,7 +60,7 @@ function playHelpers({ evaluate, click, clickSquare, destination, view }) {
     await click(`.match-card[data-match-id="${id}"]`);
     await waitFor(async () => (await current()) === id, "match did not open: " + id);
   };
-  return { text, status, current, game, openSetup, opponent, chooseAi, choose, start, move, openCard };
+  return { text, status, current, game, openSetup, opponent, chooseAi, chooseWatch, choose, start, move, openCard };
 }
 
 module.exports = { playHelpers };
