@@ -412,6 +412,7 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("play.ended", "ended", "terminada"),
     ("play.step", "Step", "Paso"),
     ("play.step5", "5 plies", "5 jugadas"),
+    ("play.stop", "Stop", "Detener"),
     ("play.resume", "Resume", "Continuar"),
     ("play.takeback", "Take back", "Deshacer"),
     ("play.rematch", "Rematch", "Revancha"),

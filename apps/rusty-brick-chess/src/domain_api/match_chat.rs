@@ -116,6 +116,25 @@ pub async fn model_match_move(
     Path(id): Path<String>,
     options: Option<Json<ModelMoveOptions>>,
 ) -> Result<Json<ModelMoveReply>, ApiError> {
+    // Run to the end in its own task, so Stop reaches the call until the move
+    // is saved, even if the client leaves.
+    tokio::spawn(run_model_move(
+        state,
+        id,
+        options.map(|Json(options)| options),
+    ))
+    .await?
+}
+
+/// What a stopped model call answers: nothing was played or said.
+const STOPPED: &str = "Stopped before the model answered.";
+
+async fn run_model_move(
+    state: AppState,
+    id: String,
+    options: Option<ModelMoveOptions>,
+) -> Result<Json<ModelMoveReply>, ApiError> {
+    let call = claim_call(&state, &id)?;
     let settings = crate::api::effective(&state).await?;
     let (row, mut game) = interactive_match(&state, &id).await?;
     let mut policy = play_policy(&game);
@@ -125,7 +144,6 @@ pub async fn model_match_move(
         ));
     };
 
-    let options = options.map(|Json(options)| options);
     let longer =
         options.as_ref().is_some_and(|options| options.thinking) && policy.request_reasoning;
     let lamu = seat.provider == rbc_wire::LAMU_PROVIDER;
@@ -175,9 +193,9 @@ pub async fn model_match_move(
     let summary_in = options.as_ref().and_then(|value| value.summary.clone());
     let (url, key) = seat_target(&state, settings.model_url.as_deref(), &answering).await?;
     let served = is_knightlm_provider(&state, &answering).await;
+    let cancel = call.cancel.clone();
     let playing = blocking(move || {
         let provider = provider_for(&url, &answering, true, native_thinking, key.as_deref())?;
-        let cancel = rbc_ai::provider::Cancellation::new();
         let mut harness_report = None;
         let (played, vote) = if sampled {
             let samples = options
@@ -229,7 +247,7 @@ pub async fn model_match_move(
         Ok::<_, String>((game, played, vote, harness_report))
     })
     .await?
-    .map_err(ApiError::BadRequest)?;
+    .map_err(|message| stopped_or(&call.cancel, message))?;
 
     let (mut game, played, vote, harness_report) = playing;
     // Kept on the ply, as a watched game keeps it, and held back until the end.
@@ -309,6 +327,24 @@ pub async fn chat_match(
     Path(id): Path<String>,
     Json(body): Json<rbc_wire::MatchChat>,
 ) -> Result<Json<MatchChatReply>, ApiError> {
+    tokio::spawn(run_chat(state, id, body)).await?
+}
+
+/// A failed model call's answer: that it stopped, when Stop stopped it.
+fn stopped_or(cancel: &rbc_ai::provider::Cancellation, message: String) -> ApiError {
+    if cancel.is_cancelled() {
+        ApiError::Conflict(STOPPED.into())
+    } else {
+        ApiError::BadRequest(message)
+    }
+}
+
+async fn run_chat(
+    state: AppState,
+    id: String,
+    body: rbc_wire::MatchChat,
+) -> Result<Json<MatchChatReply>, ApiError> {
+    let call = claim_call(&state, &chat_key(&id))?;
     let settings = crate::api::effective(&state).await?;
     let row = stored_match(&state, &id).await?;
     let game = stored_game(&row)?;
@@ -346,9 +382,9 @@ pub async fn chat_match(
         summary: summary.clone(),
         recent: recent.clone(),
     };
+    let cancel = call.cancel.clone();
     let reply = blocking(move || {
         let provider = provider_for(&url, &seat, false, false, key.as_deref())?;
-        let cancel = rbc_ai::provider::Cancellation::new();
         if served {
             // A KnightLM server (or the test bot) is asked through the seam contract.
             return rbc_ai::play::served_chat(
@@ -366,7 +402,7 @@ pub async fn chat_match(
             .map_err(|error| error.message)
     })
     .await?
-    .map_err(ApiError::BadRequest)?;
+    .map_err(|message| stopped_or(&call.cancel, message))?;
 
     let mut history = body.history;
     history.push(ChatEntry {

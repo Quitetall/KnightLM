@@ -318,6 +318,7 @@ pub fn router(state: api::AppState) -> Router {
             post(domain_api::takeback_match_move),
         )
         .route("/api/ai/matches/{id}/chat", post(domain_api::chat_match))
+        .route("/api/ai/matches/{id}/stop", post(domain_api::stop_match))
         .route(
             "/api/ai/matches/{id}/watch/step",
             post(domain_api::watch_step),

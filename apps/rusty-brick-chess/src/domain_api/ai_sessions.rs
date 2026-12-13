@@ -224,28 +224,35 @@ pub async fn send_ai_turn(
     tokio::spawn(run_ai_turn(state, id, body)).await?
 }
 
-/// The one running turn of a session, and what reaches it from other requests:
-/// the token `POST /cancel` stops it with, the queue `POST /steer` adds to.
-/// Claiming refuses a second turn while one runs (their tokens would
-/// overwrite each other, and the first to finish removed the other's); the
-/// slot frees itself however the turn ends.
-struct TurnSlot<T> {
+/// The one running turn of a session, or model call of a match, and what
+/// reaches it from other requests: the token `POST /cancel` or `/stop` stops
+/// it with, the queue `POST /steer` adds to. Claiming refuses a second one
+/// while one runs (their tokens would overwrite each other, and the first to
+/// finish removed the other's) with `busy`; the slot frees itself however the
+/// call ends.
+pub(super) struct TurnSlot<T> {
     registry: Registry<T>,
     key: String,
 }
 
-type Registry<T> = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, T>>>;
+pub(super) type Registry<T> =
+    std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, T>>>;
 #[cfg(test)]
 type TurnRegistry = Registry<rbc_ai::provider::Cancellation>;
 
+const TURN_RUNNING: &str =
+    "A reply is already being written in this session. Wait for it, or stop it first.";
+
 impl<T> TurnSlot<T> {
-    fn claim(registry: &Registry<T>, key: &str, value: T) -> Result<Self, ApiError> {
+    pub(super) fn claim(
+        registry: &Registry<T>,
+        key: &str,
+        value: T,
+        busy: &str,
+    ) -> Result<Self, ApiError> {
         let mut map = lock(registry);
         if map.contains_key(key) {
-            return Err(ApiError::Conflict(
-                "A reply is already being written in this session. Wait for it, or stop it first."
-                    .into(),
-            ));
+            return Err(ApiError::Conflict(busy.into()));
         }
         map.insert(key.to_owned(), value);
         Ok(Self {
@@ -276,9 +283,9 @@ async fn run_ai_turn(
     // slot is held until the turn is stored, so the budget check of a send
     // right behind it sees this turn's tokens.
     let cancel = rbc_ai::provider::Cancellation::new();
-    let _slot = TurnSlot::claim(&state.turn_cancels, &id, cancel.clone())?;
+    let _slot = TurnSlot::claim(&state.turn_cancels, &id, cancel.clone(), TURN_RUNNING)?;
     let steering = rbc_ai::agent::Steering::default();
-    let _steer_slot = TurnSlot::claim(&state.turn_steering, &id, steering.clone())?;
+    let _steer_slot = TurnSlot::claim(&state.turn_steering, &id, steering.clone(), TURN_RUNNING)?;
     let session = {
         let id = id.clone();
         state.with_db(move |db| db.ai_session(&id)).await?
@@ -1016,20 +1023,39 @@ mod turn_slot_tests {
     fn a_session_runs_one_turn_at_a_time_and_its_slot_frees_itself() {
         let registry = TurnRegistry::default();
         let first = rbc_ai::provider::Cancellation::new();
-        let slot = TurnSlot::claim(&registry, "s", first.clone()).expect("first turn");
+        let slot =
+            TurnSlot::claim(&registry, "s", first.clone(), TURN_RUNNING).expect("first turn");
         assert!(matches!(
-            TurnSlot::claim(&registry, "s", rbc_ai::provider::Cancellation::new()),
+            TurnSlot::claim(
+                &registry,
+                "s",
+                rbc_ai::provider::Cancellation::new(),
+                TURN_RUNNING
+            ),
             Err(ApiError::Conflict(_))
         ));
         // Another session is not blocked.
-        let other = TurnSlot::claim(&registry, "t", rbc_ai::provider::Cancellation::new());
+        let other = TurnSlot::claim(
+            &registry,
+            "t",
+            rbc_ai::provider::Cancellation::new(),
+            TURN_RUNNING,
+        );
         assert!(other.is_ok());
         // The registered token is the first turn's, so cancel reaches it.
         registry.lock().unwrap()["s"].cancel();
         assert!(first.is_cancelled());
         drop(slot);
         assert!(!registry.lock().unwrap().contains_key("s"));
-        assert!(TurnSlot::claim(&registry, "s", rbc_ai::provider::Cancellation::new()).is_ok());
+        assert!(
+            TurnSlot::claim(
+                &registry,
+                "s",
+                rbc_ai::provider::Cancellation::new(),
+                TURN_RUNNING
+            )
+            .is_ok()
+        );
     }
 
     #[test]
@@ -1042,8 +1068,13 @@ mod turn_slot_tests {
         })
         .join();
         assert!(registry.is_poisoned());
-        let slot = TurnSlot::claim(&registry, "s", rbc_ai::provider::Cancellation::new())
-            .expect("claimed despite the poison");
+        let slot = TurnSlot::claim(
+            &registry,
+            "s",
+            rbc_ai::provider::Cancellation::new(),
+            TURN_RUNNING,
+        )
+        .expect("claimed despite the poison");
         drop(slot);
         let map = lock(&registry);
         assert!(!map.contains_key("s"), "the slot was freed");
