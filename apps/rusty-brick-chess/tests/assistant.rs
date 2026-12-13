@@ -552,3 +552,49 @@ async fn a_message_the_turn_never_read_is_handed_back() {
     let turns = turn_texts(&state, &id).await;
     assert_eq!(turns.len(), 2, "{turns:?}");
 }
+
+/// The audit log a person reads in the approvals panel: each transition of a
+/// request, newest first, with the tool and where it came from.
+#[tokio::test]
+async fn the_audit_log_lists_an_approval_from_request_to_answer() {
+    use rbc_ai::approval::{ApprovalStore, Changeset};
+    use rbc_ai::protocol::ToolCall;
+
+    let state = state();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let call = ToolCall::new("c1", "play_move", json!({"board_id": "b1", "san": "e4"}));
+    let changeset = Changeset::for_board(
+        "b1",
+        "Main line",
+        1,
+        "play_move",
+        Default::default(),
+        Default::default(),
+    );
+    let request = ApprovalStore::new(&state.db)
+        .request(rbc_wire::Origin::Mcp, None, &call, &changeset, now)
+        .unwrap();
+    ok(
+        &state,
+        "POST",
+        &format!("/api/ai/approvals/{}/deny", request.id),
+        json!({}),
+    )
+    .await;
+
+    let rows = ok(&state, "GET", "/api/ai/audit?limit=5", Value::Null).await;
+    let rows = rows.as_array().unwrap();
+    let actions: Vec<&str> = rows
+        .iter()
+        .map(|row| row["action"].as_str().unwrap())
+        .collect();
+    assert_eq!(actions, ["approval.denied", "approval.created"]);
+    assert_eq!(rows[0]["detail"]["tool"], "play_move");
+    assert_eq!(rows[0]["detail"]["origin"], "mcp");
+    assert_eq!(rows[0]["target_id"], "b1");
+    let one = ok(&state, "GET", "/api/ai/audit?limit=1", Value::Null).await;
+    assert_eq!(one.as_array().unwrap().len(), 1);
+}

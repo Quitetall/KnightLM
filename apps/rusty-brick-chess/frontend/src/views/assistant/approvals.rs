@@ -2,7 +2,7 @@
 //! session may take without asking.
 
 use leptos::prelude::*;
-use rbc_wire::{ApprovalResolved, PermissionScope};
+use rbc_wire::{ApprovalResolved, AuditEntry, PermissionScope};
 
 use super::Chat;
 use crate::ai_api;
@@ -116,6 +116,98 @@ fn granted(permissions_json: &str) -> Vec<PermissionScope> {
         .flatten()
         .filter_map(|scope| scope.as_str().and_then(PermissionScope::parse))
         .collect()
+}
+
+/// An audit row as a person reads it: who, which tool, and what happened.
+fn audit_line(language: &str, entry: &AuditEntry) -> (String, String, String) {
+    let detail = |field: &str| entry.detail[field].as_str().unwrap_or_default().to_owned();
+    let origin = match (detail("origin").as_str(), entry.actor.as_str()) {
+        ("in_app", _) => i18n::t(language, "approvals.origin_in_app").to_string(),
+        ("mcp", _) => i18n::t(language, "approvals.origin_mcp").to_string(),
+        (_, "person") => i18n::t(language, "approvals.origin_person").to_string(),
+        (_, actor) => actor.to_owned(),
+    };
+    let tool = match detail("tool") {
+        tool if tool.is_empty() => detail("label"),
+        tool => tool,
+    };
+    let key = match entry.action.as_str() {
+        "approval.created" => Some("approvals.did_created"),
+        "approval.approved" => Some("approvals.did_approved"),
+        "approval.denied" => Some("approvals.did_denied"),
+        "approval.expired" => Some("approvals.did_expired"),
+        "provider.add" => Some("approvals.did_provider_add"),
+        "provider.delete" => Some("approvals.did_provider_delete"),
+        _ => None,
+    };
+    let what = key.map_or_else(
+        || entry.action.clone(),
+        |key| i18n::t(language, key).to_string(),
+    );
+    (origin, tool, what)
+}
+
+/// When an audit row was written, in the person's language and time zone.
+fn audit_time(language: &str, at: i64) -> String {
+    js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(at as f64 * 1000.0))
+        .to_locale_string(language, &wasm_bindgen::JsValue::UNDEFINED)
+        .as_string()
+        .unwrap_or_default()
+}
+
+/// The recent audit log, read each time it is opened.
+fn history(chat: Chat) -> impl IntoView {
+    let Chat {
+        tasks, language, ..
+    } = chat;
+    let rows = RwSignal::new(None::<Result<Vec<AuditEntry>, String>>);
+    let load = Latest::new();
+    view! {
+        <details
+            class="approval-history"
+            on:toggle=move |ev| {
+                let opened = event_target::<web_sys::HtmlDetailsElement>(&ev).open();
+                if !opened {
+                    return;
+                }
+                let ticket = load.ticket();
+                tasks.spawn(async move {
+                    let answer = ai_api::audit_log(50).await;
+                    if ticket.current() {
+                        rows.set(Some(answer));
+                    }
+                });
+            }
+        >
+            <summary>{move || i18n::t(&language.get(), "approvals.history")}</summary>
+            {move || {
+                let language = language.get();
+                match rows.get() {
+                    None => ().into_any(),
+                    Some(Err(error)) => view! { <div class="muted">{error}</div> }.into_any(),
+                    Some(Ok(list)) if list.is_empty() => view! {
+                        <div class="muted">{i18n::t(&language, "approvals.history_empty")}</div>
+                    }.into_any(),
+                    Some(Ok(list)) => view! {
+                        <ul class="audit-log">
+                            {list.into_iter().map(|entry| {
+                                let (origin, tool, what) = audit_line(&language, &entry);
+                                let when = audit_time(&language, entry.at);
+                                view! {
+                                    <li class="audit-row">
+                                        <span class="muted">{when}</span>
+                                        " · " {origin} " · "
+                                        <span class="tool-chip">{tool}</span>
+                                        " · " {what}
+                                    </li>
+                                }
+                            }).collect_view()}
+                        </ul>
+                    }.into_any(),
+                }
+            }}
+        </details>
+    }
 }
 
 /// The toolbar button that opens the queue, with its count.
@@ -322,6 +414,7 @@ pub(super) fn queue(approvals: Approvals, chat: Chat) -> impl IntoView {
                 <div class="muted" role="status">
                     {move || approvals_load_error.get().unwrap_or_else(|| approvals_msg.get())}
                 </div>
+                {history(chat)}
             </div>
         })}
     }
@@ -330,6 +423,43 @@ pub(super) fn queue(approvals: Approvals, chat: Chat) -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_audit_row_names_its_origin_tool_and_what_happened() {
+        let entry = |actor: &str, action: &str, detail: serde_json::Value| AuditEntry {
+            actor: actor.into(),
+            action: action.into(),
+            detail,
+            ..AuditEntry::default()
+        };
+        let asked = entry(
+            "approval",
+            "approval.created",
+            serde_json::json!({"tool": "play_move", "origin": "mcp"}),
+        );
+        assert_eq!(
+            audit_line("en", &asked),
+            (
+                "MCP agent".into(),
+                "play_move".into(),
+                "asked to run".into()
+            )
+        );
+        let added = entry(
+            "person",
+            "provider.add",
+            serde_json::json!({"label": "OpenAI"}),
+        );
+        assert_eq!(
+            audit_line("es", &added),
+            ("Tú".into(), "OpenAI".into(), "proveedor añadido".into())
+        );
+        let unknown = entry("agent", "rewind", serde_json::Value::Null);
+        assert_eq!(
+            audit_line("en", &unknown),
+            ("agent".into(), String::new(), "rewind".into())
+        );
+    }
 
     #[test]
     fn grants_are_read_from_the_in_app_list_and_unknown_scopes_are_left_out() {

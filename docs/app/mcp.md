@@ -170,6 +170,8 @@ or the reason it stopped.
 - Writes are revision-checked; a board that is locked or published refuses and
   offers a copy, over MCP as in the app.
 - The approval queue is shared between the app and MCP: one queue, one audit log.
-  Every approval transition is written to `ai_audit`.
+  Every approval transition is written to `ai_audit`, and the **Approvals**
+  panel's **History** lists the newest rows: when, who asked (the Assistant or
+  an MCP agent), which tool, and what happened.
 - Errors are results, not exceptions: an unknown tool or bad arguments come back
   as JSON-RPC errors, and a tool that refuses says so in its result.

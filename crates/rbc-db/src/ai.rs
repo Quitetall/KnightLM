@@ -426,26 +426,25 @@ impl Db {
         })
     }
 
-    /// The audit log, newest first.
-    pub fn audit_log(&self, limit: i64) -> Result<Vec<serde_json::Value>> {
+    /// The audit log, newest first; rows of the same second newest written first.
+    pub fn audit_log(&self, limit: i64) -> Result<Vec<rbc_wire::AuditEntry>> {
         let conn = self.conn();
         let mut statement = conn.prepare(
             "SELECT id, at, actor, action, target_kind, target_id, detail_json
-             FROM ai_audit ORDER BY at DESC LIMIT ?1",
+             FROM ai_audit ORDER BY at DESC, rowid DESC LIMIT ?1",
         )?;
         let rows = statement
             .query_map(params![limit.clamp(1, 500)], |row| {
-                Ok(serde_json::json!({
-                    "id": row.get::<_, String>(0)?,
-                    "at": row.get::<_, i64>(1)?,
-                    "actor": row.get::<_, String>(2)?,
-                    "action": row.get::<_, String>(3)?,
-                    "target_kind": row.get::<_, String>(4)?,
-                    "target_id": row.get::<_, String>(5)?,
-                    "detail": serde_json::from_str::<serde_json::Value>(
-                        &row.get::<_, String>(6)?
-                    ).unwrap_or(serde_json::Value::Null),
-                }))
+                Ok(rbc_wire::AuditEntry {
+                    id: row.get(0)?,
+                    at: row.get(1)?,
+                    actor: row.get(2)?,
+                    action: row.get(3)?,
+                    target_kind: row.get(4)?,
+                    target_id: row.get(5)?,
+                    detail: serde_json::from_str(&row.get::<_, String>(6)?)
+                        .unwrap_or(serde_json::Value::Null),
+                })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
@@ -488,5 +487,37 @@ mod tests {
             missing.downcast_ref::<crate::Refusal>(),
             Some(crate::Refusal::NotFound(_))
         ));
+    }
+
+    #[test]
+    fn the_audit_log_reads_newest_first_even_within_one_second() {
+        let db = Db::open_memory().unwrap();
+        for tool in ["play_move", "set_notes", "delete_board"] {
+            let detail = serde_json::json!({"tool": tool, "origin": "mcp"}).to_string();
+            db.append_audit("approval", "approval.created", "board", "b1", &detail)
+                .unwrap();
+        }
+        let tools = |rows: Vec<rbc_wire::AuditEntry>| {
+            rows.into_iter()
+                .map(|row| row.detail["tool"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            tools(db.audit_log(10).unwrap()),
+            ["delete_board", "set_notes", "play_move"]
+        );
+        assert_eq!(
+            tools(db.audit_log(2).unwrap()),
+            ["delete_board", "set_notes"]
+        );
+        let row = &db.audit_log(1).unwrap()[0];
+        assert_eq!(
+            (
+                row.actor.as_str(),
+                row.action.as_str(),
+                row.target_id.as_str()
+            ),
+            ("approval", "approval.created", "b1")
+        );
     }
 }

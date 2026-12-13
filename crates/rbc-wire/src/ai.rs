@@ -444,6 +444,27 @@ pub struct AiSessionsQuery {
     pub archived: bool,
 }
 
+/// `GET /api/ai/audit?limit=`: the newest rows of the audit log.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AuditQuery {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+/// One row of the audit log: who did what, to which target. An approval's
+/// row names its tool and origin in `detail`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AuditEntry {
+    pub id: String,
+    /// Unix seconds.
+    pub at: i64,
+    pub actor: String,
+    pub action: String,
+    pub target_kind: String,
+    pub target_id: String,
+    pub detail: serde_json::Value,
+}
+
 /// `POST /api/ai/sessions/{id}/rename`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RenameAiSession {

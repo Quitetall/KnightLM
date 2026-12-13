@@ -159,6 +159,12 @@ pub async fn list_approvals() -> Result<Vec<ApprovalRequest>, String> {
     Ok(queue.pending)
 }
 
+/// The newest `limit` rows of the audit log.
+pub async fn audit_log(limit: i64) -> Result<Vec<rbc_wire::AuditEntry>, String> {
+    let query = rbc_wire::AuditQuery { limit: Some(limit) };
+    get_with("/api/ai/audit", &query).json().await
+}
+
 /// Answer a pending approval. The answer carries what the approved write did.
 pub async fn resolve_approval(id: &str, approve: bool) -> Result<ApprovalResolved, String> {
     let path = if approve { "approve" } else { "deny" };

@@ -604,6 +604,15 @@ pub async fn steer_ai_turn(
     }
 }
 
+/// `GET /api/ai/audit?limit=`: the newest audit rows, 50 unless asked.
+pub async fn list_ai_audit(
+    State(state): State<AppState>,
+    Query(query): Query<rbc_wire::AuditQuery>,
+) -> Result<Json<Vec<rbc_wire::AuditEntry>>, ApiError> {
+    let limit = query.limit.unwrap_or(50);
+    Ok(Json(state.with_db(move |db| db.audit_log(limit)).await?))
+}
+
 fn summary(compiled: rbc_context::CompiledContext) -> ContextSummary {
     ContextSummary {
         sha256: compiled.sha256,

@@ -232,6 +232,7 @@ pub fn router(state: api::AppState) -> Router {
         .route("/api/mcp/config", axum::routing::get(mcp::mcp_config))
         .route("/api/mcp/rotate", axum::routing::post(mcp::mcp_rotate))
         .route("/api/ai/approvals", get(domain_api::list_approvals))
+        .route("/api/ai/audit", get(domain_api::list_ai_audit))
         .route(
             "/api/ai/sessions/{id}/permissions",
             axum::routing::put(domain_api::set_ai_permissions),
