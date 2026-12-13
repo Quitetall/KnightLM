@@ -134,7 +134,7 @@ pub fn opening(ctx: AppState) -> impl IntoView {
                                 <div class="table open">
                                     <div class="row head">
                                         <span>{move || i18n::t(&language.get(), "db.move")}</span><span>{move || i18n::t(&language.get(), "db.games")}</span>
-                                        <span>"White"</span><span>{move || i18n::t(&language.get(), "db.draw")}</span><span>"Black"</span>
+                                        <span>{move || i18n::side(&language.get(), true)}</span><span>{move || i18n::t(&language.get(), "db.draw")}</span><span>{move || i18n::side(&language.get(), false)}</span>
                                     </div>
                                     {o
                                         .continuations
@@ -302,13 +302,12 @@ pub fn opening(ctx: AppState) -> impl IntoView {
             match result {
                 Ok(updated) => {
                     if still_open {
+                        let lang = language.get_untracked();
                         rep_feedback.set(if correct {
-                            format!(
-                                "Correct — next review in {} day(s)",
-                                updated.interval_days.max(1.0) as i64
-                            )
+                            let days = updated.interval_days.max(1.0) as i64;
+                            i18n::tn(&lang, days, "openings.correct_1", "openings.correct", &[])
                         } else {
-                            format!("Wrong — expected {expected}")
+                            i18n::tf(&lang, "openings.wrong", &[("san", expected)])
                         });
                         rep_card.set(Some(updated));
                     }
@@ -349,9 +348,9 @@ pub fn opening(ctx: AppState) -> impl IntoView {
                                 <aside class="engine-pane">
                                     <div class="panel-head"><h2>{move || i18n::t(&language.get(), "openings.repertoire")}</h2></div>
                                     <div class="best">
-                                        {format!(
-                                            "Play {}'s move",
-                                            if white_to_move(&card.fen) { "White" } else { "Black" },
+                                        {move || i18n::t(
+                                            &language.get(),
+                                            if white_to_move(&card.fen) { "openings.play_white" } else { "openings.play_black" },
                                         )}
                                     </div>
                                     <div class="muted">{move || rep_feedback.get()}</div>
@@ -424,8 +423,8 @@ pub fn opening(ctx: AppState) -> impl IntoView {
                                     prop:value=move || rep_color.get()
                                     on:change=move |ev| rep_color.set(event_target_value(&ev))
                                 >
-                                    <option value="white">"White"</option>
-                                    <option value="black">"Black"</option>
+                                    <option value="white">{move || i18n::side(&language.get(), true)}</option>
+                                    <option value="black">{move || i18n::side(&language.get(), false)}</option>
                                 </select>
                                 <button on:click=create_rep>{move || i18n::t(&language.get(), "common.create")}</button>
                             </div>
@@ -442,10 +441,15 @@ pub fn opening(ctx: AppState) -> impl IntoView {
                                             view! {
                                                 <div class="rep-row">
                                                     <span class="rep-name">
-                                                        {format!(
-                                                            "{} · {} · {} cards · {} due",
-                                                            r.name, r.color, r.cards, r.due,
-                                                        )}
+                                                        {move || {
+                                                            let lang = language.get();
+                                                            i18n::tf(&lang, "openings.rep_row", &[
+                                                                ("name", r.name.clone()),
+                                                                ("color", i18n::side(&lang, r.color != "black").to_owned()),
+                                                                ("cards", r.cards.to_string()),
+                                                                ("due", r.due.to_string()),
+                                                            ])
+                                                        }}
                                                     </span>
                                                     <button on:click=move |_| load_card(for_train)>
                                                         {move || i18n::t(&language.get(), "openings.train")}
@@ -492,10 +496,11 @@ pub fn opening(ctx: AppState) -> impl IntoView {
                                         .map(|card| {
                                             view! {
                                                 <span class="muted">
-                                                    {format!(
-                                                        "ease {:.2} · {} reviews · {} lapses",
-                                                        card.ease, card.reviews, card.lapses,
-                                                    )}
+                                                    {i18n::tf(&language.get(), "openings.card_stats", &[
+                                                        ("ease", format!("{:.2}", card.ease)),
+                                                        ("reviews", card.reviews.to_string()),
+                                                        ("lapses", card.lapses.to_string()),
+                                                    ])}
                                                 </span>
                                             }
                                         })

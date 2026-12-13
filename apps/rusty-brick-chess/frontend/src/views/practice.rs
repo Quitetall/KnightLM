@@ -93,13 +93,15 @@ pub fn practice(ctx: AppState) -> impl IntoView {
         }
         // The engine move asked for after the last one is no longer wanted.
         match_epoch.update(|epoch| *epoch = epoch.wrapping_add(1));
+        let lang = language.get_untracked();
+        let over = match over_key(&reason) {
+            Some(key) => i18n::t(&lang, key).to_owned(),
+            None => reason.replace('_', " "),
+        };
         match_status.set(i18n::tf(
-            &language.get_untracked(),
+            &lang,
             "status.d25",
-            &[
-                ("result", result.clone()),
-                ("over", reason.replace('_', " ")),
-            ],
+            &[("result", result.clone()), ("over", over)],
         ));
         match_result.set(result);
         match_running.set(false);
@@ -150,9 +152,14 @@ pub fn practice(ctx: AppState) -> impl IntoView {
                                             .get()
                                             .into_iter()
                                             .map(|g| {
+                                                let players = i18n::tf(
+                                                    &language.get(),
+                                                    "db.vs",
+                                                    &[("white", g.white), ("black", g.black)],
+                                                );
                                                 view! {
                                                     <option value=g.id.to_string()>
-                                                        {format!("{} vs {} · {}", g.white, g.black, g.result)}
+                                                        {format!("{players} · {}", g.result)}
                                                     </option>
                                                 }
                                             })
@@ -212,7 +219,7 @@ pub fn practice(ctx: AppState) -> impl IntoView {
                                             .map(|(i, engine)| {
                                                 view! {
                                                     <option value=i.to_string()>
-                                                        {format!("White: {}", engine.name)}
+                                                        {i18n::tf(&language.get(), "practice.white_engine", &[("name", engine.name)])}
                                                     </option>
                                                 }
                                             })
@@ -233,7 +240,7 @@ pub fn practice(ctx: AppState) -> impl IntoView {
                                             .map(|(i, engine)| {
                                                 view! {
                                                     <option value=i.to_string()>
-                                                        {format!("Black: {}", engine.name)}
+                                                        {i18n::tf(&language.get(), "practice.black_engine", &[("name", engine.name)])}
                                                     </option>
                                                 }
                                             })
@@ -272,7 +279,7 @@ pub fn practice(ctx: AppState) -> impl IntoView {
                         if practice_mode.get() == PracticeMode::Guess {
                             let side = practice_game
                                 .get()
-                                .map(|g| format!("{} vs {}", g.white, g.black))
+                                .map(|g| i18n::tf(&language.get(), "db.vs", &[("white", g.white), ("black", g.black)]))
                                 .unwrap_or_else(|| i18n::t(&language.get(), "practice.guess").into());
                             view! {
                                 <Board
@@ -327,17 +334,20 @@ pub fn practice(ctx: AppState) -> impl IntoView {
                         if practice_mode.get() == PracticeMode::Guess {
                             let total = practice_sans.get().len();
                             let step = practice_step.get();
+                            let lang = language.get();
                             view! {
                                 <div class="engine-body">
                                     <div class="practice-stats">
-                                        {format!("Move {} / {}", (step + 1).min(total), total)}
+                                        {i18n::tf(&lang, "practice.move_of", &[
+                                            ("n", (step + 1).min(total).to_string()),
+                                            ("total", total.to_string()),
+                                        ])}
                                     </div>
                                     <div class="muted">
-                                        {format!(
-                                            "{} correct · {} missed",
-                                            practice_hits.get(),
-                                            practice_misses.get(),
-                                        )}
+                                        {i18n::tf(&lang, "practice.tally", &[
+                                            ("hits", practice_hits.get().to_string()),
+                                            ("misses", practice_misses.get().to_string()),
+                                        ])}
                                     </div>
                                     <div class="best">{move || practice_feedback.get()}</div>
                                     <div class="row-btns">
@@ -384,10 +394,12 @@ pub fn practice(ctx: AppState) -> impl IntoView {
                                     <div class="practice-stats">{move || match_status.get()}</div>
                                     <div class="muted">
                                         {move || {
+                                            let lang = language.get();
                                             if match_result.get().is_empty() {
-                                                format!("{} moves", match_moves.get().len())
+                                                let n = match_moves.with(Vec::len);
+                                                i18n::tn(&lang, n, "practice.moves_1", "practice.moves", &[])
                                             } else {
-                                                format!("result {}", match_result.get())
+                                                i18n::tf(&lang, "practice.result", &[("result", match_result.get())])
                                             }
                                         }}
                                     </div>
@@ -426,4 +438,36 @@ pub fn practice(ctx: AppState) -> impl IntoView {
         </section>
     }
     .into_any()
+}
+
+/// The row naming why the board ended a match, for the codes it gives.
+fn over_key(reason: &str) -> Option<&'static str> {
+    Some(match reason {
+        "checkmate" => "practice.over_checkmate",
+        "stalemate" => "practice.over_stalemate",
+        "fivefold_repetition" => "practice.over_fivefold",
+        "seventy_five_move" => "practice.over_seventy_five",
+        "proven_dead_position" => "practice.over_dead",
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::over_key;
+
+    #[test]
+    fn every_end_the_board_reports_has_a_translated_name() {
+        for reason in [
+            "checkmate",
+            "stalemate",
+            "fivefold_repetition",
+            "seventy_five_move",
+            "proven_dead_position",
+        ] {
+            let key = over_key(reason).expect(reason);
+            assert_ne!(crate::i18n::t("es", key), crate::i18n::t("en", key), "{reason}");
+        }
+        assert_eq!(over_key("white_wins"), None);
+    }
 }
