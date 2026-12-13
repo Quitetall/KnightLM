@@ -34,10 +34,16 @@ withBrowser(async ({ base, command, evaluate, click, clickText, view }) => {
     const payload = JSON.stringify({workspaces,active:42,seq:45,tab:"analysis"});
     await post("/api/session",{client,payload},"PUT");
     document.cookie = "rbc_client=" + client + "; Path=/; SameSite=Lax";
-    localStorage.removeItem("rbc.session.v1");
-    localStorage.removeItem("rbc.client");
     return {client, game_id, workspace:workspace.id, chosen:chosen.id};
   })()`);
+  // Close the app first: it writes a session still due (a step of the last
+  // 350 ms) on the way out. Only then is this browser's copy taken away, from
+  // a page of the same site that is not the app, so the next launch has
+  // nothing but the server's.
+  const away = new URL(`/api/session?client=${fixture.client}`, base).href;
+  await command("Page.navigate", {url:away});
+  await waitFor(() => evaluate(`location.href === ${JSON.stringify(away)} && document.readyState === "complete"`), "the app did not close");
+  await evaluate('localStorage.removeItem("rbc.session.v1"); localStorage.removeItem("rbc.client")');
   await command("Page.navigate", {url:base + "?legacy-cold"});
   await view("home");
   const saved = () => evaluate('JSON.parse(localStorage.getItem("rbc.session.v1") || "null")');
