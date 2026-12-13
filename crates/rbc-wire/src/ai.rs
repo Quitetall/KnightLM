@@ -521,6 +521,10 @@ pub struct AiTurnSent {
     /// stored them; the client sends them on as the next message.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unread: Vec<String>,
+    /// Messages a stopped or failed turn never read. Nothing stored them; the
+    /// client gives them back to the person rather than asking again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsent: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply: Option<String>,
     /// The tools the turn ran, by name.
@@ -696,6 +700,7 @@ mod tests {
             assistant_turn: AiTurn::default(),
             steered: Vec::new(),
             unread: Vec::new(),
+            unsent: Vec::new(),
             reply: None,
             tools: Vec::new(),
             context: None,

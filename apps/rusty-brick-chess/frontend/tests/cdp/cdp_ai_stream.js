@@ -64,6 +64,21 @@ withProvider(Number(process.env.RBC_CDP_PROVIDER_PORT || 8100), reply, () => wit
   await idle("Stop did not cancel a stalled provider stream");
   assert.ok(Date.now() - stopped < 8000, "Stop took more than 8 seconds to cancel a stalled stream");
 
+  // Stop with a steer the turn never read gives it back to the box; it does
+  // not start another turn.
+  await send("stall please");
+  await waitFor(async () => (await streaming()).includes("one chunk, then stalled"), "the stalled turn did not start");
+  await setField(".chat-input textarea", "keep this for later");
+  await press(".composer-steer", "Add to answer");
+  await waitFor(() => evaluate('[...document.querySelectorAll(".chat-msg.steer")].some(e => e.textContent.includes("keep this for later"))'), "the steer was not shown as queued");
+  await clickText(".chat-input button", "Stop");
+  await idle("Stop with a queued steer did not end the turn");
+  await waitFor(() => evaluate('document.querySelector(".chat-input textarea").value === "keep this for later"'), "the unread steer did not come back to the box");
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  assert.equal(await button(), "Send", "Stop with a queued steer started another turn");
+  assert.equal(await evaluate('[...document.querySelectorAll(".chat-msg.user")].filter(e => e.textContent.includes("keep this for later")).length'), 0, "the unread steer was sent after Stop");
+  await setField(".chat-input textarea", "");
+
   // A message typed while the turn runs is queued, read before the next
   // round, and kept in the transcript between the question and the answer.
   await send("steer the board list");

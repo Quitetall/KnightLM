@@ -26,11 +26,18 @@ pub(super) struct Turn {
     pub(super) steers: RwSignal<Vec<(String, bool)>>,
     /// Bumped when a streamed turn finishes, to reload the stored transcript.
     pub(super) finished: RwSignal<u32>,
+    /// The composer's draft, which outlives this view.
+    draft: RwSignal<String>,
     source: StoredValue<Option<web_sys::EventSource>>,
 }
 
 impl Turn {
-    pub(super) fn new(chat: Chat, inspector: Inspector, approvals: Approvals) -> Self {
+    pub(super) fn new(
+        chat: Chat,
+        inspector: Inspector,
+        approvals: Approvals,
+        draft: RwSignal<String>,
+    ) -> Self {
         let source = StoredValue::new(None::<web_sys::EventSource>);
         // Leaving the panel closes a turn's event stream with it.
         on_cleanup(move || {
@@ -49,6 +56,7 @@ impl Turn {
             tools: RwSignal::new(Vec::new()),
             steers: RwSignal::new(Vec::new()),
             finished: RwSignal::new(0),
+            draft,
             source,
         }
     }
@@ -65,6 +73,7 @@ impl Turn {
             tools: live_tools,
             steers,
             finished: refresh,
+            draft,
             source,
         } = self;
         let Chat {
@@ -167,10 +176,13 @@ impl Turn {
         // Outlives the view: a write is finished even if the view closes.
         spawn_detached(async move {
             let result = ai_api::send_turn(&id, &body).await;
-            let unread = result
+            let (unread, unsent) = result
                 .as_ref()
-                .map(|response| response.unread.join("\n\n"))
+                .map(|response| (response.unread.join("\n\n"), response.unsent.join("\n\n")))
                 .unwrap_or_default();
+            // A stopped or failed turn hands back what it never read: the
+            // person decides whether to ask it again.
+            give_back(draft, &unsent);
             // Boards outlive this view, and a stream that dropped missed the write.
             if let Ok(response) = &result
                 && wrote_a_board(&response.assistant_turn.tool_results_json)
@@ -178,6 +190,8 @@ impl Turn {
                 approvals.board_written();
             }
             if !alive.current() {
+                // Nothing is left to send it on; it waits in the draft.
+                give_back(draft, &unread);
                 return;
             }
             in_flight.set(None);
@@ -235,6 +249,21 @@ impl Turn {
     }
 }
 
+/// Puts `text` back in the draft, after whatever the person has typed since.
+fn give_back(draft: RwSignal<String>, text: &str) {
+    if !text.is_empty() {
+        draft.update(|typed| *typed = with_given_back(typed, text));
+    }
+}
+
+fn with_given_back(typed: &str, text: &str) -> String {
+    if typed.trim().is_empty() {
+        text.to_owned()
+    } else {
+        format!("{}\n\n{text}", typed.trim_end())
+    }
+}
+
 /// Whether a stored turn's tool results include a write that changed a board.
 fn wrote_a_board(tool_results_json: &str) -> bool {
     serde_json::from_str::<Vec<rbc_wire::ToolResult>>(tool_results_json)
@@ -245,7 +274,17 @@ fn wrote_a_board(tool_results_json: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::wrote_a_board;
+    use super::{with_given_back, wrote_a_board};
+
+    #[test]
+    fn a_message_given_back_follows_what_the_person_typed_since() {
+        assert_eq!(with_given_back("", "only the Najdorf"), "only the Najdorf");
+        assert_eq!(with_given_back("  \n", "only the Najdorf"), "only the Najdorf");
+        assert_eq!(
+            with_given_back("and the Dragon?\n", "only the Najdorf"),
+            "and the Dragon?\n\nonly the Najdorf"
+        );
+    }
 
     #[test]
     fn only_an_applied_write_with_a_revision_counts_as_a_board_change() {

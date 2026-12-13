@@ -114,11 +114,12 @@ pub fn assistant(ctx: AppState) -> impl IntoView {
     let AssistantState {
         ai_target_board,
         boards_changed,
+        assistant_draft,
         ..
     } = ctx.assistant;
     let inspector = Inspector::new(chat, fen, boards_changed);
     let approvals = Approvals::new(chat, ctx.assistant);
-    let turn = Turn::new(chat, inspector, approvals);
+    let turn = Turn::new(chat, inspector, approvals, assistant_draft);
 
     // The board the conversation works on, as stored, read again after a write.
     let target_board = RwSignal::new(None::<api::Board>);

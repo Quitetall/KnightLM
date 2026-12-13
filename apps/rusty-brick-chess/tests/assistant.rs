@@ -450,10 +450,12 @@ async fn a_spent_ceiling_refuses_a_send_until_it_is_cleared() {
 }
 
 /// Sends `message` on a session whose fake model holds its first request,
-/// and steers the turn with `steer` while it is held.
+/// and steers the turn with `steer` while it is held; with `stop`, the person
+/// then presses Stop before the model answers.
 async fn steer_a_held_turn(
     replies: &[&str],
     steer: &str,
+    stop: bool,
 ) -> (rusty_brick_chess::api::AppState, String, Shared, Value) {
     let (base, fake) = serve_fake().await;
     let (arrived, release) = (
@@ -483,6 +485,10 @@ async fn steer_a_held_turn(
     assert_eq!(status, StatusCode::BAD_REQUEST, "an empty steer is refused");
     let (status, answer) = call(&state, "POST", &steer_path, Some(json!({"message": steer}))).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    if stop {
+        let cancelled = ok(&state, "POST", &format!("/api/ai/sessions/{id}/cancel"), json!({})).await;
+        assert_eq!(cancelled["cancelled"], true, "{cancelled}");
+    }
     release.notify_one();
     let (status, sent) = sending.await.unwrap();
     assert_eq!(status, StatusCode::OK, "{sent}");
@@ -518,6 +524,7 @@ async fn a_message_sent_while_a_turn_runs_reaches_its_next_round() {
     let (state, id, fake, sent) = steer_a_held_turn(
         &["tool:no_such_tool", "The Najdorf, then."],
         "only the Najdorf",
+        false,
     )
     .await;
 
@@ -544,11 +551,26 @@ async fn a_message_sent_while_a_turn_runs_reaches_its_next_round() {
 /// the client can send it as the next question.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_message_the_turn_never_read_is_handed_back() {
-    let (state, id, _fake, sent) = steer_a_held_turn(&["Done."], "and the Dragon?").await;
+    let (state, id, _fake, sent) = steer_a_held_turn(&["Done."], "and the Dragon?", false).await;
 
     assert_eq!(sent["reply"], "Done.");
     assert_eq!(sent["unread"], json!(["and the Dragon?"]));
     assert!(sent.get("steered").is_none(), "{sent}");
+    let turns = turn_texts(&state, &id).await;
+    assert_eq!(turns.len(), 2, "{turns:?}");
+}
+
+/// A turn the person stopped hands back what it never read for the draft,
+/// not as a question to send: Stop must not start another turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stopped_turn_gives_back_its_unread_message_unsent() {
+    let (state, id, fake, sent) =
+        steer_a_held_turn(&["tool:no_such_tool", "never asked"], "only the Najdorf", true).await;
+
+    assert!(sent.get("unread").is_none(), "{sent}");
+    assert_eq!(sent["unsent"], json!(["only the Najdorf"]));
+    assert!(sent.get("steered").is_none(), "{sent}");
+    assert_eq!(fake.lock().unwrap().seen.len(), 1, "no second round");
     let turns = turn_texts(&state, &id).await;
     assert_eq!(turns.len(), 2, "{turns:?}");
 }

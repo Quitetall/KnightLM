@@ -473,8 +473,9 @@ async fn run_ai_turn(
     // question never stands without a reply. The default hook has printed
     // the panic; its text is not sent.
     .unwrap_or_else(|_| Err("the reply stopped with an internal error".to_owned()));
-    // From here a steer is refused, and the client sends what the turn never
-    // read as its next message.
+    // From here a steer is refused. What the turn never read is its next
+    // message only when it ended as it should: a person who pressed Stop, or a
+    // provider that failed, would only see it stopped or failing again.
     let unread = steering.close();
 
     let (outcome, steered) = match outcome {
@@ -500,13 +501,22 @@ async fn run_ai_turn(
                 user_turn,
                 assistant_turn,
                 steered: Vec::new(),
-                unread,
+                unread: Vec::new(),
+                unsent: unread,
                 reply: None,
                 tools: Vec::new(),
                 context: None,
                 error: Some(message),
             }));
         }
+    };
+
+    let (unread, unsent) = if outcome.error.is_none()
+        && outcome.stop_reason != rbc_ai::protocol::StopReason::Cancelled
+    {
+        (unread, Vec::new())
+    } else {
+        (Vec::new(), unread)
     };
 
     // One assistant turn records the whole loop: final text, every tool call
@@ -562,6 +572,7 @@ async fn run_ai_turn(
             assistant_turn,
             steered,
             unread,
+            unsent,
             reply: None,
             tools,
             context: None,
@@ -574,6 +585,7 @@ async fn run_ai_turn(
         assistant_turn,
         steered,
         unread,
+        unsent,
         reply: Some(reply),
         tools,
         context: Some(summary(compiled)),
