@@ -1,15 +1,24 @@
 //! Making a Python able to serve the model: the private Python download, the venv and pip, and
 //! the one command a person can run when that fails.
 
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 
 use super::extract::extract_python;
 use super::python::{self, Candidate, Kind};
 use super::{Code, Phase, PythonInfo, Runtime, coded};
+
+/// How long making the venv may take.
+const VENV_LIMIT: Duration = Duration::from_secs(5 * 60);
+/// How long pip may take. About 1 GB over a slow link takes well over half an hour, and pip
+/// prints nothing while it fetches one file, so this only catches a pip, or a build it started,
+/// that hangs.
+const PIP_LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
 
 impl Runtime {
     fn requirements_file(&self) -> Result<PathBuf> {
@@ -109,55 +118,37 @@ impl Runtime {
     fn make_venv(&self, base: &Path) -> Result<()> {
         let venv = self.venv_dir();
         let _ = std::fs::remove_dir_all(&venv);
-        let out = Command::new(base)
-            .args(["-m", "venv"])
-            .arg(&venv)
-            .stdin(Stdio::null())
-            .output()
-            .context("could not run Python")?;
-        ensure!(
-            out.status.success(),
-            "venv failed: {}",
-            tail_text(&out.stderr, 3)
-        );
+        let (status, stderr) = run_within(
+            Command::new(base).args(["-m", "venv"]).arg(&venv),
+            VENV_LIMIT,
+            |_| {},
+        )
+        .context("could not run Python")?;
+        ensure!(status.success(), "venv failed: {}", tail_text(&stderr, 3));
         Ok(())
     }
 
     /// `pip install -r requirements.txt` into the venv, reporting the package being fetched.
     fn run_pip(&self, python: &Path, requirements: &Path) -> Result<()> {
         let cache = self.root().join("pip-cache");
-        let mut child = Command::new(python)
-            .args([
-                "-m",
-                "pip",
-                "install",
-                "--disable-pip-version-check",
-                "--no-input",
-                "--progress-bar",
-                "off",
-                "--extra-index-url",
-                "https://download.pytorch.org/whl/cpu",
-                "-r",
-            ])
-            .arg(requirements)
-            .env("PIP_CACHE_DIR", &cache)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .context("could not run pip")?;
-        let stderr = child.stderr.take();
-        let errors = std::thread::spawn(move || {
-            let mut text = Vec::new();
-            if let Some(mut stderr) = stderr {
-                let _ = stderr.read_to_end(&mut text);
-            }
-            text
-        });
-        if let Some(stdout) = child.stdout.take() {
-            for line in
-                std::io::BufRead::lines(std::io::BufReader::new(stdout)).map_while(Result::ok)
-            {
+        let finished = run_within(
+            Command::new(python)
+                .args([
+                    "-m",
+                    "pip",
+                    "install",
+                    "--disable-pip-version-check",
+                    "--no-input",
+                    "--progress-bar",
+                    "off",
+                    "--extra-index-url",
+                    "https://download.pytorch.org/whl/cpu",
+                    "-r",
+                ])
+                .arg(requirements)
+                .env("PIP_CACHE_DIR", &cache),
+            PIP_LIMIT,
+            |line| {
                 let line = line.trim();
                 if let Some(what) = line
                     .strip_prefix("Collecting ")
@@ -179,11 +170,10 @@ impl Runtime {
                         ),
                     });
                 }
-            }
-        }
-        let status = child.wait()?;
-        let stderr = errors.join().unwrap_or_default();
+            },
+        );
         let _ = std::fs::remove_dir_all(&cache);
+        let (status, stderr) = finished.context("could not run pip")?;
         ensure!(status.success(), "pip failed: {}", tail_text(&stderr, 4));
         Ok(())
     }
@@ -263,6 +253,79 @@ impl Runtime {
     }
 }
 
+/// Run `command` to its end, handing each line it prints to `on_line`, and return its exit
+/// status and what it wrote to stderr. Once `limit` has passed it is killed, with every process
+/// it started, and that is an error.
+fn run_within(
+    command: &mut Command,
+    limit: Duration,
+    mut on_line: impl FnMut(&str),
+) -> Result<(ExitStatus, Vec<u8>)> {
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    // Read on threads of their own: a process the command started can hold its pipes open
+    // after the command itself is gone.
+    let (line_tx, lines) = mpsc::channel();
+    if let Some(stdout) = child.stdout.take() {
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if line_tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    let (stderr_tx, stderr) = mpsc::channel();
+    if let Some(mut pipe) = child.stderr.take() {
+        std::thread::spawn(move || {
+            let mut text = Vec::new();
+            let _ = pipe.read_to_end(&mut text);
+            let _ = stderr_tx.send(text);
+        });
+    }
+    let deadline = Instant::now() + limit;
+    let status = loop {
+        match lines.recv_timeout(Duration::from_millis(200)) {
+            Ok(line) => on_line(&line),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                std::thread::sleep(Duration::from_millis(200))
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            kill_all(&mut child);
+            bail!(
+                "it did not finish within {} minutes",
+                limit.as_secs().div_ceil(60)
+            );
+        }
+    };
+    lines.try_iter().for_each(|line| on_line(&line));
+    let stderr = stderr
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap_or_default();
+    Ok((status, stderr))
+}
+
+/// Kill `child` and, on Unix, the process group it leads.
+fn kill_all(child: &mut Child) {
+    #[cfg(unix)]
+    if let Ok(group) = i32::try_from(child.id()) {
+        // SAFETY: `run_within` made the child lead its own group, and it is not reaped yet.
+        unsafe { libc::killpg(group, libc::SIGKILL) };
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 /// The last `lines` non-empty lines of some output, for an error a person can read.
 fn tail_text(bytes: &[u8], lines: usize) -> String {
     let text = String::from_utf8_lossy(bytes);
@@ -271,4 +334,51 @@ fn tail_text(bytes: &[u8], lines: usize) -> String {
     last.drain(..start);
     let joined = last.join(" / ");
     joined.chars().take(400).collect()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_command_is_read_line_by_line_and_its_errors_kept() {
+        let mut seen = Vec::new();
+        let (status, stderr) = run_within(
+            Command::new("sh").args(["-c", "echo one; echo two; echo broken >&2; exit 3"]),
+            Duration::from_secs(30),
+            |line| seen.push(line.to_owned()),
+        )
+        .expect("ran");
+        assert_eq!(seen, ["one", "two"]);
+        assert_eq!(status.code(), Some(3));
+        assert_eq!(tail_text(&stderr, 3), "broken");
+    }
+
+    #[test]
+    fn a_command_that_hangs_is_killed_with_what_it_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        // A build pip started that hangs, holding pip's output open.
+        let script = format!("sleep 600 & echo $! > \"{}\"; wait", pid_file.display());
+        let started = Instant::now();
+        let error = run_within(
+            Command::new("sh").args(["-c", &script]),
+            Duration::from_secs(1),
+            |_| {},
+        )
+        .expect_err("hung");
+        assert!(error.to_string().contains("did not finish"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let pid: i32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let gone = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            // SAFETY: signal 0 only asks whether the pid exists.
+            (unsafe { libc::kill(pid, 0) }) != 0
+        });
+        assert!(gone, "the sleep it started ({pid}) is still running");
+    }
 }
