@@ -137,6 +137,22 @@ and accuracy.
   (9 is the last); in a browser, which keeps those for itself, Alt does the
   same. The whole session (kinds, names, order, active tab) is restored after
   a reload.
+- **Stored boards**: the strip above the Analysis board (also on the
+  Assistant page) lists the tab's boards. New board stores the position on
+  screen and opens it; choosing a board opens its line. While a board is
+  open, every move is saved to it as a new revision (the chip's `rN`), and a
+  board's arrows, circles, move comments and notes are drawn with it. A
+  locked board, or one the assistant changed meanwhile, refuses the move
+  without losing it: the line stays in the tab with **Save line as board**.
+  Opening a board first keeps a line no board stores as a board of its own,
+  titled by its first moves. **History** lists a board's revisions with who
+  made them (you, the assistant or an MCP client) and when; **Open as copy**
+  turns an old revision into a new board, leaving the original as it is.
+  Boards keep their variant (standard or Chess960, from the start position).
+  Renaming a tab renames its workspace for the assistant and MCP too; closing
+  a tab archives its workspace with its boards, and **Closed workspaces** in
+  the sidebar's board tree reopens it. When the assistant writes to a board
+  in another workspace, the strip's `AI →` badge names it and goes there.
 - **Command bar**: `/` or Ctrl+K opens it. Type to go to any page, open or
   close a tab, switch the look, or play a move on the Analysis board as text
   (`Nf3`, `e2e4`, `0-0`). `?` lists every shortcut, with the board keys as you
