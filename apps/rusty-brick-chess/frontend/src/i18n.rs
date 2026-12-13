@@ -2188,6 +2188,26 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("approvals.auto", "Never ask for:", "No preguntar por:"),
     ("approvals.history", "History", "Historial"),
     (
+        "approvals.applied",
+        "applied · {summary}",
+        "aplicado · {summary}",
+    ),
+    (
+        "approvals.refused",
+        "refused · {summary}",
+        "rechazado · {summary}",
+    ),
+    (
+        "approvals.unanswered_one",
+        "1 approval could not be answered",
+        "No se pudo responder 1 aprobación",
+    ),
+    (
+        "approvals.unanswered_many",
+        "{n} approvals could not be answered",
+        "No se pudieron responder {n} aprobaciones",
+    ),
+    (
         "approvals.history_empty",
         "Nothing has been asked or answered yet.",
         "Todavía no se ha pedido ni respondido nada.",
@@ -2305,6 +2325,68 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "assistant.cmd_drills",
         "suggest practice from this position",
         "sugerir ejercicios desde esta posición",
+    ),
+    (
+        "assistant.prompt_analyse",
+        "Analyse this position: material, pawn structure, the three most forcing moves.",
+        "Analiza esta posición: material, estructura de peones y las tres jugadas más forzadas.",
+    ),
+    (
+        "assistant.prompt_plan",
+        "What is each side's plan here, and what should I do next?",
+        "¿Cuál es el plan de cada bando aquí, y qué debería hacer ahora?",
+    ),
+    (
+        "assistant.prompt_blunder",
+        "Find the mistakes in this game and the better move at each.",
+        "Encuentra los errores de esta partida y la mejor jugada en cada uno.",
+    ),
+    (
+        "assistant.prompt_explain",
+        "Explain this position to a beginner.",
+        "Explica esta posición a un principiante.",
+    ),
+    (
+        "assistant.prompt_drills",
+        "Suggest practice that would help me in this kind of position.",
+        "Sugiere ejercicios que me ayuden en este tipo de posición.",
+    ),
+    ("assistant.pasted_game", "pasted game", "partida pegada"),
+    (
+        "assistant.from_image",
+        "from image ({percent}%)",
+        "desde imagen ({percent}%)",
+    ),
+    (
+        "assistant.context_summary",
+        "{sha} · {tokens} tokens · {sections} sections",
+        "{sha} · {tokens} tokens · {sections} secciones",
+    ),
+    (
+        "assistant.context_sent",
+        "ctx {sha} · {tokens} tokens",
+        "ctx {sha} · {tokens} tokens",
+    ),
+    (
+        "assistant.section_chars",
+        "{chars} chars",
+        "{chars} caracteres",
+    ),
+    (
+        "assistant.section_truncated",
+        "{chars} chars · truncated",
+        "{chars} caracteres · recortado",
+    ),
+    ("assistant.section_required", "required", "obligatoria"),
+    (
+        "assistant.tool_called",
+        "tool: {tool}",
+        "herramienta: {tool}",
+    ),
+    (
+        "assistant.tokens_in_out",
+        "{in} in · {out} out",
+        "{in} entrada · {out} salida",
     ),
     ("settings.providers", "Providers", "Proveedores"),
     (

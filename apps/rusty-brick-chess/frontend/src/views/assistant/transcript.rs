@@ -230,7 +230,7 @@ pub(super) fn transcript(chat: Chat, turn: Turn, inspector: Inspector) -> impl I
                                         {tools
                                             .into_iter()
                                             .map(|tool| view! {
-                                                <span class="tool-chip">{format!("tool: {tool}")}</span>
+                                                <span class="tool-chip">{i18n::tf(&language.get_untracked(), "assistant.tool_called", &[("tool", tool)])}</span>
                                             })
                                             .collect_view()}
                                     </div>
@@ -238,7 +238,14 @@ pub(super) fn transcript(chat: Chat, turn: Turn, inspector: Inspector) -> impl I
                                 {context.map(|label| view! { <div class="muted">{label}</div> })}
                                 {(turn.tokens_out > 0).then(|| view! {
                                     <div class="muted">
-                                        {format!("{} in · {} out", turn.tokens_in, turn.tokens_out)}
+                                        {i18n::tf(
+                                            &language.get_untracked(),
+                                            "assistant.tokens_in_out",
+                                            &[
+                                                ("in", turn.tokens_in.to_string()),
+                                                ("out", turn.tokens_out.to_string()),
+                                            ],
+                                        )}
                                     </div>
                                 })}
                                 {failure.map(|message| view! {
@@ -269,7 +276,7 @@ pub(super) fn transcript(chat: Chat, turn: Turn, inspector: Inspector) -> impl I
                                 {tools
                                     .into_iter()
                                     .map(|tool| view! {
-                                        <span class="tool-chip">{format!("tool: {tool}")}</span>
+                                        <span class="tool-chip">{i18n::tf(&language.get_untracked(), "assistant.tool_called", &[("tool", tool)])}</span>
                                     })
                                     .collect_view()}
                             </div>
@@ -325,7 +332,11 @@ pub(super) fn transcript(chat: Chat, turn: Turn, inspector: Inspector) -> impl I
             {move || {
                 sent.with(|sent| {
                     sent.as_ref().map(|context| {
-                        format!("ctx {} · {} tokens", sha8(&context.sha256), context.tokens)
+                        i18n::tf(
+                            &language.get(),
+                            "assistant.context_sent",
+                            &[("sha", sha8(&context.sha256)), ("tokens", context.tokens.to_string())],
+                        )
                     })
                 })
                 .unwrap_or_else(|| i18n::t(&language.get(), "assistant.no_context").to_string())

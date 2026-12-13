@@ -237,7 +237,15 @@ pub(super) fn panel(inspector: Inspector, language: RwSignal<String>) -> impl In
                             .collect::<Vec<_>>()
                             .join("\n\n");
                         view! {
-                            <div class="muted">{format!("{sha} · {tokens} tokens · {} sections", context.sections.len())}</div>
+                            <div class="muted">{i18n::tf(
+                                &language.get(),
+                                "assistant.context_summary",
+                                &[
+                                    ("sha", sha),
+                                    ("tokens", tokens.to_string()),
+                                    ("sections", context.sections.len().to_string()),
+                                ],
+                            )}</div>
                             <div class="context-sections">
                                 {context.sections.iter().map(|section| {
                                     let id = section.id.clone();
@@ -249,13 +257,13 @@ pub(super) fn panel(inspector: Inspector, language: RwSignal<String>) -> impl In
                                         <div class=if included { "context-section" } else { "context-section skipped" }>
                                             <span class="tool-chip">{id}</span>
                                             <span class="muted">
-                                                {if truncated {
-                                                    format!("{chars} chars · truncated")
-                                                } else {
-                                                    format!("{chars} chars")
-                                                }}
+                                                {i18n::tf(
+                                                    &language.get_untracked(),
+                                                    if truncated { "assistant.section_truncated" } else { "assistant.section_chars" },
+                                                    &[("chars", chars.to_string())],
+                                                )}
                                             </span>
-                                            {required.then(|| view! { <span class="muted">"required"</span> })}
+                                            {required.then(|| view! { <span class="muted">{i18n::t(&language.get_untracked(), "assistant.section_required")}</span> })}
                                         </div>
                                     }
                                 }).collect_view()}

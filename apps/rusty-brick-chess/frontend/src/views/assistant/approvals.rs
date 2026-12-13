@@ -304,13 +304,14 @@ pub(super) fn queue(approvals: Approvals, chat: Chat) -> impl IntoView {
                                                     if applied_a_write(&resolved) {
                                                         board_written();
                                                     }
+                                                    let language = language.get_untracked();
                                                     let applied = resolved
                                                         .result
                                                         .map(|result| {
-                                                            let summary = result.summary;
-                                                            if result.ok { format!("applied · {summary}") } else { format!("refused · {summary}") }
+                                                            let key = if result.ok { "approvals.applied" } else { "approvals.refused" };
+                                                            i18n::tf(&language, key, &[("summary", result.summary)])
                                                         })
-                                                        .unwrap_or_else(|| "approved".to_string());
+                                                        .unwrap_or_else(|| i18n::t(&language, "approvals.did_approved").to_string());
                                                     msg.set(applied);
                                                 }
                                                 Err(error) => msg.set(error),
@@ -357,7 +358,13 @@ pub(super) fn queue(approvals: Approvals, chat: Chat) -> impl IntoView {
                                 }
                                 refresh_approvals.update(|revision| *revision += 1);
                                 if failed > 0 {
-                                    msg.set(format!("{failed} approval(s) could not be answered"));
+                                    msg.set(i18n::tn(
+                                        &language.get_untracked(),
+                                        failed,
+                                        "approvals.unanswered_one",
+                                        "approvals.unanswered_many",
+                                        &[],
+                                    ));
                                 }
                             });
                         }>

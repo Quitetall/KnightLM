@@ -49,34 +49,26 @@ impl Palette {
 }
 
 /// Slash commands are prompts the app ships, not model features: picking one
-/// inserts text a person could have typed. Each is the command, the key of its
-/// description and the prompt.
+/// inserts text a person could have typed. Each is the command and the keys of
+/// its description and its prompt.
 const COMMANDS: [(&str, &str, &str); 5] = [
     (
         "/analyse",
         "assistant.cmd_analyse",
-        "Analyse this position: material, pawn structure, the three most forcing moves.",
+        "assistant.prompt_analyse",
     ),
-    (
-        "/plan",
-        "assistant.cmd_plan",
-        "What is each side's plan here, and what should I do next?",
-    ),
+    ("/plan", "assistant.cmd_plan", "assistant.prompt_plan"),
     (
         "/blunder",
         "assistant.cmd_blunder",
-        "Find the mistakes in this game and the better move at each.",
+        "assistant.prompt_blunder",
     ),
     (
         "/explain",
         "assistant.cmd_explain",
-        "Explain this position to a beginner.",
+        "assistant.prompt_explain",
     ),
-    (
-        "/drills",
-        "assistant.cmd_drills",
-        "Suggest practice that would help me in this kind of position.",
-    ),
+    ("/drills", "assistant.cmd_drills", "assistant.prompt_drills"),
 ];
 
 pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
@@ -231,7 +223,9 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
                 let addition = COMMANDS
                     .iter()
                     .find(|(command, ..)| *command == key)
-                    .map_or("", |(.., prompt)| prompt);
+                    .map_or("", |(.., prompt)| {
+                        i18n::t(&language.get_untracked(), prompt)
+                    });
                 draft.set(addition.to_string());
             }
             Some(Palette::Mention) => {
@@ -380,7 +374,8 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
                     let text = draft.get_untracked();
                     if text.contains("[Event") || text.contains("1.") {
                         attachments.update(|list| {
-                            list.push(Attachment::new("pgn", "pasted game", text.clone()));
+                            let label = i18n::t(&language.get_untracked(), "assistant.pasted_game");
+                            list.push(Attachment::new("pgn", label, text.clone()));
                         });
                         draft.set(String::new());
                     }
@@ -418,7 +413,11 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
                                     attachments.update(|list| {
                                         list.push(Attachment::new(
                                             "position",
-                                            format!("from image ({:.0}%)", vision.confidence * 100.0),
+                                            i18n::tf(
+                                                &language.get_untracked(),
+                                                "assistant.from_image",
+                                                &[("percent", format!("{:.0}", vision.confidence * 100.0))],
+                                            ),
                                             vision.placement,
                                         ));
                                     });
