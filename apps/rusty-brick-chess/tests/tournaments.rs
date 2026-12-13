@@ -545,7 +545,18 @@ async fn the_budget_pauses_at_its_cap_and_refuses_another_run() {
 async fn step_lets_go_of_the_tournament_lock_while_a_model_thinks() {
     let (state, delay) = with_fake(state()).await;
     let id = round_robin(&state, "Ann", "Bob", None).await;
-    let other = round_robin(&state, "Cy", "Di", None).await;
+    // Another name: two tournaments named alike in one millisecond share an id.
+    let other = create_from(
+        &state,
+        json!({"name": "Other cup", "format": "double-round-robin",
+               "competitors": [seat("Cy"), seat("Di")]}),
+    )
+    .await
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(id, other);
     step(&state, &id).await;
     delay.store(1500, Ordering::Relaxed);
     let stepping = tokio::spawn({
@@ -560,6 +571,71 @@ async fn step_lets_go_of_the_tournament_lock_while_a_model_thinks() {
     let stepped = stepping.await.unwrap();
     assert_eq!(stepped["advanced"], 1, "{stepped}");
     assert_eq!(plies(&state, &format!("{id}-r1-b1")), 1);
+}
+
+/// Four models, two games a round, both played at once.
+async fn two_boards(state: &AppState) -> String {
+    let created = create_from(
+        state,
+        json!({
+            "name": "Quad cup",
+            "format": "double-round-robin",
+            "competitors": [seat("Ann"), seat("Bob"), seat("Cy"), seat("Di")],
+            "concurrency": 2,
+        }),
+    )
+    .await
+    .unwrap();
+    created["id"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_step_plays_its_games_at_once() {
+    let (state, delay) = with_fake(state()).await;
+    let id = two_boards(&state).await;
+    assert_eq!(
+        step(&state, &id).await["started"].as_array().unwrap().len(),
+        2
+    );
+    delay.store(800, Ordering::Relaxed);
+    let started = std::time::Instant::now();
+    let stepped = step(&state, &id).await;
+    let took = started.elapsed();
+    eprintln!("a step of two games at 800 ms a ply took {took:?}");
+    assert_eq!(stepped["advanced"], 2, "{stepped}");
+    assert!(
+        took < Duration::from_millis(1400),
+        "the games took turns: {took:?}"
+    );
+    for board in ["b1", "b2"] {
+        assert_eq!(plies(&state, &format!("{id}-r1-{board}")), 1);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pause_stops_a_step_in_flight() {
+    let (state, delay) = with_fake(state()).await;
+    let id = two_boards(&state).await;
+    step(&state, &id).await;
+    delay.store(5000, Ordering::Relaxed);
+    let stepping = tokio::spawn({
+        let (state, id) = (state.clone(), id.clone());
+        async move { step(&state, &id).await }
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let paused = act(&state, &id, "pause").await.unwrap();
+    assert_eq!(paused["status"], "paused");
+    let stepped = tokio::time::timeout(Duration::from_millis(2000), stepping)
+        .await
+        .expect("the step stopped at Pause")
+        .unwrap();
+    assert_eq!(stepped["advanced"], 0, "{stepped}");
+    for board in ["b1", "b2"] {
+        assert_eq!(plies(&state, &format!("{id}-r1-{board}")), 0);
+    }
+
+    delay.store(0, Ordering::Relaxed);
+    assert_eq!(step(&state, &id).await["advanced"], 2, "a later step plays");
 }
 
 #[tokio::test]
