@@ -4,8 +4,9 @@
 use crate::latest::{Latest, spawn_detached};
 use leptos::prelude::*;
 
-use super::{Page, moves as study_moves, practice, record_progress};
+use super::{Page, moves as study_moves, position, practice, record_progress};
 use crate::api::{self, Chapter};
+use crate::i18n;
 use crate::review;
 
 pub(super) fn column(page: Page) -> impl IntoView {
@@ -25,6 +26,7 @@ pub(super) fn column(page: Page) -> impl IntoView {
         practising,
         board_tick,
         progress,
+        new_board_fen,
         ..
     } = page;
     let language = page.ctx.settings.language;
@@ -40,8 +42,14 @@ pub(super) fn column(page: Page) -> impl IntoView {
     // position can never describe different revisions. Only the newest
     // load applies: a new revision of the same board reloads it.
     let board_load = Latest::new();
+    let restore = RwSignal::new(0u32);
+    let refused = RwSignal::new(false);
+    // Set by a move played by hand, until the line it made is taken.
+    let played = StoredValue::new(false);
     Effect::new(move |_| {
         board_tick.track();
+        refused.set(false);
+        played.set_value(false);
         let ticket = board_load.ticket();
         let Some(id) = active_board.get() else {
             board.set(None);
@@ -83,8 +91,9 @@ pub(super) fn column(page: Page) -> impl IntoView {
         });
     });
 
-    // Finishing a practice run ticks the chapter, as the checkbox would.
-    let mark_practised = move || {
+    // A finished practice run is kept with the chapter's progress: it ticks
+    // the chapter and records the score.
+    let mark_practised = move |run: (u32, u32, u32)| {
         let (Some(study), Some(chapter), Some(board_id)) = (
             open_id.get_untracked(),
             active_chapter.get_untracked(),
@@ -94,11 +103,64 @@ pub(super) fn column(page: Page) -> impl IntoView {
         };
         // Outlives the view: a write is finished even if the view closes.
         spawn_detached(async move {
-            match api::set_study_progress(&study, &chapter, &board_id, true).await {
-                Ok(()) => record_progress(progress, open_id, &study, chapter, true),
+            match api::record_practice(&study, &chapter, &board_id, run).await {
+                Ok(saved) => {
+                    record_progress(progress, open_id, &study, (&chapter, &board_id), |row| {
+                        *row = saved
+                    })
+                }
                 Err(error) => message.set(error),
             }
         });
+    };
+
+    // A move played by hand on the board. Its line is saved with the board
+    // (at the board's revision, as comments are), after asking when it
+    // replaces moves; a board that takes no moves gets its line back and says
+    // why. The board reports its line on loading too: only a line a move
+    // made is taken.
+    let take_line = move |line: Vec<String>| {
+        let stored = board_moves.get_untracked();
+        let Some(at) = study_moves::parting(&stored, &line) else {
+            return;
+        };
+        let put_back = move || restore.update(|tick| *tick = tick.wrapping_add(1));
+        if at == line.len() && at < stored.len() {
+            // The line's own next move, played again: a step along it.
+            put_back();
+            goto_ply.set(Some(at));
+            return;
+        }
+        if notes_locked() {
+            refused.set(true);
+            put_back();
+            return;
+        }
+        if at < stored.len() {
+            let start = board
+                .with_untracked(|b| b.as_ref().map(|b| b.start_fen.clone()).unwrap_or_default());
+            let san = line.get(at).cloned().unwrap_or_default();
+            let question = i18n::tf(
+                &language.get_untracked(),
+                "study.replace_moves",
+                &[
+                    ("move", study_moves::move_label(&start, at, &san)),
+                    ("count", (stored.len() - at).to_string()),
+                ],
+            );
+            let confirmed = web_sys::window()
+                .and_then(|w| w.confirm_with_message(&question).ok())
+                .unwrap_or(false);
+            if !confirmed {
+                put_back();
+                return;
+            }
+        }
+        let mut kept = stored;
+        kept.truncate(at);
+        kept.extend(line.into_iter().skip(at));
+        move_notes.change(|content| study_moves::set_line(content, &kept, at));
+        board_moves.set(kept);
     };
 
     view! {
@@ -108,6 +170,7 @@ pub(super) fn column(page: Page) -> impl IntoView {
                     let study_id_add = study_id.clone();
                     let chapter_for_add = chapter_id.clone();
                     let chapter_for_strip = chapter_id.clone();
+                    let frozen = page.frozen(published);
                     view! {
                         <div class="board-strip">
                             // Only the strip follows a chapters load: the board
@@ -141,16 +204,24 @@ pub(super) fn column(page: Page) -> impl IntoView {
                             }}
                             <button
                                 class="strip-add"
-                                prop:disabled=published
+                                prop:disabled=frozen
                                 on:click={
                                     let study_id = study_id_add.clone();
                                     let chapter_id = chapter_for_add.clone();
                                     move |_| {
                                         let study_id = study_id.clone();
                                         let chapter_id = chapter_id.clone();
+                                        let Ok(fen) = position::checked_fen(&new_board_fen.get_untracked()) else {
+                                            message.set(t("study.fen_invalid").to_owned());
+                                            return;
+                                        };
+                                        let title = t("study.board");
                                         // Outlives the view: a write is finished even if the view closes.
                                         spawn_detached(async move {
-                                            let result = api::add_chapter_board(&study_id, &chapter_id, "Board", None).await;
+                                            let result = api::add_chapter_board(&study_id, &chapter_id, title, fen.as_deref()).await;
+                                            if result.is_ok() {
+                                                new_board_fen.set(String::new());
+                                            }
                                             reload_after(study_id, result);
                                         });
                                     }
@@ -158,13 +229,13 @@ pub(super) fn column(page: Page) -> impl IntoView {
                             >{move || t("study.add_board")}</button>
                             <button
                                 class="strip-primary"
-                                prop:disabled=published
+                                prop:disabled=frozen
                                 on:click={
                                     let study_id = study_id.clone();
                                     let chapter_id = chapter_id.clone();
                                     move |_| {
                                         let Some(board_id) = active_board.get_untracked() else {
-                                            message.set("choose a board first".to_string());
+                                            message.set(t("study.choose_board").to_owned());
                                             return;
                                         };
                                         let study_id = study_id.clone();
@@ -178,17 +249,25 @@ pub(super) fn column(page: Page) -> impl IntoView {
                                 }
                             >{move || t("study.set_primary")}</button>
                         </div>
+                        {position::field(page, new_board_fen, frozen)}
+                        {move || refused.get().then(|| view! {
+                            <p class="study-refusal" role="alert">
+                                {move || t("study.moves_refused")}
+                                " "
+                                <button type="button" class="study-refusal-copy" on:click=move |_| page.copy_open_study()>
+                                    {move || t("study.copy")}
+                                </button>
+                            </p>
+                        })}
                         <div class="study-board-slot">
                             {move || match board.get() {
                                 Some(loaded) => {
-                                    let pgn = crate::board::pgn_for(&loaded, &board_moves.get());
+                                    let for_pgn = loaded.clone();
                                     let title = loaded.title.clone();
                                     let start_fen = loaded.start_fen.clone();
                                     let variant = loaded.variant.clone();
                                     if practising.get() {
-                                        let on_done = Callback::new(move |_: (usize, usize)| {
-                                            mark_practised();
-                                        });
+                                        let on_done = Callback::new(mark_practised);
                                         return practice::practice(
                                             language,
                                             board_moves,
@@ -200,7 +279,18 @@ pub(super) fn column(page: Page) -> impl IntoView {
                                     }
                                     view! {
                                         <crate::board::Board
-                                            pgn=Signal::derive(move || pgn.clone())
+                                            pgn=Signal::derive(move || {
+                                                // A refused or declined line is put back on the board.
+                                                restore.track();
+                                                crate::board::pgn_for(&for_pgn, &board_moves.get())
+                                            })
+                                            on_move=Callback::new(move |_| played.set_value(true))
+                                            on_moves=Callback::new(move |(line, _): (Vec<String>, String)| {
+                                                if played.get_value() {
+                                                    played.set_value(false);
+                                                    take_line(line);
+                                                }
+                                            })
                                             title=Signal::derive(move || title.clone())
                                             goto=Signal::derive(move || goto_ply.get())
                                             on_ply=Callback::new(move |ply| board_ply.set(ply))

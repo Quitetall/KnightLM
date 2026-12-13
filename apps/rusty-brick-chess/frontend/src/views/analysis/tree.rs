@@ -57,11 +57,13 @@ fn nodes(s: AppState) -> impl Fn() -> AnyView + Copy + 'static {
     move || {
         let detail = game_detail.get();
         let start_fen = detail.as_ref().map(|d| d.fen.clone()).unwrap_or_default();
-        let mut items = detail
+        let movetext = detail
             .as_ref()
             .and_then(|d| d.movetext.as_deref())
-            .map(|json| tree_items(&api::parse_movetext(json)))
+            .map(api::parse_movetext)
             .unwrap_or_default();
+        let notes = api::move_notes(&movetext);
+        let mut items = tree_items(&movetext);
         if items.is_empty() {
             items = plain_items(&selected_moves.get());
         }
@@ -99,11 +101,13 @@ fn nodes(s: AppState) -> impl Fn() -> AnyView + Copy + 'static {
                     if item.depth > 0 { " variation" } else { "" },
                 );
                 let prefix = format!("{} ", crate::review::move_number(item.ply, &start_fen));
-                let text = if marked {
-                    format!("{prefix}{} •", item.san)
-                } else {
-                    format!("{prefix}{}", item.san)
-                };
+                let own = notes.get(&item.path).cloned().unwrap_or_default();
+                let text = format!(
+                    "{prefix}{}{}{}",
+                    item.san,
+                    own.glyphs,
+                    if marked { " •" } else { "" },
+                );
                 let clock = item.clock.clone();
                 let style = if item.depth > 0 {
                     Some(format!("margin-left:{}px", 10 + item.depth * 14))
@@ -115,6 +119,7 @@ fn nodes(s: AppState) -> impl Fn() -> AnyView + Copy + 'static {
                     <button class=cls style=style on:click=move |_| select_node(clicked.clone())>
                         {text}
                         {clock.map(|c| view! { <span class="clock">{c}</span> })}
+                        {own.comment.map(|c| view! { <span class="tcomment">{c}</span> })}
                     </button>
                 }
             })

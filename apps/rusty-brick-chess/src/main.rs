@@ -1,6 +1,6 @@
 //! RustyBrickChess — browser/server binary.
 //!
-//! Runs the local server. `rustybrickchess --open` also opens the app in the
+//! Runs the local server. `rusty-brick-chess --open` also opens the app in the
 //! default browser (and reuses an instance that is already running), which is
 //! what the desktop launcher uses.
 
@@ -8,22 +8,24 @@ const HELP: &str = "\
 RustyBrickChess — chess database, analysis and training.
 
 Usage:
-  rustybrickchess            serve on RBC_ADDR (default 127.0.0.1:8090)
-  rustybrickchess mcp        run an MCP server on stdio
-  rustybrickchess --open     serve, then open the app in the default browser
-  rustybrickchess --version  print the version
-  rustybrickchess --help     show this message
+  rusty-brick-chess            serve on RBC_ADDR (default 127.0.0.1:8090)
+  rusty-brick-chess mcp        run an MCP server on stdio
+  rusty-brick-chess --open     serve, then open the app in the default browser
+  rusty-brick-chess --version  print the version
+  rusty-brick-chess --help     show this message
 
-  rustybrickchess export-parquet --db DB --out FILE.parquet
-  rustybrickchess import-parquet --file FILE.parquet [--db DB] [--index-positions]
-  rustybrickchess import-dump --file DUMP.zst --db OUT.db [filters]
-                             stream a monthly Lichess dump into a database
-                             (--max N, --player NAME, --date-from, --date-to,
-                              --min-elo, --max-elo, --result, --time-control,
-                              --index-positions)
+  rusty-brick-chess export-parquet --db DB --out FILE.parquet
+  rusty-brick-chess import-parquet --file FILE.parquet [--db DB] [--index-positions]
+  rusty-brick-chess import-dump --file DUMP.zst --db OUT.db [filters]
+                               stream a monthly Lichess dump into a database
+                               (--max N, --player NAME, --date-from, --date-to,
+                                --min-elo, --max-elo, --result, --time-control,
+                                --index-positions)
 
 Environment:
-  RBC_DB        SQLite database path (default: $XDG_DATA_HOME/rustybrickchess)
+  RBC_DB        SQLite database file (default:
+                $XDG_DATA_HOME/rustybrickchess/rusty-brick-chess.db, else
+                ~/.local/share/rustybrickchess/rusty-brick-chess.db)
   RBC_DATA      data directory for models and sounds
   RBC_ADDR      bind address (default 127.0.0.1:8090)
   RBC_KNIGHTLM_SERVE_URL  move endpoint of a served KnightLM checkpoint
@@ -44,7 +46,7 @@ async fn main() -> anyhow::Result<()> {
                 std::fs::create_dir_all(parent)?;
             }
             let db = rbc_db::Db::open(&path)?;
-            return rusty_brick_chess::serve_mcp_stdio(&db);
+            return rusty_brick_chess::serve_mcp_stdio(&db).await;
         }
         Some("import-dump") => return import_dump(&arguments[1..]),
         Some("export-parquet") => return archive_command(&arguments[1..], true),
@@ -60,7 +62,7 @@ async fn main() -> anyhow::Result<()> {
                 return Ok(());
             }
             "--version" | "-V" => {
-                println!("rustybrickchess {}", env!("CARGO_PKG_VERSION"));
+                println!("{} {}", env!("CARGO_BIN_NAME"), env!("CARGO_PKG_VERSION"));
                 return Ok(());
             }
             other => {
@@ -207,4 +209,45 @@ fn archive_command(arguments: &[String], export: bool) -> anyhow::Result<()> {
         println!("imported {count} games from {file} into {db}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HELP;
+
+    /// A command copied from the help must run: every usage line names this binary.
+    #[test]
+    fn the_help_uses_the_command_name() {
+        let usage = HELP
+            .split("Usage:")
+            .nth(1)
+            .and_then(|rest| rest.split("Environment:").next())
+            .expect("usage section");
+        // Commands sit two spaces in; their descriptions run on deeper.
+        let commands: Vec<&str> = usage
+            .lines()
+            .filter(|line| line.starts_with("  ") && !line.starts_with("   "))
+            .map(str::trim_start)
+            .collect();
+        assert!(commands.len() >= 8, "{commands:?}");
+        for line in commands {
+            assert!(
+                line.starts_with(concat!(env!("CARGO_BIN_NAME"), " ")),
+                "{line}"
+            );
+        }
+    }
+
+    /// RBC_DB names a file, so the help gives the default file, not its folder.
+    #[test]
+    fn the_help_names_the_default_database_file() {
+        let default = rusty_brick_chess::default_db_path();
+        let file = default.file_name().and_then(|name| name.to_str()).unwrap();
+        let folder = default
+            .parent()
+            .and_then(|dir| dir.file_name())
+            .and_then(|name| name.to_str())
+            .unwrap();
+        assert!(HELP.contains(&format!("{folder}/{file}")), "{HELP}");
+    }
 }

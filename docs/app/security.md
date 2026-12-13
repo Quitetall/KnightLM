@@ -72,9 +72,24 @@ empty value, a scheme with no token, a short token and a long token are each
 refused (`a_token_must_match_exactly`). stdio needs no token because it inherits
 process trust — the parent process already runs as this user with this database.
 
+**The desktop launch guard.** The desktop app refuses every request without its
+per-launch token, with one exception: `POST /mcp` carrying an `Authorization:
+Bearer` header passes the guard, because an MCP client cannot hold the launch
+token. That route then compares the bearer with the MCP token as above, and
+answers nothing else. The exception is the exact path and method: a bearer on
+any other route, on `/mcp/`, or on a `GET` is refused by the guard
+(`a_bearer_opens_post_mcp_and_nothing_else`, and end to end in
+`tests/launch_token.rs`).
+
+**Auto-approve scopes.** `PUT /api/mcp/scopes` stores the scopes MCP may take
+without asking and refuses the whole write if one name is not a scope, so a
+typo cannot quietly grant nothing or something else. Each change is audited
+(`mcp.scopes`).
+
 **Resource traversal.** `rbc://` uris are matched against a fixed list of shapes
 (`workspace/{id}`, `board/{id}`, `board/{id}/history`, `study/{id}`,
-`study/{id}/chapter/{c}`, `match/{id}`, `match/{id}/pgn`). Anything else resolves
+`study/{id}/chapter/{c}`, `match/{id}`, `match/{id}/pgn`, `game/{id}` with a
+numeric id). Anything else resolves
 to nothing, so `rbc://../../etc/passwd`, `rbc://board/../workspaces`,
 `file:///etc/passwd` and a bare `/etc/passwd` are all refused
 (`a_resource_path_cannot_escape_into_another_resource`), while a known uri still

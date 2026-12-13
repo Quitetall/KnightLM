@@ -82,6 +82,8 @@ pub struct ShellState {
     pub boards_busy: RwSignal<bool>,
     /// The workspace key a board would be moved to.
     pub board_move_target: RwSignal<String>,
+    /// Closed server workspaces that hold boards, as the board tree lists them.
+    pub closed_workspaces: RwSignal<Vec<rbc_wire::Workspace>>,
     /// How many older sessions were set aside, while the notice is shown.
     pub reset_notice: RwSignal<Option<i64>>,
     /// The server copy of the session: only the newest change is sent.
@@ -109,6 +111,7 @@ impl ShellState {
             boards_msg: RwSignal::new(String::new()),
             boards_busy: RwSignal::new(false),
             board_move_target: RwSignal::new(String::new()),
+            closed_workspaces: RwSignal::new(Vec::new()),
             reset_notice: RwSignal::new(None),
             session_save: crate::latest::Latest::new(),
         }
@@ -569,6 +572,8 @@ pub struct LibraryState {
     pub home_recent: RwSignal<Vec<Game>>,
     pub games: RwSignal<Vec<Game>>,
     pub total: RwSignal<i64>,
+    /// The filters `games` was listed with, for its next page.
+    pub listed: StoredValue<api::Filters>,
     pub query: RwSignal<String>,
     pub import_text: RwSignal<String>,
     /// A paste or online import is running: another would store the games twice.
@@ -601,6 +606,8 @@ pub struct LibraryState {
     pub sort_by: RwSignal<String>,
     /// Library list loads and position searches: only the newest answer is shown.
     pub library_load: crate::latest::Latest,
+    /// Show more pages: a reload or a newer page makes an older one stale.
+    pub library_page: crate::latest::Latest,
     pub home_refresh: RwSignal<u64>,
 }
 
@@ -610,6 +617,7 @@ impl LibraryState {
             home_recent: RwSignal::new(Vec::<api::Game>::new()),
             games: RwSignal::new(Vec::<api::Game>::new()),
             total: RwSignal::new(0i64),
+            listed: StoredValue::new(api::Filters::default()),
             query: RwSignal::new(String::new()),
             import_text: RwSignal::new(String::new()),
             import_busy: RwSignal::new(false),
@@ -640,6 +648,7 @@ impl LibraryState {
             filter_variant: RwSignal::new("any".to_string()),
             sort_by: RwSignal::new("newest".to_string()),
             library_load: crate::latest::Latest::new(),
+            library_page: crate::latest::Latest::new(),
             home_refresh: RwSignal::new(0_u64),
         }
     }

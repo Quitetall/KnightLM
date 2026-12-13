@@ -103,8 +103,11 @@ pub fn home(ctx: AppState) -> impl IntoView {
                     <div class="panel-head"><h2>{move || i18n::t(&language.get(), "home.recent")}</h2></div>
                     <div class="table">
                         <div class="row head">
-                            <span>"ID"</span><span>"White"</span><span>"Black"</span>
-                            <span>"Result"</span><span>{move || i18n::t(&language.get(), "db.event")}</span>
+                            <span>"ID"</span>
+                            <span>{move || i18n::side(&language.get(), true)}</span>
+                            <span>{move || i18n::side(&language.get(), false)}</span>
+                            <span>{move || i18n::t(&language.get(), "db.result")}</span>
+                            <span>{move || i18n::t(&language.get(), "db.event")}</span>
                         </div>
                         {move || {
                             home_recent
@@ -212,9 +215,10 @@ pub fn home(ctx: AppState) -> impl IntoView {
                                 .get()
                                 .into_iter()
                                 .map(|p| {
+                                    let games = move || i18n::tn(&language.get(), p.games, "db.count_1", "db.count", &[]);
                                     view! {
                                         <option value=p.name.clone()>
-                                            {format!("{} ({} games)", p.name, p.games)}
+                                            {format!("{} ({})", p.name, games())}
                                         </option>
                                     }
                                 })
@@ -225,18 +229,31 @@ pub fn home(ctx: AppState) -> impl IntoView {
                         None => ().into_any(),
                         Some(Err(error)) => view! { <div class="muted" role="alert">{error}</div> }.into_any(),
                         Some(Ok(p)) => {
+                            let lang = language.get();
                             let decided = p.wins + p.draws + p.losses;
+                            let games = i18n::tn(&lang, decided, "db.count_1", "db.count", &[]);
                             view! {
                                 <div class="profile-card">
                                     <div class="profile-name">{p.name.clone()}</div>
                                     <div class="profile-record">
-                                        {format!("{}W · {}D · {}L", p.wins, p.draws, p.losses)}
+                                        {i18n::tf(&lang, "home.record", &[
+                                            ("wins", p.wins.to_string()),
+                                            ("draws", p.draws.to_string()),
+                                            ("losses", p.losses.to_string()),
+                                        ])}
                                     </div>
                                     <div class="profile-score">
-                                        {format!("{:.1}% score · {} games", p.score_pct, decided)}
+                                        {i18n::tf(&lang, "home.score", &[
+                                            ("pct", format!("{:.1}", p.score_pct)),
+                                            ("games", games),
+                                        ])}
                                     </div>
                                     <div class="muted">
-                                        {format!("{} as White · {} as Black · {} unfinished", p.as_white, p.as_black, p.unfinished)}
+                                        {i18n::tf(&lang, "home.sides", &[
+                                            ("white", p.as_white.to_string()),
+                                            ("black", p.as_black.to_string()),
+                                            ("unfinished", p.unfinished.to_string()),
+                                        ])}
                                     </div>
                                 </div>
                             }
@@ -330,7 +347,13 @@ fn account_card(
                     .map(|p| {
                         [
                             p.name.clone(),
-                            p.rating.map(|r| format!("{r} blitz/rapid")),
+                            p.rating.map(|r| {
+                                i18n::tf(
+                                    &language.get(),
+                                    "home.rating",
+                                    &[("rating", r.to_string())],
+                                )
+                            }),
                             (kind.detail)(p, &language.get()),
                         ]
                         .into_iter()

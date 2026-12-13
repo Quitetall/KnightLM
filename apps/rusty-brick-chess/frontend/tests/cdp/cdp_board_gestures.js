@@ -60,10 +60,10 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
   await waitFor(async () => (await fen())?.startsWith("N6k/"), "underpromotion did not apply");
 
   await loadVariant("Crazyhouse", "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/R1BQKBNR[N] w KQkq - 0 1");
-  await click('.pocket-piece[title="Drop N"]');
+  await click('.pocket-piece[data-piece="N"]');
   await tap("f3");
   await waitFor(async () => (await fen())?.includes("/5N2/"), "pocket drop did not apply");
-  assert.equal(await evaluate('!!document.querySelector(\'.pocket-piece[title="Drop N"]\')'), false);
+  assert.equal(await evaluate('!!document.querySelector(\'.pocket-piece[data-piece="N"]\')'), false);
 
   await loadVariant("Chess960", "4k3/8/8/8/8/8/8/1K3R2 w F - 0 1");
   await tap("b1");

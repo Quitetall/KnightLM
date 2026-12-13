@@ -40,7 +40,6 @@ use crate::views::AccountsState;
 use crate::views::AnalysisState;
 use crate::views::ClockState;
 use crate::views::LibraryState;
-use crate::views::PracticeState;
 use crate::views::PuzzlesState;
 use crate::views::SettingsState;
 use crate::views::ShellState;
@@ -58,6 +57,7 @@ pub fn App() -> impl IntoView {
         dark: state.settings.settings_dark.into(),
         coords: state.settings.settings_coords.into(),
         lang: state.settings.language.into(),
+        keybinds: state.settings.keybinds.into(),
     });
     let AnalysisState {
         analysis_position,
@@ -118,7 +118,6 @@ pub fn App() -> impl IntoView {
         ..
     } = state.clock;
     let PuzzlesState { puzzle_themes, .. } = state.puzzles;
-    let PracticeState { practice_mode, .. } = state.practice;
     let AccountsState { accounts, .. } = state.accounts;
     let LibraryState {
         home_recent,
@@ -200,7 +199,7 @@ pub fn App() -> impl IntoView {
         let request = home_refresh.get();
         if matches!(tab.get(), Tab::Home | Tab::Blank | Tab::Review) {
             spawn_detached(async move {
-                if let Ok((list, _)) = api::list_games(&api::Filters::default()).await
+                if let Ok((list, _)) = api::list_games(&api::Filters::default(), 0).await
                     && home_refresh.get_untracked() == request
                 {
                     home_recent.set(list.into_iter().take(6).collect());
@@ -215,6 +214,40 @@ pub fn App() -> impl IntoView {
     let select_board = handlers::select_board(state);
     let activate_workspace = handlers::activate_workspace(state);
     let switch_tab = handlers::switch_tab(state);
+    let reopen_workspace = handlers::reopen_workspace(state);
+
+    // A move on a stored board is written to it. The handler decides whether
+    // the line on screen is a board's and has moved on from it. The position
+    // is followed too, as the board reports it: a position loaded on the board
+    // changes where the line starts.
+    let save_board_line = handlers::save_board_line(state);
+    let position = state.analysis.fen;
+    Effect::new(move |seen: Option<String>| {
+        selected_moves.track();
+        let now = position.get();
+        save_board_line(seen.as_ref() != Some(&now));
+        now
+    });
+    // The assistant or an approval wrote a board: every tab's list is read
+    // again, and a board on screen that moved on is drawn again.
+    let reload_boards = handlers::reload_boards(state);
+    let boards_changed = state.assistant.boards_changed;
+    Effect::new(move |first: Option<()>| {
+        boards_changed.track();
+        if first.is_none() {
+            return;
+        }
+        let bound: Vec<(u32, String)> = workspaces.with_untracked(|list| {
+            list.iter()
+                .filter_map(|ws| Some((ws.key, ws.server_id.clone()?)))
+                .collect()
+        });
+        for (key, server) in bound {
+            reload_boards(key, server);
+        }
+    });
+    let pending_approvals = state.assistant.pending_approvals;
+    let closed_workspaces = state.shell.closed_workspaces;
 
     // Tell a person, once, that the v4 reset moved their old tabs aside.
     Effect::new(move |_| {
@@ -329,7 +362,7 @@ pub fn App() -> impl IntoView {
                 active_ws.set(active);
             }
             if let Some(ws) = session.workspaces.iter().find(|w| w.key == active) {
-                selected_pgn.set(ws.pgn.clone());
+                selected_pgn.set(ws.shown_pgn());
                 selected_title.set(ws.title.clone());
                 selected_game_id.set(ws.game_id());
                 selected_moves.set(ws.moves.clone());
@@ -654,6 +687,7 @@ pub fn App() -> impl IntoView {
                                 let title = ws.title.clone();
                                 let boards = ws.boards.clone();
                                 let active_index = ws.active_board;
+                                let on_board = ws.board_line;
                                 view! {
                                     <li class=if ws_active { "tree-ws active" } else { "tree-ws" }>
                                         <button
@@ -667,8 +701,9 @@ pub fn App() -> impl IntoView {
                                         <ul class="tree-boards">
                                             {boards.into_iter().enumerate().map(|(index, board)| {
                                                 let label = format!("{}  r{}", board.title, board.revision);
-                                                let is_active = ws_active && index == active_index;
+                                                let is_active = ws_active && on_board && index == active_index;
                                                 let select = select_board;
+                                                let id = board.id.clone();
                                                 view! {
                                                     <li>
                                                         <button
@@ -678,7 +713,7 @@ pub fn App() -> impl IntoView {
                                                                 if ws_key != active_ws.get_untracked() {
                                                                     activate_workspace(ws_key);
                                                                 }
-                                                                select(index);
+                                                                select(id.clone());
                                                             }
                                                         >
                                                             {label}
@@ -692,6 +727,49 @@ pub fn App() -> impl IntoView {
                             }).collect_view()
                         }}
                     </ul>
+                    // Closed tabs whose workspaces hold boards: read when opened.
+                    <details
+                        class="closed-workspaces"
+                        on:toggle=move |ev| {
+                            let open = event_target::<web_sys::HtmlDetailsElement>(&ev).open();
+                            if open {
+                                spawn_detached(async move {
+                                    match api::archived_workspaces().await {
+                                        Ok(list) => closed_workspaces.set(list),
+                                        Err(error) => status.set(error),
+                                    }
+                                });
+                            }
+                        }
+                    >
+                        <summary>{move || i18n::t(&language.get(), "ws.closed")}</summary>
+                        <ul>
+                            {move || {
+                                let list = closed_workspaces.get();
+                                if list.is_empty() {
+                                    return view! {
+                                        <li class="muted">{move || i18n::t(&language.get(), "ws.closed_none")}</li>
+                                    }.into_any();
+                                }
+                                list.into_iter().map(|closed| {
+                                    let title = closed.title.clone();
+                                    let label = closed.title.clone();
+                                    view! {
+                                        <li class="closed-ws">
+                                            <span>{title}</span>
+                                            <button
+                                                class="ws-reopen"
+                                                aria-label=move || i18n::tf(&language.get(), "ws.reopen_named", &[("title", label.clone())])
+                                                on:click=move |_| reopen_workspace(closed.clone())
+                                            >
+                                                {move || i18n::t(&language.get(), "ws.reopen")}
+                                            </button>
+                                        </li>
+                                    }
+                                }).collect_view().into_any()
+                            }}
+                        </ul>
+                    </details>
                 </details>
                 <button
                     class="cmd-hint"
@@ -707,6 +785,18 @@ pub fn App() -> impl IntoView {
             <main class="main" id="app-main" tabindex="-1" data-view=move || tab_name(tab.get())>
                 <header class="topbar">
                     <span class="status" aria-live="polite">{move || status.get()}</span>
+                    // Writes waiting for a person, from the Assistant or an MCP client.
+                    {move || {
+                        let count = pending_approvals.with(Vec::len);
+                        (count > 0).then(|| view! {
+                            <button
+                                class="approvals-badge"
+                                on:click=move |_| switch_tab(Tab::Assistant)
+                            >
+                                {move || i18n::tn(&language.get(), count, "shell.approvals_waiting_1", "shell.approvals_waiting", &[])}
+                            </button>
+                        })
+                    }}
                 </header>
                 {move || {
                     reset_notice.get().map(|count| {
@@ -736,9 +826,10 @@ pub fn App() -> impl IntoView {
                 }}
                 {views::workspaces::workspaces_bar(state)}
                 // Stored boards belong to the analysis workspace, so the strip
-                // only appears where a board is on screen.
+                // appears where a board is on screen: Analysis, and the
+                // Assistant, which writes to them.
                 {move || {
-                    if tab.get() == Tab::Analysis {
+                    if matches!(tab.get(), Tab::Analysis | Tab::Assistant) {
                         views::boards::boards_bar(state).into_any()
                     } else {
                         ().into_any()
@@ -753,20 +844,11 @@ pub fn App() -> impl IntoView {
                         state, Tab::Workbench, &[Tab::Review, Tab::Analysis, Tab::Database, Tab::Engines, Tab::Tournaments, Tab::Assistant, Tab::Compare, Tab::Stats],
                     ).into_any(),
                     Tab::Engines => view! {
-                        <section class="panel destination-hub">
-                            <h1>{move || i18n::t(&language.get(), "settings.engines")}</h1>
-                            <div class="destination-grid">
-                                <button on:click=move |_| switch_tab(Tab::Settings)>
-                                    {move || i18n::t(&language.get(), "settings.configure")}
-                                </button>
-                                <button on:click=move |_| {
-                                    practice_mode.set(PracticeMode::Engine);
-                                    switch_tab(Tab::Practice);
-                                }>{move || i18n::t(&language.get(), "practice.match")}</button>
-                                <button on:click=move |_| switch_tab(Tab::Play)>
-                                    {move || i18n::t(&language.get(), "nav.play")}
-                                </button>
+                        <section class="panel">
+                            <div class="panel-head">
+                                <h2>{move || i18n::t(&language.get(), "settings.engines")}</h2>
                             </div>
+                            <div class="settings-form">{views::settings::engine_card(state)}</div>
                         </section>
                     }.into_any(),
                     Tab::Tournaments => views::tournaments::tournaments(state).into_any(),

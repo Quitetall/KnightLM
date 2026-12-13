@@ -56,8 +56,11 @@ withBrowser(async ({ base, command, evaluate, click, clickText, view }) => {
   await clickText(".ws-name", "Saved analysis");
   await view("analysis");
   const expectedFen = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2";
+  // The saved tab shows its game; its boards are listed, none of them open,
+  // because a session from before boards held lines keeps the tab's own line.
   const visible = () => evaluate(`document.querySelector(".recorded-board .fen-line code")?.textContent === "${expectedFen}"
-    && document.querySelector(".board-chip.active")?.textContent.includes("Baseline board B")`);
+    && [...document.querySelectorAll(".board-chip")].some(chip => chip.textContent.includes("Baseline board B"))
+    && !document.querySelector(".board-chip.active")`);
   await waitFor(visible, "selected board or visible ply did not restore");
   await waitFor(() => checkSnapshot("analysis"), "analysis snapshot did not persist");
   await waitFor(() => evaluate(`fetch("/api/session?client=${fixture.client}").then(response => response.json()).then(data => JSON.parse(data.payload).tab === "analysis")`), "server did not receive saved session");
@@ -68,6 +71,10 @@ withBrowser(async ({ base, command, evaluate, click, clickText, view }) => {
   await evaluate("localStorage.clear()");
   await command("Page.reload");
   await waitFor(async () => await evaluate(`localStorage.getItem("rbc.client") === "${fixture.client}"`) && await checkSnapshot("analysis") && await visible(), "cookie/server fallback did not restore exact state");
+  // Opening the saved board puts its own line on screen, and the tab is on it.
+  await evaluate('[...document.querySelectorAll(".board-chip")].find(chip => chip.textContent.includes("Baseline board B")).click()');
+  await waitFor(() => evaluate('document.querySelector(".board-chip.active")?.textContent.includes("Baseline board B")'), "the saved board did not open");
+  await waitFor(async () => (await saved())?.workspaces?.[1]?.board_line === true, "the tab did not record that it is on the board");
   console.log("RBC_WORKSPACE_RESTORE_PASS");
 }).catch(error => {
   console.error(error);

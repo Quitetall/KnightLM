@@ -524,3 +524,32 @@ async fn a_study_exports_as_pgn_that_imports_again() {
     let (status, _) = call(&state, "GET", "/api/studies/gone/pgn", None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn a_chapter_or_board_from_a_bad_position_is_refused() {
+    let state = state();
+    let study = state.db.create_study("Positions", "").unwrap();
+    let chapters = format!("/api/studies/{}/chapters", study.id);
+    let (status, body) = call(
+        &state,
+        "POST",
+        &chapters,
+        Some(json!({"title": "Bad", "start_fen": "rnbqkbnr/pppppppp w"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .contains("not a valid position")
+    );
+
+    let (status, body) = call(&state, "POST", &chapters, Some(json!({"title": "Good"}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let chapter = body["chapter"]["id"].as_str().unwrap().to_owned();
+    let boards = format!("{chapters}/{chapter}/boards");
+    let (status, body) = call(&state, "POST", &boards, Some(json!({"fen": "junk"}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(state.db.chapters(&study.id).unwrap().len(), 1);
+}

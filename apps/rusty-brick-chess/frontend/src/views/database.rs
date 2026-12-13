@@ -47,6 +47,7 @@ pub fn database(ctx: AppState) -> impl IntoView {
     let delete_collection = crate::handlers::delete_collection(ctx);
     let import = crate::handlers::import(ctx);
     let import_online = crate::handlers::import_online(ctx);
+    let load_more_games = crate::handlers::load_more_games(ctx);
     let on_file_pick = crate::handlers::on_file_pick(ctx);
     let open_game = crate::handlers::open_game(ctx);
     let reload = crate::handlers::reload(ctx);
@@ -196,7 +197,7 @@ pub fn database(ctx: AppState) -> impl IntoView {
                     {move || i18n::t(&language.get(), "db.elo")}
                     <input
                         type="number"
-                        placeholder="min"
+                        placeholder=move || i18n::t(&language.get(), "db.elo_min")
                         min="0"
                         max="4000"
                         prop:value=move || filter_elo_min.get()
@@ -204,7 +205,7 @@ pub fn database(ctx: AppState) -> impl IntoView {
                     />
                     <input
                         type="number"
-                        placeholder="max"
+                        placeholder=move || i18n::t(&language.get(), "db.elo_max")
                         min="0"
                         max="4000"
                         prop:value=move || filter_elo_max.get()
@@ -218,7 +219,7 @@ pub fn database(ctx: AppState) -> impl IntoView {
                         on:change=move |ev| filter_variant.set(event_target_value(&ev))
                     >
                         <option value="any">{move || i18n::t(&language.get(), "db.any")}</option>
-                        {variant_options()}
+                        {variant_options(language)}
                     </select>
                 </label>
                 <label>
@@ -227,11 +228,11 @@ pub fn database(ctx: AppState) -> impl IntoView {
                         prop:value=move || sort_by.get()
                         on:change=move |ev| sort_by.set(event_target_value(&ev))
                     >
-                        <option value="newest">"Newest"</option>
+                        <option value="newest">{move || i18n::t(&language.get(), "db.sort_newest")}</option>
                         <option value="oldest">{move || i18n::t(&language.get(), "db.sort_oldest")}</option>
                         <option value="date">{move || i18n::t(&language.get(), "db.sort_date")}</option>
-                        <option value="white">"White"</option>
-                        <option value="black">"Black"</option>
+                        <option value="white">{move || i18n::t(&language.get(), "common.white")}</option>
+                        <option value="black">{move || i18n::t(&language.get(), "common.black")}</option>
                         <option value="length">{move || i18n::t(&language.get(), "db.sort_longest")}</option>
                     </select>
                 </label>
@@ -245,7 +246,7 @@ pub fn database(ctx: AppState) -> impl IntoView {
                     .map(|e| {
                         view! {
                             <div class="muted">
-                                {format!("Event: {e}")}
+                                {i18n::tf(&language.get(), "db.event_filter", &[("event", e.clone())])}
                                 <button
                                     class="link"
                                     on:click=move |_| {
@@ -253,7 +254,7 @@ pub fn database(ctx: AppState) -> impl IntoView {
                                         reload();
                                     }
                                 >
-                                    "clear"
+                                    {move || i18n::t(&language.get(), "db.clear")}
                                 </button>
                             </div>
                         }
@@ -270,7 +271,7 @@ pub fn database(ctx: AppState) -> impl IntoView {
                     prop:value=move || position_variant.get()
                     on:change=move |ev| position_variant.set(event_target_value(&ev))
                 >
-                    {variant_options()}
+                    {variant_options(language)}
                 </select>
                 <label class="checkline">
                     <input
@@ -334,6 +335,20 @@ pub fn database(ctx: AppState) -> impl IntoView {
                         .collect_view()
                 }}
             </div>
+            {move || {
+                let shown = games.with(Vec::len) as i64;
+                (shown > 0 && shown < total.get()).then(|| view! {
+                    <div class="row-btns lib-more">
+                        <button on:click=move |_| load_more_games()>
+                            {move || i18n::t(&language.get(), "db.more")}
+                        </button>
+                        <span class="muted">{move || i18n::tf(&language.get(), "db.shown", &[
+                            ("shown", games.with(Vec::len).to_string()),
+                            ("total", total.get().to_string()),
+                        ])}</span>
+                    </div>
+                })
+            }}
             {move || games.with(Vec::is_empty).then(|| view! {
                 <div class="lib-empty">
                     <p>{move || i18n::t(&language.get(), "db.empty")}</p>
@@ -380,7 +395,7 @@ pub fn database(ctx: AppState) -> impl IntoView {
                                 .map(|(name, games)| {
                                     view! {
                                         <div class="muted">
-                                            {format!("{name} · {games} game(s)")}
+                                            {i18n::tn(&language.get(), games, "db.file_games_1", "db.file_games", &[("name", name)])}
                                         </div>
                                     }
                                 })
@@ -576,11 +591,14 @@ pub fn database(ctx: AppState) -> impl IntoView {
     .into_any()
 }
 
-/// One `<option>` per variant the board plays, in the order every picker shows.
-fn variant_options() -> impl IntoView {
+/// One `<option>` per variant the board plays, in the order every picker
+/// shows, named in the page's language; the value stays the stored name.
+pub(crate) fn variant_options(language: RwSignal<String>) -> impl IntoView {
     crate::model::VARIANTS
         .into_iter()
-        .map(|(value, label)| view! { <option value=value>{label}</option> })
+        .map(|(value, _)| {
+            view! { <option value=value>{move || crate::model::variant_label(&language.get(), value)}</option> }
+        })
         .collect_view()
 }
 

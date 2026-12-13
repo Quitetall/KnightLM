@@ -67,6 +67,9 @@ function client() {
   mcp.send({ jsonrpc: "2.0", id: 2, method: "tools/list" });
   const tools = await mcp.answer(2);
   out.tools = tools.result?.tools?.length ?? 0;
+  const names = (tools.result?.tools ?? []).map((tool) => tool.name);
+  out.sourcesListed = ["opening_explorer", "search_database", "analyze"]
+    .every((name) => names.includes(name));
 
   mcp.send({ jsonrpc: "2.0", id: 3, method: "resources/list" });
   const resources = await mcp.answer(3);
@@ -103,6 +106,13 @@ function client() {
     out.pollStatus = poll.result?.structuredContent?.data?.status;
   }
 
+  // The game database answers over stdio too.
+  mcp.send({
+    jsonrpc: "2.0", id: 7, method: "tools/call",
+    params: { name: "search_database", arguments: { query: "Nobody In Particular" } },
+  });
+  out.searchOk = (await mcp.answer(7)).result?.structuredContent?.ok === true;
+
   mcp.close();
   console.log(JSON.stringify(out));
   const ok =
@@ -115,7 +125,9 @@ function client() {
     out.writeStatus === "approval_required" &&
     Boolean(out.approvalId) &&
     out.polls === "approval_status" &&
-    out.pollStatus === "pending";
+    out.pollStatus === "pending" &&
+    out.sourcesListed === true &&
+    out.searchOk === true;
   console.log(ok ? "MCP_STDIO_PASS" : "MCP_STDIO_FAIL");
   process.exit(ok ? 0 : 1);
 })().catch((error) => {

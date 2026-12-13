@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::board::BoardContent;
 use crate::policy::Origin;
-use crate::protocol::{ApprovalRequest, ApprovalStatus, ToolCall};
+use crate::protocol::{ApprovalRequest, ApprovalStatus, ToolCall, ToolResult};
 use rbc_db::{AiApproval, AiApprovalInput, Db, Refusal};
 
 /// How long an untouched request stays actionable: fifteen minutes.
@@ -137,24 +137,91 @@ fn note_changes(before: &BoardContent, after: &BoardContent) -> Vec<String> {
             after.circles.len()
         ));
     }
-    if before.annotations.len() != after.annotations.len() {
-        notes.push(format!(
-            "annotations {} -> {}",
-            before.annotations.len(),
-            after.annotations.len()
-        ));
+    notes.extend(shape_changes(before, after));
+    for annotation in &after.annotations {
+        if !before.annotations.contains(annotation) {
+            let mark = [annotation.nag.as_deref(), annotation.comment.as_deref()]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" ");
+            // Named by its move and half-move count: a board may start from
+            // any position, so a move number could name the wrong move.
+            let ply = annotation.ply as usize + 1;
+            let at = match after.moves.get(annotation.ply as usize) {
+                Some(san) => format!("{san} (ply {ply})"),
+                None => format!("ply {ply}"),
+            };
+            notes.push(format!("annotates {at}: {}", shortened(&mark)));
+        }
     }
     if before.notes_md != after.notes_md {
-        notes.push(format!(
-            "notes {} -> {} chars",
-            before.notes_md.chars().count(),
-            after.notes_md.chars().count()
-        ));
+        notes.push(if after.notes_md.trim().is_empty() {
+            "clears the notes".to_string()
+        } else {
+            format!(
+                "rewrites the notes ({} chars): {}",
+                after.notes_md.chars().count(),
+                shortened(&after.notes_md)
+            )
+        });
     }
     if notes.is_empty() {
         notes.push("no visible change".to_string());
     }
     notes
+}
+
+/// The arrows and circles drawn at each position, in words: "adds arrow
+/// e2-e4", "removes circle d5", "recolours arrow g1-f3".
+fn shape_changes(before: &BoardContent, after: &BoardContent) -> Vec<String> {
+    let shapes = |content: &BoardContent| -> Vec<(String, serde_json::Value)> {
+        content
+            .ply_shapes
+            .iter()
+            .flat_map(|(at, shapes)| shapes.iter().map(move |shape| (at.clone(), shape.clone())))
+            .collect()
+    };
+    let (old, new) = (shapes(before), shapes(after));
+    let named = |(at, shape): &(String, serde_json::Value)| {
+        let name = match rbc_wire::PlyShape::deserialize(shape) {
+            Ok(rbc_wire::PlyShape::Arrow(arrow)) => format!("arrow {}-{}", arrow.from, arrow.to),
+            Ok(rbc_wire::PlyShape::Circle(circle)) => format!("circle {}", circle.square),
+            Err(_) => "shape".to_string(),
+        };
+        (at.clone(), name)
+    };
+    let mut removed: Vec<_> = old.iter().filter(|s| !new.contains(s)).map(named).collect();
+    let added: Vec<_> = new.iter().filter(|s| !old.contains(s)).map(named).collect();
+    let mut notes = Vec::new();
+    for shape in added {
+        // Drawn again on the same squares in another colour.
+        if let Some(index) = removed.iter().position(|old| *old == shape) {
+            removed.remove(index);
+            notes.push(format!("recolours {}", shape.1));
+        } else {
+            notes.push(format!("adds {}", shape.1));
+        }
+    }
+    if removed.len() > 3 {
+        notes.push(format!("removes {} shapes", removed.len()));
+    } else {
+        notes.extend(
+            removed
+                .into_iter()
+                .map(|(_, name)| format!("removes {name}")),
+        );
+    }
+    notes
+}
+
+/// At most 60 characters of `text`, on one line.
+fn shortened(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(60) {
+        Some((cut, _)) => format!("{}…", &line[..cut]),
+        None => line,
+    }
 }
 
 /// The queue over one database.
@@ -216,6 +283,30 @@ impl<'a> ApprovalStore<'a> {
         Ok(self.db.ai_approval(id)?.map(to_request))
     }
 
+    /// Read one request as it stands at `now`, an overdue one expired, with
+    /// what the write did if it was approved and ran.
+    pub fn current(
+        &self,
+        id: &str,
+        now: i64,
+    ) -> Result<Option<(ApprovalRequest, Option<ToolResult>)>> {
+        self.expire_due(now)?;
+        Ok(self.db.ai_approval(id)?.map(|row| {
+            let result = row
+                .result_json
+                .as_deref()
+                .and_then(|json| serde_json::from_str(json).ok());
+            (to_request(row), result)
+        }))
+    }
+
+    /// Keep what an approved request did when it ran, for whoever polls it.
+    pub fn record_result(&self, id: &str, result: &ToolResult) -> Result<()> {
+        self.db
+            .set_ai_approval_result(id, &serde_json::to_string(result)?)?;
+        Ok(())
+    }
+
     /// Everything still actionable, oldest first, after expiring what is due.
     pub fn pending(&self, now: i64) -> Result<Vec<ApprovalRequest>> {
         self.expire_due(now)?;
@@ -256,9 +347,13 @@ impl<'a> ApprovalStore<'a> {
         );
     }
 
-    /// Expire every request whose deadline has passed.
+    /// Expire every request whose deadline has passed, each with an audit row.
     pub fn expire_due(&self, now: i64) -> Result<usize> {
-        self.db.expire_ai_approvals(now)
+        let expired = self.db.expire_ai_approvals(now)?;
+        for row in &expired {
+            self.audit("approval.expired", &to_request(row.clone()));
+        }
+        Ok(expired.len())
     }
 
     fn resolve(&self, id: &str, answer: ApprovalStatus, now: i64) -> Result<ApprovalRequest> {
@@ -364,7 +459,7 @@ mod tests {
     }
 
     #[test]
-    fn approvals_changeset_counts_arrows_and_notes() {
+    fn approvals_changeset_counts_old_arrows_and_words_the_notes() {
         let mut after = content(&[]);
         after.arrows.push(rbc_wire::Arrow {
             from: "e2".into(),
@@ -383,7 +478,73 @@ mod tests {
             changeset
                 .notes
                 .iter()
-                .any(|note| note.contains("notes 0 -> 6 chars"))
+                .any(|note| note == "rewrites the notes (6 chars): a plan")
         );
+    }
+
+    #[test]
+    fn approvals_changeset_names_the_annotated_move_by_its_san() {
+        let mut after = content(&["e4", "e5"]);
+        after.annotations.push(rbc_wire::PlyAnnotation {
+            ply: 1,
+            nag: Some("?!".into()),
+            comment: None,
+        });
+        let changeset =
+            Changeset::for_board("b1", "Board", 1, "annotate", content(&["e4", "e5"]), after);
+        assert_eq!(changeset.notes, vec!["annotates e5 (ply 2): ?!"]);
+    }
+
+    fn queued(store: &ApprovalStore<'_>) -> ApprovalRequest {
+        let call = ToolCall::new("c1", "play_move", serde_json::json!({"board_id": "b1"}));
+        let changeset = Changeset::for_board(
+            "b1",
+            "Board",
+            1,
+            "play_move",
+            content(&[]),
+            content(&["e4"]),
+        );
+        store
+            .request(Origin::Mcp, None, &call, &changeset, 0)
+            .expect("request")
+    }
+
+    #[test]
+    fn approvals_an_overdue_request_reads_as_expired_and_is_audited_once() {
+        let db = Db::open_memory().expect("db");
+        let store = ApprovalStore::with_ttl(&db, 10);
+        let request = queued(&store);
+        let (before, _) = store.current(&request.id, 5).unwrap().unwrap();
+        assert_eq!(before.status, ApprovalStatus::Pending);
+        let (after, result) = store.current(&request.id, 20).unwrap().unwrap();
+        assert_eq!(after.status, ApprovalStatus::Expired);
+        assert!(result.is_none());
+        store.current(&request.id, 30).unwrap();
+        let expired: Vec<_> = db
+            .audit_log(50)
+            .unwrap()
+            .into_iter()
+            .filter(|row| row.action == "approval.expired")
+            .collect();
+        assert_eq!(expired.len(), 1);
+        assert_eq!(expired[0].detail["approval_id"], request.id.as_str());
+    }
+
+    #[test]
+    fn approvals_an_approved_request_keeps_what_its_write_did() {
+        let db = Db::open_memory().expect("db");
+        let store = ApprovalStore::new(&db);
+        let request = queued(&store);
+        store.approve(&request.id, 1).unwrap();
+        let mut result = crate::result::ok(
+            &ToolCall::new("c1", "play_move", serde_json::json!({})),
+            "played e4",
+            serde_json::json!({}),
+        );
+        result.revision = Some(2);
+        store.record_result(&request.id, &result).unwrap();
+        let (_, kept) = store.current(&request.id, 2).unwrap().unwrap();
+        assert_eq!(kept.expect("a result").revision, Some(2));
     }
 }

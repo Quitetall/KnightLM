@@ -67,7 +67,7 @@ pub(super) fn engine(ctx: AppState, preview: Preview) -> impl IntoView {
                     .map(|a| {
                         view! {
                             <div class="eval-score">{score_text(a.score_cp, a.mate)}</div>
-                            <div class="muted">{format!("depth {}", a.depth)}</div>
+                            <div class="muted">{i18n::tf(&language.get(), "analysis.depth", &[("n", a.depth.to_string())])}</div>
                         }
                         .into_any()
                     })
@@ -91,13 +91,12 @@ pub(super) fn engine(ctx: AppState, preview: Preview) -> impl IntoView {
                     let score = score_text(c.cp, c.mate);
                     view! {
                         <div class="engine-body">
-                            <div class="best">{format!("Cloud {score}")}</div>
+                            <div class="best">{i18n::tf(&language.get(), "analysis.cloud", &[("score", score)])}</div>
                             <div class="muted">
-                                {format!(
-                                    "depth {} · {} knodes",
-                                    c.depth.unwrap_or(0),
-                                    c.knodes.unwrap_or(0),
-                                )}
+                                {i18n::tf(&language.get(), "analysis.cloud_depth", &[
+                                    ("depth", c.depth.unwrap_or(0).to_string()),
+                                    ("knodes", c.knodes.unwrap_or(0).to_string()),
+                                ])}
                             </div>
                             {preview.button(c.pv)}
                         </div>
@@ -203,10 +202,10 @@ pub(super) fn engine(ctx: AppState, preview: Preview) -> impl IntoView {
                 .map(|a| {
                     view! {
                         <div class="engine-body">
-                            <div class="best">{format!("Best: {}", a.best_move)}</div>
+                            <div class="best">{i18n::tf(&language.get(), "analysis.best", &[("move", a.best_move.clone())])}</div>
                             {preview.button(a.pv)}
                             <div class="muted">
-                                {a.nodes.map(|n| format!("{n} nodes")).unwrap_or_default()}
+                                {a.nodes.map(|n| i18n::tf(&language.get(), "analysis.nodes", &[("n", n.to_string())])).unwrap_or_default()}
                             </div>
                         </div>
                     }
@@ -231,11 +230,11 @@ pub(super) fn engine(ctx: AppState, preview: Preview) -> impl IntoView {
                     };
                     view! {
                         <div class="engine-body">
-                            <div class="best">{format!("{wdl} · {} pieces", t.pieces)}</div>
+                            <div class="best">{i18n::tf(&language.get(), "tb.pieces", &[("wdl", wdl.to_owned()), ("n", t.pieces.to_string())])}</div>
                             <div class="muted">
-                                {t.best_move.clone().map(|m| format!("best: {m}")).unwrap_or_default()}
+                                {t.best_move.clone().map(|m| i18n::tf(&language.get(), "tb.best", &[("move", m)])).unwrap_or_default()}
                             </div>
-                            <div class="muted">{format!("tables: {}", t.path)}</div>
+                            <div class="muted">{i18n::tf(&language.get(), "tb.tables", &[("path", t.path.clone())])}</div>
                         </div>
                     }
                 })

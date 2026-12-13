@@ -39,6 +39,7 @@ pub use ai::{
     PermissionScope, RenameAiSession, SendAiTurn, SessionMode, SetAiBudget, SetAiTarget,
     SetPermissions, SteerAiTurn, StopReason, ToolResult, Usage,
 };
+pub use ai::{McpConfig, McpScopes, McpToken};
 pub use analysis::{
     AnalyzeBody, AnalyzeReply, CloudQuery, ConsoleCommand, ConsoleOutput, ConsoleStart,
     ConsoleStarted, EngineAnalysis, EngineInfo, EngineLine, EngineOptionInfo, EngineTest, Engines,
@@ -46,7 +47,8 @@ pub use analysis::{
 };
 pub use assets::{PieceSet, PieceSetUpload, Recognition, SoundUpload, VisionImage, VisionStatus};
 pub use boards::{
-    Board, CopyBoard, CreateBoard, CreateWorkspace, ReparentBoard, UpdateBoard, Workspace,
+    Board, BoardRevision, CopyBoard, CopyRevision, CreateBoard, CreateWorkspace, RenameWorkspace,
+    ReparentBoard, UpdateBoard, Workspace, WorkspaceListQuery,
 };
 pub use compare::{
     BoardDiff, Change, ChapterDiff, CompareMarkdown, CompareQuery, CompareScope, DiffReport,
@@ -68,6 +70,7 @@ pub use play::{
     SeatRef, Side, TEST_BOT_MODEL, TEST_BOT_PROVIDER, TakenBack, TimeControl, UiEffect,
     WatchPaused, WatchReset, WatchRun, WatchSettings, WatchStep, WatchStepped,
 };
+pub use providers::EditProvider;
 pub use providers::{
     LamuAction, LamuModel, LocalEndpoint, LocalScan, ModelCard, NewProvider, ProbeFailure,
     Provider, ProviderList, ProviderTest,

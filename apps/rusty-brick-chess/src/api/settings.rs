@@ -6,8 +6,14 @@ use rbc_wire::SettingsInput;
 /// values.
 pub(crate) async fn effective(state: &AppState) -> Result<Settings, ApiError> {
     let stored = state.with_db(|db| db.settings()).await?;
+    Ok(settings_from(&stored, state))
+}
+
+/// The settings in force given the stored values, for work already off the
+/// async workers.
+pub(crate) fn settings_from(stored: &BTreeMap<String, String>, state: &AppState) -> Settings {
     let get = |k: &str| stored.get(k).cloned().filter(|v| !v.trim().is_empty());
-    Ok(Settings {
+    Settings {
         engine_path: get("engine_path").or_else(|| state.engine_path.clone()),
         model_url: get("model_url").or_else(|| state.model_url.clone()),
         depth: get("depth")
@@ -75,7 +81,7 @@ pub(crate) async fn effective(state: &AppState) -> Result<Settings, ApiError> {
                     })
                     .unwrap_or_default()
             }),
-    })
+    }
 }
 
 pub async fn get_settings(State(state): State<AppState>) -> Result<Json<Settings>, ApiError> {

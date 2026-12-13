@@ -21,16 +21,15 @@ withBrowser(async ({ command, evaluate, clickText, destination, setField, view, 
   if (!seeded) throw new Error("could not seed legacy engine options");
   await command("Page.reload");
   await view("home");
+  // The Engines page is the engine card itself; Settings shows the same card.
   await open("workbench", "engines");
-  await clickText(".destination-grid button", "Configure");
-  await view("settings");
   await waitFor(() => evaluate('document.querySelector(".engine-list")?.textContent.includes("Legacy fixture")'), "legacy engine did not load");
   await clickText(".engine-row button", "Configure");
   const dialogFields = ".engine-dialog .engine-fields:nth-of-type(3) input";
   const values = () => evaluate(`[...document.querySelectorAll(${JSON.stringify(dialogFields)})].map(input => input.value)`);
   if ((await values()).slice(1,3).join(",") !== "3,2") throw new Error("legacy options did not load with canonical precedence");
   await clickText(".engine-dialog button", "Test engine");
-  await waitFor(() => evaluate('document.querySelector(".engine-test .error")?.textContent.includes("could not start engine")'), "failed UCI handshake did not show an error");
+  await waitFor(() => evaluate('document.querySelector(".engine-test .error")?.textContent.includes("Could not start the engine")'), "failed UCI handshake did not show an error");
   await clickText(".engine-dialog button", "Close");
 
   await setField('input[placeholder="Engine name"]', "New fixture");
@@ -44,6 +43,8 @@ withBrowser(async ({ command, evaluate, clickText, destination, setField, view, 
   await waitFor(() => evaluate('document.querySelector(".engine-test .best")?.textContent.toLowerCase().includes("stockfish")'), "real UCI handshake failed");
   await clickText(".engine-dialog button", "Close");
 
+  await destination("settings");
+  await view("settings");
   await setField('select:has(option[value="es"])', "es", "change");
   await clickText(".engine-row:nth-child(2) button", "Configurar");
   const options = {Hash:"32",Threads:"2",MultiPV:"3","Skill Level":"12",UCI_Elo:"1600",SyzygyPath:process.env.TMPDIR};

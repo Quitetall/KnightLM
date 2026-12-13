@@ -106,6 +106,19 @@ pub fn router(state: api::AppState) -> Router {
             "/api/workspaces",
             get(domain_api::list_workspaces).post(domain_api::create_workspace),
         )
+        .route("/api/workspaces/{id}", get(domain_api::get_workspace))
+        .route(
+            "/api/workspaces/{id}/rename",
+            post(domain_api::rename_workspace),
+        )
+        .route(
+            "/api/workspaces/{id}/archive",
+            post(domain_api::archive_workspace),
+        )
+        .route(
+            "/api/workspaces/{id}/restore",
+            post(domain_api::restore_workspace),
+        )
         .route("/api/workspaces/{id}/boards", get(domain_api::list_boards))
         .route("/api/boards", post(domain_api::create_board))
         .route(
@@ -116,6 +129,14 @@ pub fn router(state: api::AppState) -> Router {
         .route(
             "/api/boards/{id}/reparent",
             post(domain_api::reparent_board),
+        )
+        .route(
+            "/api/boards/{id}/revisions",
+            get(domain_api::board_revisions),
+        )
+        .route(
+            "/api/boards/{id}/revisions/{revision}/copy",
+            post(domain_api::copy_board_revision),
         )
         .route("/api/boards/{id}/lock", post(domain_api::lock_board))
         .route("/api/boards/{id}/unlock", post(domain_api::unlock_board))
@@ -237,6 +258,7 @@ pub fn router(state: api::AppState) -> Router {
         .route("/mcp", axum::routing::post(mcp::mcp_http))
         .route("/api/mcp/config", axum::routing::get(mcp::mcp_config))
         .route("/api/mcp/rotate", axum::routing::post(mcp::mcp_rotate))
+        .route("/api/mcp/scopes", axum::routing::put(mcp::mcp_scopes))
         .route("/api/ai/approvals", get(domain_api::list_approvals))
         .route("/api/ai/audit", get(domain_api::list_ai_audit))
         .route(
@@ -506,14 +528,21 @@ pub fn state_from_env() -> anyhow::Result<(api::AppState, String)> {
     let db_dir = db_dir_from_env();
     let data_dir = data_dir_from_env();
     std::fs::create_dir_all(&data_dir)?;
-    let mut state = api::AppState::new(db, db_dir, data_dir);
+    Ok((
+        with_env_defaults(api::AppState::new(db, db_dir, data_dir)),
+        db_path,
+    ))
+}
+
+/// `state` with the engine, model and depth the environment names.
+fn with_env_defaults(mut state: api::AppState) -> api::AppState {
     // STOCKFISH_PATH, else the Stockfish the installer ships, else none.
     state.engine_path = engine_locate::resolve_here(None).map(|e| e.path.display().to_string());
     state.model_url = std::env::var("MODEL_URL").ok();
     if let Some(depth) = std::env::var("RBC_DEPTH").ok().and_then(|d| d.parse().ok()) {
         state.default_depth = depth;
     }
-    Ok((state, db_path))
+    state
 }
 
 /// Serve on `addr` (e.g. `127.0.0.1:8090`).
@@ -565,7 +594,13 @@ pub async fn serve_from_env() -> anyhow::Result<()> {
     served
 }
 
-/// Run the MCP stdio server against this database.
-pub fn serve_mcp_stdio(db: &rbc_db::Db) -> anyhow::Result<()> {
-    mcp::serve_stdio(db)
+/// Run the MCP stdio server against this database, with the engine and
+/// defaults the server would use.
+pub async fn serve_mcp_stdio(db: &rbc_db::Db) -> anyhow::Result<()> {
+    let state = with_env_defaults(api::AppState::new(
+        db.clone(),
+        db_dir_from_env(),
+        data_dir_from_env(),
+    ));
+    tokio::task::spawn_blocking(move || mcp::serve_stdio(&state)).await?
 }

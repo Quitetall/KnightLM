@@ -211,8 +211,13 @@ pub fn puzzle(ctx: AppState) -> impl IntoView {
                     title=Signal::derive(move || {
                         puzzle
                             .get()
-                            .map(|p| format!("Puzzle {} · {}", p.id, p.rating))
-                            .unwrap_or_else(|| "Puzzle".into())
+                            .map(|p| {
+                                i18n::tf(&language.get(), "puzzles.title", &[
+                                    ("id", p.id),
+                                    ("rating", p.rating.to_string()),
+                                ])
+                            })
+                            .unwrap_or_else(|| tr("puzzles.puzzle").into())
                     })
                     on_move=Callback::new(on_puzzle_move)
                     orientation=Signal::derive(move || puzzle_orientation.get())
@@ -263,7 +268,10 @@ pub fn puzzle(ctx: AppState) -> impl IntoView {
                                             i18n::tf(&lang, "play.side_turn", &[("side", side.to_string())])
                                         }}
                                     </h2>
-                                    <div class="muted">{format!("Puzzle {} · Lichess rating {}", p.id, p.rating)}</div>
+                                    <div class="muted">{move || i18n::tf(&language.get(), "puzzles.lichess_rating", &[
+                                        ("id", p.id.clone()),
+                                        ("rating", p.rating.to_string()),
+                                    ])}</div>
                                     <div class="muted puzzle-themes">{themes}</div>
                                     {move || {
                                         let msg = feedback();

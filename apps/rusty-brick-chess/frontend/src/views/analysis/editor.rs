@@ -1,8 +1,9 @@
 //! The position editor in the Tools pane: set up a position by hand or
-//! from a picture, and put it on the board.
+//! from a picture, and put it on the board; and Chess960 starts.
 
 use crate::i18n;
 use crate::model::*;
+use crate::views::number_input::{on_number_commit, on_number_input};
 use crate::views::{AppState, EditorState, SettingsState};
 use brick_chess::scene::index_to_name;
 use leptos::prelude::*;
@@ -98,7 +99,7 @@ pub(super) fn editor(ctx: AppState) -> impl IntoView {
                                 }}
                             </div>
                             <div class="editor-fields">
-                                <label>"Turn"<input type="text" prop:value=move || editor_turn.get() on:input=move |ev| editor_turn.set(event_target_value(&ev))/></label>
+                                <label>{move || i18n::t(&language.get(), "editor.turn")}<input type="text" prop:value=move || editor_turn.get() on:input=move |ev| editor_turn.set(event_target_value(&ev))/></label>
                                 <label>{move || i18n::t(&language.get(), "editor.castling")}<input type="text" prop:value=move || editor_castling.get() on:input=move |ev| editor_castling.set(event_target_value(&ev))/></label>
                                 <label>{move || i18n::t(&language.get(), "editor.en_passant")}<input type="text" prop:value=move || editor_ep.get() on:input=move |ev| editor_ep.set(event_target_value(&ev))/></label>
                                 <label class="checkline">
@@ -115,10 +116,7 @@ pub(super) fn editor(ctx: AppState) -> impl IntoView {
                                         prop:value=move || editor_variant.get()
                                         on:change=move |ev| editor_variant.set(event_target_value(&ev))
                                     >
-                                        {VARIANTS
-                                            .into_iter()
-                                            .map(|(value, label)| view! { <option value=value>{label}</option> })
-                                            .collect_view()}
+                                        {crate::views::database::variant_options(language)}
                                     </select>
                                 </label>
                             </div>
@@ -153,5 +151,54 @@ pub(super) fn editor(ctx: AppState) -> impl IntoView {
                     }
                 })
         }}
+    }
+}
+
+/// A Chess960 start, by its number or at random, opened as a new Analysis
+/// line ready to play, analyse and save.
+pub(super) fn chess960(ctx: AppState) -> impl IntoView {
+    let language = ctx.settings.language;
+    let create_analysis_workspace = crate::handlers::create_analysis_workspace(ctx);
+    let number = RwSignal::new(518_u32);
+    let set_up = move |_| {
+        let n = number.get_untracked().min(959);
+        let Some(fen) = brick_chess::chess960_start(n) else {
+            return;
+        };
+        let title = i18n::tf(
+            &language.get_untracked(),
+            "analysis.c960_title",
+            &[("n", n.to_string())],
+        );
+        create_analysis_workspace(
+            title,
+            line_pgn(&fen, &[], "chess960"),
+            Vec::new(),
+            "chess960".into(),
+            0,
+        );
+    };
+    view! {
+        <div class="panel-sub">{move || i18n::t(&language.get(), "analysis.c960")}</div>
+        <div class="row-btns c960">
+            <label>
+                {move || i18n::t(&language.get(), "analysis.c960_number")}
+                <input
+                    type="number"
+                    class="c960-number"
+                    min="0"
+                    max="959"
+                    prop:value=move || number.get().to_string()
+                    on:input=on_number_input(number)
+                    on:change=on_number_commit(number, 0, 959)
+                />
+            </label>
+            <button on:click=move |_| number.set((js_sys::Math::random() * 960.0) as u32 % 960)>
+                {move || i18n::t(&language.get(), "analysis.c960_random")}
+            </button>
+            <button class="c960-start" on:click=set_up>
+                {move || i18n::t(&language.get(), "analysis.c960_start")}
+            </button>
+        </div>
     }
 }

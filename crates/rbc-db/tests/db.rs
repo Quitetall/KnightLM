@@ -34,6 +34,38 @@ fn query_filters() {
 }
 
 #[test]
+fn a_page_past_the_first_hundred_keeps_the_filter() {
+    let db = Db::open_memory().unwrap();
+    let mut pgn = String::new();
+    for round in 0..105 {
+        pgn.push_str(&format!(
+            "[Event \"Paged\"]\n[Round \"{round}\"]\n[White \"Pager\"]\n[Black \"B\"]\n[Result \"*\"]\n\n1. e4 *\n\n"
+        ));
+    }
+    pgn.push_str(PGN);
+    db.import_pgn(&pgn, None).unwrap();
+    let first = GameQuery {
+        player: Some("Pager".into()),
+        sort: Some("oldest".into()),
+        limit: Some(100),
+        ..GameQuery::default()
+    };
+    let page = db.query(&first).unwrap();
+    assert_eq!((page.games.len(), page.total), (100, 105));
+    let next = db
+        .query(&GameQuery {
+            offset: Some(100),
+            ..first.clone()
+        })
+        .unwrap();
+    assert_eq!(next.total, 105);
+    let rounds: Vec<_> = next.games.iter().map(|g| g.round.clone()).collect();
+    let expected: Vec<_> = (100..105).map(|r| Some(r.to_string())).collect();
+    assert_eq!(rounds, expected);
+    assert!(next.games.iter().all(|g| g.white == "Pager"));
+}
+
+#[test]
 fn position_search() {
     let db = Db::open_memory().unwrap();
     db.import_pgn(PGN, None).unwrap();

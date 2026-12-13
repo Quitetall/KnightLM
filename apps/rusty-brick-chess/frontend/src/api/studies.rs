@@ -2,11 +2,14 @@
 
 use super::*;
 
-pub use rbc_wire::{BoardDiff, Chapter, DiffReport, Study, StudyProgress, StudyVersion};
+pub use rbc_wire::{
+    BoardDiff, Chapter, DiffReport, Study, StudyImported, StudyProgress, StudyVersion,
+    StudyVersionSummary,
+};
 use rbc_wire::{
-    CompareMarkdown, CompareQuery, CompareScope, CreateChapter, CreateStudy, NewChapterBoard,
-    PrimaryBoard, ProgressQuery, PublishStudy, ReorderChapters, ScopeState, SetProgress,
-    UpdateChapter, UpdateStudy,
+    BranchStudy, CompareMarkdown, CompareQuery, CompareScope, CreateChapter, CreateStudy,
+    ImportStudyPgn, LockStudy, NewChapterBoard, PracticeRun, PrimaryBoard, ProgressQuery,
+    PublishStudy, ReorderChapters, ScopeState, SetProgress, UpdateChapter, UpdateStudy,
 };
 
 /// Progress rows are kept under this user, so changing it loses sight of the
@@ -156,11 +159,73 @@ pub async fn publish_study(study_id: &str, expected_version: i64) -> Result<Stud
     .await
 }
 
-#[expect(dead_code, reason = "the Study page has no Copy button yet")]
+/// A new draft with copies of the study's chapters and boards.
 pub async fn copy_study(study_id: &str) -> Result<Study, String> {
     post_empty(&format!("/api/studies/{study_id}/copy"))
         .json()
         .await
+}
+
+/// The versions a study has published, oldest first.
+pub async fn study_versions(study_id: &str) -> Result<Vec<StudyVersionSummary>, String> {
+    get(&format!("/api/studies/{study_id}/versions"))
+        .json()
+        .await
+}
+
+/// A new draft from published version `version`.
+pub async fn branch_study(study_id: &str, version: i64) -> Result<Study, String> {
+    let body = BranchStudy {
+        version: Some(version),
+    };
+    post(&format!("/api/studies/{study_id}/branch"), &body)
+        .json()
+        .await
+}
+
+/// A published study back to a draft, to publish its next version.
+pub async fn reopen_study(study_id: &str) -> Result<Study, String> {
+    post_empty(&format!("/api/studies/{study_id}/reopen"))
+        .json()
+        .await
+}
+
+pub async fn lock_study(study_id: &str, locked: bool) -> Result<Study, String> {
+    let body = LockStudy {
+        locked: Some(locked),
+    };
+    post(&format!("/api/studies/{study_id}/lock"), &body)
+        .json()
+        .await
+}
+
+/// Delete a study with its chapters, versions, progress and the boards only it uses.
+pub async fn delete_study(study_id: &str) -> Result<(), String> {
+    delete(&format!("/api/studies/{study_id}")).done().await
+}
+
+/// The study as a `.rbcstudy` document.
+pub async fn study_bundle(study_id: &str) -> Result<String, String> {
+    get(&format!("/api/studies/{study_id}/bundle")).text().await
+}
+
+/// The study as PGN, one game per chapter board.
+pub async fn study_pgn(study_id: &str) -> Result<String, String> {
+    get(&format!("/api/studies/{study_id}/pgn")).text().await
+}
+
+/// A new study from a `.rbcstudy` document.
+pub async fn import_study_bundle(bundle: &serde_json::Value) -> Result<StudyImported, String> {
+    post("/api/studies/import", bundle).json().await
+}
+
+/// A new study from PGN, one chapter per game.
+pub async fn import_study_pgn(pgn: &str, title: Option<&str>) -> Result<StudyImported, String> {
+    let body = ImportStudyPgn {
+        pgn: pgn.to_owned(),
+        title: title.map(str::to_owned),
+    };
+    post("/api/studies/import-pgn", &body).json().await
 }
 
 /// Remember the chapter last opened in a study.
@@ -206,6 +271,27 @@ pub async fn set_study_progress(
     };
     put(&format!("/api/studies/{study_id}/progress"), &body)
         .done()
+        .await
+}
+
+/// A finished practice run on one board: the moves to find, those missed at
+/// the first try, and the hints taken.
+pub async fn record_practice(
+    study_id: &str,
+    chapter_id: &str,
+    board_id: &str,
+    (moves, missed, hints): (u32, u32, u32),
+) -> Result<StudyProgress, String> {
+    let body = PracticeRun {
+        chapter_id: chapter_id.into(),
+        board_id: board_id.into(),
+        user: PROGRESS_USER.into(),
+        moves,
+        missed,
+        hints,
+    };
+    post(&format!("/api/studies/{study_id}/practice"), &body)
+        .json()
         .await
 }
 

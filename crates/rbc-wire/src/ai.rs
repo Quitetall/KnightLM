@@ -586,6 +586,37 @@ pub struct SetPermissions {
     pub in_app: Vec<PermissionScope>,
 }
 
+/// `GET /api/mcp/config`: what an MCP client needs to connect, and the scopes
+/// MCP may take without asking.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct McpConfig {
+    /// The Streamable HTTP endpoint, at the address this request arrived on.
+    pub http: String,
+    /// The stdio command, with the database it must open. None in the desktop
+    /// app, which ships no server binary to run it.
+    pub stdio: Option<String>,
+    pub token: String,
+    pub protocol: String,
+    pub max_message_bytes: usize,
+    pub requests_per_minute: u32,
+    pub connections: usize,
+    #[serde(default)]
+    pub auto_approve: Vec<PermissionScope>,
+}
+
+/// `PUT /api/mcp/scopes`: every scope MCP may take without asking. A name
+/// that is not a scope is refused, not stored.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct McpScopes {
+    pub scopes: Vec<String>,
+}
+
+/// `POST /api/mcp/rotate`: the new token; the old one stops working at once.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct McpToken {
+    pub token: String,
+}
+
 /// `POST /api/ai/sessions/{id}/cancel`: whether a running turn was stopped.
 /// Cancelling a session with nothing running is a no-op, not an error.
 #[derive(Debug, Clone, Serialize, Deserialize)]

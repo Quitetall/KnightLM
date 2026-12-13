@@ -722,6 +722,16 @@ fn builtin_specs() -> Vec<ToolSpec> {
             ),
         ),
         external(
+            "get_game",
+            "Read one game from the database by the game_id search_database returns: its tags, SAN main line and PGN.",
+            object(
+                json!({
+                    "game_id": {"type": "string", "minLength": 1}
+                }),
+                &["game_id"],
+            ),
+        ),
+        external(
             "tablebase",
             "Query tablebase win/draw/loss and distance-to-zero for a board.",
             object(
@@ -1442,6 +1452,7 @@ mod tests {
         "evaluate",
         "opening_explorer",
         "search_database",
+        "get_game",
         "tablebase",
         "list_workspaces",
         "list_boards",

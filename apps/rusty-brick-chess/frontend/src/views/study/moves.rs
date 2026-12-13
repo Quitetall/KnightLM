@@ -116,6 +116,49 @@ pub fn toggle_shape(content: &mut Value, pos: usize, shape: Shape) {
     }
 }
 
+/// Where `line`, played on the board, parts from `stored`: the index of its
+/// first different move, `stored.len()` when it only adds moves, or `None`
+/// when it is the same line. Check and quality marks are not differences.
+pub fn parting(stored: &[String], line: &[String]) -> Option<usize> {
+    let plain = |san: &str| san.trim_end_matches(['+', '#', '!', '?']).to_owned();
+    let common = stored
+        .iter()
+        .zip(line)
+        .take_while(|(a, b)| plain(a) == plain(b))
+        .count();
+    (common < stored.len() || common < line.len()).then_some(common)
+}
+
+/// Makes the stored line its first `keep` moves followed by `line`'s moves
+/// from there. The comments and marks on moves after `keep`, and the shapes
+/// on positions after it, belonged to the moves it replaces and go with them.
+pub fn set_line(content: &mut Value, line: &[String], keep: usize) {
+    if !content.is_object() {
+        *content = json!({});
+    }
+    let Some(obj) = content.as_object_mut() else {
+        return;
+    };
+    let mut moves: Vec<Value> = obj
+        .get("moves")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    moves.truncate(keep);
+    moves.extend(line.iter().skip(moves.len()).map(|san| json!(san)));
+    obj.insert("moves".into(), Value::Array(moves));
+    if let Some(items) = obj.get_mut("annotations").and_then(Value::as_array_mut) {
+        items.retain(|item| {
+            item.get("ply")
+                .and_then(Value::as_u64)
+                .is_some_and(|ply| ply < keep as u64)
+        });
+    }
+    if let Some(map) = obj.get_mut("ply_shapes").and_then(Value::as_object_mut) {
+        map.retain(|pos, _| pos.parse::<usize>().is_ok_and(|pos| pos <= keep));
+    }
+}
+
 /// "12. e4" for White's move, "12… e5" for Black's, counted from the board's
 /// start FEN: its side to move and its move number.
 pub fn move_label(start_fen: &str, index: usize, san: &str) -> String {
@@ -327,6 +370,53 @@ mod tests {
         toggle_shape(&mut content, 3, arrow);
         assert!(shapes_at(&content, 3).is_empty());
         assert!(content.get("ply_shapes").is_none(), "nothing left, no key");
+    }
+
+    fn sans(line: &str) -> Vec<String> {
+        line.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_played_line_parts_where_its_moves_first_differ() {
+        let stored = sans("e4 e5 Nf3+ Nc6");
+        assert_eq!(
+            parting(&stored, &sans("e4 e5 Nf3 Nc6")),
+            None,
+            "marks differ only"
+        );
+        assert_eq!(parting(&stored, &sans("e4 e5 Nf3 Nc6 Bb5")), Some(4));
+        assert_eq!(parting(&stored, &sans("e4 e5 Bc4")), Some(2));
+        assert_eq!(parting(&[], &sans("d4")), Some(0));
+    }
+
+    #[test]
+    fn a_new_line_drops_the_notes_of_the_moves_it_replaces() {
+        let mut content = json!({
+            "moves": ["e4", "e5", "Nf3+", "Nc6"],
+            "annotations": [{"ply": 1, "comment": "kept"}, {"ply": 2, "nag": "!"}, {"ply": 3, "comment": "gone"}],
+            "ply_shapes": {"0": [], "2": [{"kind": "circle", "square": "e5", "color": "red"}], "3": [], "4": []},
+            "notes_md": "kept too"
+        });
+        set_line(&mut content, &sans("e4 e5 Bc4"), 2);
+        assert_eq!(content["moves"], json!(["e4", "e5", "Bc4"]));
+        assert_eq!(
+            content["annotations"],
+            json!([{"ply": 1, "comment": "kept"}])
+        );
+        let positions: Vec<&String> = content["ply_shapes"].as_object().unwrap().keys().collect();
+        assert_eq!(
+            positions,
+            ["0", "2"],
+            "the position the lines share keeps its shapes"
+        );
+        assert_eq!(content["notes_md"], "kept too");
+
+        // Adding a move keeps the stored moves as they were written.
+        set_line(&mut content, &sans("e4 e5 Bc4 Nf6"), 3);
+        assert_eq!(content["moves"], json!(["e4", "e5", "Bc4", "Nf6"]));
+        let mut empty = json!({});
+        set_line(&mut empty, &sans("d4"), 0);
+        assert_eq!(empty, json!({"moves": ["d4"]}));
     }
 
     #[test]

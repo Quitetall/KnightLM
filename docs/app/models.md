@@ -10,7 +10,11 @@ llama.cpp or a hosted API. The contract with a KnightLM server is in
 ## Providers
 
 A provider is a row in Settings > Providers (`/api/providers`): a label, a base URL
-(`http://127.0.0.1:11434/v1`) and an optional key **reference**.
+(`http://127.0.0.1:11434/v1`) and an optional key **reference**. **Edit** on a row
+changes its label, base URL or key reference (**Clear key**, or an emptied field,
+removes the reference) and keeps its id, so seats that name it still do
+(`PUT /api/providers/{id}`). A refused change shows the server's reason under the
+row and changes nothing.
 
 - A key reference is a name, never a value: an environment variable name
   (`OPENAI_API_KEY`) or `keyring:<service>/<account>`. A value that looks like a key
@@ -21,7 +25,7 @@ A provider is a row in Settings > Providers (`/api/providers`): a label, a base 
   `POST /api/providers {"preset": "knightlm"}` does the same. It fills the label
   `KnightLM server` and the local base URL (`http://127.0.0.1:8000/v1`, or what
   `RBC_KNIGHTLM_SERVE_URL` points at), so chat goes to
-  `http://127.0.0.1:8000/v1/chat/completions`, with model name `knightlm`. It is an
+  `http://127.0.0.1:8000/v1/chat/completions`, with model name `knightlm`. It is a
   row you can edit or delete like any other, but its `kind` is `knightlm` (others are
   `openai_compatible`), which makes RBC speak the seam contract to it (next section).
   A server added by hand is recognised the
@@ -48,8 +52,9 @@ request may carry its own `coach` and `chat`, which win over the stored values.
 Play keeps its model choices in `white` and `black`, so they follow you to another browser: the
 model you play against (and Black when two models play) is `black`, and White's model when two
 models play is `white`. Picking one stores it; opening Play reads them, and they win over what
-the browser remembered, which stands in while a seat is empty. A choice no seat can name (the
-Settings model, `local/assistant`, or KnightLM before it is first registered) empties the seat.
+the browser remembered, which stands in while a seat is empty. The Settings model is the seat
+`local/assistant`. A choice no seat can name (KnightLM before it is first registered) empties
+the seat.
 
 The chat toggle sits with the play controls on the Play tab.
 

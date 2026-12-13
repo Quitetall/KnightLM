@@ -74,6 +74,31 @@ GET    /api/sounds/custom/{name}   uploaded sound file
 POST   /api/sounds/custom/{name}   {"data":"data:audio/ogg;base64,..."}
 ```
 
+Studies, the Assistant and tournaments (a selection; `src/lib.rs` has the router):
+
+```bash
+GET    /api/studies | POST /api/studies
+PUT    /api/studies/{id} | DELETE /api/studies/{id}   delete refuses a locked study
+POST   /api/studies/{id}/publish   {"expected_version":N}   the study's current_version; freezes v1, v2, ...
+POST   /api/studies/{id}/reopen    a published, unlocked study becomes a draft again
+POST   /api/studies/{id}/lock      {"locked":true|false}
+POST   /api/studies/{id}/copy
+POST   /api/studies/{id}/branch    {"version":1}   a new draft from a version (latest when absent)
+GET    /api/studies/{id}/versions
+GET    /api/studies/{id}/bundle    .rbcstudy JSON | POST /api/studies/import
+GET    /api/studies/{id}/pgn       every chapter board as one game
+POST   /api/studies/import-pgn     {"pgn":"...","title":"..."}
+POST   /api/studies/{id}/practice  a finished practice run, kept with the chapter's progress
+GET    /api/ai/sessions?archived=true | POST /api/ai/sessions/{id}/restore
+PUT    /api/ai/sessions/{id}/budget {"tokens":50000|null}   the conversation's token ceiling
+POST   /api/ai/sessions/{id}/steer  {"message":"..."}   more for the running turn (409 when none runs)
+GET    /api/ai/audit?limit=50       approval history, newest first
+POST   /api/ai/tournaments | GET /api/ai/tournaments/{id} | GET /api/ai/tournaments/{id}/pgn
+POST   /api/ai/tournaments/{id}/resume|pause|step   Run, Pause, Step
+PUT    /api/ai/tournaments/{id}/budget {"max_tokens":200000|null}
+GET    /api/ai/ratings | POST /api/ai/ratings/rebuild | GET /api/ai/metrics
+```
+
 Settings are stored in SQLite and override the environment. Analyze, MultiPV,
 the game report and the eval graph all use the saved depth; engine Threads,
 Hash and SyzygyPath are applied when the engine is spawned. The online Lichess
@@ -89,7 +114,9 @@ and accuracy.
 `frontend/` is a Leptos CSR app (`rbc-frontend`) with the En Croissant shell:
 
 - five destinations: Home, Play, Train (Puzzles, Openings, Study, Practice), Workbench
-  (Game review, Analysis, Database, Engines, Tournaments, Assistant, Compare, Stats) and Settings
+  (Game review, Analysis, Database, Engines, Tournaments, Assistant, Compare, Stats) and Settings.
+  Engines is the engine manager: the analysis engine and its limits, the engine list (add,
+  configure, test, choose, remove) and the vision model; Settings shows the same card.
 - **Database**: PGN import, search, game table; click a game to analyze it
 - **Analysis**: BrickChess board + move list + engine panel (eval, best move,
   PV, nodes) via `POST /api/analyze`; **Lines** shows 3 MultiPV lines;
@@ -112,11 +139,16 @@ and accuracy.
 - **Variants**: rules-playable boards for every shakmaty variant, crazyhouse
   pockets/drops, variant-aware position indexing and engine analysis. Configure
   a **variant engine (Fairy-Stockfish)** in Settings; Chess960 also works with
-  a standard engine (`UCI_Chess960` + king-to-rook UCI).
+  a standard engine (`UCI_Chess960` + king-to-rook UCI). **Chess960 start** in
+  the Analysis Tools pane opens any of the 960 starts, by Scharnagl number
+  (0-959) or at random, as a new line; castle by moving the king onto its rook.
 - **Analysis tree**: the full movetext tree — mainline plus **variations**,
   indented and numbered correctly (Black replies as `1…`), each node clickable,
-  colored by classification and marked when annotated; clicking a variation
-  loads that line on the board
+  colored by classification and marked when annotated; the game's own PGN
+  NAGs (`!`, `?!`, `±`, …) follow each move and its PGN comments show under it;
+  clicking a variation loads that line on the board. Pasting a PGN with
+  variations, comments or NAGs on the Analysis board adds it to the Library and
+  opens it, so nothing is cut to the main line.
 - **Eval graph**: per-ply graph from the cached evals written by the game
   report (and updated live as you Analyze), White's POV, hover readout and
   click-to-jump
@@ -133,10 +165,27 @@ and accuracy.
   Close others); middle-click closes; drag reorders (‹ › on hover do the same).
   Closing the last tab leaves a New tab, and an analysis tab with moves that
   are not in the Library asks before it closes (save, discard or cancel).
-  Ctrl+W closes, Ctrl+Tab / Ctrl+Shift+Tab cycle, Ctrl+1–9 picks by position
-  (9 is the last); in a browser, which keeps those for itself, Alt does the
-  same. The whole session (kinds, names, order, active tab) is restored after
-  a reload.
+  Ctrl+T opens, Ctrl+W closes and Ctrl+1–9 picks by position (9 is the last);
+  in a browser, which keeps those for itself, Alt+T, Alt+W and Alt+1–9 do the
+  same. Ctrl+Tab / Ctrl+Shift+Tab cycle tabs only in the desktop app: a browser
+  keeps Ctrl+Tab and has no Alt stand-in for it. The whole session (kinds,
+  names, order, active tab) is restored after a reload.
+- **Stored boards**: the strip above the Analysis board (also on the
+  Assistant page) lists the tab's boards. New board stores the position on
+  screen and opens it; choosing a board opens its line. While a board is
+  open, every move is saved to it as a new revision (the chip's `rN`), and a
+  board's arrows, circles, move comments and notes are drawn with it. A
+  locked board, or one the assistant changed meanwhile, refuses the move
+  without losing it: the line stays in the tab with **Save line as board**.
+  Opening a board first keeps a line no board stores as a board of its own,
+  titled by its first moves. **History** lists a board's revisions with who
+  made them (you, the assistant or an MCP client) and when; **Open as copy**
+  turns an old revision into a new board, leaving the original as it is.
+  Boards keep their variant (standard or Chess960, from the start position).
+  Renaming a tab renames its workspace for the assistant and MCP too; closing
+  a tab archives its workspace with its boards, and **Closed workspaces** in
+  the sidebar's board tree reopens it. When the assistant writes to a board
+  in another workspace, the strip's `AI →` badge names it and goes there.
 - **Command bar**: `/` or Ctrl+K opens it. Type to go to any page, open or
   close a tab, switch the look, or play a move on the Analysis board as text
   (`Nf3`, `e2e4`, `0-0`). `?` lists every shortcut, with the board keys as you
@@ -231,7 +280,7 @@ and accuracy.
   the local store.
 - **Keybinds**: previous/next move, start, end and flip are rebindable in
   Settings (browser key names such as `ArrowLeft`, `Home`, `End`, or a single
-  letter) and persist with the rest of the settings.
+  letter), persist with the rest of the settings and work on every board.
 - **Engine management**: a multi-engine list where each engine opens a
   **Configure** dialog with its own UCI options (Hash, Threads, MultiPV,
   Skill Level, UCI_Elo, Syzygy path) and a **Test engine** handshake that
@@ -242,7 +291,16 @@ and accuracy.
   (`isready`, `position …`, `go depth 12`) and read the raw output.
 - **Files**: import a `.pgn` by picking a file or dropping it anywhere on the
   window, recent-file history, and **Save PGN** on the analysis board (the
-  download is named after the game).
+  download is named after the game; a line that is not a Library game saves as
+  the board holds it, with its variant and start position).
+- **Notations**: a board's paste box reads PGN, SAN or UCI move lists (either
+  castling spelling), a UCI `position` command, FEN, X-FEN, Shredder-FEN and
+  EPD, and names the ply that does not play. **Copy as** (board tools) copies
+  the position or line as FEN, Shredder-FEN, EPD, PGN, SAN, UCI (standard or
+  Chess960 castling) or a UCI `position` command; other variants copy FEN and
+  PGN.
+- **Library paging**: the Library lists 100 games at a time; **Show more
+  games** adds the next 100 with the same filters.
 - **Accounts**: link a **Lichess** username (plus, for private games, the name of an
   environment variable or keyring entry that holds a personal API token) or a **Chess.com** username; the Home screen shows
   the profile and rating and imports your games (Lichess: newest N; Chess.com:
@@ -264,9 +322,9 @@ and accuracy.
   piece sets, and **upload a custom SVG set** (twelve files named `K.svg` …
   `p.svg`, or `wK.svg`/`bK.svg`). Custom sets are stored under
   `data_dir/pieces` and served read-only.
-- **Language**: English and Spanish for the navigation, Database, Analysis,
-  Practice, Openings, Puzzles and Settings controls, dialogs, placeholders and
-  the board's own labels, plus transient status messages (including counts and
+- **Language**: English and Spanish for the navigation, Home, Play, Database,
+  Analysis, Game review, Practice, Openings, Puzzles, Tournaments, Assistant and
+  Settings controls, dialogs, placeholders and the board's own labels, plus transient status messages (including counts and
   names), switchable in Settings and persisted. Server error text is shown
   verbatim. The board exposes an accessible group
   with a label per square ("e4, white pawn"), a skip link, aria labels on
@@ -357,7 +415,7 @@ Lichess publishes a monthly PGN dump of every rated standard game
 it — decompress, split, filter on the tags, import — without unpacking it:
 
 ```bash
-rustybrickchess import-dump \
+rusty-brick-chess import-dump \
   --file data/lichess_db_standard_rated_2026-09.pgn.zst \
   --db ~/.local/share/rustybrickchess/lichess-2026-09-slice.db \
   --max 1000000 \
@@ -414,8 +472,8 @@ For collections that outgrow the SQLite store (roughly beyond 2–5M games), mov
 them to Parquet instead of growing the per-ply position index:
 
 ```bash
-rustybrickchess export-parquet --db games.db --out games.parquet
-rustybrickchess import-parquet --file games.parquet --db archive.db
+rusty-brick-chess export-parquet --db games.db --out games.parquet
+rusty-brick-chess import-parquet --file games.parquet --db archive.db
 ```
 
 Exports carry id, tags, Elo, result, FEN, SAN moves, time control and variant.

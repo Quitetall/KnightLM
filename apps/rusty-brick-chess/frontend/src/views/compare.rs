@@ -343,10 +343,10 @@ pub fn CompareView(ctx: AppState) -> impl IntoView {
                                 .map(|study| study.title.clone())
                                 .unwrap_or_else(|| id.to_string())
                         };
-                        assistant_draft.set(format!(
-                            "Compare {} and {}. What are the substantive differences, and what should I look at first?",
-                            name(&l),
-                            name(&r)
+                        assistant_draft.set(i18n::tf(
+                            &language.get_untracked(),
+                            "compare.ask_prompt",
+                            &[("left", name(&l)), ("right", name(&r))],
                         ));
                         crate::handlers::switch_tab(ctx)(Tab::Assistant);
                     }
@@ -478,6 +478,12 @@ pub fn CompareView(ctx: AppState) -> impl IntoView {
                                     _current_filter == "all" || chapter.change.is_a_change()
                                 }).map(|chapter| {
                                     let change = chapter.change.as_str();
+                                    let change_name = i18n::t(&language_now, match change {
+                                        "added" => "compare.change_added",
+                                        "removed" => "compare.change_removed",
+                                        "changed" => "compare.change_changed",
+                                        _ => "compare.change_unchanged",
+                                    });
                                     let boards_changed = chapter
                                         .boards_changed
                                         .iter()
@@ -524,7 +530,7 @@ pub fn CompareView(ctx: AppState) -> impl IntoView {
                                                 }
                                             }
                                         >
-                                            <span class="diff-change">{change}</span>
+                                            <span class="diff-change">{change_name}</span>
                                             <span class="diff-title">{title}</span>
                                             <span class="diff-detail">
                                                 {i18n::tf(&language_now, "compare.boards_changed", &[("count", boards_changed.to_string())])}

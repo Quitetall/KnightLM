@@ -316,7 +316,7 @@ const NO_VARIANT_ENGINE: &str = "configure a variant-capable engine (e.g. Fairy-
 /// The engine and its options for a position: `entry` when the caller named
 /// one, else the variant engine for a variant and the default engine for chess.
 /// The position passes [`check_position`] first.
-fn engine_for(
+pub(crate) fn engine_for(
     settings: &Settings,
     fen: &str,
     variant: &str,
@@ -346,7 +346,7 @@ fn engine_for(
 /// Slots go first come, first served, so nothing waits for more than one at a
 /// time: a request queued for several would hold up every request behind it.
 const ENGINE_SLOTS: usize = 4;
-static ENGINES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(ENGINE_SLOTS);
+pub(crate) static ENGINES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(ENGINE_SLOTS);
 
 /// Engine work on the blocking pool, in an engine slot held until the work
 /// ends, which is not when the client leaves. Work that panicked fails as

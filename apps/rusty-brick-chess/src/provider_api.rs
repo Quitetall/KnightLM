@@ -7,7 +7,6 @@
 
 use axum::Json;
 use axum::extract::{Path, State};
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::api::blocking;
@@ -17,28 +16,9 @@ use crate::providers::{
     probe_endpoint_models, resolve_secret, validate_key_ref,
 };
 use rbc_wire::{
-    LocalEndpoint, LocalScan, ModelCard, ModelSeats, NewProvider, ProbeFailure, Provider,
-    ProviderList, ProviderTest, SeatRef,
+    EditProvider, LocalEndpoint, LocalScan, ModelCard, ModelSeats, NewProvider, ProbeFailure,
+    Provider, ProviderList, ProviderTest, SeatRef,
 };
-
-#[derive(Deserialize)]
-pub struct EditProvider {
-    #[serde(default)]
-    pub label: Option<String>,
-    #[serde(default)]
-    pub base_url: Option<String>,
-    /// `Some(None)` clears the reference; absent leaves it alone. Serde can tell
-    /// the two apart because the field is `Option<Option<_>>`.
-    #[serde(default, deserialize_with = "double_option")]
-    pub key_ref: Option<Option<String>>,
-}
-
-fn double_option<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Ok(Some(Option::<String>::deserialize(deserializer)?))
-}
 
 /// A row as the client sees it. Blocking: whether its key resolves can mean a
 /// keyring lookup that waits for a person.
@@ -161,7 +141,7 @@ pub async fn edit_provider(
         .key_ref
         .map(|inner| inner.map(|value| value.trim().to_string()))
         .map(|inner| inner.filter(|value| !value.is_empty()));
-    let base_url = body.base_url;
+    let base_url = body.base_url.map(|url| url.trim().to_owned());
     let updated = state
         .with_db(move |db| {
             db.update_provider(
@@ -221,7 +201,7 @@ pub async fn refresh_models(
     })))
 }
 
-#[derive(Deserialize, Default)]
+#[derive(serde::Deserialize, Default)]
 pub struct ProbeBody {
     /// When set, the test also checks that the endpoint lists this model.
     #[serde(default)]
@@ -420,9 +400,11 @@ fn check_seat(db: &rbc_db::Db, name: &str, seat: &SeatRef) -> Result<(), ApiErro
                 "the {name} seat names a local provider this app does not scan for"
             )));
         }
-    } else {
+    } else if !(seat.provider == "local" && seat.model == "assistant") {
+        // `local/assistant` is Settings' default model, which matches reach
+        // through the model URL.
         return Err(ApiError::BadRequest(format!(
-            "the {name} seat's provider is `provider:<id>` or `local:<name>`"
+            "the {name} seat's provider is `provider:<id>`, `local:<name>` or `local` with the model `assistant`"
         )));
     }
     Ok(())
