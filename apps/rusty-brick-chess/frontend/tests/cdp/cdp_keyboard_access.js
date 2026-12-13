@@ -79,6 +79,23 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
   await waitFor(()=>evaluate('!!document.activeElement.closest(".engine-dialog")'),"engine configuration did not receive keyboard focus");
   await key("Escape");
   await waitFor(()=>evaluate('!document.querySelector(".engine-dialog") && !!document.activeElement.closest(".engine-row")'),"engine dialog did not close and restore focus");
+
+  // Keys rebound in Settings hold on every board, not only Analysis.
+  const flipKey = ".keybinds label:nth-child(5) input";
+  await setField(flipKey, "x", "change");
+  await open("train", "openings");
+  await waitFor(() => evaluate('!!document.querySelector(".opening-board .board-wrap")'), "the Openings board is missing");
+  const corner = () => evaluate('document.querySelector(".opening-board .board [data-square]")?.dataset.square');
+  const press = name => evaluate(`document.querySelector(".opening-board .board-wrap").dispatchEvent(new KeyboardEvent("keydown", {key:${JSON.stringify(name)}, bubbles:true}))`);
+  const before = await corner();
+  await press("f");
+  await evaluate("new Promise(resolve => setTimeout(resolve, 150))");
+  assert.equal(await corner(), before, "the default flip key still flips the Openings board");
+  await press("x");
+  await waitFor(async () => (await corner()) !== before, "the rebound flip key did not flip the Openings board");
+  await destination("settings");
+  await view("settings");
+  await setField(flipKey, "f", "change");
   console.log("RBC_KEYBOARD_ACCESS_PASS");
 }).catch(error => {
   console.error(error);

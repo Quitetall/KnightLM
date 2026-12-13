@@ -28,8 +28,8 @@ pub use shapes::*;
 
 // ---------------------------------------------------------------------------
 
-/// The look chosen in Settings, which a board follows for every part of it the
-/// caller does not set.
+/// The look and keys chosen in Settings, which a board follows for every part
+/// of it the caller does not set.
 #[derive(Clone, Copy)]
 pub struct BoardLook {
     pub theme: Signal<String>,
@@ -38,6 +38,7 @@ pub struct BoardLook {
     pub dark: Signal<String>,
     pub coords: Signal<bool>,
     pub lang: Signal<String>,
+    pub keybinds: Signal<Keybinds>,
 }
 
 #[component]
@@ -106,6 +107,7 @@ pub fn Board(
     let dark_color = dark_color.or_else(|| look.map(|l| l.dark));
     let coords = coords.or_else(|| look.map(|l| l.coords));
     let lang = lang.or_else(|| look.map(|l| l.lang));
+    let keybinds = keybinds.or_else(|| look.map(|l| l.keybinds));
     let widget = RwSignal::new(Widget::new());
     let alive = crate::latest::alive();
     let lang = move || {

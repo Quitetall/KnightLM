@@ -58,6 +58,7 @@ pub fn App() -> impl IntoView {
         dark: state.settings.settings_dark.into(),
         coords: state.settings.settings_coords.into(),
         lang: state.settings.language.into(),
+        keybinds: state.settings.keybinds.into(),
     });
     let AnalysisState {
         analysis_position,
