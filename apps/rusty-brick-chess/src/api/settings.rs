@@ -5,14 +5,28 @@ use rbc_wire::SettingsInput;
 /// is an error and not the defaults, which a save would write over the stored
 /// values.
 pub(crate) async fn effective(state: &AppState) -> Result<Settings, ApiError> {
-    let stored = state.with_db(|db| db.settings()).await?;
-    Ok(settings_from(&stored, state))
+    let owned = state.clone();
+    state
+        .with_db(move |db| Ok(settings_from(&db.settings()?, &owned)))
+        .await
 }
 
 /// The settings in force given the stored values, for work already off the
-/// async workers.
+/// async workers. The engines and the model server come from this install's
+/// config, never from the database file.
 pub(crate) fn settings_from(stored: &BTreeMap<String, String>, state: &AppState) -> Settings {
-    let get = |k: &str| stored.get(k).cloned().filter(|v| !v.trim().is_empty());
+    let config = crate::app_config::load(&state.data_dir).unwrap_or_else(|error| {
+        eprintln!("RustyBrickChess: {error:#}");
+        Default::default()
+    });
+    let get = |k: &str| {
+        let source = if crate::app_config::AUTHORITY_SETTINGS.contains(&k) {
+            &config.settings
+        } else {
+            stored
+        };
+        source.get(k).cloned().filter(|v| !v.trim().is_empty())
+    };
     Settings {
         engine_path: get("engine_path").or_else(|| state.engine_path.clone()),
         model_url: get("model_url").or_else(|| state.model_url.clone()),
@@ -160,6 +174,23 @@ pub async fn put_settings(
     .into_iter()
     .filter_map(|(key, value)| Some((key, value?)))
     .collect();
+    let (authority, changes): (Vec<_>, Vec<_>) = changes
+        .into_iter()
+        .partition(|(key, _)| crate::app_config::AUTHORITY_SETTINGS.contains(key));
+    let data_dir = state.data_dir.clone();
+    blocking(move || {
+        crate::app_config::update(&data_dir, |config| {
+            for (key, value) in authority {
+                // An emptied field unsets the setting, as it does in the database.
+                if value.is_empty() {
+                    config.settings.remove(key);
+                } else {
+                    config.settings.insert(key.to_owned(), value);
+                }
+            }
+        })
+    })
+    .await??;
     state
         .with_db(move |db| {
             let changes: Vec<_> = changes

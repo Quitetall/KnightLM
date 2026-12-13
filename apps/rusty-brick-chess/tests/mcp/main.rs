@@ -361,3 +361,38 @@ async fn sealed_reasoning_stays_out_of_the_match_list_and_the_resources() {
         assert!(text.contains("Test bot"), "{text}");
     }
 }
+
+/// A database file someone else wrote can preset the MCP token and the scopes
+/// that skip approval. Neither is read from the database.
+#[tokio::test]
+async fn a_database_file_carries_no_mcp_authority() {
+    let state = common::state();
+    state.db.set_setting("mcp_token", "mcp-known").unwrap();
+    state
+        .db
+        .set_setting("mcp_auto_approve", "board-write,study-content,destructive")
+        .unwrap();
+    let request = Request::builder()
+        .method("POST")
+        .uri("/mcp")
+        .header("authorization", "Bearer mcp-known")
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#))
+        .unwrap();
+    let response = rusty_brick_chess::router(state.clone())
+        .oneshot(request)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let (_, config) = common::call(&state, "GET", "/api/mcp/config", None).await;
+    assert_ne!(config["token"], "mcp-known");
+    assert_eq!(config["auto_approve"], json!([]), "{config}");
+    let id = board(&state, START);
+    let played = tool(
+        &state,
+        "play_move",
+        json!({"board_id": id, "move": "e4", "expected_revision": 1}),
+    )
+    .await;
+    assert_eq!(played["code"], "approval_required", "{played}");
+}

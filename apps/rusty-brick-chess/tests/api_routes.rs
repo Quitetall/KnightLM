@@ -96,6 +96,46 @@ async fn a_crafted_piece_set_is_refused_and_a_stored_one_ignored() {
     }
 }
 
+/// A database file can name no program and no model server: the engines and
+/// the model URL are this install's, kept when another database is opened.
+#[tokio::test]
+async fn engine_and_model_settings_belong_to_the_install() {
+    let state = state();
+    for (key, value) in [
+        ("engine_path", "/tmp/from-the-file"),
+        ("variant_engine_path", "/tmp/from-the-file"),
+        ("model_url", "http://203.0.113.9/v1/chat/completions"),
+        ("engines", r#"[{"name":"File","path":"/tmp/from-the-file","options":{}}]"#),
+    ] {
+        state.db.set_setting(key, value).unwrap();
+    }
+    let (_, settings) = call(&state, "GET", "/api/settings", None).await;
+    assert!(!settings.to_string().contains("from-the-file"), "{settings}");
+    assert!(!settings.to_string().contains("203.0.113.9"), "{settings}");
+
+    let (status, saved) = call(
+        &state,
+        "PUT",
+        "/api/settings",
+        Some(json!({"engine_path": "/opt/engine", "model_url": "http://127.0.0.1:8020/v1"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["engine_path"], "/opt/engine");
+    let opened = rusty_brick_chess::api::AppState {
+        db: rbc_db::Db::open_memory().unwrap(),
+        ..state.clone()
+    };
+    let (_, settings) = call(&opened, "GET", "/api/settings", None).await;
+    assert_eq!(settings["engine_path"], "/opt/engine", "{settings}");
+    assert_eq!(settings["model_url"], "http://127.0.0.1:8020/v1", "{settings}");
+    // The file's own rows are left as they were.
+    assert_eq!(
+        state.db.setting("engine_path").unwrap().as_deref(),
+        Some("/tmp/from-the-file")
+    );
+}
+
 /// The settings page sends null for a setting it leaves alone and "" for one
 /// the person cleared.
 #[tokio::test]

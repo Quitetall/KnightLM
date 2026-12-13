@@ -155,6 +155,16 @@ pub fn acceptable_base_url(base: &str) -> bool {
     (trimmed.starts_with("http://") || trimmed.starts_with("https://")) && !trimmed.contains(' ')
 }
 
+/// Where a base URL sends its requests: its scheme and authority, lowercased.
+/// A key is trusted for one origin, so anything that could change the host
+/// (a port, a user part) makes another origin.
+pub fn origin(base_url: &str) -> String {
+    let trimmed = base_url.trim();
+    let (scheme, rest) = trimmed.split_once("://").unwrap_or(("", trimmed));
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    format!("{scheme}://{authority}").to_ascii_lowercase()
+}
+
 /// The models path for a base URL, tolerating a trailing slash and a base that
 /// already ends in `/v1`.
 pub fn models_url(base: &str) -> String {

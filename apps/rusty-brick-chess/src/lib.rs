@@ -6,6 +6,7 @@
 mod accounts;
 mod ai_host;
 pub mod api;
+mod app_config;
 pub mod archive;
 mod console;
 pub mod domain_api;
@@ -536,6 +537,9 @@ pub fn state_from_env() -> anyhow::Result<(api::AppState, String)> {
 
 /// `state` with the engine, model and depth the environment names.
 fn with_env_defaults(mut state: api::AppState) -> api::AppState {
+    if let Err(error) = app_config::adopt(&state.data_dir, &state.db) {
+        eprintln!("RustyBrickChess: the app's config was not created: {error:#}");
+    }
     // STOCKFISH_PATH, else the Stockfish the installer ships, else none.
     state.engine_path = engine_locate::resolve_here(None).map(|e| e.path.display().to_string());
     state.model_url = std::env::var("MODEL_URL").ok();
