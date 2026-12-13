@@ -21,7 +21,7 @@ pub fn state() -> AppState {
     )
 }
 
-/// One request through the router: the status, and the answer as JSON, or as
+/// One request through the router, as the app's pages make it: the status, and the answer as JSON, or as
 /// a JSON string when it is not JSON.
 pub async fn call(
     state: &AppState,
@@ -29,7 +29,11 @@ pub async fn call(
     path: &str,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
-    let request = Request::builder().method(method).uri(path);
+    // As the app's own pages send it (see origin_guard).
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("x-rbc", "1");
     let request = match body {
         Some(json) => request
             .header("content-type", "application/json")

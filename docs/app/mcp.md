@@ -110,8 +110,20 @@ curl -s -X POST http://127.0.0.1:8090/mcp \
 
 Without it the answer is `401` and nothing else. **Rotate** in Settings (or
 `POST /api/mcp/rotate`) issues a new token and invalidates the old one
-immediately. The listener binds loopback;
-there is no `0.0.0.0` option, which is deliberate.
+immediately. The desktop listener binds loopback only. The web-server build
+binds `RBC_ADDR` (`127.0.0.1:8090` by default) and warns when that address is
+reachable from other computers.
+
+The app's own routes are for its own pages. A request whose `Host` is not
+`localhost` or an IP address, or whose `Origin` is another site's, is refused
+with `403`. A script that calls `POST /api/mcp/rotate`, `PUT /api/mcp/scopes`
+or approves a request sends the header the app's pages send:
+
+```bash
+curl -s -X POST http://127.0.0.1:8090/api/mcp/rotate -H 'x-rbc: 1'
+```
+
+`POST /mcp` needs only the bearer token.
 
 A client address gets 240 requests a minute (all local clients share one
 budget); past that it gets `429`. A message over 1 MiB is refused.
@@ -188,8 +200,8 @@ the write runs.
 A person may let MCP make some writes without asking, in Settings → MCP
 (agents) → **Allow without asking**: board changes (`board-write`), study
 content (`study-content`) or deletions (`destructive`). Each is separate, and
-all are off by default. `PUT /api/mcp/scopes` with `{"scopes": [...]}` does the
-same and refuses a name that is not a scope.
+all are off by default. `PUT /api/mcp/scopes` with `{"scopes": [...]}` and the
+`x-rbc: 1` header does the same and refuses a name that is not a scope.
 
 ### Resources
 

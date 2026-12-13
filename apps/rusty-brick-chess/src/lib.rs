@@ -16,6 +16,7 @@ pub mod launch_guard;
 mod mcp;
 pub mod model_runtime;
 pub mod net;
+mod origin_guard;
 mod pieces;
 mod provider_api;
 mod providers;
@@ -463,6 +464,7 @@ pub fn router(state: api::AppState) -> Router {
         .layer(tower_http::catch_panic::CatchPanicLayer::custom(
             api::panic_response,
         ))
+        .layer(axum::middleware::from_fn(origin_guard::guard))
         .with_state(state)
 }
 
@@ -561,6 +563,13 @@ pub async fn serve_listener(
 ) -> anyhow::Result<()> {
     let (state, db_path) = state_from_env()?;
     let mut app = router(state);
+    if let Some(warning) = listener
+        .local_addr()
+        .ok()
+        .and_then(|bound| origin_guard::exposure_warning(bound, token.is_some()))
+    {
+        eprintln!("{warning}");
+    }
     if let Some(token) = token {
         app = app.layer(axum::middleware::from_fn_with_state(
             std::sync::Arc::new(token),

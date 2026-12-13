@@ -1,6 +1,6 @@
 //! Frontend API client (gloo-net).
 
-use gloo_net::http::{Request, Response};
+use gloo_net::http::{Request, RequestBuilder, Response};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -36,8 +36,14 @@ fn page_lang() -> String {
 /// `checked`.
 pub(crate) struct Call(Result<Request, gloo_net::Error>);
 
+/// Marks a request as the app's own; the server refuses a form post or a
+/// power-granting write without it (origin_guard.rs).
+fn ours(request: RequestBuilder) -> RequestBuilder {
+    request.header("x-rbc", "1")
+}
+
 pub(crate) fn get(url: &str) -> Call {
-    Call(Request::get(url).build())
+    Call(ours(Request::get(url)).build())
 }
 
 /// A GET of `path` with `query` (one of rbc-wire's `...Query` types) as its
@@ -46,7 +52,7 @@ pub(crate) fn get_with(path: &str, query: &impl Serialize) -> Call {
     Call(
         url_with(path, query)
             .map_err(gloo_net::Error::GlooError)
-            .and_then(|url| Request::get(&url).build()),
+            .and_then(|url| ours(Request::get(&url)).build()),
     )
 }
 
@@ -62,7 +68,11 @@ pub(crate) async fn get_with_abort_on_drop<T: DeserializeOwned>(
     let answer = Call(
         url_with(path, query)
             .map_err(gloo_net::Error::GlooError)
-            .and_then(|url| Request::get(&url).abort_signal(signal.as_ref()).build()),
+            .and_then(|url| {
+                ours(Request::get(&url))
+                    .abort_signal(signal.as_ref())
+                    .build()
+            }),
     )
     .json()
     .await;
@@ -94,24 +104,24 @@ fn url_with(path: &str, query: &impl Serialize) -> Result<String, String> {
 }
 
 pub(crate) fn delete(url: &str) -> Call {
-    Call(Request::delete(url).build())
+    Call(ours(Request::delete(url)).build())
 }
 
 /// A POST whose URL says it all.
 pub(crate) fn post_empty(url: &str) -> Call {
-    Call(Request::post(url).build())
+    Call(ours(Request::post(url)).build())
 }
 
 pub(crate) fn post(url: &str, body: &impl Serialize) -> Call {
-    Call(Request::post(url).json(body))
+    Call(ours(Request::post(url)).json(body))
 }
 
 pub(crate) fn put(url: &str, body: &impl Serialize) -> Call {
-    Call(Request::put(url).json(body))
+    Call(ours(Request::put(url)).json(body))
 }
 
 pub(crate) fn patch(url: &str, body: &impl Serialize) -> Call {
-    Call(Request::patch(url).json(body))
+    Call(ours(Request::patch(url)).json(body))
 }
 
 impl Call {
