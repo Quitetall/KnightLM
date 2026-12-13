@@ -1,8 +1,8 @@
 // The board set as a conversation's target is what its turns are about: the
 // model reads the board's id, revision and moves from the context, its write
 // lands on that board, and the Assistant's centre board shows the move as soon
-// as it is applied. The model is scripted here, on RBC_CDP_PROVIDER_PORT (8100
-// by default); the app's MODEL_URL must point at it.
+// as it is applied. The model is scripted here, on a free port registered as a
+// provider and picked in the composer, so the app's MODEL_URL does not matter.
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 const { withProvider } = require("./mock_provider");
@@ -12,7 +12,8 @@ let context = "";
 
 // Writes to whatever board the context names, at the revision it names: a
 // model that had to guess either would fail here.
-function reply(say, { messages, sawTool }) {
+function reply(say, { url, messages, sawTool }) {
+  if (url.endsWith("/models")) return say.json(200, { object: "list", data: [{ id: "fixture-target" }] });
   if (sawTool) {
     say.text("Played d5 on your board.");
     return say.end("stop");
@@ -28,7 +29,7 @@ function reply(say, { messages, sawTool }) {
   say.end("tool_calls");
 }
 
-withProvider(Number(process.env.RBC_CDP_PROVIDER_PORT || 8100), reply, () => withBrowser(async ({
+withProvider(0, reply, port => withBrowser(async ({
   base, evaluate, clickText, setField, press, view, open,
 }) => {
   const api = async (method, path, body) => {
@@ -50,6 +51,8 @@ withProvider(Number(process.env.RBC_CDP_PROVIDER_PORT || 8100), reply, () => wit
   const session = await api("POST", "/api/ai/sessions", { title, mode: "chat" });
   await api("POST", `/api/ai/sessions/${session.id}/target`, { board_id: board.id });
   await api("PUT", `/api/ai/sessions/${session.id}/permissions`, { in_app: ["board-write"] });
+  const provider = await api("POST", "/api/providers", { label: "Target fixture " + stamp, base_url: `http://127.0.0.1:${port}/v1` });
+  await api("POST", `/api/providers/${provider.id}/models`);
 
   await open("workbench", "assistant");
   await waitFor(() => evaluate(`[...document.querySelectorAll(".dock-tab")].some(tab => tab.textContent.includes(${JSON.stringify(title)}))`), "the conversation is not in the rail");
@@ -58,6 +61,17 @@ withProvider(Number(process.env.RBC_CDP_PROVIDER_PORT || 8100), reply, () => wit
   // The centre board is the target board, not the Analysis position.
   await waitFor(() => evaluate(`document.querySelector(".assistant-target")?.textContent.includes(${JSON.stringify(board.title)})`), "the centre board does not name the target board");
   await waitFor(async () => /pawn/i.test(await square("d4")), "the centre board does not show the target's moves");
+
+  // The scripted model answers as a registered provider.
+  const reference = "provider:" + provider.id;
+  await waitFor(() => evaluate(`[...document.querySelectorAll(".model-provider option")].some(o => o.value === ${JSON.stringify(reference)})`),
+    "the composer does not offer the scripted provider");
+  await evaluate(`(() => {
+    const select = document.querySelector(".model-provider");
+    select.value = ${JSON.stringify(reference)};
+    select.dispatchEvent(new Event("change", {bubbles: true}));
+  })()`);
+  await waitFor(() => evaluate('document.querySelector(".model-override").value === "fixture-target"'), "picking the provider did not choose its model");
 
   await setField(".chat-input textarea", "play d5 here");
   await press(".chat-input button", "Send");
