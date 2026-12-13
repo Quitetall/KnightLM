@@ -445,32 +445,56 @@ async fn run_ai_turn(
             // Recording is best effort: a failing write must not lose the
             // answer itself.
             let log = rbc_ai::events::EventLog::new(&db_for_turn);
-            let mut deltas = Deltas::default();
+            let session_id = plan_for_turn.session_id.clone();
+            let store = |event: &rbc_ai::protocol::AiEventPayload| {
+                let _ = log.append(&session_id, event);
+            };
+            // Stored while the lock is held, so events keep their order.
+            let held = std::sync::Mutex::new(Deltas::default());
+            let hold = || lock(&held);
             // A message the model read is stored when it reads it, so the
             // transcript keeps the order the model saw.
             let mut steered = Vec::new();
-            let session_id = plan_for_turn.session_id.clone();
-            let outcome = AgentLoop::new(&provider, &registry, &mut host)
-                .with_steering(steering_for_turn)
-                .run(&plan_for_turn, &cancel, &mut |event| {
-                    if let rbc_ai::protocol::AiEventPayload::Steered { text } = &event
-                        && let Ok(turn) = db_for_turn.append_ai_turn(
-                            &session_id,
-                            &rbc_db::AiTurnInput {
-                                role: "user".into(),
-                                content: text.clone(),
-                                ..steer_stored.clone()
-                            },
-                        )
+            let outcome = std::thread::scope(|scope| {
+                // Text held while the provider is quiet (before a tool call,
+                // or stalled) is stored when it is due, not at the next event.
+                let (stop, stopped) = std::sync::mpsc::channel::<()>();
+                let (hold, store) = (&hold, &store);
+                scope.spawn(move || {
+                    while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+                        stopped.recv_timeout(Deltas::WAIT / 3)
                     {
-                        steered.push(turn);
-                    }
-                    for event in deltas.take(event, std::time::Instant::now()) {
-                        let _ = log.append(&session_id, &event);
+                        let mut held = hold();
+                        if let Some(event) = held.due(std::time::Instant::now()) {
+                            store(&event);
+                        }
                     }
                 });
-            if let Some(event) = deltas.flush() {
-                let _ = log.append(&session_id, &event);
+                let outcome = AgentLoop::new(&provider, &registry, &mut host)
+                    .with_steering(steering_for_turn)
+                    .run(&plan_for_turn, &cancel, &mut |event| {
+                        if let rbc_ai::protocol::AiEventPayload::Steered { text } = &event
+                            && let Ok(turn) = db_for_turn.append_ai_turn(
+                                &session_id,
+                                &rbc_db::AiTurnInput {
+                                    role: "user".into(),
+                                    content: text.clone(),
+                                    ..steer_stored.clone()
+                                },
+                            )
+                        {
+                            steered.push(turn);
+                        }
+                        let mut held = hold();
+                        for event in held.take(event, std::time::Instant::now()) {
+                            store(&event);
+                        }
+                    });
+                drop(stop);
+                outcome
+            });
+            if let Some(event) = hold().flush() {
+                store(&event);
             }
             Ok((outcome, steered))
         },
@@ -865,7 +889,8 @@ fn spec_label(compiled: &rbc_context::CompiledContext) -> String {
 
 /// Streamed text not yet stored. Adjacent deltas of one kind are stored as
 /// one event, once it holds 512 bytes or 150 ms of text, or when anything
-/// else happens: each stored event is a committed write, and a model streams
+/// else happens (the turn's flusher stores text that is due when no event
+/// comes): each stored event is a committed write, and a model streams
 /// a token at a time.
 #[derive(Default)]
 struct Deltas {
@@ -901,6 +926,15 @@ impl Deltas {
             out.extend(self.flush());
         }
         out
+    }
+
+    /// The text held, as one event, once it has waited long enough.
+    fn due(&mut self, now: std::time::Instant) -> Option<rbc_ai::protocol::AiEventPayload> {
+        let since = self.since?;
+        if now.duration_since(since) < Self::WAIT {
+            return None;
+        }
+        self.flush()
     }
 
     /// The text held, as one event.
@@ -960,6 +994,17 @@ mod delta_tests {
         assert_eq!(deltas.take(content("b"), later), [content("ab")]);
         assert!(deltas.take(content("c"), later).is_empty());
         assert_eq!(deltas.flush(), Some(content("c")));
+    }
+
+    #[test]
+    fn held_text_is_due_once_it_is_old_without_another_event() {
+        let now = Instant::now();
+        let mut deltas = Deltas::default();
+        assert_eq!(deltas.due(now), None);
+        assert!(deltas.take(content("one chunk"), now).is_empty());
+        assert_eq!(deltas.due(now + Deltas::WAIT / 2), None);
+        assert_eq!(deltas.due(now + Deltas::WAIT), Some(content("one chunk")));
+        assert_eq!(deltas.due(now + Deltas::WAIT * 2), None);
     }
 }
 
