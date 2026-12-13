@@ -89,8 +89,13 @@ async fn a_crafted_piece_set_is_refused_and_a_stored_one_ignored() {
     let (_, settings) = call(&state, "GET", "/api/settings", None).await;
     assert_eq!(settings["pieces"], "cburnett", "{settings}");
     for good in ["merida", "custom:parity-long"] {
-        let (status, saved) =
-            call(&state, "PUT", "/api/settings", Some(json!({"pieces": good}))).await;
+        let (status, saved) = call(
+            &state,
+            "PUT",
+            "/api/settings",
+            Some(json!({"pieces": good})),
+        )
+        .await;
         assert_eq!(status, StatusCode::OK, "{saved}");
         assert_eq!(saved["pieces"], good);
     }
@@ -105,12 +110,18 @@ async fn engine_and_model_settings_belong_to_the_install() {
         ("engine_path", "/tmp/from-the-file"),
         ("variant_engine_path", "/tmp/from-the-file"),
         ("model_url", "http://203.0.113.9/v1/chat/completions"),
-        ("engines", r#"[{"name":"File","path":"/tmp/from-the-file","options":{}}]"#),
+        (
+            "engines",
+            r#"[{"name":"File","path":"/tmp/from-the-file","options":{}}]"#,
+        ),
     ] {
         state.db.set_setting(key, value).unwrap();
     }
     let (_, settings) = call(&state, "GET", "/api/settings", None).await;
-    assert!(!settings.to_string().contains("from-the-file"), "{settings}");
+    assert!(
+        !settings.to_string().contains("from-the-file"),
+        "{settings}"
+    );
     assert!(!settings.to_string().contains("203.0.113.9"), "{settings}");
 
     let (status, saved) = call(
@@ -128,7 +139,10 @@ async fn engine_and_model_settings_belong_to_the_install() {
     };
     let (_, settings) = call(&opened, "GET", "/api/settings", None).await;
     assert_eq!(settings["engine_path"], "/opt/engine", "{settings}");
-    assert_eq!(settings["model_url"], "http://127.0.0.1:8020/v1", "{settings}");
+    assert_eq!(
+        settings["model_url"], "http://127.0.0.1:8020/v1",
+        "{settings}"
+    );
     // The file's own rows are left as they were.
     assert_eq!(
         state.db.setting("engine_path").unwrap().as_deref(),

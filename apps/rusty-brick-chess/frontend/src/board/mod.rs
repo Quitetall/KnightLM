@@ -1648,9 +1648,8 @@ fn custom_piece_img(pieces: &str, code: &str) -> Option<String> {
         && set
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
-    upload_name.then(|| {
-        format!("<img class=\"piece-img\" alt=\"\" src=\"/api/pieces/{set}/{code}.svg\">")
-    })
+    upload_name
+        .then(|| format!("<img class=\"piece-img\" alt=\"\" src=\"/api/pieces/{set}/{code}.svg\">"))
 }
 
 #[cfg(test)]

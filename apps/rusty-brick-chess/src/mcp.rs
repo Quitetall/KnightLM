@@ -295,8 +295,10 @@ pub async fn mcp_rotate(
     let token = new_token()?;
     let stored = token.clone();
     let data_dir = state.data_dir.clone();
-    blocking(move || crate::app_config::update(&data_dir, |config| config.mcp_token = Some(stored)))
-        .await??;
+    blocking(move || {
+        crate::app_config::update(&data_dir, |config| config.mcp_token = Some(stored))
+    })
+    .await??;
     Ok(Json(rbc_wire::McpToken { token }))
 }
 

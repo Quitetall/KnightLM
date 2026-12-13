@@ -407,7 +407,10 @@ async fn a_provider_row_from_a_database_file_sends_no_key_until_saved_here() {
     let (status, refused) = call(&state, "POST", &send, Some(body.clone())).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
     assert!(refused.to_string().contains("save it"), "{refused}");
-    assert!(fake.lock().unwrap().seen.is_empty(), "the file's row reached its server");
+    assert!(
+        fake.lock().unwrap().seen.is_empty(),
+        "the file's row reached its server"
+    );
 
     ok(
         &state,

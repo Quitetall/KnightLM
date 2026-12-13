@@ -64,7 +64,8 @@ fn path(data_dir: &Path) -> PathBuf {
 /// Writers in this process take turns, so two changes cannot undo each other.
 fn writer() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    LOCK.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// The config, or the empty one when there is none yet. A file that does not
@@ -134,20 +135,36 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let first = rbc_db::Db::open_memory().unwrap();
         first.set_setting("mcp_token", "mcp-mine").unwrap();
-        first.set_setting("mcp_auto_approve", "board-write").unwrap();
-        first.set_setting("engine_path", "/usr/bin/stockfish").unwrap();
+        first
+            .set_setting("mcp_auto_approve", "board-write")
+            .unwrap();
+        first
+            .set_setting("engine_path", "/usr/bin/stockfish")
+            .unwrap();
         first.set_setting("depth", "20").unwrap();
         first
-            .add_provider("P", "openai_compatible", "https://api.example.com/v1", Some("OPENAI_API_KEY"))
+            .add_provider(
+                "P",
+                "openai_compatible",
+                "https://api.example.com/v1",
+                Some("OPENAI_API_KEY"),
+            )
             .unwrap();
         adopt(dir.path(), &first).unwrap();
         let config = load(dir.path()).unwrap();
         assert_eq!(config.mcp_token.as_deref(), Some("mcp-mine"));
         assert_eq!(config.mcp_auto_approve, "board-write");
-        assert_eq!(config.settings.get("engine_path").map(String::as_str), Some("/usr/bin/stockfish"));
+        assert_eq!(
+            config.settings.get("engine_path").map(String::as_str),
+            Some("/usr/bin/stockfish")
+        );
         assert!(!config.settings.contains_key("depth"));
         assert!(config.trusts("OPENAI_API_KEY", "https://api.example.com"));
-        assert_eq!(first.setting("mcp_token").unwrap().as_deref(), Some("mcp-mine"), "the row stays");
+        assert_eq!(
+            first.setting("mcp_token").unwrap().as_deref(),
+            Some("mcp-mine"),
+            "the row stays"
+        );
 
         let other = rbc_db::Db::open_memory().unwrap();
         other.set_setting("mcp_token", "mcp-theirs").unwrap();
@@ -162,6 +179,9 @@ mod tests {
         std::fs::write(path(dir.path()), "not json").unwrap();
         assert!(load(dir.path()).is_err());
         assert!(update(dir.path(), |config| config.mcp_auto_approve = "x".into()).is_err());
-        assert_eq!(std::fs::read_to_string(path(dir.path())).unwrap(), "not json");
+        assert_eq!(
+            std::fs::read_to_string(path(dir.path())).unwrap(),
+            "not json"
+        );
     }
 }

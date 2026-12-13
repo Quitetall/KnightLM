@@ -56,7 +56,9 @@ pub(crate) fn sealed_row(mut row: rbc_db::AiMatch) -> rbc_db::AiMatch {
         }
         Ok(None) => {}
         // A row that does not read as a game goes by its columns.
-        Err(_) if row.result_json.is_none() && row.config.as_ref().is_none_or(|c| c.competitive) => {
+        Err(_)
+            if row.result_json.is_none() && row.config.as_ref().is_none_or(|c| c.competitive) =>
+        {
             row.pgn.clear();
             row.state_json.clear();
         }

@@ -606,9 +606,13 @@ mod tests {
             config.trust("RBC_TEST_TRUSTED_KEY", &origin("https://A.example/v1/"))
         })
         .unwrap();
-        let (value, _) = provider_key(dir.path(), "RBC_TEST_TRUSTED_KEY", "https://a.example/other")
-            .unwrap()
-            .unwrap();
+        let (value, _) = provider_key(
+            dir.path(),
+            "RBC_TEST_TRUSTED_KEY",
+            "https://a.example/other",
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(value, "trusted-value");
         for elsewhere in [
             "https://b.example/v1",
@@ -616,8 +620,8 @@ mod tests {
             "https://a.example:8443/v1",
             "https://a.example@b.example/v1",
         ] {
-            let refused = provider_key(dir.path(), "RBC_TEST_TRUSTED_KEY", elsewhere)
-                .expect_err(elsewhere);
+            let refused =
+                provider_key(dir.path(), "RBC_TEST_TRUSTED_KEY", elsewhere).expect_err(elsewhere);
             assert_eq!(refused.code, probe_code::KEY_UNCONFIRMED, "{elsewhere}");
         }
         let unusable = provider_key(dir.path(), "HOME", "https://a.example/v1").expect_err("HOME");

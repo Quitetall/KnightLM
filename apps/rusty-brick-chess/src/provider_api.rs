@@ -49,9 +49,14 @@ fn provider_view(data_dir: &std::path::Path, row: &rbc_db::ProviderRow) -> Provi
 }
 
 /// One row as the client sees it, worked out off the async workers.
-async fn one_provider(state: &AppState, row: rbc_db::ProviderRow) -> Result<Json<Provider>, ApiError> {
+async fn one_provider(
+    state: &AppState,
+    row: rbc_db::ProviderRow,
+) -> Result<Json<Provider>, ApiError> {
     let data_dir = state.data_dir.clone();
-    Ok(Json(blocking(move || provider_view(&data_dir, &row)).await?))
+    Ok(Json(
+        blocking(move || provider_view(&data_dir, &row)).await?,
+    ))
 }
 
 /// Record that the person saved `key_ref` for this row's address here, so its
@@ -61,8 +66,10 @@ async fn confirm_key(state: &AppState, row: &rbc_db::ProviderRow) -> Result<(), 
         return Ok(());
     };
     let (data_dir, origin) = (state.data_dir.clone(), origin(&row.base_url));
-    blocking(move || crate::app_config::update(&data_dir, |config| config.trust(&key_ref, &origin)))
-        .await??;
+    blocking(move || {
+        crate::app_config::update(&data_dir, |config| config.trust(&key_ref, &origin))
+    })
+    .await??;
     Ok(())
 }
 
@@ -322,7 +329,8 @@ pub async fn scan_local(State(state): State<AppState>) -> Json<LocalScan> {
     for (label, default) in LOCAL_CANDIDATES {
         let (base_url, models) = match crate::providers::candidate_base(label, default) {
             Ok(base_url) => {
-                let (outcome, _) = probe(state.data_dir.clone(), base_url.clone(), None, None).await;
+                let (outcome, _) =
+                    probe(state.data_dir.clone(), base_url.clone(), None, None).await;
                 (base_url, outcome.ok().map(|probed| probed.ids))
             }
             Err(_) => ((*default).to_owned(), None),
