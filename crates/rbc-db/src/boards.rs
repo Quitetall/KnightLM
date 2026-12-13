@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::refusal::not_found;
 use crate::{Db, NOW, Refusal};
-use rbc_wire::Board;
+use rbc_wire::{Board, BoardRevision};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoardWriteError {
@@ -67,6 +67,15 @@ fn board_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Board> {
     })
 }
 
+/// The variant a board plays, read from where it starts: Chess960 when the
+/// start position needs Chess960 castling, standard chess otherwise.
+fn variant_of(start_fen: &str) -> &'static str {
+    match knightlm_core::state::parse_chess(start_fen) {
+        Ok((_, shakmaty::CastlingMode::Chess960)) => "chess960",
+        _ => "standard",
+    }
+}
+
 const BOARD_COLUMNS: &str = "id, parent_kind, parent_id, kind, title, variant, start_fen, \
     revision, mutability, lifecycle, content_json, metadata_json, created, updated";
 
@@ -86,8 +95,8 @@ pub(crate) fn insert_board(
                      (id, parent_kind, parent_id, kind, title, variant, start_fen,
                       revision, mutability, lifecycle, content_json, metadata_json,
                       created, updated)
-                     VALUES (?1, ?2, ?3, ?4, ?5, 'standard', ?6, 1, 'mutable', 'draft',
-                             ?7, '{{}}', {NOW}, {NOW})"
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, 'mutable', 'draft',
+                             ?8, '{{}}', {NOW}, {NOW})"
         ),
         params![
             id,
@@ -95,11 +104,30 @@ pub(crate) fn insert_board(
             parent_id,
             kind,
             title,
+            variant_of(start_fen),
             start_fen,
             content_json
         ],
     )?;
+    keep_revision(conn, &id, 1, content_json, None)?;
     read_board(conn, &id)?.context("board just inserted")
+}
+
+/// Keep revision `revision` of a board with who made it. Kept revisions are
+/// never changed or pruned: they are the board's history.
+fn keep_revision(
+    conn: &Connection,
+    id: &str,
+    revision: i64,
+    content_json: &str,
+    actor: Option<&str>,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO board_revisions (board_id, revision, content_json, actor, created)
+         VALUES (?1, ?2, ?3, ?4, CAST(strftime('%s','now') AS INTEGER))",
+        params![id, revision, content_json, actor],
+    )?;
+    Ok(())
 }
 
 pub(crate) fn read_board(conn: &Connection, id: &str) -> Result<Option<Board>> {
@@ -182,12 +210,56 @@ pub(crate) fn store_content(
          updated = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?3",
         params![content_json, next, id],
     )?;
-    tx.execute(
-        "INSERT INTO board_revisions (board_id, revision, content_json, actor, created)
-         VALUES (?1, ?2, ?3, ?4, CAST(strftime('%s','now') AS INTEGER))",
-        params![id, next, content_json, actor],
-    )?;
+    keep_revision(tx, id, next, content_json, actor)?;
     read_board(tx, id)?.ok_or_else(|| BoardWriteError::NotFound(id.to_owned()))
+}
+
+/// A copy of `board` (as given: its content and revision may be an older
+/// one) under a parent, a new board at revision 1 that names its source.
+fn insert_copy(
+    tx: &Connection,
+    board: Board,
+    parent_kind: Option<&str>,
+    parent_id: Option<&str>,
+    title: Option<&str>,
+) -> Result<Board> {
+    let new_id = Uuid::new_v4().to_string();
+    let mut metadata: serde_json::Value =
+        serde_json::from_str(&board.metadata_json).unwrap_or_else(|_| json!({}));
+    if let Some(object) = metadata.as_object_mut() {
+        object.insert("copied_from".into(), json!(board.id));
+        object.insert("copied_revision".into(), json!(board.revision));
+    }
+    let parent_kind = parent_kind.unwrap_or(&board.parent_kind);
+    let parent_id = parent_id.unwrap_or(&board.parent_id);
+    let title = title.unwrap_or(&board.title);
+    anyhow::ensure!(
+        !published_chapter(tx, parent_kind, parent_id)?,
+        Refusal::Invalid("published study is read-only; copy to a draft workspace".into())
+    );
+    tx.execute(
+        &format!(
+            "INSERT INTO boards
+             (id, parent_kind, parent_id, kind, title, variant, start_fen,
+              revision, mutability, lifecycle, content_json, metadata_json,
+              created, updated)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, 'mutable', 'draft', ?8, ?9,
+                     {NOW}, {NOW})"
+        ),
+        params![
+            new_id,
+            parent_kind,
+            parent_id,
+            board.kind,
+            title,
+            board.variant,
+            board.start_fen,
+            board.content_json,
+            metadata.to_string()
+        ],
+    )?;
+    keep_revision(tx, &new_id, 1, &board.content_json, None)?;
+    read_board(tx, &new_id)?.context("copied board just inserted")
 }
 
 impl Db {
@@ -245,42 +317,47 @@ impl Db {
     ) -> Result<Board> {
         self.write(|tx| {
             let board = read_board(tx, id)?.ok_or_else(|| not_found("board", id))?;
-            let new_id = Uuid::new_v4().to_string();
-            let mut metadata: serde_json::Value =
-                serde_json::from_str(&board.metadata_json).unwrap_or_else(|_| json!({}));
-            if let Some(object) = metadata.as_object_mut() {
-                object.insert("copied_from".into(), json!(board.id));
-                object.insert("copied_revision".into(), json!(board.revision));
-            }
-            let parent_kind = parent_kind.unwrap_or(&board.parent_kind);
-            let parent_id = parent_id.unwrap_or(&board.parent_id);
-            let title = title.unwrap_or(&board.title);
-            anyhow::ensure!(
-                !published_chapter(tx, parent_kind, parent_id)?,
-                Refusal::Invalid("published study is read-only; copy to a draft workspace".into())
-            );
-            tx.execute(
-                &format!(
-                    "INSERT INTO boards
-                     (id, parent_kind, parent_id, kind, title, variant, start_fen,
-                      revision, mutability, lifecycle, content_json, metadata_json,
-                      created, updated)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, 'mutable', 'draft', ?8, ?9,
-                             {NOW}, {NOW})"
-                ),
-                params![
-                    new_id,
-                    parent_kind,
-                    parent_id,
-                    board.kind,
-                    title,
-                    board.variant,
-                    board.start_fen,
-                    board.content_json,
-                    metadata.to_string()
-                ],
-            )?;
-            read_board(tx, &new_id)?.context("copied board just inserted")
+            insert_copy(tx, board, parent_kind, parent_id, title)
+        })
+    }
+
+    /// The board's kept revisions, newest first, without their content.
+    pub fn board_revisions(&self, id: &str) -> Result<Vec<BoardRevision>> {
+        let conn = self.conn();
+        anyhow::ensure!(read_board(&conn, id)?.is_some(), not_found("board", id));
+        let mut stmt = conn.prepare(
+            "SELECT revision, actor, created FROM board_revisions
+             WHERE board_id = ?1 ORDER BY revision DESC",
+        )?;
+        let rows = stmt
+            .query_map(params![id], |row| {
+                Ok(BoardRevision {
+                    revision: row.get(0)?,
+                    actor: row.get(1)?,
+                    created: row.get(2)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// A new board beside board `id` holding what its revision `revision`
+    /// held. The board and its history are left as they are.
+    pub fn copy_board_revision(&self, id: &str, revision: i64, title: &str) -> Result<Board> {
+        self.write(|tx| {
+            let mut board = read_board(tx, id)?.ok_or_else(|| not_found("board", id))?;
+            board.content_json = tx
+                .query_row(
+                    "SELECT content_json FROM board_revisions WHERE board_id = ?1 AND revision = ?2",
+                    params![id, revision],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .ok_or_else(|| {
+                    Refusal::NotFound(format!("board {id} has no revision {revision}"))
+                })?;
+            board.revision = revision;
+            insert_copy(tx, board, None, None, Some(title))
         })
     }
 
@@ -320,5 +397,75 @@ impl Db {
             )?;
             read_board(tx, id)?.ok_or_else(|| BoardWriteError::NotFound(id.to_owned()))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Db;
+    use knightlm_core::state::START_FEN;
+
+    #[test]
+    fn a_board_takes_its_variant_from_its_start_position() {
+        let db = Db::open_memory().unwrap();
+        let ws = db.create_workspace("W", "analysis").unwrap();
+        let board = |fen: &str| {
+            db.create_board("workspace", &ws.id, "analysis", "B", fen, "")
+                .unwrap()
+        };
+        let chess960 = board("bqnbrkrn/pppppppp/8/8/8/8/PPPPPPPP/BQNBRKRN w KQkq - 0 1");
+        assert_eq!(chess960.variant, "chess960");
+        assert_eq!(db.board(&chess960.id).unwrap().unwrap().variant, "chess960");
+        assert_eq!(board(START_FEN).variant, "standard");
+        assert_eq!(board("8/8/8/8/8/2k5/5R2/7K w - - 0 1").variant, "standard");
+        let copy = db.copy_board(&chess960.id, None, None, None).unwrap();
+        assert_eq!(copy.variant, "chess960", "a copy keeps it");
+    }
+
+    #[test]
+    fn a_boards_history_lists_every_revision_and_an_old_one_opens_as_a_copy() {
+        let db = Db::open_memory().unwrap();
+        let ws = db.create_workspace("W", "analysis").unwrap();
+        let board = db
+            .create_board(
+                "workspace",
+                &ws.id,
+                "analysis",
+                "B",
+                START_FEN,
+                r#"{"moves":[]}"#,
+            )
+            .unwrap();
+        db.update_board_content(&board.id, 1, r#"{"moves":["e4"]}"#, Some("person"))
+            .unwrap();
+        db.update_board_content(&board.id, 2, r#"{"moves":["e4","e5"]}"#, Some("assistant"))
+            .unwrap();
+
+        let history = db.board_revisions(&board.id).unwrap();
+        let shown: Vec<_> = history
+            .iter()
+            .map(|row| (row.revision, row.actor.as_deref()))
+            .collect();
+        assert_eq!(
+            shown,
+            [(3, Some("assistant")), (2, Some("person")), (1, None)]
+        );
+
+        let copy = db.copy_board_revision(&board.id, 2, "B at r2").unwrap();
+        assert_eq!(copy.content_json, r#"{"moves":["e4"]}"#);
+        assert_eq!((copy.revision, copy.title.as_str()), (1, "B at r2"));
+        assert_eq!(copy.parent_id, ws.id);
+        assert!(copy.metadata_json.contains(r#""copied_revision":2"#));
+        let original = db.board(&board.id).unwrap().unwrap();
+        assert_eq!(original.revision, 3, "the original is not rewritten");
+        assert_eq!(db.board_revisions(&board.id).unwrap().len(), 3);
+        assert_eq!(db.board_revisions(&copy.id).unwrap().len(), 1);
+
+        let missing = db.copy_board_revision(&board.id, 9, "X").unwrap_err();
+        assert!(matches!(
+            missing.downcast::<crate::Refusal>().unwrap(),
+            crate::Refusal::NotFound(_)
+        ));
+        assert!(db.board_revisions("nope").is_err());
     }
 }

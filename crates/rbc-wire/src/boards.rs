@@ -32,6 +32,22 @@ pub struct Board {
     pub updated: i64,
 }
 
+/// One kept revision of a board, as `GET /api/boards/{id}/revisions` lists
+/// it: who made it ("assistant", "mcp", "person"; none for a person's write
+/// from before writes named their actor) and when.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BoardRevision {
+    pub revision: i64,
+    pub actor: Option<String>,
+    pub created: i64,
+}
+
+/// `POST /api/boards/{id}/revisions/{revision}/copy`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CopyRevision {
+    pub title: String,
+}
+
 /// `POST /api/workspaces`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateWorkspace {

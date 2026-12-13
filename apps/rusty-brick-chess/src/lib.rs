@@ -130,6 +130,14 @@ pub fn router(state: api::AppState) -> Router {
             "/api/boards/{id}/reparent",
             post(domain_api::reparent_board),
         )
+        .route(
+            "/api/boards/{id}/revisions",
+            get(domain_api::board_revisions),
+        )
+        .route(
+            "/api/boards/{id}/revisions/{revision}/copy",
+            post(domain_api::copy_board_revision),
+        )
         .route("/api/boards/{id}/lock", post(domain_api::lock_board))
         .route("/api/boards/{id}/unlock", post(domain_api::unlock_board))
         .route(

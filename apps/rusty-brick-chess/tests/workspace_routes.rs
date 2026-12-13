@@ -62,3 +62,51 @@ async fn a_workspace_renames_closes_and_reopens_with_its_boards() {
     let (status, _) = call(&state, "GET", "/api/workspaces/nope", None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn a_persons_write_is_in_the_boards_history_and_an_old_revision_copies() {
+    let state = state();
+    let workspace = state.db.create_workspace("W", "analysis").unwrap();
+    let board = state
+        .db
+        .create_board(
+            "workspace",
+            &workspace.id,
+            "analysis",
+            "B",
+            knightlm_core::state::START_FEN,
+            "{}",
+        )
+        .unwrap();
+    let path = format!("/api/boards/{}", board.id);
+    let write = json!({"expected_revision": 1, "content_json": r#"{"moves":["e4"]}"#});
+    let (status, body) = call(&state, "PUT", &path, Some(write)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, history) = call(&state, "GET", &format!("{path}/revisions"), None).await;
+    assert_eq!(status, StatusCode::OK, "{history}");
+    assert_eq!(history[0]["revision"], 2);
+    assert_eq!(history[0]["actor"], "person");
+    assert_eq!(history[1]["revision"], 1);
+
+    let (status, copy) = call(
+        &state,
+        "POST",
+        &format!("{path}/revisions/1/copy"),
+        Some(json!({"title": "B r1"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{copy}");
+    assert_eq!(copy["content_json"], "{}");
+    assert_eq!(copy["parent_id"], json!(workspace.id));
+    let (status, _) = call(
+        &state,
+        "POST",
+        &format!("{path}/revisions/7/copy"),
+        Some(json!({"title": "X"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(&state, "GET", "/api/boards/nope/revisions", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

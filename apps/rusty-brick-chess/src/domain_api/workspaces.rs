@@ -1,7 +1,7 @@
 use super::*;
 use rbc_wire::{
-    CopyBoard, CreateBoard, CreateWorkspace, RenameWorkspace, ReparentBoard, UpdateBoard,
-    WorkspaceListQuery,
+    BoardRevision, CopyBoard, CopyRevision, CreateBoard, CreateWorkspace, RenameWorkspace,
+    ReparentBoard, UpdateBoard, WorkspaceListQuery,
 };
 
 pub async fn list_workspaces(
@@ -123,10 +123,17 @@ pub async fn update_board(
     Json(body): Json<UpdateBoard>,
 ) -> Result<Json<Board>, ApiError> {
     let db = state.db.clone();
-    blocking(move || db.update_board_content(&id, body.expected_revision, &body.content_json, None))
-        .await?
-        .map(Json)
-        .map_err(write_error)
+    blocking(move || {
+        db.update_board_content(
+            &id,
+            body.expected_revision,
+            &body.content_json,
+            Some("person"),
+        )
+    })
+    .await?
+    .map(Json)
+    .map_err(write_error)
 }
 
 pub async fn copy_board(
@@ -189,6 +196,29 @@ pub async fn unlock_board(
     Ok(Json(
         state
             .with_db(move |db| db.set_board_mutability(&id, "mutable"))
+            .await?,
+    ))
+}
+
+pub async fn board_revisions(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<BoardRevision>>, ApiError> {
+    Ok(Json(
+        state.with_db(move |db| db.board_revisions(&id)).await?,
+    ))
+}
+
+/// Open an old revision as a new board beside the original; the original and
+/// its history are untouched.
+pub async fn copy_board_revision(
+    State(state): State<AppState>,
+    Path((id, revision)): Path<(String, i64)>,
+    Json(body): Json<CopyRevision>,
+) -> Result<Json<Board>, ApiError> {
+    Ok(Json(
+        state
+            .with_db(move |db| db.copy_board_revision(&id, revision, &body.title))
             .await?,
     ))
 }
