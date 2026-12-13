@@ -393,12 +393,13 @@ fn string_literals(source: &str) -> Vec<(usize, usize, &str)> {
             let hashes = rest[1..].len() - rest[1..].trim_start_matches('#').len();
             let open = at + 2 + hashes;
             let close = format!("\"{}", "#".repeat(hashes));
-            let end = source[open..].find(&close).map_or(source.len(), |n| open + n);
+            let end = source[open..]
+                .find(&close)
+                .map_or(source.len(), |n| open + n);
             found.push((at, end + close.len(), &source[open..end]));
             at = end + close.len();
-        } else if rest.starts_with('\'') {
+        } else if let Some(body) = rest.strip_prefix('\'') {
             // A char literal ('"', '\'', '\u{2014}'); otherwise a lifetime.
-            let body = &rest[1..];
             // The length between the quotes; an escape's first character may
             // itself be a quote.
             let len = if let Some(escaped) = body.strip_prefix('\\') {
@@ -443,8 +444,8 @@ fn reads_as_english(text: &str, attribute: bool) -> bool {
             _ => {}
         }
     }
-    let identifier = !text.contains(char::is_whitespace)
-        && (!attribute || text.contains(['/', ':', '.']));
+    let identifier =
+        !text.contains(char::is_whitespace) && (!attribute || text.contains(['/', ':', '.']));
     words_only
         .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
         .filter(|word| word.chars().filter(char::is_ascii_alphabetic).count() >= 2)
@@ -477,8 +478,9 @@ fn english_literals(source: &str) -> Vec<(usize, &'static str, &str)> {
             || before
                 .strip_suffix("format!(")
                 .is_some_and(|b| b.trim_end().ends_with(".set("));
-        let text_node = (before.ends_with('>') && !before.ends_with("=>") && !before.ends_with("->"))
-            || after.starts_with('<');
+        let text_node =
+            (before.ends_with('>') && !before.ends_with("=>") && !before.ends_with("->"))
+                || after.starts_with('<');
         let what = if attribute {
             "attribute"
         } else if set {
