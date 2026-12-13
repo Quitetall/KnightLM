@@ -411,8 +411,18 @@ fn every_write_runs_in_a_transaction() {
     // conn() writes only to roll back what a panic left open; the bulk calls
     // open and close the bulk load's own transaction; open_file creates the
     // schema with statements that may all run again, before anyone else can
-    // see the connection; schema steps run inside migrate()'s per-step one.
-    let own = |name: &str| ["conn", "begin_bulk", "commit_bulk", "open_file"].contains(&name);
+    // see the connection; schema steps run inside migrate()'s per-step one;
+    // copy_database writes a new file, not the database.
+    let own = |name: &str| {
+        [
+            "conn",
+            "begin_bulk",
+            "commit_bulk",
+            "open_file",
+            "copy_database",
+        ]
+        .contains(&name)
+    };
     let functions: Vec<_> = crate_functions()
         .into_iter()
         .filter(|(name, _, _)| !own(name) && !name.starts_with("migrate_v"))

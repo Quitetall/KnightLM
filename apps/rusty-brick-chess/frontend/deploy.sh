@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # Build the RustyBrickChess frontend and deploy it into public/.
+# Builds the size-optimized release wasm that installers ship. Set
+# RBC_FRONTEND_DEV=1 for a faster, unoptimized build while iterating.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$HERE"
-echo "[1/2] cargo leptos build..."
-cargo leptos build --frontend-only --cargo-locked
+# One word or none, left unquoted below; macOS bash 3.2 rejects an empty array under set -u.
+RELEASE=--release
+if [ "${RBC_FRONTEND_DEV:-}" = 1 ]; then RELEASE=; fi
+echo "[1/2] cargo leptos build ${RELEASE:-(dev profile)}..."
+cargo leptos build $RELEASE --frontend-only --cargo-locked
 echo "[2/2] deploying..."
 # cargo-leptos owns public/ and may remove the entrypoint, so copy it last
 # and verify every file the browser needs before declaring success.
@@ -21,11 +26,8 @@ for f in pkg/rbc-frontend.js pkg/rbc-frontend.wasm; do
   fi
 done
 # cargo-leptos emits rbc-frontend.wasm; the JS loader asks for the _bg name.
-# Copy it EVERY time: guarding on "does _bg exist" left the browser running
-# whatever was deployed first, which is how a freshly built app kept showing an
-# old navigation bar.
-cp -f public/pkg/rbc-frontend.wasm public/pkg/rbc-frontend_bg.wasm
+# Move it EVERY time, so public/ and every bundle made from it hold one copy
+# and the browser never runs a _bg file left by an older deploy.
+mv -f public/pkg/rbc-frontend.wasm public/pkg/rbc-frontend_bg.wasm
 test -s public/pkg/rbc-frontend_bg.wasm
-cmp -s public/pkg/rbc-frontend.wasm public/pkg/rbc-frontend_bg.wasm || {
-  echo "the _bg copy does not match the built wasm"; exit 1; }
 echo "deployed: $(ls public/ | tr '\n' ' ')| pkg: $(ls public/pkg/ | tr '\n' ' ')"

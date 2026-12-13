@@ -648,9 +648,17 @@ fn copy_database(picked: &Path, target: &Path) -> std::io::Result<()> {
         }
     };
     let copy = || {
-        let mut to = std::fs::File::create_new(&part)?;
-        std::io::copy(&mut std::fs::File::open(picked)?, &mut to)?;
-        to.sync_all()?;
+        // Recent commits of a database another process has open, or that was
+        // not closed cleanly, are still only in its log; SQLite reads both.
+        if Path::new(&format!("{}-wal", picked.display())).exists() {
+            rbc_db::copy_database(picked, Path::new(&part))
+                .map_err(|error| std::io::Error::other(format!("{error:#}")))?;
+            std::fs::File::open(&part)?.sync_all()?;
+        } else {
+            let mut to = std::fs::File::create_new(&part)?;
+            std::io::copy(&mut std::fs::File::open(picked)?, &mut to)?;
+            to.sync_all()?;
+        }
         rbc_db::Db::open(&part).map_err(|error| std::io::Error::other(format!("{error:#}")))?;
         if Path::new(&format!("{part}-wal")).exists() {
             return Err(std::io::Error::other("its update could not be saved"));
@@ -787,6 +795,20 @@ mod tests {
         copy_database(&picked, &target).unwrap();
         assert_eq!(std::fs::read_dir(&own).unwrap().count(), 1);
         rbc_db::Db::open(target.to_str().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_database_open_elsewhere_is_copied_with_what_is_only_in_its_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let (picked, target) = (dir.path().join("club.db"), dir.path().join("own.db"));
+        let elsewhere = rbc_db::Db::open(picked.to_str().unwrap()).unwrap();
+        elsewhere
+            .import_pgn("[White \"A\"]\n[Black \"B\"]\n\n1. e4 e5 1-0\n", None)
+            .unwrap();
+        copy_database(&picked, &target).unwrap();
+        let copy = rbc_db::Db::open(target.to_str().unwrap()).unwrap();
+        assert_eq!(copy.count().unwrap(), 1);
+        drop(elsewhere);
     }
 
     #[cfg(unix)]

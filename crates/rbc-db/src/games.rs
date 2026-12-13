@@ -77,22 +77,41 @@ impl Db {
                 args.push(Value::Integer(high));
             }
         }
+        // Standard is nearly every game. Counting them is quickest through
+        // idx_games_variant, but a page must walk its sort order and stop after
+        // a page; given the index, SQLite would fetch and sort them all instead.
+        // The page's copy hides the index from it (unary +).
+        let mut standard = false;
         if let Some(variant) = q.variant.as_deref().filter(|v| !v.trim().is_empty()) {
             if variant == "standard" {
-                filters.push("(variant IS NULL OR variant = '' OR variant = 'standard')".into());
+                standard = true;
             } else {
                 filters.push("variant = ?".into());
                 args.push(Value::Text(variant.to_owned()));
             }
         }
-        let where_sql = if filters.is_empty() {
-            String::new()
-        } else {
-            format!("WHERE {}", filters.join(" AND "))
+        let where_sql = |standard_filter: &str| {
+            let all: Vec<&str> = filters
+                .iter()
+                .map(String::as_str)
+                .chain(standard.then_some(standard_filter))
+                .collect();
+            if all.is_empty() {
+                String::new()
+            } else {
+                format!("WHERE {}", all.join(" AND "))
+            }
         };
-        let conn = self.conn();
+        let mut reader = self.read();
+        // The total and the page from one snapshot, so a write committed between
+        // them cannot leave a page that disagrees with its total. A savepoint,
+        // not BEGIN, because the writer may be inside a bulk load.
+        let conn = reader.savepoint()?;
         let total: i64 = conn.query_row(
-            &format!("SELECT COUNT(*) FROM games {where_sql}"),
+            &format!(
+                "SELECT COUNT(*) FROM games {}",
+                where_sql("(variant IS NULL OR variant = '' OR variant = 'standard')")
+            ),
             params_from_iter(args.clone()),
             |row| row.get(0),
         )?;
@@ -108,7 +127,8 @@ impl Db {
         let offset = q.offset.unwrap_or(0) as i64;
         let sql = format!(
             "SELECT {GAME_COLUMNS}, NULL
-             FROM games {where_sql} ORDER BY {order} LIMIT ? OFFSET ?"
+             FROM games {} ORDER BY {order} LIMIT ? OFFSET ?",
+            where_sql("(+variant IS NULL OR +variant IN ('', 'standard'))")
         );
         let mut stmt = conn.prepare(&sql)?;
         let mut bound = args;
@@ -121,7 +141,7 @@ impl Db {
     }
 
     pub fn get(&self, id: i64) -> Result<Option<Game>> {
-        let conn = self.conn();
+        let conn = self.read();
         get_game(&conn, id)
     }
 
@@ -133,7 +153,7 @@ impl Db {
             return Ok(PlayerRecord::default());
         }
         let marks = vec!["?"; names.len()].join(",");
-        let conn = self.conn();
+        let conn = self.read();
         Ok(conn.query_row(
             &format!(
                 "SELECT COUNT(*),
@@ -168,7 +188,7 @@ impl Db {
     }
 
     pub fn count(&self) -> Result<i64> {
-        let conn = self.conn();
+        let conn = self.read();
         Ok(conn.query_row("SELECT COUNT(*) FROM games", [], |row| row.get(0))?)
     }
 

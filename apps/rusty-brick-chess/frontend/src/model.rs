@@ -702,18 +702,32 @@ pub fn write_recent_files(files: &[(String, usize)]) {
     store::set_json(RECENT_FILES_KEY, files);
 }
 
-pub fn write_session(session: &Session) {
-    store::set_json(SESSION_KEY, session);
+/// Keeps a serialised `Session` in this browser.
+pub fn write_session(raw: &str) {
+    store::set(SESSION_KEY, raw);
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TreeItem {
     pub path: String,
     pub ply: usize,
     pub san: String,
     pub depth: usize,
-    pub line: Vec<String>,
+    /// The index of the move before this one on its line.
+    pub prev: Option<usize>,
     pub clock: Option<String>,
+}
+
+/// The moves from the start to `items[index]`, along its own line.
+pub fn tree_line(items: &[TreeItem], index: usize) -> Vec<String> {
+    let mut line = Vec::new();
+    let mut at = Some(index);
+    while let Some(i) = at {
+        line.push(items[i].san.clone());
+        at = items[i].prev;
+    }
+    line.reverse();
+    line
 }
 
 /// Saves text as a file the browser downloads (a Blob, so large files are fine).
@@ -792,57 +806,54 @@ pub fn flatten_nodes(
     prefix: &str,
     ply0: usize,
     depth: usize,
-    line: &mut Vec<String>,
+    mut prev: Option<usize>,
     out: &mut Vec<TreeItem>,
 ) {
     for (i, node) in nodes.iter().enumerate() {
-        let ply = ply0 + i;
         let path = format!("{prefix}{i}");
-        // A variation replaces this move, so it branches from the position
-        // *before* it, not from the line that already contains it.
-        let prior = line.clone();
-        line.push(node.san.clone());
+        let index = out.len();
         out.push(TreeItem {
             path: path.clone(),
-            ply,
+            ply: ply0 + i,
             san: node.san.clone(),
             depth,
-            line: line.clone(),
+            prev,
             clock: clock_of(node),
         });
+        // A variation replaces this move, so it branches from the position
+        // *before* it, not from the line that already contains it.
         for (j, variation) in node.variations.iter().enumerate() {
-            let mut branch = prior.clone();
             flatten_nodes(
                 variation,
                 &format!("{path}~{j}."),
-                ply,
+                ply0 + i,
                 depth + 1,
-                &mut branch,
+                prev,
                 out,
             );
         }
+        prev = Some(index);
     }
 }
 
 pub fn tree_items(nodes: &[api::PgnNode]) -> Vec<TreeItem> {
     let mut out = Vec::new();
-    flatten_nodes(nodes, "", 0, 0, &mut Vec::new(), &mut out);
+    flatten_nodes(nodes, "", 0, 0, None, &mut out);
     out
 }
 
 pub fn plain_items(sans: &[String]) -> Vec<TreeItem> {
-    let mut out = Vec::new();
-    for (i, san) in sans.iter().enumerate() {
-        out.push(TreeItem {
+    sans.iter()
+        .enumerate()
+        .map(|(i, san)| TreeItem {
             path: i.to_string(),
             ply: i,
             san: san.clone(),
             depth: 0,
-            line: sans[..=i].to_vec(),
+            prev: i.checked_sub(1),
             clock: None,
-        });
-    }
-    out
+        })
+        .collect()
 }
 
 pub fn line_pgn(fen: &str, sans: &[String], variant: &str) -> String {
@@ -1386,5 +1397,31 @@ mod tests {
             START_FEN,
             "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 1"
         ));
+    }
+
+    #[test]
+    fn a_tree_line_follows_its_branch_back_to_the_start() {
+        let nodes = api::parse_movetext(
+            r#"[
+                {"san":"e4"},
+                {"san":"e5","variations":[[{"san":"c5"},{"san":"Nf3","variations":[[{"san":"Nc3"}]]}]]},
+                {"san":"Nf3"}
+            ]"#,
+        );
+        let items = tree_items(&nodes);
+        let line = |path: &str| {
+            let index = items.iter().position(|item| item.path == path).expect(path);
+            tree_line(&items, index)
+        };
+        assert_eq!(line("0"), ["e4"]);
+        assert_eq!(line("2"), ["e4", "e5", "Nf3"]);
+        // A variation replaces its move: it starts from the position before it.
+        assert_eq!(line("1~0.0"), ["e4", "c5"]);
+        assert_eq!(line("1~0.1"), ["e4", "c5", "Nf3"]);
+        assert_eq!(line("1~0.1~0.0"), ["e4", "c5", "Nc3"]);
+        assert_eq!(
+            tree_line(&plain_items(&["d4".into(), "d5".into()]), 1),
+            ["d4", "d5"]
+        );
     }
 }

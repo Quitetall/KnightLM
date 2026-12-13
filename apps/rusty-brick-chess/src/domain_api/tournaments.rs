@@ -66,6 +66,8 @@ struct Runs {
     /// How many runs have started, which numbers the next.
     started: u64,
     by_id: HashMap<String, (u64, Cancellation)>,
+    /// What the steps of a tournament in flight share, so Pause stops them.
+    steps: HashMap<String, Cancellation>,
 }
 
 impl TournamentRuns {
@@ -97,12 +99,22 @@ impl TournamentRuns {
             .is_some_and(|(_, cancel)| !cancel.is_cancelled())
     }
 
-    /// Stop `id`'s run at its next move; the provider call it is waiting on is
-    /// cancelled.
+    /// Stop `id`'s run and steps at their next move; the provider calls they
+    /// are waiting on are cancelled.
     fn stop(&self, id: &str) {
-        if let Some((_, cancel)) = self.runs().by_id.get(id) {
+        let mut runs = self.runs();
+        if let Some((_, cancel)) = runs.by_id.get(id) {
             cancel.cancel();
         }
+        if let Some(cancel) = runs.steps.remove(id) {
+            cancel.cancel();
+        }
+    }
+
+    /// The signal a step of `id` plays under: the one steps in flight share,
+    /// or a new one once a Pause has stopped them.
+    fn stepping(&self, id: &str) -> Cancellation {
+        self.runs().steps.entry(id.to_owned()).or_default().clone()
     }
 
     /// Run `run` of `id` is over. A newer run of `id` stays.
@@ -552,12 +564,29 @@ async fn step(
         }
     }
     drop(lock);
+    // The games are played at once, as a run plays them, and answered in
+    // batch order.
+    let cancel = state.tournament_runs.stepping(&running.id);
+    let mut playing = tokio::task::JoinSet::new();
+    let mut games = Vec::new();
+    for (index, (pairing, match_id, read, game)) in moving.into_iter().enumerate() {
+        games.push((pairing, match_id, read));
+        let (state, cancel) = (state.clone(), cancel.clone());
+        playing.spawn(async move {
+            let ply = match seats_of(&state, &game).await {
+                Ok(seats) => play_ply(Arc::new(seats), game, cancel).await,
+                Err(error) => Err(error),
+            };
+            (index, ply)
+        });
+    }
+    let mut plies = Vec::new();
+    while let Some(joined) = playing.join_next().await {
+        plies.push(joined.map_err(|error| ApiError::Internal(error.into()))?);
+    }
+    plies.sort_by_key(|(index, _)| *index);
     let mut moved = Vec::new();
-    for (pairing, match_id, read, game) in moving {
-        let ply = match seats_of(state, &game).await {
-            Ok(seats) => play_ply(Arc::new(seats), game, Cancellation::new()).await,
-            Err(error) => Err(error),
-        };
+    for ((pairing, match_id, read), (_, ply)) in games.into_iter().zip(plies) {
         match ply {
             Ok((game, ply)) => moved.push((pairing, match_id, read, game, ply)),
             Err(error) => report.errors.push(format!(

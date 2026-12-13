@@ -11,6 +11,8 @@ use crate::api;
 use crate::i18n;
 use crate::latest::spawn_detached;
 use crate::views::{AnalysisState, AppState, SettingsState};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 /// A reference the model should see in the turn: a board, a study, a game, a
 /// player. Nothing is uploaded; each is a label and a value the message
@@ -139,25 +141,56 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
         provider.set(reference);
     };
 
-    // The reference list behind `@`: boards and studies, loaded once.
-    tasks.spawn(async move {
-        let mut refs = Vec::new();
-        if let Ok(studies) = api::list_studies().await {
-            for study in studies {
-                refs.push((format!("study:{}", study.id), study.title));
-            }
+    // The reference list behind `@`: studies and boards, read the first time a
+    // draft mentions something, every workspace's boards at once. Each answer
+    // updates the list as it lands, studies first, boards in workspace order.
+    let references_asked = StoredValue::new(false);
+    let load_references = move || {
+        if references_asked.get_value() {
+            return;
         }
-        if let Ok(workspaces) = api::list_workspaces().await {
-            for workspace in workspaces {
-                if let Ok(boards) = api::list_boards(&workspace.id).await {
-                    for board in boards {
-                        refs.push((format!("board:{}", board.id), board.title));
+        references_asked.set_value(true);
+        type Refs = Vec<(String, String)>;
+        let parts: Rc<RefCell<(Refs, Vec<Refs>)>> = Rc::default();
+        let publish = move |parts: &Rc<RefCell<(Refs, Vec<Refs>)>>| {
+            let (studies, boards) = &*parts.borrow();
+            reference_source.set(
+                studies
+                    .iter()
+                    .chain(boards.iter().flatten())
+                    .cloned()
+                    .collect(),
+            );
+        };
+        let studies = parts.clone();
+        tasks.spawn(async move {
+            if let Ok(list) = api::list_studies().await {
+                studies.borrow_mut().0 = list
+                    .into_iter()
+                    .map(|study| (format!("study:{}", study.id), study.title))
+                    .collect();
+                publish(&studies);
+            }
+        });
+        tasks.spawn(async move {
+            let Ok(workspaces) = api::list_workspaces().await else {
+                return;
+            };
+            parts.borrow_mut().1 = vec![Vec::new(); workspaces.len()];
+            for (slot, workspace) in workspaces.into_iter().enumerate() {
+                let parts = parts.clone();
+                tasks.spawn(async move {
+                    if let Ok(boards) = api::list_boards(&workspace.id).await {
+                        parts.borrow_mut().1[slot] = boards
+                            .into_iter()
+                            .map(|board| (format!("board:{}", board.id), board.title))
+                            .collect();
+                        publish(&parts);
                     }
-                }
+                });
             }
-        }
-        reference_source.set(refs);
-    });
+        });
+    };
 
     // Recompute the palette from what has just been typed.
     let refresh_palette = move |text: &str| {
@@ -187,6 +220,7 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
             return;
         }
         if let Some(at) = trimmed.rfind('@') {
+            load_references();
             let needle = trimmed[at + 1..].to_lowercase();
             if !needle.contains(' ') {
                 let items: Vec<(String, String)> = reference_source
@@ -206,12 +240,24 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
         palette.set(None);
     };
 
-    // A person can type a mention before the reference requests finish.
+    // A person can type a mention before the reference requests finish. The
+    // lists land one by one, so the entry a person has moved to stays
+    // highlighted: otherwise Enter would attach whatever landed first.
     Effect::new(move |_| {
         reference_source.track();
         let text = draft.get_untracked();
         if text.contains('@') {
+            let before = matches!(palette.get_untracked(), Some(Palette::Mention))
+                .then(|| palette_items.get_untracked());
+            let index = palette_index.get_untracked();
             refresh_palette(&text);
+            if let Some(before) = before
+                && matches!(palette.get_untracked(), Some(Palette::Mention))
+            {
+                palette_index.set(
+                    palette_items.with_untracked(|after| still_highlighted(&before, index, after)),
+                );
+            }
         }
     });
 
@@ -743,6 +789,19 @@ fn budget(chat: Chat) -> impl IntoView {
 /// The last question asked. A message steered into a running turn is stored
 /// as a user turn right after the question it qualified; asking it alone
 /// would drop that question.
+/// Where the entry highlighted at `index` of `before` sits in `after`, or the
+/// first entry when it is gone.
+fn still_highlighted(
+    before: &[(String, String)],
+    index: usize,
+    after: &[(String, String)],
+) -> usize {
+    before
+        .get(index)
+        .and_then(|(key, _)| after.iter().position(|(k, _)| k == key))
+        .unwrap_or(0)
+}
+
 fn last_question(turns: &[rbc_wire::AiTurn]) -> Option<String> {
     let last = turns.iter().rposition(|turn| turn.role == "user")?;
     let first = turns[..last]
@@ -754,7 +813,25 @@ fn last_question(turns: &[rbc_wire::AiTurn]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::last_question;
+    use super::{last_question, still_highlighted};
+
+    #[test]
+    fn a_reference_list_landing_keeps_the_highlighted_entry() {
+        let entry = |key: &str| (key.to_owned(), key.to_owned());
+        let before = [entry("study:1"), entry("board:a"), entry("board:b")];
+        // Another workspace's boards land ahead of the highlighted one.
+        let after = [
+            entry("study:1"),
+            entry("board:z"),
+            entry("board:a"),
+            entry("board:b"),
+        ];
+        assert_eq!(still_highlighted(&before, 2, &after), 3);
+        assert_eq!(still_highlighted(&before, 0, &after), 0);
+        // Filtered away, or nothing was highlighted: back to the first.
+        assert_eq!(still_highlighted(&before, 1, &[entry("board:b")]), 0);
+        assert_eq!(still_highlighted(&[], 0, &after), 0);
+    }
 
     fn turn(role: &str, content: &str) -> rbc_wire::AiTurn {
         rbc_wire::AiTurn {

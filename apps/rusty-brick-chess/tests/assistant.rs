@@ -66,6 +66,36 @@ async fn fake_chat(
                        "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
             )
         };
+        // "chunks:<n>" thinks in n one-letter chunks, then answers in n more,
+        // as a model streams token by token.
+        if let Some(n) = text.strip_prefix("chunks:") {
+            let n: usize = n.parse().unwrap();
+            let mut payload = String::new();
+            for field in ["reasoning_content", "content"] {
+                for i in 0..n {
+                    let letter = char::from(b'a' + (i % 26) as u8).to_string();
+                    payload.push_str(&chunk(json!({ field: letter }), Value::Null));
+                }
+            }
+            payload.push_str(&chunk(json!({}), json!("stop")));
+            payload.push_str("data: [DONE]\n\n");
+            return Response::builder()
+                .header(header::CONTENT_TYPE, "text/event-stream")
+                .body(Body::from(payload))
+                .unwrap();
+        }
+        // "stall:<text>" streams <text> in one chunk, then goes quiet
+        // without closing the stream, as a stalled provider does.
+        if let Some(text) = text.strip_prefix("stall:") {
+            use tokio_stream::StreamExt;
+            let first = chunk(json!({"role": "assistant", "content": text}), Value::Null);
+            let stream = tokio_stream::once(Ok::<_, std::convert::Infallible>(first))
+                .chain(tokio_stream::pending());
+            return Response::builder()
+                .header(header::CONTENT_TYPE, "text/event-stream")
+                .body(Body::from_stream(stream))
+                .unwrap();
+        }
         let payload = format!(
             "{}{}data: [DONE]\n\n",
             chunk(json!({"role": "assistant", "content": text}), Value::Null),
@@ -629,4 +659,122 @@ async fn the_audit_log_lists_an_approval_from_request_to_answer() {
     assert_eq!(rows[0]["target_id"], "b1");
     let one = ok(&state, "GET", "/api/ai/audit?limit=1", Value::Null).await;
     assert_eq!(one.as_array().unwrap().len(), 1);
+}
+
+/// A reply streamed token by token is stored as a few merged events, not one
+/// write per token, and the merged events still carry every token in order.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_streamed_reply_is_stored_in_few_events() {
+    let (base, fake) = serve_fake().await;
+    fake.lock().unwrap().replies.push_back("chunks:2000".into());
+    let mut state = state();
+    state.model_url = Some(format!("{base}/chat/completions"));
+    let id = new_session(&state).await;
+    let started = std::time::Instant::now();
+    let sent = ok(
+        &state,
+        "POST",
+        &format!("/api/ai/sessions/{id}/send"),
+        json!({"message": "think aloud"}),
+    )
+    .await;
+    let took = started.elapsed();
+    let expected: String = (0..2000)
+        .map(|i| char::from(b'a' + (i % 26) as u8))
+        .collect();
+    assert_eq!(sent["reply"], expected.as_str(), "{sent}");
+
+    // The log is read in pages of at most 500.
+    let mut rows = Vec::new();
+    loop {
+        let after = rows
+            .last()
+            .map_or(0, |row: &rbc_db::AiEventRow| row.event_id);
+        let page = state.db.ai_events("session", &id, after).unwrap();
+        if page.is_empty() {
+            break;
+        }
+        rows.extend(page);
+    }
+    let payloads: Vec<Value> = rows
+        .iter()
+        .map(|row| serde_json::from_str(&row.payload_json).unwrap())
+        .collect();
+    let joined = |kind: &str| -> String {
+        payloads
+            .iter()
+            .filter(|payload| payload["type"] == kind)
+            .map(|payload| payload["text"].as_str().unwrap())
+            .collect()
+    };
+    assert_eq!(joined("content_delta"), expected);
+    assert_eq!(joined("reasoning_delta"), expected);
+    let kinds: Vec<&str> = payloads
+        .iter()
+        .map(|payload| payload["type"].as_str().unwrap())
+        .collect();
+    let first_content = kinds.iter().position(|kind| *kind == "content_delta");
+    let last_reasoning = kinds.iter().rposition(|kind| *kind == "reasoning_delta");
+    assert!(last_reasoning < first_content, "{kinds:?}");
+    assert_eq!(kinds.last(), Some(&"turn_done"), "{kinds:?}");
+    eprintln!(
+        "{} events stored for 4000 streamed tokens in {took:?}",
+        rows.len()
+    );
+    assert!(rows.len() < 50, "{} events for 4000 tokens", rows.len());
+}
+
+/// Text a provider streamed before it went quiet is stored while it is
+/// quiet, so a client watching the stream sees it without the next event.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn text_before_a_stalled_provider_is_stored_while_it_stalls() {
+    let (base, fake) = serve_fake().await;
+    fake.lock()
+        .unwrap()
+        .replies
+        .push_back("stall:one chunk, then stalled".into());
+    let mut state = state();
+    state.model_url = Some(format!("{base}/chat/completions"));
+    let id = new_session(&state).await;
+    let sending = {
+        let (state, path) = (state.clone(), format!("/api/ai/sessions/{id}/send"));
+        tokio::spawn(async move {
+            call(
+                &state,
+                "POST",
+                &path,
+                Some(json!({"message": "stall please"})),
+            )
+            .await
+        })
+    };
+    let stored = |state: &rusty_brick_chess::api::AppState| -> String {
+        state
+            .db
+            .ai_events("session", &id, 0)
+            .unwrap()
+            .iter()
+            .map(|row| serde_json::from_str::<Value>(&row.payload_json).unwrap())
+            .filter(|payload| payload["type"] == "content_delta")
+            .map(|payload| payload["text"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let started = std::time::Instant::now();
+    while stored(&state) != "one chunk, then stalled" {
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "the text before the stall was not stored: {:?}",
+            stored(&state)
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    ok(
+        &state,
+        "POST",
+        &format!("/api/ai/sessions/{id}/cancel"),
+        json!({}),
+    )
+    .await;
+    let (status, sent) = sending.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{sent}");
 }

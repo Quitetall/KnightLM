@@ -339,7 +339,8 @@ and accuracy.
 Build and deploy:
 
 ```bash
-cd frontend && ./deploy.sh
+cd frontend && ./deploy.sh                       # size-optimized release build, as shipped
+cd frontend && RBC_FRONTEND_DEV=1 ./deploy.sh    # faster unoptimized build while iterating
 ```
 
 The server serves `frontend/public` at `/`.
@@ -358,7 +359,9 @@ server and frontend. It uses Tauri's own mechanisms:
 
 - **Server.** Starts the axum server in-process on a free loopback port
   (`RBC_PORT` pins one), waits for `/api/health`, then opens a native window
-  on it. The browser build and the desktop build run identical code.
+  on it. The browser build and the desktop build run identical code. The
+  server serves the web assets from the bundled `frontend/` resource, so they
+  are not compiled into the binary (`build.frontendDist` is `src-tauri/stub/`).
 - **Open in browser.** View → Open in browser, or `--web` on the command line
   (also on a second launch, through single-instance), opens
   `/?rbc_token=...` in the system browser. The tab trades the token for its own

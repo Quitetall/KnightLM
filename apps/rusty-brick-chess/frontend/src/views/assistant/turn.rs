@@ -140,7 +140,9 @@ impl Turn {
                             }
                         }),
                         // Shown as it happens, not when the turn ends.
-                        AiEventPayload::BoardAction { .. } if live => approvals.board_written(),
+                        AiEventPayload::BoardAction { board_id, .. } if live => {
+                            approvals.board_written(Some(board_id))
+                        }
                         AiEventPayload::ApprovalRequired { .. } if live => approvals.refresh(),
                         AiEventPayload::TurnDone { .. } if live => {
                             live = false;
@@ -187,7 +189,7 @@ impl Turn {
             if let Ok(response) = &result
                 && wrote_a_board(&response.assistant_turn.tool_results_json)
             {
-                approvals.board_written();
+                approvals.board_written(None);
             }
             if !alive.current() {
                 // Nothing is left to send it on; it waits in the draft.

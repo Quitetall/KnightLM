@@ -50,6 +50,39 @@ pub(crate) fn get_with(path: &str, query: &impl Serialize) -> Call {
     )
 }
 
+/// The JSON answer of a GET like `get_with`'s, which the browser ends when
+/// this future is dropped (the view that asked went), so the server stops
+/// work whose answer nobody would read.
+pub(crate) async fn get_with_abort_on_drop<T: DeserializeOwned>(
+    path: &str,
+    query: &impl Serialize,
+) -> Result<T, String> {
+    let mut abort = AbortOnDrop(web_sys::AbortController::new().ok());
+    let signal = abort.0.as_ref().map(web_sys::AbortController::signal);
+    let answer = Call(
+        url_with(path, query)
+            .map_err(gloo_net::Error::GlooError)
+            .and_then(|url| Request::get(&url).abort_signal(signal.as_ref()).build()),
+    )
+    .json()
+    .await;
+    // Answered: an abort now would still error every other reader of the
+    // response's body (a clone of it, a service worker), so disarm it.
+    abort.0 = None;
+    answer
+}
+
+/// Aborts its request when dropped, unless disarmed by taking the controller.
+struct AbortOnDrop(Option<web_sys::AbortController>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        if let Some(controller) = &self.0 {
+            controller.abort();
+        }
+    }
+}
+
 /// `path?query`, or `path` alone when every field of `query` is `None`.
 fn url_with(path: &str, query: &impl Serialize) -> Result<String, String> {
     let query = serde_urlencoded::to_string(query).map_err(|e| e.to_string())?;

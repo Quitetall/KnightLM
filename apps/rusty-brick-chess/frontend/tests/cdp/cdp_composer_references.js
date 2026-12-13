@@ -13,10 +13,14 @@ withBrowser(async ({ evaluate, click, view, open, setField, command, watchFetch,
     window.refBoard = await post("/api/boards",{parent_kind:"workspace",parent_id:workspace.id,kind:"analysis",title:"MentionBoard",start_fen:"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"});
     window.refStudy = await post("/api/studies",{title:"MentionStudy"});
   })()`);
-  // The assistant loads its @ references once, when it opens.
+  // The assistant reads its @ references the first time a draft mentions
+  // something, not when it opens.
   await watchFetch("/api/studies");
   await hold("/api/studies");
   await open("workbench", "assistant");
+  await waitFor(() => evaluate('!!document.querySelector(".composer")'), "composer did not open");
+  await new Promise(resolve => setTimeout(resolve, 500));
+  assert.equal((await fetched("/api/studies")).length, 0, "references were read before anything was mentioned");
   await setField(".composer","@MentionBoard");
   await waitFor(async () => (await fetched("/api/studies")).some(call => call.held),"references request did not arrive");
   await release("/api/studies");

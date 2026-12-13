@@ -22,7 +22,7 @@ leptos = { version = "0.8", features = ["csr"] }
 console_error_panic_hook = "0.1"
 wasm-bindgen = "0.2"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["PointerEvent", "MouseEvent", "Window", "Performance", "PerformanceEntry", "PerformanceNavigationTiming", "NavigationType", "Navigator", "Clipboard", "Element", "HtmlElement", "HtmlDivElement", "DomRect", "CssStyleDeclaration", "MediaQueryList", "HtmlDetailsElement", "EventTarget", "Document", "HtmlAudioElement", "HtmlMediaElement", "File", "FileList", "FileReader", "HtmlInputElement", "Blob", "Storage", "CustomEvent", "Event", "console", "DragEvent", "DataTransfer", "Url", "HtmlAnchorElement", "HtmlSelectElement", "EventSource", "MessageEvent"] }
+web-sys = { version = "0.3", features = ["PointerEvent", "MouseEvent", "Window", "Performance", "PerformanceEntry", "PerformanceNavigationTiming", "NavigationType", "Navigator", "Clipboard", "Element", "HtmlElement", "HtmlDivElement", "DomRect", "CssStyleDeclaration", "MediaQueryList", "HtmlDetailsElement", "EventTarget", "Document", "HtmlAudioElement", "HtmlMediaElement", "File", "FileList", "FileReader", "HtmlInputElement", "Blob", "Storage", "CustomEvent", "Event", "console", "DragEvent", "DataTransfer", "Url", "HtmlAnchorElement", "HtmlSelectElement", "EventSource", "MessageEvent", "AbortController", "AbortSignal"] }
 gloo-net = "0.6"
 gloo-timers = { version = "0.3", features = ["futures"] }
 serde = { version = "1", features = ["derive"] }
@@ -39,5 +39,10 @@ any_spawner = "0.3"
 [profile.dev]
 opt-level = 1
 
+# deploy.sh ships this profile. Size wins: every launch downloads and compiles
+# the wasm, while search and analysis run on the server.
 [profile.release]
-opt-level = 2
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
