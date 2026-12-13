@@ -140,3 +140,31 @@ fn a_read_that_fails_is_not_an_absent_row() {
     assert!(db.evals_latest(1).is_err());
     assert!(db.schema_version().is_err());
 }
+
+#[test]
+fn a_study_board_cannot_start_from_a_position_that_does_not_read() {
+    let db = Db::open_memory().unwrap();
+    let study = db.create_study("S", "").unwrap();
+    let start = knightlm_core::state::START_FEN;
+    let error = db
+        .add_chapter(&study.id, "Bad", "not a fen", "")
+        .unwrap_err();
+    assert_eq!(kind(&error), "invalid", "{error}");
+    assert!(
+        db.chapters(&study.id).unwrap().is_empty(),
+        "the chapter was stored"
+    );
+
+    let (chapter, _) = db.add_chapter(&study.id, "Good", start, "").unwrap();
+    let no_kings = "8/8/8/8/8/8/8/8 w - - 0 1";
+    let error = db
+        .add_board_to_chapter(&study.id, &chapter.id, "Bad", no_kings, "{}")
+        .unwrap_err();
+    assert_eq!(kind(&error), "invalid", "{error}");
+
+    let chess960 = "bbqnnrkr/pppppppp/8/8/8/8/PPPPPPPP/BBQNNRKR w HFhf - 0 1";
+    let board = db
+        .add_board_to_chapter(&study.id, &chapter.id, "960", chess960, "{}")
+        .unwrap();
+    assert_eq!(board.variant, "chess960");
+}

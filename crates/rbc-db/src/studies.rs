@@ -69,6 +69,16 @@ impl NewBoard {
     }
 }
 
+/// `start_fen`, if a board can start there: a standard or Chess960 position.
+/// Stored unchecked, a bad one leaves a board nobody can open.
+fn playable(start_fen: &str) -> Result<()> {
+    knightlm_core::state::parse_chess(start_fen)
+        .map(drop)
+        .map_err(|error| {
+            Refusal::Invalid(format!("not a valid position ({error:#}): {start_fen}")).into()
+        })
+}
+
 /// The variant a study board from `start_fen` is played in: Chess960 when the
 /// position only reads with its castling rules, standard chess otherwise.
 pub(crate) fn study_variant(start_fen: &str) -> &'static str {
@@ -417,6 +427,7 @@ impl Db {
         start_fen: &str,
         notes_md: &str,
     ) -> Result<(Chapter, Board)> {
+        playable(start_fen)?;
         self.write(|tx| {
             editable_study(tx, study_id)?;
             let primary = NewBoard::empty(title, start_fen);
@@ -497,6 +508,7 @@ impl Db {
         start_fen: &str,
         content_json: &str,
     ) -> Result<Board> {
+        playable(start_fen)?;
         let board = NewBoard {
             content_json: content_json.to_owned(),
             ..NewBoard::empty(title, start_fen)
@@ -956,7 +968,9 @@ impl Db {
 
     /// Record a reader's progress. A published study takes progress too: it is
     /// the reader's state, not the study's content. A `None` keeps what is
-    /// stored, so ticking a chapter does not wipe its practice results.
+    /// stored, so ticking a chapter does not wipe its practice results, and a
+    /// tick alone keeps `last_seen`, which readers use to find the board
+    /// practised last.
     #[allow(clippy::too_many_arguments)]
     pub fn set_study_progress(
         &self,
@@ -984,7 +998,8 @@ impl Db {
                        score = COALESCE(?7, score),
                        hints = COALESCE(?8, hints),
                        mastery = COALESCE(?9, mastery),
-                       last_seen = excluded.last_seen"
+                       last_seen = CASE WHEN COALESCE(?6, ?7, ?8, ?9) IS NULL
+                                   THEN last_seen ELSE excluded.last_seen END"
                 ),
                 params![
                     study_id, chapter_id, board_id, user, completed, attempts, score, hints,

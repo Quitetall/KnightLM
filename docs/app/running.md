@@ -213,8 +213,17 @@ Engines, Tournaments, Assistant, Compare and Stats. A few things that are easy t
 - **Review.** A game you finish in Play is saved to the Library. **Review** gives accuracy,
   move labels and key moments. With a model URL set in Settings, the coach box can also
   explain a move or answer a question.
-- **Study.** Each move takes a comment and a mark. Arrows drawn with a right-drag are kept with
-  their position. **Practise this line** asks you for the study's moves.
+- **Study.** **New study** opens with a first chapter. Play moves on the board to write the line;
+  a move played earlier in the line asks before it replaces the rest (the old line stays in the
+  board's history). Each move takes a comment and a mark. Arrows drawn with a right-drag are kept
+  with their position. **Start position** (beside Add chapter and Add board) takes a FEN or the
+  Analysis board's position. **Practise this line** asks you for the study's moves and keeps your
+  score beside the chapter. **Publish** freezes a version; a published study lists its versions,
+  each with **New draft from vN**, and **Reopen as draft** lets you publish the next one. **Copy**
+  works on any study. **Lock** stops edits to the structure, notes and publishing (comments,
+  shapes and moves stay open); a locked study cannot be deleted. **Export .rbcstudy** and
+  **Export PGN** save the study; **Import a study** under the list takes a .rbcstudy file, a PGN
+  file or pasted PGN.
 - **Compare.** Pick one study as A and one as B, then **Compare**. Open a changed chapter (click
   it, or Enter) to read what changed: note lines, the moves after the two sides part, shapes and
   comments only one side has. **Show on the boards** steps both boards together. **Export

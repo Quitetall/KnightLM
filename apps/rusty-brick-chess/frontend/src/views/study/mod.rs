@@ -8,14 +8,17 @@
 
 mod board;
 mod chapters;
+mod import;
+mod lifecycle;
 mod moves;
 mod notes;
+mod position;
 mod practice;
 
 use crate::latest::{Latest, Tasks, spawn_detached};
 use leptos::prelude::*;
 
-use crate::api::{self, Chapter, Study};
+use crate::api::{self, Chapter, Study, StudyProgress};
 use crate::i18n;
 use crate::views::AppState;
 use moves::Notes;
@@ -33,6 +36,9 @@ struct Page {
     /// The open study's id and whether it is published, while the list holds
     /// it: what the columns are built from.
     shown: Memo<Option<(String, bool)>>,
+    /// Whether the open study is locked. Apart from `shown`, so locking it
+    /// disables controls without rebuilding the columns.
+    locked: Memo<bool>,
     chapters: RwSignal<Vec<Chapter>>,
     active_chapter: RwSignal<Option<String>>,
     active_board: RwSignal<Option<String>>,
@@ -43,6 +49,9 @@ struct Page {
     typed_notes: RwSignal<Option<(String, String)>>,
     preview: RwSignal<bool>,
     new_chapter: RwSignal<String>,
+    /// The start positions typed for the next chapter and the next board.
+    new_chapter_fen: RwSignal<String>,
+    new_board_fen: RwSignal<String>,
     board: RwSignal<Option<api::Board>>,
     board_moves: RwSignal<Vec<String>>,
     board_arrows: RwSignal<Vec<brick_chess::Shape>>,
@@ -57,7 +66,7 @@ struct Page {
     board_tick: RwSignal<u32>,
     /// Progress is per chapter and per user, so it is loaded with the chapters and
     /// never mixed into the study's content.
-    progress: RwSignal<Vec<(String, bool)>>,
+    progress: RwSignal<Vec<StudyProgress>>,
     /// Only the newest list and chapter loads apply their answers, and none
     /// once the view is gone.
     studies_load: Latest,
@@ -74,12 +83,19 @@ pub fn study(ctx: AppState) -> impl IntoView {
         studies,
         study_id,
         shown: shown(studies, study_id),
+        locked: Memo::new(move |_| {
+            study_id.with(|id| {
+                studies.with(|list| open_in(list, id.as_deref()).is_some_and(|s| s.locked))
+            })
+        }),
         chapters: RwSignal::new(Vec::new()),
         active_chapter: RwSignal::new(None),
         active_board: RwSignal::new(None),
         typed_notes: RwSignal::new(None),
         preview: RwSignal::new(false),
         new_chapter: RwSignal::new(String::new()),
+        new_chapter_fen: RwSignal::new(String::new()),
+        new_board_fen: RwSignal::new(String::new()),
         board: RwSignal::new(None),
         board_moves: RwSignal::new(Vec::new()),
         board_arrows: RwSignal::new(Vec::new()),
@@ -146,6 +162,33 @@ impl Page {
         self.reload_studies();
     }
 
+    /// Opens a study a write made (a copy, a draft), and says so with `done`,
+    /// a message naming its title.
+    fn open_new(self, study: Study, done: &'static str) {
+        let said = i18n::tf(
+            &self.ctx.settings.language.get_untracked(),
+            done,
+            &[("title", study.title.clone())],
+        );
+        self.study_id.set(Some(study.id.clone()));
+        self.adopt(study);
+        self.ctx.shell.status.set(said);
+    }
+
+    /// Copies the open study to a new draft, which opens.
+    fn copy_open_study(self) {
+        let Some(id) = self.study_id.get_untracked() else {
+            return;
+        };
+        // Outlives the view: a write is finished even if the view closes.
+        spawn_detached(async move {
+            match api::copy_study(&id).await {
+                Ok(copy) => self.open_new(copy, "study.copied"),
+                Err(error) => self.ctx.shell.status.set(error),
+            }
+        });
+    }
+
     /// Loads the open study's chapters and progress.
     fn load_chapters(self) {
         let Page {
@@ -167,11 +210,7 @@ impl Page {
             if let Ok(rows) = api::study_progress(&study_for_progress).await
                 && ticket.current()
             {
-                progress.set(
-                    rows.into_iter()
-                        .map(|row| (row.chapter_id, row.completed))
-                        .collect(),
-                );
+                progress.set(rows);
             }
         });
         tasks.spawn(async move {
@@ -219,6 +258,13 @@ impl Page {
         })
     }
 
+    /// Whether the open study refuses changes to its fields, chapters and
+    /// notes, and publishing: it is published, or locked.
+    fn frozen(self, published: bool) -> impl Fn() -> bool + Copy + Send + Sync + 'static {
+        let locked = self.locked;
+        move || published || locked.get()
+    }
+
     /// A published study, or a locked board, takes no notes: the server refuses them.
     fn notes_locked(self) -> bool {
         let Page { shown, board, .. } = self;
@@ -244,10 +290,15 @@ fn rail(page: Page) -> impl IntoView {
                 <button
                     class="study-new"
                     on:click=move |_| {
+                        let (title, chapter) = (t("study.new_title"), t("study.first_chapter"));
                         // Outlives the view: a write is finished even if the view closes.
                         spawn_detached(async move {
-                            match api::create_study("New study", "").await {
+                            match api::create_study(title, "").await {
                                 Ok(study) => {
+                                    // It opens with the chapter it needs to be worked in.
+                                    if let Err(error) = api::create_chapter(&study.id, chapter, "").await {
+                                        message.set(error);
+                                    }
                                     study_id.set(Some(study.id.clone()));
                                     page.adopt(study);
                                 }
@@ -259,6 +310,7 @@ fn rail(page: Page) -> impl IntoView {
                     {move || t("study.new")}
                 </button>
             </div>
+            {import::panel(page)}
             <ul class="study-rows">
                 {move || studies.get().into_iter().map(|study| {
                     let id = study.id.clone();
@@ -274,12 +326,12 @@ fn rail(page: Page) -> impl IntoView {
                             }
                         >
                             <span class="study-row-title">{title.clone()}</span>
-                            <span class="study-row-state">
-                                {if study.lifecycle == "published" {
-                                    format!(" v{}", study.current_version)
-                                } else {
-                                    " draft".to_string()
-                                }}
+                            <span class="study-row-state" data-locked=study.locked.to_string()>
+                                {
+                                    let (published, version, locked) =
+                                        (study.lifecycle == "published", study.current_version, study.locked);
+                                    move || row_state(&page.ctx.settings.language.get(), published, version, locked)
+                                }
                             </span>
                         </li>
                     }
@@ -287,6 +339,23 @@ fn rail(page: Page) -> impl IntoView {
             </ul>
         </aside>
     }
+}
+
+/// A study's state in the list: " v2" or " draft", and " · locked".
+fn row_state(language: &str, published: bool, version: i64, locked: bool) -> String {
+    let mut state = if published {
+        i18n::tf(
+            language,
+            "study.version",
+            &[("version", version.to_string())],
+        )
+    } else {
+        i18n::t(language, "study.draft").to_owned()
+    };
+    if locked {
+        state = format!("{state} · {}", i18n::t(language, "study.locked"));
+    }
+    format!(" {state}")
 }
 
 /// Takes a chapters list the server sent. It changes nothing the person chose
@@ -428,31 +497,65 @@ fn adopt_study(studies: RwSignal<Vec<Study>>, updated: Study) {
     });
 }
 
-/// Takes a progress write that landed, if its study is still the one open:
-/// the list holds the open study's rows.
+/// Takes a progress write that landed on one board of a chapter, if its study
+/// is still the one open: the list holds the open study's rows. `change`
+/// edits the board's row, or a new one when it has none.
 fn record_progress(
-    progress: RwSignal<Vec<(String, bool)>>,
+    progress: RwSignal<Vec<StudyProgress>>,
     study_id: RwSignal<Option<String>>,
     study: &str,
-    chapter: String,
-    completed: bool,
+    (chapter, board): (&str, &str),
+    change: impl FnOnce(&mut StudyProgress),
 ) {
     if study_id.get_untracked().as_deref() != Some(study) {
         return;
     }
-    progress.update(|rows| match rows.iter_mut().find(|(c, _)| *c == chapter) {
-        Some(row) => row.1 = completed,
-        None => rows.push((chapter, completed)),
+    progress.update(|rows| {
+        let at = rows
+            .iter()
+            .position(|row| row.chapter_id == chapter && row.board_id == board)
+            .unwrap_or_else(|| {
+                rows.push(StudyProgress {
+                    study_id: study.to_owned(),
+                    chapter_id: chapter.to_owned(),
+                    board_id: board.to_owned(),
+                    user: String::new(),
+                    completed: false,
+                    attempts: 0,
+                    score: None,
+                    hints: 0,
+                    mastery: None,
+                    last_seen: 0,
+                });
+                rows.len() - 1
+            });
+        change(&mut rows[at]);
     });
+}
+
+/// Whether `chapter` is done: any of its boards is.
+fn chapter_done(progress: &[StudyProgress], chapter: &str) -> bool {
+    progress
+        .iter()
+        .any(|row| row.chapter_id == chapter && row.completed)
 }
 
 /// How many of `chapters` are ticked done. Progress rows of chapters no longer
 /// in the study, or a chapter ticked on two boards, count once at most.
-fn chapters_done(chapters: &[Chapter], progress: &[(String, bool)]) -> usize {
+fn chapters_done(chapters: &[Chapter], progress: &[StudyProgress]) -> usize {
     chapters
         .iter()
-        .filter(|chapter| progress.iter().any(|(id, done)| *id == chapter.id && *done))
+        .filter(|chapter| chapter_done(progress, &chapter.id))
         .count()
+}
+
+/// The chapter's last practice score, from the board practised most recently.
+fn chapter_score(progress: &[StudyProgress], chapter: &str) -> Option<f64> {
+    progress
+        .iter()
+        .filter(|row| row.chapter_id == chapter && row.score.is_some())
+        .max_by_key(|row| row.last_seen)
+        .and_then(|row| row.score)
 }
 
 #[cfg(test)]
@@ -528,12 +631,50 @@ mod tests {
         Owner::new().with(|| {
             let progress = RwSignal::new(Vec::new());
             let study_id = RwSignal::new(Some("b".to_owned()));
-            record_progress(progress, study_id, "a", "a1".to_owned(), true);
+            record_progress(progress, study_id, "a", ("a1", "x"), |r| r.completed = true);
             assert!(progress.get_untracked().is_empty(), "study a was left");
-            record_progress(progress, study_id, "b", "b1".to_owned(), true);
-            record_progress(progress, study_id, "b", "b1".to_owned(), false);
-            assert_eq!(progress.get_untracked(), [("b1".to_owned(), false)]);
+            record_progress(progress, study_id, "b", ("b1", "x"), |r| r.completed = true);
+            assert!(chapter_done(&progress.get_untracked(), "b1"));
+            record_progress(progress, study_id, "b", ("b1", "x"), |r| {
+                r.completed = false
+            });
+            let rows = progress.get_untracked();
+            assert_eq!(rows.len(), 1);
+            assert!(!chapter_done(&rows, "b1"));
         });
+    }
+
+    fn row(
+        chapter: &str,
+        board: &str,
+        completed: bool,
+        score: Option<f64>,
+        last_seen: i64,
+    ) -> StudyProgress {
+        StudyProgress {
+            study_id: "s".into(),
+            chapter_id: chapter.into(),
+            board_id: board.into(),
+            user: "you".into(),
+            completed,
+            attempts: 1,
+            score,
+            hints: 0,
+            mastery: None,
+            last_seen,
+        }
+    }
+
+    #[test]
+    fn a_chapter_shows_the_score_of_its_board_practised_last() {
+        let rows = [
+            row("a", "a1", true, Some(0.5), 10),
+            row("a", "a2", true, Some(1.0), 20),
+            row("a", "a3", true, None, 30),
+            row("b", "b1", false, None, 5),
+        ];
+        assert_eq!(chapter_score(&rows, "a"), Some(1.0));
+        assert_eq!(chapter_score(&rows, "b"), None);
     }
 
     fn chapter_with(id: &str, boards: &[&str], notes: &str) -> Chapter {
@@ -652,10 +793,10 @@ mod tests {
     fn done_counts_each_chapter_still_in_the_study_once() {
         let chapters = [chapter("a"), chapter("b")];
         let progress = [
-            ("a".to_owned(), true),
-            ("a".to_owned(), true),
-            ("b".to_owned(), false),
-            ("deleted".to_owned(), true),
+            row("a", "a1", true, None, 0),
+            row("a", "a2", true, None, 0),
+            row("b", "b1", false, None, 0),
+            row("deleted", "d1", true, None, 0),
         ];
         assert_eq!(chapters_done(&chapters, &progress), 1);
     }

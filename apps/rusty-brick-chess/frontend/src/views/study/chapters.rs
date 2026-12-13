@@ -4,8 +4,10 @@
 use crate::latest::spawn_detached;
 use leptos::prelude::*;
 
-use super::{Page, chapters_done, first_board, record_progress};
+use super::position;
+use super::{Page, chapter_done, chapter_score, chapters_done, first_board, record_progress};
 use crate::api;
+use crate::i18n;
 
 pub(super) fn column(page: Page) -> impl IntoView {
     let Page {
@@ -16,11 +18,23 @@ pub(super) fn column(page: Page) -> impl IntoView {
         active_board,
         typed_notes,
         new_chapter,
+        new_chapter_fen,
         board_tick,
         progress,
         ..
     } = page;
     let message = page.ctx.shell.status;
+    // The chapter whose name is being edited, and its field.
+    let renaming = RwSignal::new(None::<String>);
+    let rename_input = NodeRef::<leptos::html::Input>::new();
+    Effect::new(move |_| {
+        if renaming.get().is_some()
+            && let Some(input) = rename_input.get()
+        {
+            let _ = input.focus();
+            input.select();
+        }
+    });
     let t = move |key: &'static str| page.t(key);
     let reload_after =
         move |study_id: String, result: Result<(), String>| page.reload_after(study_id, result);
@@ -52,12 +66,14 @@ pub(super) fn column(page: Page) -> impl IntoView {
                 Some((study_id, published)) => {
                     let study_id_add = std::sync::Arc::new(study_id.clone());
                     let title = page.field(|study| study.title.clone());
+                    let frozen = page.frozen(published);
+                    let locked = page.locked;
                     view! {
                         <div class="study-head">
                             <input
                                 class="study-title"
                                 prop:value=move || title.get()
-                                prop:disabled=published
+                                prop:disabled=frozen
                                 on:change={
                                     let id = study_id.clone();
                                     move |event| {
@@ -72,8 +88,11 @@ pub(super) fn column(page: Page) -> impl IntoView {
                                     });
                                 }}
                             />
-                            <span class="study-lifecycle">
-                                {if published { "published" } else { "draft" }}
+                            <span class="study-lifecycle" data-locked=move || locked.get().to_string()>
+                                {move || {
+                                    let state = t(if published { "study.published" } else { "study.draft" });
+                                    if locked.get() { format!("{state} · {}", t("study.locked")) } else { state.to_owned() }
+                                }}
                             </span>
                             <span class="study-progress" title=move || t("study.progress")>
                                 {move || {
@@ -88,28 +107,39 @@ pub(super) fn column(page: Page) -> impl IntoView {
                                 }}
                             </span>
                         </div>
+                        {super::lifecycle::bar(page, study_id.clone(), published)}
                         <div class="chapter-actions">
                             <input
                                 class="chapter-title"
-                                prop:disabled=published
+                                prop:disabled=frozen
                                 placeholder=move || t("study.chapter_name")
                                 prop:value=move || new_chapter.get()
                                 on:input=move |event| new_chapter.set(event_target_value(&event))
                             />
                             <button
                                 class="chapter-add"
-                                prop:disabled=published
+                                prop:disabled=frozen
                                 on:click={
                                     let study_id = study_id_add.clone();
                                     move |_| {
+                                        let Ok(fen) = position::checked_fen(&new_chapter_fen.get_untracked()) else {
+                                            message.set(t("study.fen_invalid").to_owned());
+                                            return;
+                                        };
                                         let title = new_chapter.get_untracked();
-                                        let title = if title.trim().is_empty() { "Chapter".to_string() } else { title };
+                                        let title = if title.trim().is_empty() {
+                                            let next = chapters.with_untracked(Vec::len) + 1;
+                                            i18n::tf(&page.ctx.settings.language.get_untracked(), "study.chapter_n", &[("n", next.to_string())])
+                                        } else {
+                                            title
+                                        };
                                         let id = (*study_id).clone();
                                         // Outlives the view: a write is finished even if the view closes.
                                         spawn_detached(async move {
-                                            let result = api::create_chapter(&id, &title, "").await;
+                                            let result = api::create_chapter(&id, &title, fen.as_deref().unwrap_or("")).await;
                                             if result.is_ok() {
                                                 new_chapter.set(String::new());
+                                                new_chapter_fen.set(String::new());
                                             }
                                             reload_after(id, result);
                                         });
@@ -119,6 +149,7 @@ pub(super) fn column(page: Page) -> impl IntoView {
                                 {move || t("study.add_chapter")}
                             </button>
                         </div>
+                        {position::field(page, new_chapter_fen, frozen)}
                         <ul class="chapter-rows">
                             {move || {
                                 let list = chapters.get();
@@ -157,13 +188,64 @@ pub(super) fn column(page: Page) -> impl IntoView {
                                             }
                                         >
                                             <span class="chapter-ordinal">{index + 1}</span>
-                                            <span class="chapter-name">{title}</span>
+                                            {
+                                                let id = chapter.id.clone();
+                                                let study_id = study_for_actions.clone();
+                                                move || if renaming.get().as_deref() == Some(id.as_str()) {
+                                                    let study_id = study_id.clone();
+                                                    let chapter_id = id.clone();
+                                                    let original = title.clone();
+                                                    let original_for_escape = title.clone();
+                                                    view! {
+                                                        <input
+                                                            class="chapter-name-input"
+                                                            aria-label=move || t("study.chapter_name")
+                                                            prop:value=title.clone()
+                                                            node_ref=rename_input
+                                                            on:click=|event| event.stop_propagation()
+                                                            on:keydown=move |event| match event.key().as_str() {
+                                                                "Enter" => {
+                                                                    event.prevent_default();
+                                                                    if let Some(input) = rename_input.get_untracked() {
+                                                                        let _ = input.blur();
+                                                                    }
+                                                                }
+                                                                "Escape" => {
+                                                                    // Taking the field away may blur it: blurred
+                                                                    // with its old name, it saves nothing.
+                                                                    if let Some(input) = rename_input.get_untracked() {
+                                                                        input.set_value(&original_for_escape);
+                                                                    }
+                                                                    renaming.set(None);
+                                                                }
+                                                                _ => {}
+                                                            }
+                                                            on:blur=move |event| {
+                                                                renaming.set(None);
+                                                                let name = event_target_value(&event).trim().to_owned();
+                                                                if name.is_empty() || name == original {
+                                                                    return;
+                                                                }
+                                                                let study_id = study_id.clone();
+                                                                let chapter_id = chapter_id.clone();
+                                                                // Outlives the view: a write is finished even if the view closes.
+                                                                spawn_detached(async move {
+                                                                    let result = api::update_chapter(&study_id, &chapter_id, Some(&name), None).await;
+                                                                    reload_after(study_id, result);
+                                                                });
+                                                            }
+                                                        />
+                                                    }.into_any()
+                                                } else {
+                                                    view! { <span class="chapter-name">{title.clone()}</span> }.into_any()
+                                                }
+                                            }
                                             <label class="chapter-done" title=move || t("study.done")>
                                                 <input
                                                     type="checkbox"
                                                     prop:checked={
                                                         let id = chapter.id.clone();
-                                                        move || progress.get().iter().any(|(c, done)| *c == id && *done)
+                                                        move || progress.with(|rows| chapter_done(rows, &id))
                                                     }
                                                     on:click=move |event| event.stop_propagation()
                                                     on:change={
@@ -196,19 +278,27 @@ pub(super) fn column(page: Page) -> impl IntoView {
                                                                 )
                                                                 .await
                                                                 {
-                                                                    Ok(()) => record_progress(progress, page.study_id, &study_id, chapter_id, completed),
+                                                                    Ok(()) => record_progress(progress, page.study_id, &study_id, (&chapter_id, &board), |row| row.completed = completed),
                                                                     Err(error) => message.set(error),
                                                                 }
                                                             });
                                                         }
                                                     }
                                                 />
+                                                {
+                                                    let id = chapter.id.clone();
+                                                    move || progress.with(|rows| chapter_score(rows, &id)).map(|score| view! {
+                                                        <span class="chapter-score" title=move || t("study.score_title")>
+                                                            {format!(" {}%", (score * 100.0).round())}
+                                                        </span>
+                                                    })
+                                                }
                                             </label>
                                             <span class="chapter-buttons">
                                                 <button
                                                     class="chapter-up"
                                                     title=move || t("study.move_up")
-                                                    prop:disabled=index == 0 || published
+                                                    prop:disabled=move || index == 0 || frozen()
                                                     on:click={
                                                         let study_id = study_for_actions.clone();
                                                         let id = chapter.id.clone();
@@ -221,7 +311,7 @@ pub(super) fn column(page: Page) -> impl IntoView {
                                                 <button
                                                     class="chapter-down"
                                                     title=move || t("study.move_down")
-                                                    prop:disabled=index + 1 == count || published
+                                                    prop:disabled=move || index + 1 == count || frozen()
                                                     on:click={
                                                         let study_id = study_for_actions.clone();
                                                         let id = chapter.id.clone();
@@ -232,8 +322,20 @@ pub(super) fn column(page: Page) -> impl IntoView {
                                                     }
                                                 >"↓"</button>
                                                 <button
+                                                    class="chapter-rename"
+                                                    title=move || t("study.rename_chapter")
+                                                    prop:disabled=frozen
+                                                    on:click={
+                                                        let id = chapter.id.clone();
+                                                        move |event| {
+                                                            event.stop_propagation();
+                                                            renaming.set(Some(id.clone()));
+                                                        }
+                                                    }
+                                                >{move || t("common.rename")}</button>
+                                                <button
                                                     class="chapter-duplicate"
-                                                    prop:disabled=published
+                                                    prop:disabled=frozen
                                                     on:click={
                                                         let study_id = study_for_actions.clone();
                                                         move |event| {
@@ -250,7 +352,7 @@ pub(super) fn column(page: Page) -> impl IntoView {
                                                 >{move || t("study.duplicate")}</button>
                                                 <button
                                                     class="chapter-delete"
-                                                    prop:disabled=published
+                                                    prop:disabled=frozen
                                                     on:click={
                                                         let study_id = study_for_actions.clone();
                                                         move |event| {
@@ -264,6 +366,8 @@ pub(super) fn column(page: Page) -> impl IntoView {
                                                             });
                                                         }
                                                     }
+                                                    title=move || t("study.delete_chapter")
+                                                    aria-label=move || t("study.delete_chapter")
                                                 >"✕"</button>
                                             </span>
                                         </li>
