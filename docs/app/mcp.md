@@ -110,7 +110,10 @@ curl -s -X POST http://127.0.0.1:8090/mcp \
 
 Without it the answer is `401` and nothing else. **Rotate** in Settings (or
 `POST /api/mcp/rotate`) issues a new token and invalidates the old one
-immediately. The listener binds loopback;
+immediately. The token and the scopes MCP may take without asking belong to this
+install, not to a database file: they are kept in `app-config.json` in the data
+directory (`RBC_DATA`), so opening a database someone else made cannot bring a
+token they know or grant a scope. The listener binds loopback;
 there is no `0.0.0.0` option, which is deliberate.
 
 A client address gets 240 requests a minute (all local clients share one

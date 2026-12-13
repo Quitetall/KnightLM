@@ -139,7 +139,7 @@ All optional.
 |---|---|
 | `RBC_ADDR` | server bind address; default `127.0.0.1:8090` |
 | `RBC_DB` | database file; default is the per-user path in the table above |
-| `RBC_DATA` | data directory for models, sounds and the managed KnightLM install |
+| `RBC_DATA` | data directory for models, sounds, the managed KnightLM install and `app-config.json` (the engines, the model URL, the MCP token and scopes, and the provider keys confirmed on this device: these never come from a database file) |
 | `RBC_STATIC` | frontend directory to serve |
 | `RBC_DEPTH` | default analysis depth, 15 |
 | `STOCKFISH_PATH` | engine to use. Unset: the Stockfish bundled with the desktop installers (`engine/stockfish`), then `stockfish` on `PATH` (desktop shell only); with none, analysis answers "No chess engine found" and the rest of the app works. A path saved in Settings or chosen from the File menu overrides all of these. |
