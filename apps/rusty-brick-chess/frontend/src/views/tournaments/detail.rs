@@ -135,7 +135,8 @@ pub(super) fn controls(page: Page) -> impl IntoView {
                         });
                         cap.set(String::new());
                         let lang = page.language.get_untracked();
-                        page.message.set(i18n::t(&lang, "tour.cap_saved").to_string());
+                        page.message
+                            .set(i18n::t(&lang, "tour.cap_saved").to_string());
                     }
                     Err(error) => page.message.set(error),
                 }
