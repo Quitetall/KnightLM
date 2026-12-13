@@ -37,6 +37,12 @@ impl std::fmt::Display for PgnError {
 }
 impl std::error::Error for PgnError {}
 
+/// Deeper variation nesting is refused while parsing: every later walk of the
+/// tree (drop, clone, export, validation) recurses once per level, and a
+/// crafted PGN could otherwise nest far enough to overflow the stack. Above
+/// the 41 levels a stored tree can hold, so it refuses nothing that imports.
+const MAX_PARSE_DEPTH: usize = 64;
+
 #[derive(Default)]
 struct Collector {
     tags: BTreeMap<String, String>,
@@ -61,7 +67,7 @@ impl Collector {
 impl Visitor for Collector {
     type Tags = ();
     type Movetext = ();
-    type Output = PgnGame;
+    type Output = Result<PgnGame, PgnError>;
 
     fn begin_tags(&mut self) -> ControlFlow<Self::Output, Self::Tags> {
         self.tags.clear();
@@ -138,6 +144,11 @@ impl Visitor for Collector {
         &mut self,
         _movetext: &mut Self::Movetext,
     ) -> ControlFlow<Self::Output, Skip> {
+        if self.stack.len() > MAX_PARSE_DEPTH {
+            return ControlFlow::Break(Err(PgnError(format!(
+                "variations nested more than {MAX_PARSE_DEPTH} levels deep"
+            ))));
+        }
         // Descend into the variation rather than skipping it.
         self.stack.push(Vec::new());
         ControlFlow::Continue(Skip(false))
@@ -168,11 +179,11 @@ impl Visitor for Collector {
         } else {
             self.stack.remove(0)
         };
-        PgnGame {
+        Ok(PgnGame {
             tags: std::mem::take(&mut self.tags),
             movetext,
             result: self.result.take(),
-        }
+        })
     }
 }
 
@@ -181,7 +192,7 @@ pub fn parse(input: &str) -> Result<PgnGame, PgnError> {
     let mut reader = Reader::new(input.as_bytes());
     let mut collector = Collector::default();
     match reader.read_game(&mut collector) {
-        Ok(Some(game)) => Ok(game),
+        Ok(Some(game)) => game,
         Ok(None) => Ok(PgnGame {
             tags: BTreeMap::new(),
             movetext: Vec::new(),
@@ -201,10 +212,10 @@ pub fn read_games(input: impl std::io::Read) -> impl Iterator<Item = Result<PgnG
     let mut reader = Reader::new(input);
     let mut collector = Collector::default();
     std::iter::from_fn(move || {
-        reader
-            .read_game(&mut collector)
-            .transpose()
-            .map(|game| game.map_err(|e| PgnError(format!("PGN parse error: {e}"))))
+        reader.read_game(&mut collector).transpose().map(|game| {
+            game.map_err(|e| PgnError(format!("PGN parse error: {e}")))
+                .flatten()
+        })
     })
 }
 
@@ -262,5 +273,65 @@ fn write_nodes(out: &mut String, nodes: &[PgnNode], start_ply: usize) {
             line_start = false;
         }
         need_space = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn nested(levels: usize) -> String {
+        format!("1. e4 {}{}", "(1. e4 ".repeat(levels), ")".repeat(levels))
+    }
+
+    fn depth(nodes: &[PgnNode]) -> usize {
+        nodes
+            .iter()
+            .flat_map(|node| &node.variations)
+            .map(|variation| 1 + depth(variation))
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// A server blocking thread has a 2 MiB stack; a tree nested this deep
+    /// would overflow it when walked or dropped.
+    fn on_small_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+        std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(work)
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    #[test]
+    fn variations_nested_past_the_limit_are_refused_not_a_crash() {
+        let deep = nested(200_000);
+        let (all, one) = on_small_stack(move || {
+            (
+                parse_all(deep.as_bytes()).map(drop).map_err(|e| e.0),
+                parse(&deep).map(drop).map_err(|e| e.0),
+            )
+        });
+        assert!(all.unwrap_err().contains("nested"));
+        assert!(one.unwrap_err().contains("nested"));
+    }
+
+    #[test]
+    fn nesting_up_to_the_limit_reads_whole() {
+        let game = parse(&nested(MAX_PARSE_DEPTH)).unwrap();
+        assert_eq!(depth(&game.movetext), MAX_PARSE_DEPTH);
+        assert!(parse(&nested(MAX_PARSE_DEPTH + 1)).is_err());
+    }
+
+    #[test]
+    fn the_game_after_a_refused_one_still_reads() {
+        let text = format!("{} *\n\n1. d4 d5 *\n", nested(MAX_PARSE_DEPTH + 1));
+        let games: Vec<_> = read_games(text.as_bytes()).collect();
+        assert_eq!(games.len(), 2);
+        assert!(games[0].is_err());
+        let next = games[1].as_ref().unwrap();
+        assert_eq!(next.movetext.len(), 2);
+        assert_eq!(next.movetext[0].san, "d4");
     }
 }

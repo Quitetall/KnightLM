@@ -617,3 +617,37 @@ pub(crate) fn validate_tree(
     }
     Ok((sans, ucis))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pgn_nested_past_the_parser_limit_is_refused_on_a_server_sized_stack() {
+        let refusals = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(|| {
+                let deep = format!(
+                    "1. e4 {}{} *",
+                    "(1. e4 ".repeat(200_000),
+                    ")".repeat(200_000)
+                );
+                let db = Db::open_memory().unwrap();
+                let id = db.import_pgn("1. e4 e5 *", None).unwrap()[0];
+                let refused = |error: anyhow::Error| error.downcast::<Refusal>().unwrap();
+                (
+                    refused(db.import_pgn(&deep, None).unwrap_err()),
+                    refused(db.update_pgn_tree(id, &deep).unwrap_err()),
+                )
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        for refusal in [refusals.0, refusals.1] {
+            assert!(
+                matches!(&refusal, Refusal::Invalid(why) if why.contains("nested")),
+                "{refusal:?}"
+            );
+        }
+    }
+}
