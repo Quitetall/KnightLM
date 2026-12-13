@@ -968,7 +968,9 @@ impl Db {
 
     /// Record a reader's progress. A published study takes progress too: it is
     /// the reader's state, not the study's content. A `None` keeps what is
-    /// stored, so ticking a chapter does not wipe its practice results.
+    /// stored, so ticking a chapter does not wipe its practice results, and a
+    /// tick alone keeps `last_seen`, which readers use to find the board
+    /// practised last.
     #[allow(clippy::too_many_arguments)]
     pub fn set_study_progress(
         &self,
@@ -996,7 +998,8 @@ impl Db {
                        score = COALESCE(?7, score),
                        hints = COALESCE(?8, hints),
                        mastery = COALESCE(?9, mastery),
-                       last_seen = excluded.last_seen"
+                       last_seen = CASE WHEN COALESCE(?6, ?7, ?8, ?9) IS NULL
+                                   THEN last_seen ELSE excluded.last_seen END"
                 ),
                 params![
                     study_id, chapter_id, board_id, user, completed, attempts, score, hints,

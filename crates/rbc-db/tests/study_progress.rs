@@ -223,6 +223,43 @@ fn a_practice_run_records_attempts_hints_and_the_first_try_score() {
 }
 
 #[test]
+fn ticking_a_chapter_keeps_which_board_was_practised_last() {
+    let db = Db::open_memory().expect("db");
+    let (study, one, _) = study_with_two_chapters(&db);
+    let first = db.chapters(&study).expect("chapters")[0]
+        .primary_board_id
+        .clone();
+    let second = db
+        .add_board_to_chapter(&study, &one, "Line", START, "{}")
+        .expect("board")
+        .id;
+
+    db.record_practice(&study, &run(&one, &first, 4, 2, 0))
+        .expect("first run");
+    db.record_practice(&study, &run(&one, &second, 4, 0, 0))
+        .expect("second run");
+    let practised = |db: &Db, board: &str| {
+        db.study_progress(&study, "you")
+            .expect("rows")
+            .into_iter()
+            .find(|row| row.board_id == board)
+            .expect("row")
+            .last_seen
+    };
+    let before = practised(&db, &first);
+    // `last_seen` counts seconds: wait one out so a rewrite would show.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    for completed in [false, true] {
+        db.set_study_progress(
+            &study, &one, &first, "you", completed, None, None, None, None,
+        )
+        .expect("ticked");
+    }
+    assert_eq!(practised(&db, &first), before);
+    assert!(practised(&db, &second) >= practised(&db, &first));
+}
+
+#[test]
 fn a_practice_run_that_cannot_be_is_refused() {
     let db = Db::open_memory().expect("db");
     let (study, one, _) = study_with_two_chapters(&db);
