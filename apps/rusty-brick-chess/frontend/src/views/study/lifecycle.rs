@@ -17,16 +17,20 @@ enum Origin {
     Copied { study: String },
 }
 
+/// A copy keeps its source's metadata and adds `copied_from` on top, so a copy
+/// of a branched draft carries both keys: the copy is the nearer parent.
 fn origin(metadata_json: &str) -> Option<Origin> {
     let metadata: Value = serde_json::from_str(metadata_json).ok()?;
-    if let Some(from) = metadata.get("branched_from") {
-        return Some(Origin::Branched {
-            study: from.get("study_id")?.as_str()?.to_owned(),
-            version: from.get("version")?.as_i64()?,
+    if let Some(study) = metadata.get("copied_from") {
+        return Some(Origin::Copied {
+            study: study.as_str()?.to_owned(),
         });
     }
-    let study = metadata.get("copied_from")?.as_str()?.to_owned();
-    Some(Origin::Copied { study })
+    let from = metadata.get("branched_from")?;
+    Some(Origin::Branched {
+        study: from.get("study_id")?.as_str()?.to_owned(),
+        version: from.get("version")?.as_i64()?,
+    })
 }
 
 /// A file name for the study's title: letters, digits, spaces, dashes and
@@ -290,6 +294,12 @@ mod tests {
         assert_eq!(
             origin(r#"{"copied_from":"b","copied_version":1}"#),
             Some(Origin::Copied { study: "b".into() })
+        );
+        assert_eq!(
+            origin(
+                r#"{"branched_from":{"study_id":"a","version":2},"copied_from":"c","copied_version":1}"#
+            ),
+            Some(Origin::Copied { study: "c".into() })
         );
         assert_eq!(origin("{}"), None);
         assert_eq!(origin("not json"), None);
