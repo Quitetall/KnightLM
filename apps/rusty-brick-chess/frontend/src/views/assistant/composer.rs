@@ -773,8 +773,15 @@ mod tests {
             turn("user", "only the Najdorf"),
             turn("assistant", "the Najdorf it is"),
         ];
-        assert_eq!(last_question(&steered).as_deref(), Some("steer the board list"));
-        let plain = [turn("user", "hello"), turn("assistant", "hi"), turn("user", "again")];
+        assert_eq!(
+            last_question(&steered).as_deref(),
+            Some("steer the board list")
+        );
+        let plain = [
+            turn("user", "hello"),
+            turn("assistant", "hi"),
+            turn("user", "again"),
+        ];
         assert_eq!(last_question(&plain).as_deref(), Some("again"));
         assert_eq!(last_question(&[turn("assistant", "hi")]), None);
     }

@@ -468,6 +468,8 @@ pub fn result_keys(payload: &MatchView) -> Option<(&'static str, &'static str)> 
         "max plies" => "play.by_move_limit",
         "threefold repetition" => "play.by_threefold",
         "fivefold repetition" => "play.by_fivefold",
+        "illegal move" => "tour.by_illegal_move",
+        "provider failure" => "tour.by_provider_failure",
         _ => "play.game_over",
     };
     Some((head, why))

@@ -279,7 +279,10 @@ mod tests {
     #[test]
     fn a_message_given_back_follows_what_the_person_typed_since() {
         assert_eq!(with_given_back("", "only the Najdorf"), "only the Najdorf");
-        assert_eq!(with_given_back("  \n", "only the Najdorf"), "only the Najdorf");
+        assert_eq!(
+            with_given_back("  \n", "only the Najdorf"),
+            "only the Najdorf"
+        );
         assert_eq!(
             with_given_back("and the Dragon?\n", "only the Najdorf"),
             "and the Dragon?\n\nonly the Najdorf"

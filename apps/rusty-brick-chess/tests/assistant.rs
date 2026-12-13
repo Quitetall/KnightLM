@@ -486,7 +486,13 @@ async fn steer_a_held_turn(
     let (status, answer) = call(&state, "POST", &steer_path, Some(json!({"message": steer}))).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
     if stop {
-        let cancelled = ok(&state, "POST", &format!("/api/ai/sessions/{id}/cancel"), json!({})).await;
+        let cancelled = ok(
+            &state,
+            "POST",
+            &format!("/api/ai/sessions/{id}/cancel"),
+            json!({}),
+        )
+        .await;
         assert_eq!(cancelled["cancelled"], true, "{cancelled}");
     }
     release.notify_one();
@@ -564,8 +570,12 @@ async fn a_message_the_turn_never_read_is_handed_back() {
 /// not as a question to send: Stop must not start another turn.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stopped_turn_gives_back_its_unread_message_unsent() {
-    let (state, id, fake, sent) =
-        steer_a_held_turn(&["tool:no_such_tool", "never asked"], "only the Najdorf", true).await;
+    let (state, id, fake, sent) = steer_a_held_turn(
+        &["tool:no_such_tool", "never asked"],
+        "only the Najdorf",
+        true,
+    )
+    .await;
 
     assert!(sent.get("unread").is_none(), "{sent}");
     assert_eq!(sent["unsent"], json!(["only the Najdorf"]));
