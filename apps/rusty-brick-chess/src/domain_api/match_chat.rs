@@ -70,10 +70,13 @@ pub(super) async fn registered_seat(
         .ok_or_else(|| ApiError::BadRequest("the seat's provider is not registered".into()))?;
     let key = match row.key_ref.clone() {
         // A keyring lookup can wait for a person to unlock it.
-        Some(reference) => blocking(move || crate::providers::resolve_secret(&reference))
-            .await?
-            .map_err(ApiError::BadRequest)?
-            .map(|(value, _)| value),
+        Some(reference) => {
+            let (data_dir, base) = (state.data_dir.clone(), row.base_url.clone());
+            blocking(move || crate::providers::provider_key(&data_dir, &reference, &base))
+                .await?
+                .map_err(|refused| ApiError::BadRequest(refused.message))?
+                .map(|(value, _)| value)
+        }
         None => None,
     };
     let base = row.base_url.trim().trim_end_matches('/');

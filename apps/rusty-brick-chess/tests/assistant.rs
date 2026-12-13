@@ -389,6 +389,43 @@ async fn a_registered_provider_answers_with_its_key_and_the_key_is_not_stored() 
     assert_eq!(status, StatusCode::BAD_REQUEST, "an unknown provider");
 }
 
+/// A provider row a database file brings was never saved in this install: its
+/// key is not sent until the person saves the provider here.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_provider_row_from_a_database_file_sends_no_key_until_saved_here() {
+    unsafe { std::env::set_var(KEY_NAME, KEY_VALUE) };
+    let (base, fake) = serve_fake().await;
+    let state = state();
+    let row = state
+        .db
+        .add_provider("From a file", "openai_compatible", &base, Some(KEY_NAME))
+        .unwrap();
+    let reference = format!("provider:{}", row.id);
+    let id = new_session(&state).await;
+    let send = format!("/api/ai/sessions/{id}/send");
+    let body = json!({"message": "hello", "provider": reference, "model": "fake-model"});
+    let (status, refused) = call(&state, "POST", &send, Some(body.clone())).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(refused.to_string().contains("save it"), "{refused}");
+    assert!(fake.lock().unwrap().seen.is_empty(), "the file's row reached its server");
+
+    ok(
+        &state,
+        "PUT",
+        &format!("/api/providers/{}", row.id),
+        json!({"key_ref": KEY_NAME}),
+    )
+    .await;
+    let sent = ok(&state, "POST", &send, body).await;
+    assert_eq!(sent["reply"], "ok", "{sent}");
+    let fake = fake.lock().unwrap();
+    let (_, authorization) = fake.seen.last().unwrap();
+    assert_eq!(
+        authorization.as_deref(),
+        Some(format!("Bearer {KEY_VALUE}").as_str())
+    );
+}
+
 /// Archiving hides a conversation; the archived list shows it and restoring
 /// brings it back with its turns. Nothing is deleted.
 #[tokio::test]

@@ -267,6 +267,59 @@ pub fn validate_key_ref(reference: &str) -> Result<(), String> {
     }
 }
 
+/// The keyring service this app stores its own secrets under.
+const KEYRING_SERVICE: &str = "rusty-brick-chess";
+
+/// A provider's key reference: [`validate_key_ref`]'s shape, naming only a
+/// secret meant for a model provider: an environment variable `RBC_*` or
+/// `*_API_KEY`, or this app's own keyring entry. A provider row sends its key
+/// to whatever server it names, so it must not reach the person's other
+/// secrets (`GITHUB_TOKEN`, another app's keyring entry).
+pub fn validate_provider_key_ref(reference: &str) -> Result<(), String> {
+    validate_key_ref(reference)?;
+    let reference = reference.trim();
+    let allowed = match reference.strip_prefix("keyring:") {
+        Some(rest) => rest
+            .split_once('/')
+            .is_some_and(|(service, _)| service == KEYRING_SERVICE),
+        None => {
+            reference.is_empty() || reference.starts_with("RBC_") || reference.ends_with("_API_KEY")
+        }
+    };
+    if allowed {
+        Ok(())
+    } else {
+        Err(format!(
+            "a provider's key reference is an environment variable named RBC_... or ..._API_KEY, \
+             or keyring:{KEYRING_SERVICE}/<account>"
+        ))
+    }
+}
+
+/// The key a provider sends to `base_url`. It is looked up only when the
+/// reference is one a provider may name and the person saved it for that
+/// origin in this install: a row from a database file, or one whose address
+/// changed since, sends nothing until the person saves it again.
+/// Blocking: a keyring lookup waits for its answer.
+pub fn provider_key(
+    data_dir: &std::path::Path,
+    key_ref: &str,
+    base_url: &str,
+) -> Result<Option<(String, SecretSource)>, ProbeError> {
+    let unusable = |message| ProbeError::new(probe_code::KEY_UNUSABLE, message);
+    validate_provider_key_ref(key_ref).map_err(unusable)?;
+    let confirmed = crate::app_config::load(data_dir)
+        .is_ok_and(|config| config.trusts(key_ref.trim(), &origin(base_url)));
+    if !confirmed {
+        return Err(ProbeError::new(
+            probe_code::KEY_UNCONFIRMED,
+            "this key reference was not saved for this address on this device: \
+             edit the provider and save it",
+        ));
+    }
+    resolve_secret(key_ref).map_err(unusable)
+}
+
 /// Why a connection test failed. The code is stable; the message is for people.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct ProbeError {
@@ -287,6 +340,7 @@ impl ProbeError {
 pub mod probe_code {
     pub const INVALID_URL: &str = "invalid_url";
     pub const KEY_UNUSABLE: &str = "key_unusable";
+    pub const KEY_UNCONFIRMED: &str = "key_unconfirmed";
     pub const KEY_UNRESOLVED: &str = "key_unresolved";
     pub const TIMEOUT: &str = "timeout";
     pub const UNREACHABLE: &str = "unreachable";
@@ -310,6 +364,7 @@ pub struct Probed {
 /// Blocking: call it from `spawn_blocking`. `key_ref` is resolved here and the
 /// value goes only into the request header.
 pub fn probe_endpoint_models(
+    data_dir: &std::path::Path,
     base_url: &str,
     key_ref: Option<&str>,
     wanted_model: Option<&str>,
@@ -321,20 +376,15 @@ pub fn probe_endpoint_models(
         ));
     }
     let key = match key_ref.map(str::trim).filter(|r| !r.is_empty()) {
-        Some(reference) => {
-            validate_key_ref(reference)
-                .map_err(|message| ProbeError::new(probe_code::KEY_UNUSABLE, message))?;
-            match resolve_secret(reference) {
-                Ok(Some((value, _))) => Some(value),
-                Ok(None) => {
-                    return Err(ProbeError::new(
-                        probe_code::KEY_UNRESOLVED,
-                        "the key reference names nothing set on this machine",
-                    ));
-                }
-                Err(message) => return Err(ProbeError::new(probe_code::KEY_UNUSABLE, message)),
+        Some(reference) => match provider_key(data_dir, reference, base_url)? {
+            Some((value, _)) => Some(value),
+            None => {
+                return Err(ProbeError::new(
+                    probe_code::KEY_UNRESOLVED,
+                    "the key reference names nothing set on this machine",
+                ));
             }
-        }
+        },
         None => None,
     };
     let agent: ureq::Agent = crate::net::config(std::time::Duration::from_secs(4))
@@ -521,6 +571,57 @@ mod tests {
                 "the refusal repeats the input: {error}"
             );
         }
+    }
+
+    #[test]
+    fn a_provider_names_only_a_secret_meant_for_a_provider() {
+        for good in [
+            "OPENAI_API_KEY",
+            "RBC_TEST_PROVIDER_KEY",
+            "keyring:rusty-brick-chess/openai",
+            "",
+        ] {
+            assert!(validate_provider_key_ref(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "GITHUB_TOKEN",
+            "AWS_SECRET_ACCESS_KEY",
+            "HOME",
+            "keyring:other-app/me",
+            "sk-abcdef0123456789",
+        ] {
+            assert!(validate_provider_key_ref(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_key_is_looked_up_only_for_the_origin_it_was_saved_for() {
+        let dir = tempfile::tempdir().unwrap();
+        // SAFETY: a name no other test reads.
+        unsafe { std::env::set_var("RBC_TEST_TRUSTED_KEY", "trusted-value") };
+        let unconfirmed = provider_key(dir.path(), "RBC_TEST_TRUSTED_KEY", "https://a.example/v1")
+            .expect_err("not saved here");
+        assert_eq!(unconfirmed.code, probe_code::KEY_UNCONFIRMED);
+        crate::app_config::update(dir.path(), |config| {
+            config.trust("RBC_TEST_TRUSTED_KEY", &origin("https://A.example/v1/"))
+        })
+        .unwrap();
+        let (value, _) = provider_key(dir.path(), "RBC_TEST_TRUSTED_KEY", "https://a.example/other")
+            .unwrap()
+            .unwrap();
+        assert_eq!(value, "trusted-value");
+        for elsewhere in [
+            "https://b.example/v1",
+            "http://a.example/v1",
+            "https://a.example:8443/v1",
+            "https://a.example@b.example/v1",
+        ] {
+            let refused = provider_key(dir.path(), "RBC_TEST_TRUSTED_KEY", elsewhere)
+                .expect_err(elsewhere);
+            assert_eq!(refused.code, probe_code::KEY_UNCONFIRMED, "{elsewhere}");
+        }
+        let unusable = provider_key(dir.path(), "HOME", "https://a.example/v1").expect_err("HOME");
+        assert_eq!(unusable.code, probe_code::KEY_UNUSABLE);
     }
 
     #[test]
