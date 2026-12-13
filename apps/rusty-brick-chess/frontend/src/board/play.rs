@@ -87,6 +87,15 @@ pub(super) fn candidates(w: &Widget, from: usize, to: usize) -> Vec<String> {
         .collect()
 }
 
+/// Whether pressing `to` plays the picked-up piece there rather than picking
+/// up what stands on `to`. Only a Chess960 king pressed onto its own rook
+/// moves onto a piece of its own colour: that press is the castling move.
+pub(super) fn press_plays_selection(w: &Widget, to: usize) -> bool {
+    w.selection()
+        .and_then(name_to_index)
+        .is_some_and(|from| from != to && !candidates(w, from, to).is_empty())
+}
+
 /// The squares a UCI move goes from and to. `None` for a drop (`P@e4`), which
 /// has no square it comes from, and for anything that is not a move.
 pub fn uci_squares(uci: &str) -> Option<(&str, &str)> {
@@ -235,7 +244,9 @@ pub(super) fn display_xy(square: &str, orientation: Orientation) -> Option<(f64,
 
 #[cfg(test)]
 mod tests {
-    use super::{SoundEvent, game_over, premove_uci, sound_for, uci_squares};
+    use super::{
+        SoundEvent, game_over, premove_uci, press_plays_selection, sound_for, uci_squares,
+    };
 
     #[test]
     fn a_board_sounds_an_end_without_taking_a_side() {
@@ -264,6 +275,32 @@ mod tests {
         assert_eq!(play("h1h2"), None);
         let (result, _) = play("a3b3").expect("150 moves without a capture or a pawn move");
         assert_eq!(result, "1/2-1/2");
+    }
+
+    #[test]
+    fn a_chess960_king_pressed_onto_its_rook_castles_instead_of_picking_it_up() {
+        let mut w = brick_chess::Widget::new();
+        w.apply(brick_chess::Command::LoadPgn {
+            pgn: "[Variant \"chess960\"]\n[SetUp \"1\"]\n[FEN \"bbrqnnkr/pppppppp/8/8/8/8/PPPPPPPP/BBRQNNKR w KQkq - 0 1\"]\n\n1. Ng3 Ng6 *".into(),
+        });
+        let at = |square: &str| name_to_index(square).unwrap();
+        w.apply(brick_chess::Command::Select {
+            square: "g1".into(),
+        });
+        assert!(press_plays_selection(&w, at("h1")), "g1h1 castles");
+        // Another of your own pieces is picked up, as in standard chess.
+        assert!(!press_plays_selection(&w, at("g2")));
+        assert!(!press_plays_selection(&w, at("g1")));
+
+        let mut standard = brick_chess::Widget::new();
+        standard.apply(brick_chess::Command::Select {
+            square: "g1".into(),
+        });
+        assert!(
+            !press_plays_selection(&standard, at("h1")),
+            "a knight does not take its rook"
+        );
+        assert!(!press_plays_selection(&standard, at("e1")));
     }
 
     #[test]

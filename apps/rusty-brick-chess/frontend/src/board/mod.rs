@@ -502,6 +502,11 @@ pub fn Board(
         if ev.button() != 0 {
             return;
         }
+        // A picked-up Chess960 king pressed onto its own rook castles: the
+        // release plays it, so the press does not pick the rook up instead.
+        if !premoving() && widget.with(|w| press_plays_selection(w, idx)) {
+            return;
+        }
         let sc = widget.with(|w| w.scene());
         let turn = widget.with(turn_color);
         if let Some(p) = sc.board[idx]
