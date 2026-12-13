@@ -74,6 +74,31 @@ GET    /api/sounds/custom/{name}   uploaded sound file
 POST   /api/sounds/custom/{name}   {"data":"data:audio/ogg;base64,..."}
 ```
 
+Studies, the Assistant and tournaments (a selection; `src/lib.rs` has the router):
+
+```bash
+GET    /api/studies | POST /api/studies
+PUT    /api/studies/{id} | DELETE /api/studies/{id}   delete refuses a locked study
+POST   /api/studies/{id}/publish   {"expected_version":N}   the study's current_version; freezes v1, v2, ...
+POST   /api/studies/{id}/reopen    a published, unlocked study becomes a draft again
+POST   /api/studies/{id}/lock      {"locked":true|false}
+POST   /api/studies/{id}/copy
+POST   /api/studies/{id}/branch    {"version":1}   a new draft from a version (latest when absent)
+GET    /api/studies/{id}/versions
+GET    /api/studies/{id}/bundle    .rbcstudy JSON | POST /api/studies/import
+GET    /api/studies/{id}/pgn       every chapter board as one game
+POST   /api/studies/import-pgn     {"pgn":"...","title":"..."}
+POST   /api/studies/{id}/practice  a finished practice run, kept with the chapter's progress
+GET    /api/ai/sessions?archived=true | POST /api/ai/sessions/{id}/restore
+PUT    /api/ai/sessions/{id}/budget {"tokens":50000|null}   the conversation's token ceiling
+POST   /api/ai/sessions/{id}/steer  {"message":"..."}   more for the running turn (409 when none runs)
+GET    /api/ai/audit?limit=50       approval history, newest first
+POST   /api/ai/tournaments | GET /api/ai/tournaments/{id} | GET /api/ai/tournaments/{id}/pgn
+POST   /api/ai/tournaments/{id}/resume|pause|step   Run, Pause, Step
+PUT    /api/ai/tournaments/{id}/budget {"max_tokens":200000|null}
+GET    /api/ai/ratings | POST /api/ai/ratings/rebuild | GET /api/ai/metrics
+```
+
 Settings are stored in SQLite and override the environment. Analyze, MultiPV,
 the game report and the eval graph all use the saved depth; engine Threads,
 Hash and SyzygyPath are applied when the engine is spawned. The online Lichess
@@ -89,7 +114,9 @@ and accuracy.
 `frontend/` is a Leptos CSR app (`rbc-frontend`) with the En Croissant shell:
 
 - five destinations: Home, Play, Train (Puzzles, Openings, Study, Practice), Workbench
-  (Game review, Analysis, Database, Engines, Tournaments, Assistant, Compare, Stats) and Settings
+  (Game review, Analysis, Database, Engines, Tournaments, Assistant, Compare, Stats) and Settings.
+  Engines is a short page that leads to the engine list in Settings, Practice's Engine match and
+  Play.
 - **Database**: PGN import, search, game table; click a game to analyze it
 - **Analysis**: BrickChess board + move list + engine panel (eval, best move,
   PV, nodes) via `POST /api/analyze`; **Lines** shows 3 MultiPV lines;
@@ -265,9 +292,9 @@ and accuracy.
   piece sets, and **upload a custom SVG set** (twelve files named `K.svg` …
   `p.svg`, or `wK.svg`/`bK.svg`). Custom sets are stored under
   `data_dir/pieces` and served read-only.
-- **Language**: English and Spanish for the navigation, Database, Analysis,
-  Practice, Openings, Puzzles and Settings controls, dialogs, placeholders and
-  the board's own labels, plus transient status messages (including counts and
+- **Language**: English and Spanish for the navigation, Home, Play, Database,
+  Analysis, Game review, Practice, Openings, Puzzles, Tournaments, Assistant and
+  Settings controls, dialogs, placeholders and the board's own labels, plus transient status messages (including counts and
   names), switchable in Settings and persisted. Server error text is shown
   verbatim. The board exposes an accessible group
   with a label per square ("e4, white pawn"), a skip link, aria labels on
