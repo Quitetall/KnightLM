@@ -3,10 +3,45 @@
 use super::*;
 
 pub use rbc_wire::Board;
-use rbc_wire::{CopyBoard, CreateBoard, CreateWorkspace, ReparentBoard, UpdateBoard, Workspace};
+use rbc_wire::{
+    BoardRevision, CopyBoard, CopyRevision, CreateBoard, CreateWorkspace, RenameWorkspace,
+    ReparentBoard, UpdateBoard, Workspace,
+};
 
+/// The open workspaces.
 pub async fn list_workspaces() -> Result<Vec<Workspace>, String> {
     get("/api/workspaces").json().await
+}
+
+/// Closed workspaces that still hold boards, most recently closed first.
+pub async fn archived_workspaces() -> Result<Vec<Workspace>, String> {
+    get("/api/workspaces?archived=true").json().await
+}
+
+pub async fn get_workspace(id: &str) -> Result<Workspace, String> {
+    get(&format!("/api/workspaces/{id}")).json().await
+}
+
+pub async fn rename_workspace(id: &str, title: &str) -> Result<Workspace, String> {
+    let body = RenameWorkspace {
+        title: title.into(),
+    };
+    post(&format!("/api/workspaces/{id}/rename"), &body)
+        .json()
+        .await
+}
+
+/// Close a workspace; its boards stay.
+pub async fn archive_workspace(id: &str) -> Result<Workspace, String> {
+    post_empty(&format!("/api/workspaces/{id}/archive"))
+        .json()
+        .await
+}
+
+pub async fn restore_workspace(id: &str) -> Result<Workspace, String> {
+    post_empty(&format!("/api/workspaces/{id}/restore"))
+        .json()
+        .await
 }
 
 pub async fn create_workspace(title: &str, kind: &str) -> Result<Workspace, String> {
@@ -87,4 +122,22 @@ pub async fn reparent_board(
 pub async fn lock_board(id: &str, locked: bool) -> Result<Board, String> {
     let path = if locked { "lock" } else { "unlock" };
     post_empty(&format!("/api/boards/{id}/{path}")).json().await
+}
+
+/// Who changed a board and when, newest first.
+pub async fn board_revisions(id: &str) -> Result<Vec<BoardRevision>, String> {
+    get(&format!("/api/boards/{id}/revisions")).json().await
+}
+
+/// A new board beside board `id` holding its revision `revision`.
+pub async fn copy_board_revision(id: &str, revision: i64, title: &str) -> Result<Board, String> {
+    let body = CopyRevision {
+        title: title.into(),
+    };
+    post(
+        &format!("/api/boards/{id}/revisions/{revision}/copy"),
+        &body,
+    )
+    .json()
+    .await
 }

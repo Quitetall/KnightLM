@@ -179,7 +179,7 @@ pub fn workspaces_bar(state: AppState) -> impl IntoView {
                                 <button
                                     class="ws-icon"
                                     title=move || tr("ws.move_left")
-                                    aria-label="Move workspace left"
+                                    aria-label=move || tr("ws.move_left_label")
                                     on:click=move |_| move_workspace(key, -1)
                                 >
                                     "‹"
@@ -187,7 +187,7 @@ pub fn workspaces_bar(state: AppState) -> impl IntoView {
                                 <button
                                     class="ws-icon"
                                     title=move || tr("ws.move_right")
-                                    aria-label="Move workspace right"
+                                    aria-label=move || tr("ws.move_right_label")
                                     on:click=move |_| move_workspace(key, 1)
                                 >
                                     "›"

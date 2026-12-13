@@ -252,6 +252,8 @@ pub struct BoardRef {
     pub mutability: String,
     #[serde(default = "default_draft")]
     pub lifecycle: String,
+    #[serde(default = "default_variant")]
+    pub variant: String,
 }
 
 impl BoardRef {
@@ -285,6 +287,64 @@ impl BoardRef {
             &self.start_fen
         }
     }
+
+    /// The board's line as a PGN the analysis board reads.
+    pub fn pgn(&self) -> String {
+        line_pgn(self.start(), &self.moves(), &self.variant)
+    }
+}
+
+/// `content_json` with its moves replaced by `moves`; whatever else it holds
+/// (shapes, annotations, notes, keys a newer build wrote) is kept.
+pub fn with_moves(content_json: &str, moves: &[String]) -> String {
+    let mut content = serde_json::from_str::<serde_json::Value>(content_json)
+        .ok()
+        .filter(serde_json::Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({}));
+    content["moves"] = serde_json::json!(moves);
+    content.to_string()
+}
+
+/// Whether two move lists are one line, however each marks check and mate:
+/// the board writes "Qh5+" where a stored line may say "Qh5".
+pub fn same_moves(a: &[String], b: &[String]) -> bool {
+    let bare = |san: &String| san.trim_end_matches(['+', '#']).to_owned();
+    a.len() == b.len() && a.iter().map(bare).eq(b.iter().map(bare))
+}
+
+/// A title for a line kept as a board: its first moves ("1. e4 e5 2. Nf3"),
+/// or None for a line with no moves.
+pub fn line_title(start_fen: &str, moves: &[String]) -> Option<String> {
+    const SHOWN: usize = 6;
+    if moves.is_empty() {
+        return None;
+    }
+    let mut title = String::new();
+    for (ply, san) in moves.iter().take(SHOWN).enumerate() {
+        let (number, white) = crate::review::numbered(ply, start_fen);
+        if !title.is_empty() {
+            title.push(' ');
+        }
+        if white {
+            title.push_str(&format!("{number}. "));
+        } else if ply == 0 {
+            title.push_str(&format!("{number}… "));
+        }
+        title.push_str(san);
+    }
+    if moves.len() > SHOWN {
+        title.push('…');
+    }
+    Some(title)
+}
+
+/// The value of tag `name` in a PGN's header, if it has one.
+pub fn pgn_tag<'a>(pgn: &'a str, name: &str) -> Option<&'a str> {
+    let open = format!("[{name} \"");
+    pgn.lines()
+        .map(str::trim)
+        .take_while(|line| line.starts_with('['))
+        .find_map(|line| line.strip_prefix(open.as_str())?.strip_suffix("\"]"))
 }
 
 impl Workspace {
@@ -303,14 +363,29 @@ impl Workspace {
             moves: Vec::new(),
             boards: Vec::new(),
             active_board: 0,
+            board_line: false,
             server_id: None,
             session_id: None,
         }
     }
 
+    /// Whether the tab holds moves nothing stores: an analysis line that is
+    /// neither a Library game nor the open board's own line.
+    pub fn unsaved_line(&self) -> bool {
+        self.kind == WorkspaceKind::Analysis
+            && self.game_id.is_none()
+            && !self.board_line
+            && !self.moves.is_empty()
+    }
+
     /// The board this workspace is looking at, if it has any.
     pub fn active_board_ref(&self) -> Option<&BoardRef> {
         self.boards.get(self.active_board)
+    }
+
+    /// The board whose line is on screen, if the tab is on one.
+    pub fn open_board(&self) -> Option<&BoardRef> {
+        self.active_board_ref().filter(|_| self.board_line)
     }
 
     /// The server id, created on first use.
@@ -329,6 +404,7 @@ impl Workspace {
     pub fn show_game(&mut self, id: i64, database: Option<String>) {
         self.game_id = Some(id);
         self.game_database = database;
+        self.board_line = false;
     }
 
     /// Lets go of the game: its id names another game, or none, in another file.
@@ -415,6 +491,10 @@ pub struct Workspace {
     pub boards: Vec<BoardRef>,
     #[serde(default)]
     pub active_board: usize,
+    /// The line on screen is the active board's own, so a move is written to
+    /// it. A session from before boards held lines has none.
+    #[serde(default)]
+    pub board_line: bool,
     #[serde(default)]
     pub server_id: Option<String>,
     /// The assistant conversation a pinned tab shows, if this tab is pinned.
@@ -1150,5 +1230,49 @@ mod tests {
         // Mated: the side to move has lost.
         assert_eq!(eval_bar(Some(0), Some(0), false), Some((100.0, "#".into())));
         assert_eq!(eval_bar(None, None, true), None);
+    }
+
+    #[test]
+    fn a_line_written_to_a_board_keeps_the_rest_of_its_content() {
+        let content = r#"{"moves":["d4"],"notes_md":"Prep","ply_shapes":{"0":[]},"future":1}"#;
+        let written: serde_json::Value =
+            serde_json::from_str(&with_moves(content, &["e4".into(), "e5".into()])).unwrap();
+        assert_eq!(written["moves"], serde_json::json!(["e4", "e5"]));
+        assert_eq!(written["notes_md"], "Prep");
+        assert_eq!(written["future"], 1);
+        let fresh: serde_json::Value =
+            serde_json::from_str(&with_moves("", &["e4".into()])).unwrap();
+        assert_eq!(fresh, serde_json::json!({"moves": ["e4"]}));
+    }
+
+    #[test]
+    fn a_line_is_the_same_however_it_marks_check() {
+        let line = |moves: &[&str]| moves.iter().map(|m| m.to_string()).collect::<Vec<_>>();
+        assert!(same_moves(&line(&["e4", "Qh5+"]), &line(&["e4", "Qh5"])));
+        assert!(!same_moves(&line(&["e4"]), &line(&["e4", "e5"])));
+        assert!(!same_moves(&line(&["e4", "Qh5"]), &line(&["e4", "Qh4"])));
+    }
+
+    #[test]
+    fn a_kept_line_is_titled_by_its_first_moves() {
+        let moves: Vec<String> = ["e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Ba4"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(
+            line_title(START_FEN, &moves).as_deref(),
+            Some("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6…")
+        );
+        let black = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
+        assert_eq!(line_title(black, &["e5".into()]).as_deref(), Some("1… e5"));
+        assert_eq!(line_title(START_FEN, &[]), None);
+    }
+
+    #[test]
+    fn a_pgn_tag_is_read_from_the_header_only() {
+        let fen = "8/8/8/8/8/2k5/5R2/7K w - - 0 1";
+        let pgn = line_pgn(fen, &["Rf8".into()], "chess960");
+        assert_eq!(pgn_tag(&pgn, "FEN"), Some(fen));
+        assert_eq!(pgn_tag(&pgn, "Variant"), Some("chess960"));
+        assert_eq!(pgn_tag("1. e4 [FEN \"x\"] *", "FEN"), None);
     }
 }

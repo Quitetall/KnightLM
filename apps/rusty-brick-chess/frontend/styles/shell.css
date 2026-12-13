@@ -114,6 +114,37 @@ kbd {
 .boards .board-action:hover:not(:disabled), .boards .board-move-target:hover { background: var(--raised); color: var(--ink); }
 .boards .board-action:disabled { color: var(--muted); opacity: .55; cursor: default; }
 .boards .board-move-target { border-color: var(--line); background: var(--sunk); }
+/* The open board's note for the move on screen, and its notes. */
+.board-notes {
+  margin: -.2rem 0 .55rem; padding: .4rem .6rem; font-size: .82rem; color: var(--ink-2);
+  background: var(--sunk); border: 1px solid var(--line); border-radius: var(--radius-s);
+}
+.board-notes p { margin: 0; white-space: pre-wrap; }
+.board-notes p + p { margin-top: .3rem; }
+.board-note-ply { color: var(--ink); }
+.board-history {
+  margin: -.2rem 0 .55rem; padding: .35rem .6rem; font-size: .8rem; color: var(--ink-2);
+  border: 1px solid var(--line); border-radius: var(--radius-s); max-height: 12rem; overflow-y: auto;
+}
+.board-history ul { list-style: none; margin: 0; padding: 0; }
+.board-revision { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .15rem 0; }
+.board-revision .board-action {
+  font: inherit; font-size: .76rem; padding: .15rem .5rem; border-radius: var(--radius-s); cursor: pointer;
+  background: transparent; color: var(--ink-2); border: 1px solid var(--line);
+}
+.board-revision .board-action:hover:not(:disabled) { background: var(--raised); color: var(--ink); }
+.closed-workspaces summary { cursor: pointer; }
+.closed-ws { display: flex; align-items: center; justify-content: space-between; gap: .4rem; }
+.ws-reopen {
+  font: inherit; font-size: .75rem; padding: .1rem .45rem; border-radius: var(--radius-s); cursor: pointer;
+  background: transparent; color: inherit; border: 1px solid var(--line);
+}
+/* Writes waiting for a person; the bar shows even with no status line. */
+.approvals-badge {
+  font: inherit; font-size: .78rem; padding: .2rem .6rem; border-radius: 999px; cursor: pointer;
+  background: var(--act); color: var(--act-ink); border: none;
+}
+.topbar:has(> .approvals-badge):has(> .status:empty) { display: flex; }
 
 /* ---- game review ---- */
 .review {
