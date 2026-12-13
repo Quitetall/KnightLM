@@ -4,9 +4,14 @@ RustyBrickChess is an **MCP server**: an agent (Claude Desktop, opencode, an IDE
 agent, a script) calls its chess and study tools, reads its boards as resources,
 and asks for its prompts. This page is how to connect and what the surface is.
 
-Nothing here is a separate build. The same binary serves the app and MCP; an MCP
-client shares the database the app uses, so an agent and a person working at the
-same desk see the same boards.
+The web-server build (`rusty-brick-chess`) serves the app and MCP from one
+binary, over stdio or HTTP. The desktop app serves MCP over HTTP only. Either
+way an MCP client shares the database the app uses, so an agent and a person
+working at the same desk see the same boards.
+
+**Settings → MCP (agents)** shows everything below for the app you are running:
+the HTTP address, the stdio command with the database it opens, the token (with
+Show and Rotate), and which writes an agent may make without asking.
 
 ## Connecting
 
@@ -24,11 +29,22 @@ Claude Desktop, in `claude_desktop_config.json`:
     "rusty-brick-chess": {
       "command": "/path/to/rusty-brick-chess",
       "args": ["mcp"],
-      "env": { "RBC_DB": "/home/you/.local/share/rusty-brick-chess/rbc.db" }
+      "env": { "RBC_DB": "/home/you/.local/share/rustybrickchess/rusty-brick-chess.db" }
     }
   }
 }
 ```
+
+`RBC_DB` must name the database the app uses, or the agent sees an empty one.
+Settings shows the exact command for the app you are running. The defaults:
+
+- web-server build: `$XDG_DATA_HOME/rustybrickchess/rusty-brick-chess.db`,
+  else `~/.local/share/rustybrickchess/rusty-brick-chess.db`;
+- desktop app: `rusty-brick-chess.db` in its data directory,
+  `~/.local/share/org.knightlm.rustybrickchess/` on Linux,
+  `~/Library/Application Support/org.knightlm.rustybrickchess/` on macOS and
+  `%APPDATA%\org.knightlm.rustybrickchess\` on Windows (unless a database already
+  existed at the web-server default, which it then keeps using).
 
 opencode, in `opencode.json`:
 
@@ -38,15 +54,20 @@ opencode, in `opencode.json`:
     "rusty-brick-chess": {
       "type": "local",
       "command": ["/path/to/rusty-brick-chess", "mcp"],
+      "environment": { "RBC_DB": "/home/you/.local/share/rustybrickchess/rusty-brick-chess.db" },
       "enabled": true
     }
   }
 }
 ```
 
-`RBC_DB` is optional; without it the server opens the default database. Two MCP
-processes on the same file are two writers to one SQLite database — fine for
-reads, and writes are revision-checked, but prefer one connection.
+Without `RBC_DB` the server opens the web-server default. An MCP process and
+the app on the same file are two writers to one SQLite database — fine for
+reads, and writes are revision-checked.
+
+stdio needs the web-server build: the desktop app ships no binary that can run
+it. A desktop user connects over HTTP, below, or runs the web-server build with
+`RBC_DB` set to the desktop database.
 
 ### Streamable HTTP (local agents, several clients)
 
@@ -58,13 +79,25 @@ curl -s http://127.0.0.1:8090/api/mcp/config
 ```json
 {
   "http": "http://127.0.0.1:8090/mcp",
-  "stdio": "rusty-brick-chess mcp",
+  "stdio": "RBC_DB='/home/you/.local/share/rustybrickchess/rusty-brick-chess.db' rusty-brick-chess mcp",
   "token": "mcp-…",
   "protocol": "2025-06-18",
   "max_message_bytes": 1048576,
-  "requests_per_minute": 240
+  "requests_per_minute": 240,
+  "connections": 0,
+  "auto_approve": []
 }
 ```
+
+### From the desktop app
+
+The desktop app listens on a loopback port of its own, behind a per-launch
+token. `POST /mcp` with an `authorization: Bearer <MCP token>` header is let
+through to the MCP route, which checks that token; a bearer opens no other
+route. Settings shows the address, port included. The port changes at each
+launch unless `RBC_PORT` pins it (set it in the environment the app starts in),
+so pin it before you write it into an agent's configuration. `stdio` is `null`
+here.
 
 Every HTTP request carries the token:
 
@@ -75,8 +108,9 @@ curl -s -X POST http://127.0.0.1:8090/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
-Without it the answer is `401` and nothing else. `POST /api/mcp/rotate` issues a
-new token and invalidates the old one immediately. The listener binds loopback;
+Without it the answer is `401` and nothing else. **Rotate** in Settings (or
+`POST /api/mcp/rotate`) issues a new token and invalidates the old one
+immediately. The listener binds loopback;
 there is no `0.0.0.0` option, which is deliberate.
 
 A client address gets 240 requests a minute (all local clients share one
@@ -93,8 +127,19 @@ writes (`play_move`, `draw_arrow`, `annotate`, `write_note`, `create_board`,
 `copy_board`), study writes (`create_study`, `add_chapter`,
 `add_board_to_chapter`, `reorder_chapters`, `publish_study`, `write_study_text`)
 and `approval_status` for polling. `tools/list` is the authority; ask it rather
-than hardcoding names. `opening_explorer`, `search_database` and `tablebase` are
-listed only when a source is attached for them, which the app does not do yet.
+than hardcoding names.
+
+The read tools answer from the app's own sources:
+
+- `analyze` and `evaluate` run the engine chosen in Settings, one analysis at a
+  time in one of the server's engine slots; without an engine they say so.
+- `opening_explorer` reads the stored games (`source` `local`, the default), or
+  the Lichess explorer (`lichess`, `masters`) through the app's cache, with the
+  Lichess token from Settings when there is one.
+- `search_database` takes a FEN (the games that reached that position) or a
+  player's name; each sample carries its `game_id`.
+- `tablebase` is listed only when Settings names a Syzygy path; it covers
+  standard chess positions of up to 7 pieces that the tables on that path hold.
 
 There is deliberately **no** chat, no Lua, no settings, no provider keys and no
 access to AI sessions over MCP.
@@ -121,14 +166,28 @@ seconds while it is open. Your client polls:
 {"name": "approval_status", "arguments": {"approval_id": "…"}}
 ```
 
-which answers `pending`, `approved`, `denied` or `expired`. Once approved, the
-write has been applied by the app; read the board back to see the result rather
-than repeating the call. Nothing runs while it is pending — a refusal is not a
-half-write.
+which answers `pending`, `approved`, `denied` or `expired` (a request past its
+15-minute deadline is `expired` when you poll it). Approving runs the write the
+person reviewed, and the answer says what became of it:
 
-A person may grant a scope so MCP stops asking, in bulk: `board-write`,
-`study-content` or `destructive`, stored in the `mcp_auto_approve` setting.
-Empty by default.
+```json
+{"status": "approved", "applied": true, "revision": 7, "summary": "played e4"}
+{"status": "approved", "applied": false, "revision": null,
+ "refusal": {"code": "conflict", "summary": "the board moved to revision 8; re-read it and retry"}}
+```
+
+A refusal means nothing was written: re-read the board and ask again. Nothing
+runs while a request is pending.
+
+The approval card says what the write would change ("adds arrow e2-e4",
+"annotates move 4: ?! …", "rewrites the notes"), worked out by the same code
+the write runs.
+
+A person may let MCP make some writes without asking, in Settings → MCP
+(agents) → **Allow without asking**: board changes (`board-write`), study
+content (`study-content`) or deletions (`destructive`). Each is separate, and
+all are off by default. `PUT /api/mcp/scopes` with `{"scopes": [...]}` does the
+same and refuses a name that is not a scope.
 
 ### Resources
 
@@ -143,7 +202,11 @@ rbc://study/{id}
 rbc://study/{id}/chapter/{chapter_id}
 rbc://match/{id}
 rbc://match/{id}/pgn
+rbc://game/{id}                  a Library game and its PGN
 ```
+
+`rbc://game/{id}` is not in `resources/list` (a library can hold millions of
+games); find ids with `search_database`.
 
 Any other uri resolves to nothing. Subscriptions are not offered in this
 release; poll or re-read.
@@ -151,7 +214,8 @@ release; poll or re-read.
 ### Prompts
 
 `analyze_position` (`board_id`) and `review_game` (`game_id`): fixed templates,
-identical output for identical arguments.
+identical output for identical arguments. Each names the resource to read its
+subject from (`rbc://board/{id}`, `rbc://game/{id}`).
 
 ## Checking a connection
 
@@ -170,7 +234,7 @@ or the reason it stopped.
 - Writes are revision-checked; a board that is locked or published refuses and
   offers a copy, over MCP as in the app.
 - The approval queue is shared between the app and MCP: one queue, one audit log.
-  Every approval transition is written to `ai_audit`, and the **Approvals**
+  Every approval transition, expiry included, is written to `ai_audit`, and the **Approvals**
   panel's **History** lists the newest rows: when, who asked (the Assistant or
   an MCP agent), which tool, and what happened.
 - Errors are results, not exceptions: an unknown tool or bad arguments come back
