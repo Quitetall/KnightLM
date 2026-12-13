@@ -642,13 +642,10 @@ pub(super) fn composer(chat: Chat, turn: Turn, ctx: AppState) -> impl IntoView {
                 class="composer-regenerate"
                 disabled=move || in_flight.with(Option::is_some) || selected.get().is_none()
                 on:click=move |_| {
-                    // Regenerate asks again with the last thing a person
-                    // said; the previous answer stays in the transcript.
-                    let last_user = turns
-                        .get_untracked()
-                        .into_iter().rfind(|turn| turn.role == "user")
-                        .map(|turn| turn.content);
-                    if let Some(content) = last_user {
+                    // Regenerate asks the last question again; the previous
+                    // answer stays in the transcript.
+                    let question = turns.with_untracked(|list| last_question(list));
+                    if let Some(content) = question {
                         send(Some(content));
                     }
                 }
@@ -669,9 +666,16 @@ fn budget(chat: Chat) -> impl IntoView {
         language, error, ..
     } = chat;
     let ceiling_text = RwSignal::new(String::new());
-    // The field follows the conversation on screen.
+    // The field follows the conversation on screen and its stored ceiling, not
+    // every refresh of what it spent, which would wipe a ceiling being typed.
+    let stored = Memo::new(move |_| {
+        (
+            chat.selected.get(),
+            chat.open_session().and_then(|session| session.token_budget),
+        )
+    });
     Effect::new(move |_| {
-        let ceiling = chat.open_session().and_then(|session| session.token_budget);
+        let (_, ceiling) = stored.get();
         ceiling_text.set(ceiling.map(|tokens| tokens.to_string()).unwrap_or_default());
     });
     let save = move |tokens: Option<i64>| {
@@ -733,5 +737,45 @@ fn budget(chat: Chat) -> impl IntoView {
                 </div>
             }
         })}
+    }
+}
+
+/// The last question asked. A message steered into a running turn is stored
+/// as a user turn right after the question it qualified; asking it alone
+/// would drop that question.
+fn last_question(turns: &[rbc_wire::AiTurn]) -> Option<String> {
+    let last = turns.iter().rposition(|turn| turn.role == "user")?;
+    let first = turns[..last]
+        .iter()
+        .rposition(|turn| turn.role != "user")
+        .map_or(0, |before| before + 1);
+    Some(turns[first].content.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::last_question;
+
+    fn turn(role: &str, content: &str) -> rbc_wire::AiTurn {
+        rbc_wire::AiTurn {
+            role: role.into(),
+            content: content.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn regenerate_asks_the_question_not_the_steer_that_followed_it() {
+        let steered = [
+            turn("user", "hello"),
+            turn("assistant", "hi"),
+            turn("user", "steer the board list"),
+            turn("user", "only the Najdorf"),
+            turn("assistant", "the Najdorf it is"),
+        ];
+        assert_eq!(last_question(&steered).as_deref(), Some("steer the board list"));
+        let plain = [turn("user", "hello"), turn("assistant", "hi"), turn("user", "again")];
+        assert_eq!(last_question(&plain).as_deref(), Some("again"));
+        assert_eq!(last_question(&[turn("assistant", "hi")]), None);
     }
 }
