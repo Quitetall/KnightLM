@@ -2232,6 +2232,12 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("review.next", "Next move", "Jugada siguiente"),
     ("review.last", "Last move", "Última jugada"),
     ("review.flip", "Flip", "Girar"),
+    (
+        "review.session_title",
+        "Review: {white} – {black}",
+        "Revisión: {white} – {black}",
+    ),
+    ("review.session", "Review", "Revisión"),
     ("cmd.label", "Command bar", "Barra de comandos"),
     ("cmd.hint", "Search or command", "Buscar o ejecutar"),
     (
@@ -2263,8 +2269,8 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("keys.flip", "Flip the board", "Girar el tablero"),
     (
         "keys.cycle",
-        "Next and previous tab",
-        "Pestaña siguiente y anterior",
+        "Next and previous tab (desktop app only: a browser keeps Ctrl+Tab)",
+        "Pestaña siguiente y anterior (solo en la aplicación de escritorio: el navegador reserva Ctrl+Tab)",
     ),
     (
         "keys.position",
@@ -2283,8 +2289,8 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     (
         "keys.mouse",
-        "Tabs: double-click to rename, middle-click to close, drag to reorder, right-click for more. Board: right-drag draws arrows (Shift red, Alt blue, both yellow).",
-        "Pestañas: doble clic para renombrar, clic central para cerrar, arrastra para ordenar, clic derecho para más. Tablero: arrastre con botón derecho dibuja flechas (Mayús rojo, Alt azul, ambos amarillo).",
+        "Tabs: double-click to rename, middle-click to close, drag to reorder, right-click for more. Board: right-drag draws arrows (Shift red, Alt blue, Ctrl yellow).",
+        "Pestañas: doble clic para renombrar, clic central para cerrar, arrastra para ordenar, clic derecho para más. Tablero: arrastre con botón derecho dibuja flechas (Mayús rojo, Alt azul, Ctrl amarillo).",
     ),
     (
         "db.add_to_collection",
@@ -2402,6 +2408,41 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Entrenamiento de repertorio",
     ),
     (
+        "openings.correct_1",
+        "Correct — next review in 1 day",
+        "Correcto — próximo repaso en 1 día",
+    ),
+    (
+        "openings.correct",
+        "Correct — next review in {n} days",
+        "Correcto — próximo repaso en {n} días",
+    ),
+    (
+        "openings.wrong",
+        "Wrong — expected {san}",
+        "Incorrecto — se esperaba {san}",
+    ),
+    (
+        "openings.play_white",
+        "Play White's move",
+        "Juega la jugada de las blancas",
+    ),
+    (
+        "openings.play_black",
+        "Play Black's move",
+        "Juega la jugada de las negras",
+    ),
+    (
+        "openings.rep_row",
+        "{name} · {color} · {cards} cards · {due} due",
+        "{name} · {color} · {cards} tarjetas · {due} pendientes",
+    ),
+    (
+        "openings.card_stats",
+        "ease {ease} · {reviews} reviews · {lapses} lapses",
+        "facilidad {ease} · {reviews} repasos · {lapses} fallos",
+    ),
+    (
         "practice.choose_game",
         "Choose a game…",
         "Elige una partida…",
@@ -2483,6 +2524,17 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "{n} left from your games.",
         "Quedan {n} de tus partidas.",
     ),
+    ("puzzles.puzzle", "Puzzle", "Puzzle"),
+    (
+        "puzzles.title",
+        "Puzzle {id} · {rating}",
+        "Puzzle {id} · {rating}",
+    ),
+    (
+        "puzzles.lichess_rating",
+        "Puzzle {id} · Lichess rating {rating}",
+        "Puzzle {id} · puntuación Lichess {rating}",
+    ),
     ("settings.engine_name", "Engine name", "Nombre del motor"),
     ("settings.hash_mb", "Hash (MB)", "Hash (MB)"),
     ("settings.threads_label", "Threads", "Hilos"),
@@ -2492,6 +2544,26 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "home.choose_player",
         "Choose a player…",
         "Elige un jugador…",
+    ),
+    (
+        "home.record",
+        "{wins}W · {draws}D · {losses}L",
+        "{wins}G · {draws}T · {losses}P",
+    ),
+    (
+        "home.score",
+        "{pct}% score · {games}",
+        "{pct}% de puntuación · {games}",
+    ),
+    (
+        "home.sides",
+        "{white} as White · {black} as Black · {unfinished} unfinished",
+        "{white} con blancas · {black} con negras · {unfinished} sin terminar",
+    ),
+    (
+        "home.rating",
+        "{rating} blitz/rapid",
+        "{rating} blitz/rápidas",
     ),
     (
         "clock.white_flag",
@@ -2853,6 +2925,34 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "that game has no moves",
         "esa partida no tiene jugadas",
     ),
+    ("practice.white_engine", "White: {name}", "Blancas: {name}"),
+    ("practice.black_engine", "Black: {name}", "Negras: {name}"),
+    (
+        "practice.move_of",
+        "Move {n} / {total}",
+        "Jugada {n} / {total}",
+    ),
+    (
+        "practice.tally",
+        "{hits} correct · {misses} missed",
+        "{hits} acertadas · {misses} falladas",
+    ),
+    ("practice.moves_1", "1 move", "1 jugada"),
+    ("practice.moves", "{n} moves", "{n} jugadas"),
+    ("practice.result", "result {result}", "resultado {result}"),
+    ("practice.over_checkmate", "checkmate", "jaque mate"),
+    ("practice.over_stalemate", "stalemate", "rey ahogado"),
+    (
+        "practice.over_fivefold",
+        "fivefold repetition",
+        "quíntuple repetición",
+    ),
+    (
+        "practice.over_seventy_five",
+        "75-move rule",
+        "regla de las 75 jugadas",
+    ),
+    ("practice.over_dead", "dead position", "posición muerta"),
     ("assistant.sessions", "Sessions", "Sesiones"),
     ("assistant.new_chat", "New chat", "Nuevo chat"),
     (

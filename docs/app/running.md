@@ -206,13 +206,29 @@ Puzzles, Openings, Study and Practice; Workbench opens Game review, Analysis, Da
 Engines, Tournaments, Assistant, Compare and Stats. A few things that are easy to miss:
 
 - **Keyboard.** `/` or Ctrl+K opens the command bar: go to a page, change the look, or type a
-  move for the Analysis board. `?` lists every shortcut.
+  move for the Analysis board. `?` lists every shortcut. Ctrl+T, Ctrl+W and Ctrl+1–9 open, close
+  and pick tabs; a browser keeps those keys, so Alt+T, Alt+W and Alt+1–9 work there too.
+  Ctrl+Tab cycles tabs only in the desktop app. A right-drag on a board draws an arrow: green,
+  or red with Shift, blue with Alt, yellow with Ctrl.
 - **Text mode.** Turn it on in Settings or from the command bar. Analysis then gains a text
   board, with a skip link to it: type a move, or ask `pieces`, `scan e`, `d5`, `legal` or
   `help`. Answers and every move are read out from a live region.
+- **Play.** Against a person on this device, an engine (with an Elo slider), an AI model, or
+  **Two models**, which you watch, each side with its own reasoning shown or hidden; a game
+  between two models is rated. A game against a model is **Casual** (take backs and chat) or
+  **Competitive** (neither; the model's reasoning is shown when the game ends). A game with a
+  person or the engine can start from a random **Chess960** position. Details:
+  [The Play screen](models.md#the-play-screen).
 - **Review.** A game you finish in Play is saved to the Library. **Review** gives accuracy,
   move labels and key moments. With a model URL set in Settings, the coach box can also
   explain a move or answer a question.
+- **Assistant.** The composer's **Provider** list picks the Model URL or a provider registered in
+  Settings. While an answer is being written, **Add to answer** (or Enter) sends more to the same
+  turn: it shows as queued until the assistant reads it. What it never read is sent as the next
+  message, or put back in the box if you stop the turn. Under the composer, **Tokens used**
+  counts the conversation, and a **Token ceiling** stops it at that many tokens until you raise
+  or clear it. **Archived** lists archived conversations, each with **Restore**. The approvals
+  panel's **History** lists what was asked, approved and denied.
 - **Study.** **New study** opens with a first chapter. Play moves on the board to write the line;
   a move played earlier in the line asks before it replaces the rest (the old line stays in the
   board's history). Each move takes a comment and a mark. Arrows drawn with a right-drag are kept
