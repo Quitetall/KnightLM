@@ -358,7 +358,7 @@ Lichess publishes a monthly PGN dump of every rated standard game
 it — decompress, split, filter on the tags, import — without unpacking it:
 
 ```bash
-rustybrickchess import-dump \
+rusty-brick-chess import-dump \
   --file data/lichess_db_standard_rated_2026-09.pgn.zst \
   --db ~/.local/share/rustybrickchess/lichess-2026-09-slice.db \
   --max 1000000 \
@@ -415,8 +415,8 @@ For collections that outgrow the SQLite store (roughly beyond 2–5M games), mov
 them to Parquet instead of growing the per-ply position index:
 
 ```bash
-rustybrickchess export-parquet --db games.db --out games.parquet
-rustybrickchess import-parquet --file games.parquet --db archive.db
+rusty-brick-chess export-parquet --db games.db --out games.parquet
+rusty-brick-chess import-parquet --file games.parquet --db archive.db
 ```
 
 Exports carry id, tags, Elo, result, FEN, SAN moves, time control and variant.
