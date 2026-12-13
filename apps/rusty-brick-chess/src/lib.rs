@@ -106,6 +106,19 @@ pub fn router(state: api::AppState) -> Router {
             "/api/workspaces",
             get(domain_api::list_workspaces).post(domain_api::create_workspace),
         )
+        .route("/api/workspaces/{id}", get(domain_api::get_workspace))
+        .route(
+            "/api/workspaces/{id}/rename",
+            post(domain_api::rename_workspace),
+        )
+        .route(
+            "/api/workspaces/{id}/archive",
+            post(domain_api::archive_workspace),
+        )
+        .route(
+            "/api/workspaces/{id}/restore",
+            post(domain_api::restore_workspace),
+        )
         .route("/api/workspaces/{id}/boards", get(domain_api::list_boards))
         .route("/api/boards", post(domain_api::create_board))
         .route(

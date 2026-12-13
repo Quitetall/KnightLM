@@ -40,6 +40,20 @@ pub struct CreateWorkspace {
     pub kind: String,
 }
 
+/// `POST /api/workspaces/{id}/rename`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RenameWorkspace {
+    pub title: String,
+}
+
+/// `GET /api/workspaces`: open workspaces, or with `archived=true` the closed
+/// ones that still hold boards.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WorkspaceListQuery {
+    #[serde(default)]
+    pub archived: bool,
+}
+
 /// `POST /api/boards`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateBoard {

@@ -46,7 +46,8 @@ pub use analysis::{
 };
 pub use assets::{PieceSet, PieceSetUpload, Recognition, SoundUpload, VisionImage, VisionStatus};
 pub use boards::{
-    Board, CopyBoard, CreateBoard, CreateWorkspace, ReparentBoard, UpdateBoard, Workspace,
+    Board, CopyBoard, CreateBoard, CreateWorkspace, RenameWorkspace, ReparentBoard, UpdateBoard,
+    Workspace, WorkspaceListQuery,
 };
 pub use compare::{
     BoardDiff, Change, ChapterDiff, CompareMarkdown, CompareQuery, CompareScope, DiffReport,

@@ -1,10 +1,69 @@
 use super::*;
-use rbc_wire::{CopyBoard, CreateBoard, CreateWorkspace, ReparentBoard, UpdateBoard};
+use rbc_wire::{
+    CopyBoard, CreateBoard, CreateWorkspace, RenameWorkspace, ReparentBoard, UpdateBoard,
+    WorkspaceListQuery,
+};
 
 pub async fn list_workspaces(
     State(state): State<AppState>,
+    Query(query): Query<WorkspaceListQuery>,
 ) -> Result<Json<Vec<Workspace>>, ApiError> {
-    Ok(Json(state.with_db(|db| db.workspaces(true)).await?))
+    Ok(Json(
+        state
+            .with_db(move |db| {
+                if query.archived {
+                    db.archived_workspaces()
+                } else {
+                    db.workspaces(false)
+                }
+            })
+            .await?,
+    ))
+}
+
+pub async fn get_workspace(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Workspace>, ApiError> {
+    state
+        .with_db(move |db| db.workspace(&id))
+        .await?
+        .map(Json)
+        .ok_or(ApiError::NotFound)
+}
+
+pub async fn rename_workspace(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<RenameWorkspace>,
+) -> Result<Json<Workspace>, ApiError> {
+    Ok(Json(
+        state
+            .with_db(move |db| db.rename_workspace(&id, &body.title))
+            .await?,
+    ))
+}
+
+pub async fn archive_workspace(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Workspace>, ApiError> {
+    Ok(Json(
+        state
+            .with_db(move |db| db.set_workspace_archived(&id, true))
+            .await?,
+    ))
+}
+
+pub async fn restore_workspace(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Workspace>, ApiError> {
+    Ok(Json(
+        state
+            .with_db(move |db| db.set_workspace_archived(&id, false))
+            .await?,
+    ))
 }
 
 pub async fn create_workspace(
