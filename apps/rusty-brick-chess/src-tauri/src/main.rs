@@ -238,7 +238,7 @@ fn start_server() -> Result<Server, Box<dyn std::error::Error>> {
                     // Open event streams can hold graceful shutdown; bound it.
                     _ = async {
                         let _ = stopped.changed().await;
-                        tokio::time::sleep(Duration::from_secs(3)).await;
+                        tokio::time::sleep(GRACEFUL_STOP).await;
                     } => Ok(()),
                 }
             });
@@ -257,6 +257,14 @@ fn start_server() -> Result<Server, Box<dyn std::error::Error>> {
         finished: Mutex::new(Some(done_rx)),
     })
 }
+
+/// How long open requests get to finish once the server is told to stop.
+const GRACEFUL_STOP: Duration = Duration::from_secs(3);
+
+/// How long quitting waits for the server thread. After [`GRACEFUL_STOP`] it drops the server
+/// state, and a LAMU the app started gets up to 10 s (lamu_runtime's LAMU_STOP_WAIT) to stop
+/// before it is killed; the process must not exit before that kill.
+const SERVER_STOP_WAIT: Duration = Duration::from_secs(GRACEFUL_STOP.as_secs() + 10 + 2);
 
 /// How long a request to the app's own server may take. Generous: a long import
 /// or the first start after an update (which upgrades the database) is real work.
@@ -285,7 +293,11 @@ fn wait_for_server(
     let health = format!("http://127.0.0.1:{port}/api/health");
     let deadline = std::time::Instant::now() + limit;
     while std::time::Instant::now() < deadline {
-        if finished.try_recv().is_ok() {
+        // Disconnected too: a thread that panicked drops its sender without sending.
+        if !matches!(
+            finished.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ) {
             return Err("the server stopped while starting".into());
         }
         if agent
@@ -309,7 +321,7 @@ fn stop_server(app: &AppHandle) {
         let _ = server.stop.send(true);
         let finished = server.finished.lock().ok().and_then(|mut slot| slot.take());
         if let Some(finished) = finished {
-            let _ = finished.recv_timeout(Duration::from_secs(5));
+            let _ = finished.recv_timeout(SERVER_STOP_WAIT);
         }
     }
 }
@@ -767,6 +779,24 @@ mod tests {
         let error = wait_for_server(port, "t", &finished, LOCAL_API).expect_err("ended");
         assert!(error.contains("stopped"), "{error}");
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_server_thread_that_panicked_is_reported_at_once() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let (done, finished) = std::sync::mpsc::channel::<()>();
+        drop(done);
+        let started = std::time::Instant::now();
+        let error = wait_for_server(port, "t", &finished, LOCAL_API).expect_err("ended");
+        assert!(error.contains("stopped"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn quitting_waits_for_a_started_lamu_to_be_stopped_or_killed() {
+        assert!(SERVER_STOP_WAIT > GRACEFUL_STOP + Duration::from_secs(10));
     }
 
     #[test]
