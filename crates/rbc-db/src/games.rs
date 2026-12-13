@@ -102,7 +102,11 @@ impl Db {
                 format!("WHERE {}", all.join(" AND "))
             }
         };
-        let conn = self.read();
+        let mut reader = self.read();
+        // The total and the page from one snapshot, so a write committed between
+        // them cannot leave a page that disagrees with its total. A savepoint,
+        // not BEGIN, because the writer may be inside a bulk load.
+        let conn = reader.savepoint()?;
         let total: i64 = conn.query_row(
             &format!(
                 "SELECT COUNT(*) FROM games {}",

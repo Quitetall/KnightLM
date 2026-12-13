@@ -266,6 +266,15 @@ impl std::ops::Deref for Reader<'_> {
     }
 }
 
+impl std::ops::DerefMut for Reader<'_> {
+    fn deref_mut(&mut self) -> &mut Connection {
+        match self {
+            Reader::Pooled { conn, .. } => conn.as_mut().unwrap_or_else(|| unreachable!()),
+            Reader::Writer(conn) => conn,
+        }
+    }
+}
+
 impl Drop for Reader<'_> {
     fn drop(&mut self) {
         if let Reader::Pooled {
@@ -579,6 +588,36 @@ mod tests {
         copy_database(&scratch.0.join("a.db"), &scratch.0.join("b.db")).unwrap();
         assert_eq!(scratch.db("b.db").count().unwrap(), 1);
         assert!(copy_database(&scratch.0.join("a.db"), &scratch.0.join("b.db")).is_err());
+    }
+
+    #[test]
+    fn a_library_page_agrees_with_its_total_while_games_arrive() {
+        use rusqlite::trace::{TraceEvent, TraceEventCodes};
+        let scratch = Scratch::new("snapshot");
+        let db = scratch.db("a.db");
+        db.import_pgn(GAME, None).unwrap();
+        let fired = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        for conn in &mut db.readers().idle {
+            let (db, fired) = (db.clone(), fired.clone());
+            let arrive = move |event: TraceEvent<'_>| {
+                if let TraceEvent::Stmt(_, sql) = event
+                    && sql.contains("ORDER BY")
+                    && !fired.swap(true, std::sync::atomic::Ordering::SeqCst)
+                {
+                    db.import_pgn(GAME, None).unwrap();
+                }
+            };
+            conn.trace_v2(TraceEventCodes::SQLITE_TRACE_STMT, Some(arrive))
+                .unwrap();
+        }
+        let page = db.query(&GameQuery::default()).unwrap();
+        assert!(fired.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!((page.total, page.games.len()), (1, 1));
+        assert_eq!(db.query(&GameQuery::default()).unwrap().total, 2);
+        for conn in &mut db.readers().idle {
+            conn.trace_v2(TraceEventCodes::empty(), None::<fn(TraceEvent<'_>)>)
+                .unwrap();
+        }
     }
 
     #[test]
