@@ -124,6 +124,11 @@ this game, save to library, export PGN, new game). The setup offers four choices
   its ply: a dot marks those plies on the scoresheet, and the panel under it shows the reasoning
   for the move on the board (the latest, or the one picked).
 
+While Play waits on a model (a move, a run of plies, a chat), **Stop** ends the wait
+(`POST /api/ai/matches/{id}/stop`): a run of plies keeps the plies already played, and a move or
+chat answers that it stopped. Pause during a run of plies stops it the same way and keeps its
+plies. A game waits on one model call at a time; a second is refused until the first ends.
+
 Start position: a game with a person or the engine starts from the standard position or, with
 **Chess960**, from one of the 960 positions picked at random (`ruleset: "chess960-v1"`, the
 position in `start_fen`). Castling is the Chess960 kind, the engine is told `UCI_Chess960`, and
