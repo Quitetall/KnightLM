@@ -66,9 +66,10 @@ withBrowser(async (ctx) => {
   }
 
   // Play's White and Black models are stored on the server. Settings' default
-  // model has no seat, so choosing it on both sides left both seats empty.
+  // model is the seat local/assistant, so it follows the person to another browser.
+  const assistant = seat => seat?.provider === "local" && seat?.model === "assistant";
   const seats = await evaluate('fetch("/api/model-seats").then(r => r.json())');
-  if (seats.white || seats.black) throw new Error("the default model was stored as a seat: " + JSON.stringify(seats));
+  if (!assistant(seats.white) || !assistant(seats.black)) throw new Error("the default model was not stored as local/assistant: " + JSON.stringify(seats));
   // Stored seats win over what this browser remembers ("default" on both sides) ...
   const put = body => evaluate(`fetch("/api/model-seats", {method: "PUT", headers: {"content-type": "application/json"},
     body: ${JSON.stringify(JSON.stringify(body))}}).then(r => r.status)`);
@@ -82,7 +83,7 @@ withBrowser(async (ctx) => {
   await chooseWatch("default", "bot");
   await waitFor(async () => {
     const now = await evaluate('fetch("/api/model-seats").then(r => r.json())');
-    return !now.white && now.black?.provider === "local:rbc-test-bot";
+    return assistant(now.white) && now.black?.provider === "local:rbc-test-bot";
   }, "the picks were not stored as seats");
   // With the seats empty, this browser's memory stands in.
   if (await put({}) !== 200) throw new Error("the seats were not cleared");
