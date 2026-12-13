@@ -177,6 +177,78 @@ thread_local! {
         Default::default();
 }
 
+/// Boards written by the assistant or an approval since the tabs were last
+/// read again. `all` once a write named no board.
+#[derive(Default)]
+struct Written {
+    due: bool,
+    all: bool,
+    boards: std::collections::HashSet<String>,
+}
+
+thread_local! {
+    static WRITTEN: std::cell::RefCell<Written> = Default::default();
+}
+
+/// A write was applied to a stored board (`None`: to some board). The writes
+/// of a quarter second are announced together, after the last of them, so a
+/// line played out move by move is read again a few times, not once a move.
+pub(crate) fn board_written(boards_changed: RwSignal<u64>, board: Option<String>) {
+    let first = WRITTEN.with(|written| {
+        let mut written = written.borrow_mut();
+        match board {
+            Some(id) => {
+                written.boards.insert(id);
+            }
+            None => written.all = true,
+        }
+        !std::mem::replace(&mut written.due, true)
+    });
+    if first {
+        spawn_detached(async move {
+            gloo_timers::future::TimeoutFuture::new(250).await;
+            WRITTEN.with(|written| written.borrow_mut().due = false);
+            boards_changed.update(|count| *count += 1);
+        });
+    }
+}
+
+/// The bound tabs to read again after `written`: those holding a written
+/// board, or every one when a write named no board or one no tab holds yet.
+fn tabs_to_reload(list: &[Workspace], written: &Written) -> Vec<(u32, String)> {
+    let all = written.all
+        || written
+            .boards
+            .iter()
+            .any(|id| !list.iter().any(|ws| ws.boards.iter().any(|b| b.id == *id)));
+    list.iter()
+        .filter(|ws| all || ws.boards.iter().any(|b| written.boards.contains(&b.id)))
+        .filter_map(|ws| Some((ws.key, ws.server_id.clone()?)))
+        .collect()
+}
+
+/// Reads again the boards of the tabs the announced writes touched.
+pub(crate) fn reload_written_boards(s: AppState) -> impl Fn() + Copy + 'static {
+    let reload_boards = reload_boards(s);
+    let workspaces = s.shell.workspaces;
+    move || {
+        let written = WRITTEN.with(|written| {
+            let mut written = written.borrow_mut();
+            let due = written.due;
+            std::mem::replace(
+                &mut *written,
+                Written {
+                    due,
+                    ..Default::default()
+                },
+            )
+        });
+        for (key, server) in workspaces.with_untracked(|list| tabs_to_reload(list, &written)) {
+            reload_boards(key, server);
+        }
+    }
+}
+
 // Re-read a workspace's boards from the server into the local cache.
 pub(crate) fn reload_boards(s: AppState) -> impl Fn(u32, String) + Copy + 'static {
     let ShellState {
@@ -1870,6 +1942,42 @@ mod tests {
         ws.boards = boards;
         ws.board_line = true;
         ws
+    }
+
+    #[test]
+    fn a_board_write_reloads_only_the_tabs_that_hold_it() {
+        let bound = |key: u32, boards: Vec<BoardRef>| {
+            let mut ws = Workspace::new(key, WorkspaceKind::Analysis, "T".into());
+            ws.boards = boards;
+            ws.server_id = Some(format!("w{key}"));
+            ws
+        };
+        let mut local = bound(4, vec![board("d", 1)]);
+        local.server_id = None;
+        let list = [
+            bound(1, vec![board("a", 1)]),
+            bound(2, vec![board("b", 1), board("c", 1)]),
+            bound(3, vec![]),
+            local,
+        ];
+        let reload = |all: bool, boards: &[&str]| {
+            let written = Written {
+                due: false,
+                all,
+                boards: boards.iter().map(|id| id.to_string()).collect(),
+            };
+            tabs_to_reload(&list, &written)
+                .into_iter()
+                .map(|(key, _)| key)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(reload(false, &["c"]), [2]);
+        assert_eq!(reload(false, &["a", "b"]), [1, 2]);
+        assert_eq!(reload(false, &[]), Vec::<u32>::new());
+        // A board no tab holds may be new in any of them; a tab without a
+        // server copy has nothing to read again.
+        assert_eq!(reload(false, &["new"]), [1, 2, 3]);
+        assert_eq!(reload(true, &["a"]), [1, 2, 3]);
     }
 
     #[test]

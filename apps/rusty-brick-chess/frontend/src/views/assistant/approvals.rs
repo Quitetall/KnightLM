@@ -92,9 +92,9 @@ impl Approvals {
         self.revision.update(|revision| *revision += 1);
     }
 
-    /// A write was applied to a stored board.
-    pub(super) fn board_written(self) {
-        self.assistant.boards_changed.update(|count| *count += 1);
+    /// A write was applied to a stored board (`None`: to some board).
+    pub(super) fn board_written(self, board: Option<String>) {
+        crate::handlers::board_written(self.assistant.boards_changed, board);
     }
 }
 
@@ -252,7 +252,7 @@ pub(super) fn queue(approvals: Approvals, chat: Chat) -> impl IntoView {
         revision: refresh_approvals,
         grants: in_app_grants,
     } = approvals;
-    let board_written = move || approvals.board_written();
+    let board_written = move || approvals.board_written(None);
     let approvals = assistant.pending_approvals;
     view! {
         {move || approvals_open.get().then(|| view! {

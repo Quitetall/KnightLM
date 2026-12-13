@@ -84,15 +84,11 @@ pub(crate) fn add_line_to_repertoire(
             .as_deref()
             .map(|json| tree_items(&api::parse_movetext(json)))
             .unwrap_or_default();
-        let line = if path.is_empty() {
-            Vec::new()
-        } else {
-            items
-                .into_iter()
-                .find(|item| item.path == path)
-                .map(|item| item.line)
-                .unwrap_or_default()
-        };
+        let line = items
+            .iter()
+            .position(|item| item.path == path)
+            .map(|index| tree_line(&items, index))
+            .unwrap_or_default();
         if line.is_empty() {
             status.set(i18n::t(&language.get(), "status.m25").into());
             return;
@@ -436,7 +432,7 @@ pub(crate) fn save_annotation(s: AppState) -> impl Fn(MouseEvent) + Copy + 'stat
     }
 }
 
-pub(crate) fn select_node(s: AppState) -> impl Fn(TreeItem) + Copy + 'static {
+pub(crate) fn select_node(s: AppState) -> impl Fn(&[TreeItem], usize) + Copy + 'static {
     let AnalysisState {
         ann_ply,
         game_detail,
@@ -450,7 +446,8 @@ pub(crate) fn select_node(s: AppState) -> impl Fn(TreeItem) + Copy + 'static {
     let ShellState { status, .. } = s.shell;
     let ClockState { clock_active, .. } = s.clock;
     let SettingsState { language, .. } = s.settings;
-    move |item: TreeItem| {
+    move |items: &[TreeItem], index: usize| {
+        let item = &items[index];
         tree_current.set(item.path.clone());
         ann_ply.set(item.ply as i64);
         tree_ply.set(item.ply);
@@ -474,8 +471,9 @@ pub(crate) fn select_node(s: AppState) -> impl Fn(TreeItem) + Copy + 'static {
                         .map(|d| (d.fen.clone(), d.variant_name().to_owned()))
                 })
                 .unwrap_or_else(|| (START_FEN.into(), "standard".into()));
-            selected_pgn.set(line_pgn(&fen, &item.line, &variant));
-            goto_sig.set(Some(item.line.len()));
+            let line = tree_line(items, index);
+            selected_pgn.set(line_pgn(&fen, &line, &variant));
+            goto_sig.set(Some(line.len()));
         }
     }
 }

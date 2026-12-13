@@ -306,11 +306,11 @@ fn eval_graph(ctx: AppState) -> impl IntoView {
                                     .as_deref()
                                     .map(|json| tree_items(&api::parse_movetext(json)))
                                     .unwrap_or_default();
-                                if let Some(item) = items
-                                    .into_iter()
-                                    .find(|i| i.depth == 0 && i.ply == ply)
+                                if let Some(index) = items
+                                    .iter()
+                                    .position(|i| i.depth == 0 && i.ply == ply)
                                 {
-                                    select_node(item);
+                                    select_node(&items, index);
                                 }
                             }
                         }
