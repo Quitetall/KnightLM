@@ -154,7 +154,10 @@ fn pgn_export_names_its_start_and_variant() {
     play(&mut w, "Kd7");
     play(&mut w, "e4");
     let pgn = w.to_pgn();
-    assert!(pgn.contains(&format!("[SetUp \"1\"]\n[FEN \"{fen}\"]")), "{pgn}");
+    assert!(
+        pgn.contains(&format!("[SetUp \"1\"]\n[FEN \"{fen}\"]")),
+        "{pgn}"
+    );
     assert!(pgn.contains("12... Kd7 13. e4 *"), "{pgn}");
 
     let mut back = Widget::new();
@@ -177,7 +180,10 @@ fn pgn_export_of_a_chess960_line_replays() {
         san: None,
         uci: Some("g1h1".into()),
     });
-    assert!(matches!(&castled[0], Event::Move { san, .. } if san == "O-O"), "{castled:?}");
+    assert!(
+        matches!(&castled[0], Event::Move { san, .. } if san == "O-O"),
+        "{castled:?}"
+    );
     let pgn = w.to_pgn();
     assert!(pgn.contains("[Variant \"Chess960\"]"), "{pgn}");
     assert!(pgn.contains(&format!("[FEN \"{start}\"]")), "{pgn}");
@@ -186,4 +192,14 @@ fn pgn_export_of_a_chess960_line_replays() {
     assert_eq!(back.variant(), "chess960");
     assert_eq!(back.fen(), w.fen());
     assert!(w.fen().contains("/BBRQNRK1 b"), "{}", w.fen());
+}
+
+#[test]
+fn an_annotated_pgn_is_told_from_a_bare_line() {
+    use brick_chess::pgn_is_annotated;
+    assert!(!pgn_is_annotated("[Result \"*\"]\n\n1. e4 e5 2. Nf3 *"));
+    assert!(pgn_is_annotated("1. e4 (1. d4 d5) e5 *"));
+    assert!(pgn_is_annotated("1. e4 {The best} e5 *"));
+    assert!(pgn_is_annotated("1. e4 $1 e5 *"));
+    assert!(!pgn_is_annotated("not a game ((("));
 }

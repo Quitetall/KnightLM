@@ -19,4 +19,4 @@ pub mod widget;
 
 pub use command::{Command, Event, Shape};
 pub use scene::Scene;
-pub use widget::{Orientation, Theme, Widget};
+pub use widget::{Orientation, Theme, Widget, pgn_is_annotated};

@@ -153,6 +153,7 @@ fn recorded_board(ctx: AppState, preview: Preview) -> impl IntoView {
     } = ctx.settings;
     let on_board_move = crate::handlers::on_board_move(ctx);
     let on_engine_play = crate::handlers::on_engine_play(ctx);
+    let open_pasted_game = crate::handlers::open_pasted_game(ctx);
     let persist_settings = crate::handlers::persist_settings(ctx);
     view! {
         <div class="recorded-board" hidden=move || preview.active()>
@@ -185,6 +186,7 @@ fn recorded_board(ctx: AppState, preview: Preview) -> impl IntoView {
                         }
                     }
                 })
+                on_annotated_pgn=Callback::new(open_pasted_game)
                 goto=Signal::derive(move || goto_sig.get())
                 play=Signal::derive(move || play_uci.get())
                 load_fen=Signal::derive(move || load_fen_sig.get())

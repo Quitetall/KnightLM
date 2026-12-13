@@ -16,6 +16,8 @@ pub async fn get_game(id: i64) -> Result<Game, String> {
 pub struct PgnNode {
     pub san: String,
     #[serde(default)]
+    pub nags: Vec<u32>,
+    #[serde(default)]
     pub pre_comment: Option<String>,
     #[serde(default)]
     pub post_comment: Option<String>,
@@ -25,6 +27,89 @@ pub struct PgnNode {
 
 pub fn parse_movetext(json: &str) -> Vec<PgnNode> {
     serde_json::from_str(json).unwrap_or_default()
+}
+
+/// What a game's own PGN says about one move: its NAG glyphs and its comment.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MoveNotes {
+    pub glyphs: String,
+    pub comment: Option<String>,
+}
+
+/// The notes of every move that has some, by tree path (the paths
+/// `model::flatten_nodes` gives the same moves).
+pub fn move_notes(nodes: &[PgnNode]) -> std::collections::HashMap<String, MoveNotes> {
+    fn walk(
+        nodes: &[PgnNode],
+        prefix: &str,
+        out: &mut std::collections::HashMap<String, MoveNotes>,
+    ) {
+        for (i, node) in nodes.iter().enumerate() {
+            let path = format!("{prefix}{i}");
+            let comment = [node.pre_comment.as_deref(), node.post_comment.as_deref()]
+                .into_iter()
+                .flatten()
+                .map(without_commands)
+                .filter(|text| !text.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let glyphs: String = node.nags.iter().map(|&nag| nag_glyph(nag)).collect();
+            if !glyphs.is_empty() || !comment.is_empty() {
+                out.insert(
+                    path.clone(),
+                    MoveNotes {
+                        glyphs,
+                        comment: Some(comment).filter(|c| !c.is_empty()),
+                    },
+                );
+            }
+            for (j, variation) in node.variations.iter().enumerate() {
+                walk(variation, &format!("{path}~{j}."), out);
+            }
+        }
+    }
+    let mut out = std::collections::HashMap::new();
+    walk(nodes, "", &mut out);
+    out
+}
+
+/// A comment without its `[%clk …]`, `[%eval …]` and other embedded commands,
+/// which other parts of the page read and show themselves.
+fn without_commands(comment: &str) -> String {
+    let mut text = String::new();
+    let mut rest = comment;
+    while let Some(start) = rest.find("[%") {
+        text.push_str(&rest[..start]);
+        match rest[start..].find(']') {
+            Some(end) => rest = &rest[start + end + 1..],
+            None => rest = "",
+        }
+    }
+    text.push_str(rest);
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// How a NAG reads next to its move: the usual glyph, or `$n` for the rest.
+pub fn nag_glyph(nag: u32) -> String {
+    match nag {
+        1 => "!",
+        2 => "?",
+        3 => "!!",
+        4 => "??",
+        5 => "!?",
+        6 => "?!",
+        7 => "□",
+        10 => "=",
+        13 => "∞",
+        14 => "⩲",
+        15 => "⩱",
+        16 => "±",
+        17 => "∓",
+        18 => "+−",
+        19 => "−+",
+        _ => return format!(" ${nag}"),
+    }
+    .to_owned()
 }
 
 pub fn game_pgn_url(id: i64) -> String {
@@ -203,4 +288,38 @@ pub async fn add_tree_move(
         .json()
         .await?;
     Ok((added.game, added.path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_games_own_comments_and_nags_are_read_by_tree_path() {
+        let json = r#"[
+            {"san":"e4","nags":[1],"post_comment":"Best by test [%clk 0:05:00]"},
+            {"san":"e5","variations":[[{"san":"c5","nags":[5,14],"pre_comment":"[%eval 0.3]"}]]},
+            {"san":"Nf3","post_comment":"[%clk 0:04:58]","nags":[146]}
+        ]"#;
+        let notes = move_notes(&parse_movetext(json));
+        assert_eq!(
+            notes.get("0"),
+            Some(&MoveNotes {
+                glyphs: "!".into(),
+                comment: Some("Best by test".into()),
+            })
+        );
+        assert_eq!(
+            notes.get("1~0.0"),
+            Some(&MoveNotes {
+                glyphs: "!?⩲".into(),
+                comment: None,
+            })
+        );
+        assert_eq!(notes.get("2").map(|n| n.glyphs.as_str()), Some(" $146"));
+        assert!(
+            !notes.contains_key("1"),
+            "a move with nothing to say has no notes"
+        );
+    }
 }

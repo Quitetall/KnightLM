@@ -493,6 +493,20 @@ fn err(code: &str, detail: impl Into<String>) -> Vec<Event> {
     }]
 }
 
+/// Whether a PGN carries more than its main line: variations, comments or
+/// NAGs, which a board line cannot hold. False for text that does not read.
+pub fn pgn_is_annotated(text: &str) -> bool {
+    fn annotated(nodes: &[pgn::PgnNode]) -> bool {
+        nodes.iter().any(|node| {
+            !node.nags.is_empty()
+                || node.pre_comment.is_some()
+                || node.post_comment.is_some()
+                || !node.variations.is_empty()
+        })
+    }
+    pgn::parse(text).is_ok_and(|game| annotated(&game.movetext))
+}
+
 fn load_pgn_states(text: &str) -> Result<Vec<GameState>> {
     let game = pgn::parse(text).context("parse PGN")?;
     let record = reader::to_game_record(&game, "brick-chess", "pgn")?;

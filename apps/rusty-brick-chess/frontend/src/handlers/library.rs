@@ -444,6 +444,40 @@ pub(crate) fn import(s: AppState) -> impl Fn(MouseEvent) + Copy + 'static {
     }
 }
 
+/// An annotated game pasted on the Analysis board: stored in the Library and
+/// opened from there, so its variations, comments and NAGs stay with it.
+pub(crate) fn open_pasted_game(s: AppState) -> impl Fn(String) + Copy + 'static {
+    let ShellState { status, .. } = s.shell;
+    let LibraryState { import_busy, .. } = s.library;
+    let SettingsState { language, .. } = s.settings;
+    let open_game = crate::handlers::open_game(s);
+    let reload = crate::handlers::reload(s);
+    move |pgn: String| {
+        if import_busy.get_untracked() {
+            return;
+        }
+        import_busy.set(true);
+        spawn_detached(async move {
+            let opened = async {
+                let ids = api::import_pgn_ids(&pgn).await?;
+                let first = *ids.first().ok_or_else(|| {
+                    i18n::t(&language.get_untracked(), "analysis.paste_no_game").to_owned()
+                })?;
+                api::get_game(first).await
+            };
+            match opened.await {
+                Ok(game) => {
+                    open_game(game);
+                    status.set(i18n::t(&language.get_untracked(), "analysis.paste_saved").into());
+                    reload();
+                }
+                Err(e) => status.set(e),
+            }
+            import_busy.set(false);
+        });
+    }
+}
+
 pub(crate) fn import_file(s: AppState) -> impl Fn(String, String) + Copy + 'static {
     let ShellState { status, .. } = s.shell;
     let LibraryState { recent_files, .. } = s.library;

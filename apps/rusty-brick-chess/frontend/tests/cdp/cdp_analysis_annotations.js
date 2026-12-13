@@ -75,6 +75,36 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, view, open, 
   if (!reimport) throw new Error("annotated PGN could not be reimported");
   const roundTrip = await evaluate(`fetch("/api/games/${reimport}/pgn").then(response => response.text())`);
   if (roundTrip !== exported) throw new Error("annotated PGN changed on reimport");
+
+  // A game's own PGN commentary reads in the tree: NAG glyphs after the move
+  // and the comment under it, without its clock command.
+  const node = san => evaluate(`[...document.querySelectorAll(".tree .tnode")].find(item => item.textContent.includes(${JSON.stringify(san)}))?.textContent || ""`);
+  const master = '[White "Commented"]\n[Black "Master"]\n[Result "*"]\n\n1. e4 $1 {Best by test [%clk 0:05:00]} e5 (1... c5 $5 {The Sicilian}) 2. Nf3 *';
+  const commented = await evaluate(`(async () => {
+    const response = await fetch("/api/games", {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({pgn:${JSON.stringify(master)}})});
+    return (await response.json()).imported?.[0];
+  })()`);
+  await open("workbench", "database");
+  await click(".lib-search button");
+  await waitFor(() => evaluate(`!!document.querySelector('[data-game-id="${commented}"]')`), "commented game missing");
+  await click(`[data-game-id="${commented}"]`);
+  await view("analysis");
+  await click('[data-analysis-view="detailed"]');
+  await waitFor(async () => /e4!/.test(await node("e4")) && (await node("e4")).includes("Best by test"), "the game's NAG and comment are not in the tree");
+  if ((await node("e4")).includes("%clk")) throw new Error("the clock command shows as comment text");
+  await waitFor(async () => /c5!\?/.test(await node("c5")) && (await node("c5")).includes("The Sicilian"), "the variation's NAG and comment are not in the tree");
+
+  // Pasting an annotated PGN on the board keeps the whole tree: it is stored
+  // and opened, not cut to its main line.
+  const pasted = '[White "Pasted"]\n[Black "Annotator"]\n[Result "*"]\n\n1. d4 {Queen pawn} d5 (1... Nf6 $1) 2. c4 *';
+  const board = ".recorded-board";
+  await clickText(board + " button", "Paste PGN…");
+  await setField(board + " .pgn-box textarea", pasted);
+  await clickText(board + " .pgn-box button", "Load PGN");
+  await waitFor(() => evaluate('document.querySelector(".recorded-board .panel-title")?.textContent.includes("Pasted")'), "the pasted game did not open");
+  await waitFor(async () => (await node("Nf6")).includes("Nf6!") && (await node("d4")).includes("Queen pawn"), "the pasted variation or comment was lost");
+  const stored = await evaluate('fetch("/api/games?player=Pasted").then(response => response.json())');
+  if (stored.total !== 1) throw new Error("the pasted game was not stored once: " + JSON.stringify(stored.total));
   console.log("RBC_ANALYSIS_ANNOTATIONS_PASS");
 }).catch(error => {
   console.error(error);

@@ -51,6 +51,10 @@ pub fn Board(
     /// The line on the board (SAN) and its PGN, whenever the line changes.
     #[prop(optional)]
     on_moves: Option<Callback<(Vec<String>, String)>>,
+    /// A pasted PGN with variations, comments or NAGs, which the board's line
+    /// would lose: the parent keeps it whole instead of the board loading it.
+    #[prop(optional)]
+    on_annotated_pgn: Option<Callback<String>>,
     #[prop(optional)] goto: Option<Signal<Option<usize>>>,
     #[prop(optional)] play: Option<Signal<Option<String>>>,
     /// A position to show: its FEN and variant.
@@ -740,6 +744,14 @@ pub fn Board(
         if !pgn.trim().is_empty() {
             let mut next = widget.get();
             let events = next.apply(Command::LoadPgn { pgn: pgn.clone() });
+            if let Some(cb) = on_annotated_pgn
+                && !matches!(events.first(), Some(brick_chess::Event::Error { .. }))
+                && brick_chess::pgn_is_annotated(&pgn)
+            {
+                show_pgn.set(false);
+                cb.run(pgn);
+                return;
+            }
             widget.set(next);
             promo.set(None);
             status.set(describe(&events));

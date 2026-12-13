@@ -2036,6 +2036,16 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "Explain the plan and draw the key idea with arrows.",
         "Explica el plan y dibuja la idea clave con flechas.",
     ),
+    (
+        "analysis.paste_saved",
+        "The annotated game was added to the Library and opened.",
+        "La partida anotada se añadió a la Biblioteca y se abrió.",
+    ),
+    (
+        "analysis.paste_no_game",
+        "The pasted text holds no game.",
+        "El texto pegado no contiene ninguna partida.",
+    ),
     ("openings.lichess", "Lichess (online)", "Lichess (en línea)"),
     ("openings.masters", "Masters (online)", "Masters (en línea)"),
     ("openings.local", "Local games", "Partidas locales"),

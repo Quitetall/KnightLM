@@ -313,6 +313,8 @@ nav { display: flex; flex-direction: column; gap: .25rem; }
 .eval-readout { font-size: .7rem; min-height: 1em; font-family: var(--num); }
 .eval-empty { padding: .8rem .4rem; }
 .tnode.variation { font-size: .68rem; opacity: .9; background: var(--sunk); }
+.tnode .tcomment { display: block; margin-top: .1rem; font-family: var(--body); color: var(--muted); white-space: normal; }
+.tnode.current .tcomment { color: inherit; }
 .puzzle-feedback { font-size: .8rem; padding: .45rem .55rem; border-radius: 6px; background: var(--surface); }
 .puzzle-feedback.correct { background: var(--act); color: var(--act-ink); }
 .puzzle-feedback.solved { background: var(--act); color: var(--act-ink); }
