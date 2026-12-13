@@ -444,6 +444,30 @@ fn the_move_server_reports_a_broken_read_as_one_and_saturates_its_counts() {
     assert_eq!(whole.usage.tokens_in, u32::MAX);
 }
 
+#[test]
+fn stop_ends_a_move_server_request_that_never_answers() {
+    let mock = MockServer::start(vec![Reply::Hang]);
+    let provider = KnightLmServeProvider::new(mock.url(), 120).expect("provider");
+    let request = CompletionRequest::new("knightlm-serve", vec![ChatMessage::user("Move.\n{}")]);
+    let cancel = Cancellation::new();
+    let started = std::time::Instant::now();
+    let stopping = {
+        let cancel = cancel.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            cancel.cancel();
+        })
+    };
+    let result = provider.complete(&request, &cancel, &mut |_| {});
+    stopping.join().unwrap();
+    assert_eq!(result.expect_err("stopped").code, error_code::CANCELLED);
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "the stop waited {:?} on the silent server",
+        started.elapsed()
+    );
+}
+
 // --- cancellation ----------------------------------------------------------
 
 #[test]
