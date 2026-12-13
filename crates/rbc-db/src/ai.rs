@@ -473,8 +473,14 @@ mod tests {
         db.archive_ai_session(&hidden.id).unwrap();
 
         let ids = |list: Vec<AiSession>| list.into_iter().map(|s| s.id).collect::<Vec<_>>();
-        assert_eq!(ids(db.ai_sessions().unwrap()), [kept.id.clone()]);
-        assert_eq!(ids(db.archived_ai_sessions().unwrap()), [hidden.id.clone()]);
+        assert_eq!(
+            ids(db.ai_sessions().unwrap()),
+            std::slice::from_ref(&kept.id)
+        );
+        assert_eq!(
+            ids(db.archived_ai_sessions().unwrap()),
+            std::slice::from_ref(&hidden.id)
+        );
 
         let restored = db.restore_ai_session(&hidden.id).unwrap();
         assert!(!restored.archived);
