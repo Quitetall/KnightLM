@@ -257,7 +257,8 @@ async fn editing_a_provider_changes_its_url_and_clears_its_key_but_keeps_its_id(
 
 /// A key goes only to the address it was saved for: an edit that moves the
 /// address leaves it unsent until the person saves the reference again, and
-/// a reference to one of the person's other secrets is refused.
+/// a reference to one of the person's other secrets, or to one of the app's
+/// own tokens, is refused.
 #[tokio::test]
 async fn a_key_does_not_follow_its_provider_to_another_address() {
     const MOVING_KEY_REF: &str = "RBC_TEST_PROVIDER_MOVING_KEY";
@@ -292,7 +293,13 @@ async fn a_key_does_not_follow_its_provider_to_another_address() {
     .await;
     let saved: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(saved["key_resolves"], true, "{body}");
-    for other in ["GITHUB_TOKEN", "HOME", "keyring:other-app/me"] {
+    for other in [
+        "GITHUB_TOKEN",
+        "HOME",
+        "keyring:other-app/me",
+        "keyring:rusty-brick-chess/lichess-token",
+        "RBC_DESKTOP_TOKEN",
+    ] {
         let (status, body) = call(
             state.clone(),
             "PUT",

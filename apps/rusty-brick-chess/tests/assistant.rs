@@ -116,11 +116,16 @@ async fn fake_chat(
 
 /// A fake model and its base URL (`…/v1`).
 async fn serve_fake() -> (String, Shared) {
+    serve_fake_on("127.0.0.1").await
+}
+
+/// A fake model listening on `host`.
+async fn serve_fake_on(host: &str) -> (String, Shared) {
     let fake: Shared = Arc::default();
     let app = axum::Router::new()
         .route("/v1/chat/completions", post(fake_chat))
         .with_state(fake.clone());
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let listener = tokio::net::TcpListener::bind((host, 0)).await.unwrap();
     let base = format!("http://{}/v1", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     (base, fake)
@@ -427,6 +432,42 @@ async fn a_provider_row_from_a_database_file_sends_no_key_until_saved_here() {
         authorization.as_deref(),
         Some(format!("Bearer {KEY_VALUE}").as_str())
     );
+}
+
+/// A keyless provider row from a database file names a server someone else
+/// chose: no chat goes there until the person saves the provider here.
+/// 127.0.0.2 stands in for another host (Linux routes all of 127/8 to this
+/// machine; the app only takes 127.0.0.1, localhost and ::1 as its own).
+#[tokio::test]
+async fn a_keyless_provider_row_from_a_database_file_gets_no_chat_until_saved_here() {
+    let (base, fake) = serve_fake_on("127.0.0.2").await;
+    let state = state();
+    let row = state
+        .db
+        .add_provider("From a file", "openai_compatible", &base, None)
+        .unwrap();
+    let id = new_session(&state).await;
+    let send = format!("/api/ai/sessions/{id}/send");
+    let reference = format!("provider:{}", row.id);
+    let body = json!({"message": "hello", "provider": reference, "model": "fake-model"});
+    let (status, refused) = call(&state, "POST", &send, Some(body.clone())).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(refused.to_string().contains("save it"), "{refused}");
+    assert!(
+        fake.lock().unwrap().seen.is_empty(),
+        "the file's row reached its server"
+    );
+
+    ok(
+        &state,
+        "PUT",
+        &format!("/api/providers/{}", row.id),
+        json!({"key_ref": null}),
+    )
+    .await;
+    let sent = ok(&state, "POST", &send, body).await;
+    assert_eq!(sent["reply"], "ok", "{sent}");
+    assert_eq!(fake.lock().unwrap().seen.len(), 1);
 }
 
 /// Archiving hides a conversation; the archived list shows it and restoring

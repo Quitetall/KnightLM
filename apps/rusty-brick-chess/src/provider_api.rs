@@ -59,15 +59,15 @@ async fn one_provider(
     ))
 }
 
-/// Record that the person saved `key_ref` for this row's address here, so its
-/// key may be sent there.
-async fn confirm_key(state: &AppState, row: &rbc_db::ProviderRow) -> Result<(), ApiError> {
-    let Some(key_ref) = row.key_ref.clone() else {
-        return Ok(());
-    };
+/// Record that the person saved this row here: chat may go to its address,
+/// and its key reference (if any) may be sent there.
+async fn confirm_provider(state: &AppState, row: &rbc_db::ProviderRow) -> Result<(), ApiError> {
     let (data_dir, origin) = (state.data_dir.clone(), origin(&row.base_url));
+    let key_ref = row.key_ref.clone();
     blocking(move || {
-        crate::app_config::update(&data_dir, |config| config.trust(&key_ref, &origin))
+        crate::app_config::update(&data_dir, |config| {
+            config.trust(key_ref.as_deref(), &origin)
+        })
     })
     .await??;
     Ok(())
@@ -143,7 +143,7 @@ pub async fn add_provider(
             Ok(row)
         })
         .await?;
-    confirm_key(&state, &row).await?;
+    confirm_provider(&state, &row).await?;
     one_provider(&state, row).await
 }
 
@@ -170,9 +170,10 @@ pub async fn edit_provider(
         .key_ref
         .map(|inner| inner.map(|value| value.trim().to_string()))
         .map(|inner| inner.filter(|value| !value.is_empty()));
-    // Saving the reference confirms it for the row's address; an edit that
-    // only moves the address does not carry the key along.
-    let restated = matches!(key_ref, Some(Some(_)));
+    // Saving the reference (or its absence) confirms the row at its address,
+    // as Settings does on every save; an edit that only moves the address
+    // does not carry the key along.
+    let restated = key_ref.is_some();
     let base_url = body.base_url.map(|url| url.trim().to_owned());
     let updated = state
         .with_db(move |db| {
@@ -186,7 +187,7 @@ pub async fn edit_provider(
         .await?;
     let row = updated.ok_or(ApiError::NotFound)?;
     if restated {
-        confirm_key(&state, &row).await?;
+        confirm_provider(&state, &row).await?;
     }
     one_provider(&state, row).await
 }

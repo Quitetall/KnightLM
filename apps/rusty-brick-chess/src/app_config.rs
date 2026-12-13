@@ -1,6 +1,6 @@
 //! What this install trusts: the MCP token and the scopes MCP takes without
 //! asking, the programs and model server the app runs or sends positions to,
-//! and the provider keys the person saved here.
+//! and the providers (and their keys) the person saved here.
 //!
 //! None of it lives in a database file. A file the person opens may come from
 //! someone else, and must not be able to name a program, a server or a token
@@ -29,30 +29,37 @@ pub struct AppConfig {
     pub mcp_auto_approve: String,
     /// The [`AUTHORITY_SETTINGS`] that are set.
     pub settings: BTreeMap<String, String>,
-    /// Key references the person saved for a provider at this origin. A key
-    /// is sent only to an origin it was saved for.
-    pub provider_keys: Vec<TrustedKey>,
+    /// The provider origins the person saved here, each with the key
+    /// reference saved for it. Chat and positions go only to a saved origin,
+    /// and a key only to an origin it was saved for.
+    pub providers: Vec<TrustedProvider>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TrustedKey {
-    pub key_ref: String,
+pub struct TrustedProvider {
     pub origin: String,
+    #[serde(default)]
+    pub key_ref: Option<String>,
 }
 
 impl AppConfig {
     pub fn trusts(&self, key_ref: &str, origin: &str) -> bool {
-        self.provider_keys
+        self.providers
             .iter()
-            .any(|trusted| trusted.key_ref == key_ref && trusted.origin == origin)
+            .any(|saved| saved.origin == origin && saved.key_ref.as_deref() == Some(key_ref))
     }
 
-    pub fn trust(&mut self, key_ref: &str, origin: &str) {
-        if !self.trusts(key_ref, origin) {
-            self.provider_keys.push(TrustedKey {
-                key_ref: key_ref.to_owned(),
-                origin: origin.to_owned(),
-            });
+    pub fn trusts_origin(&self, origin: &str) -> bool {
+        self.providers.iter().any(|saved| saved.origin == origin)
+    }
+
+    pub fn trust(&mut self, key_ref: Option<&str>, origin: &str) {
+        let saved = TrustedProvider {
+            origin: origin.to_owned(),
+            key_ref: key_ref.map(str::to_owned),
+        };
+        if !self.providers.contains(&saved) {
+            self.providers.push(saved);
         }
     }
 }
@@ -116,12 +123,13 @@ pub fn adopt(data_dir: &Path, db: &rbc_db::Db) -> anyhow::Result<()> {
             .iter()
             .filter_map(|&key| Some((key.to_owned(), nonblank(key)?)))
             .collect(),
-        provider_keys: Vec::new(),
+        providers: Vec::new(),
     };
     for row in db.list_providers()? {
-        if let Some(key_ref) = row.key_ref.as_deref() {
-            config.trust(key_ref, &crate::providers::origin(&row.base_url));
-        }
+        config.trust(
+            row.key_ref.as_deref(),
+            &crate::providers::origin(&row.base_url),
+        );
     }
     store(data_dir, &config)
 }
@@ -150,6 +158,9 @@ mod tests {
                 Some("OPENAI_API_KEY"),
             )
             .unwrap();
+        first
+            .add_provider("Q", "openai_compatible", "https://keyless.example/v1", None)
+            .unwrap();
         adopt(dir.path(), &first).unwrap();
         let config = load(dir.path()).unwrap();
         assert_eq!(config.mcp_token.as_deref(), Some("mcp-mine"));
@@ -160,6 +171,7 @@ mod tests {
         );
         assert!(!config.settings.contains_key("depth"));
         assert!(config.trusts("OPENAI_API_KEY", "https://api.example.com"));
+        assert!(config.trusts_origin("https://keyless.example"));
         assert_eq!(
             first.setting("mcp_token").unwrap().as_deref(),
             Some("mcp-mine"),
