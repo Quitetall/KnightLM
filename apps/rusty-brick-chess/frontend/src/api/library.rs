@@ -17,8 +17,9 @@ pub async fn create_collection(name: &str) -> Result<Collection, String> {
 
 pub async fn add_to_collection(collection_id: i64, game_id: i64) -> Result<(), String> {
     post_empty(&format!("/api/collections/{collection_id}/games/{game_id}"))
-        .done()
+        .on_game()
         .await
+        .map(drop)
 }
 
 pub async fn databases() -> Result<Vec<DatabaseInfo>, String> {
@@ -26,15 +27,22 @@ pub async fn databases() -> Result<Vec<DatabaseInfo>, String> {
 }
 
 pub async fn create_database(name: &str) -> Result<(), String> {
-    post("/api/databases", &Named { name: name.into() })
-        .done()
-        .await
+    switching(post("/api/databases", &Named { name: name.into() })).await
 }
 
 pub async fn switch_database(name: &str) -> Result<(), String> {
-    post("/api/databases/switch", &Named { name: name.into() })
-        .done()
-        .await
+    switching(post("/api/databases/switch", &Named { name: name.into() })).await
+}
+
+/// A switch is refused with a conflict only while an Assistant reply is
+/// being written.
+async fn switching(call: Call) -> Result<(), String> {
+    let request = call.0.map_err(|e| e.to_string())?;
+    let response = request.send().await.map_err(|e| e.to_string())?;
+    if response.status() == 409 {
+        return Err(i18n::t(&page_lang(), "api.switch_during_reply").into());
+    }
+    checked(response).await.map(drop)
 }
 
 pub async fn stats() -> Result<Stats, String> {

@@ -17,7 +17,7 @@ next. This file is the developer reference: API, frontend features and desktop i
 GET    /api/health
 GET    /api/games?limit=50&player=&event=&collection_id=&date_from=&date_to=
                  &result=&elo_min=&elo_max=&variant=&sort=newest|oldest|date|white|black|length
-POST   /api/games                  {"pgn": "..."}
+POST   /api/games                  {"pgn": "..."} -> {imported:[ids], skipped, problems}   up to 64 MB
 POST   /api/import/lichess         {"username": "...", "max": 30}
 POST   /api/import/chesscom        {"username": "...", "months": 1}
 GET    /api/games/{id}             includes the full movetext tree (JSON)
@@ -38,7 +38,7 @@ GET    /api/openings?fen=...&source=local|lichess|masters
 GET    /api/positions?fen=...&partial=true            absolute or partial search
 GET    /api/tablebase?fen=...                         Syzygy WDL + best move
 GET    /api/databases | POST /api/databases
-POST   /api/databases/switch       {"name": "..."}
+POST   /api/databases/switch       {"name": "..."}   409 while an Assistant reply is being written
 GET    /api/collections | POST /api/collections
 PATCH  /api/collections/{id}       {"name": "..."}
 DELETE /api/collections/{id}
@@ -254,7 +254,13 @@ and accuracy.
   Collection **rename/delete**, player search,
   **absolute and partial position search**, event filter, **collections**
   (create, filter, add game), player/event catalogs, **PGN export**, **delete**
-  and **multiple database files** (create/switch from the Database header)
+  and **multiple database files** (create/switch from the Database header). A
+  game id belongs to one file: the page sends the file its games are in as
+  `X-RBC-Database` with every edit of a game (annotations and adding it to a
+  collection included), and an edit from a window that has not seen a switch
+  made in another is refused (409) instead of changing the game with that id
+  in the other file. A switch waits for edits under way, and is refused while
+  an Assistant reply is being written
 - **Openings**: CC0 Lichess ECO table (3,870 entries) + game explorer with
   W/D/L continuations from your database, the Lichess database or the Masters
   database; can explore the position currently on the analysis board
@@ -292,7 +298,8 @@ and accuracy.
   persistent UCI session — start/stop the selected engine, send commands
   (`isready`, `position …`, `go depth 12`) and read the raw output.
 - **Files**: import a `.pgn` by picking a file or dropping it anywhere on the
-  window, recent-file history, and **Save PGN** on the analysis board (the
+  window (up to 64 MB; a game that cannot be replayed is skipped, and the
+  status names the first few skipped and why), recent-file history, and **Save PGN** on the analysis board (the
   download is named after the game; a line that is not a Library game saves as
   the board holds it, with its variant and start position).
 - **Notations**: a board's paste box reads PGN, SAN or UCI move lists (either
@@ -483,8 +490,10 @@ rusty-brick-chess import-parquet --file games.parquet --db archive.db
 
 Exports carry id, tags, Elo, result, FEN, SAN moves, time control and variant.
 Imports rebuild the catalogs and skip the position index by default (add
-`--index-positions` when you need position search on the archive). A round-trip
-is covered by a unit test.
+`--index-positions` when you need position search on the archive). They commit
+every 2000 rows, so an app open on the same file keeps working, and an import
+cut short keeps the rows committed before it stopped. A round-trip is covered
+by a unit test.
 
 ## Schema and sessions
 

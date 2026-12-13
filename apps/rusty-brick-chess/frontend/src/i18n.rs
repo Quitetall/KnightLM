@@ -2402,6 +2402,16 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "El motor no devolvió ninguna línea.",
     ),
     (
+        "api.database_switched",
+        "Another database was opened in another window, so nothing was changed. Open the game again from the Library.",
+        "Se abrió otra base de datos en otra ventana, así que no se cambió nada. Vuelve a abrir la partida desde la Biblioteca.",
+    ),
+    (
+        "api.switch_during_reply",
+        "The Assistant is writing a reply. Wait for it, or stop it, then switch databases.",
+        "El Asistente está escribiendo una respuesta. Espera a que termine, o detenla, y luego cambia de base de datos.",
+    ),
+    (
         "analysis.report_accuracy",
         "White {white}% · Black {black}%",
         "Blancas {white}% · Negras {black}%",
@@ -2792,6 +2802,11 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "imported {n} game(s)",
         "{n} partida(s) importada(s)",
     ),
+    (
+        "status.d05_skipped",
+        "imported {n} game(s), skipped {skipped} that could not be read: {problems}",
+        "{n} partida(s) importada(s), {skipped} omitida(s) por no poder leerse: {problems}",
+    ),
     ("status.d06", "{name} is empty", "{name} está vacío"),
     ("status.d08", "{name}: {error}", "{name}: {error}"),
     (
@@ -2808,6 +2823,11 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "status.d10",
         "imported {n} game(s) from {source}",
         "{n} partida(s) importada(s) desde {source}",
+    ),
+    (
+        "status.d10_skipped",
+        "imported {n} game(s) from {source}, skipped {skipped} that could not be read: {problems}",
+        "{n} partida(s) importada(s) desde {source}, {skipped} omitida(s) por no poder leerse: {problems}",
     ),
     (
         "status.d11",

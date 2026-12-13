@@ -311,7 +311,7 @@ async fn upload_routes_take_what_their_handlers_accept() {
         &state,
         "POST",
         "/api/games",
-        Some(json!({ "pgn": " ".repeat(5 << 19) })),
+        Some(json!({ "pgn": " ".repeat(rusty_brick_chess::api::PGN_IMPORT_LIMIT) })),
     )
     .await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);

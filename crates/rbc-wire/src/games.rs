@@ -226,10 +226,15 @@ pub struct PgnText {
     pub pgn: String,
 }
 
-/// What `POST /api/games` stored: the new games' ids.
+/// What `POST /api/games` stored: the new games' ids, how many games it
+/// skipped because they could not be replayed, and why the first few were.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GamesImported {
     pub imported: Vec<i64>,
+    #[serde(default)]
+    pub skipped: usize,
+    #[serde(default)]
+    pub problems: Vec<String>,
 }
 
 /// `POST /api/import/{lichess|chesscom}`.
