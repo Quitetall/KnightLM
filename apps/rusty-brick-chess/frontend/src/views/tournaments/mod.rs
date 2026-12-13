@@ -9,9 +9,9 @@ use crate::latest::{Latest, Tasks};
 use leptos::prelude::*;
 use rbc_wire::{Provider, SeatRef, TournamentDetail, TournamentRow};
 
-use crate::ai_api;
 use crate::i18n;
 use crate::views::AppState;
+use crate::{ai_api, api};
 
 /// The page's state, shared by its parts.
 #[derive(Clone, Copy)]
@@ -39,6 +39,18 @@ impl Page {
     fn tr(self, key: &'static str) -> impl Fn() -> &'static str + Copy {
         let language = self.language;
         move || i18n::t(&language.get(), key)
+    }
+
+    /// Read the registered providers again: a seat names its provider by
+    /// label, and one registered since the page opened would otherwise show
+    /// without it.
+    fn reload_providers(self) {
+        self.tasks.spawn(async move {
+            match api::list_providers().await {
+                Ok(providers) => self.providers.set(providers),
+                Err(error) => self.message.set(error),
+            }
+        });
     }
 
     fn reload_list(self) {

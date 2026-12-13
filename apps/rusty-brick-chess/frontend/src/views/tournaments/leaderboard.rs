@@ -30,7 +30,9 @@ impl Board {
         board
     }
 
+    /// Ratings, usage, and the providers that name the rated seats.
     pub(super) fn reload(self) {
+        self.page.reload_providers();
         self.page.tasks.spawn(async move {
             match ai_api::leaderboard().await {
                 Ok(rows) => self.ratings.set(rows),

@@ -79,12 +79,6 @@ pub(super) fn form(page: Page) -> impl IntoView {
             );
         }
     });
-    page.tasks.spawn(async move {
-        match api::list_providers().await {
-            Ok(providers) => page.providers.set(providers),
-            Err(error) => page.message.set(error),
-        }
-    });
 
     // (key, label): the models Play offers.
     let offers = move || {
