@@ -90,6 +90,7 @@ GET    /api/studies/{id}/pgn       every chapter board as one game
 POST   /api/studies/import-pgn     {"pgn":"...","title":"..."}
 POST   /api/studies/{id}/practice  a finished practice run, kept with the chapter's progress
 GET    /api/ai/sessions?archived=true | POST /api/ai/sessions/{id}/restore
+POST   /api/ai/sessions/{id}/delete  an archived conversation, its turns and event log, for good
 PUT    /api/ai/sessions/{id}/budget {"tokens":50000|null}   the conversation's token ceiling
 POST   /api/ai/sessions/{id}/steer  {"message":"..."}   more for the running turn (409 when none runs)
 GET    /api/ai/audit?limit=50       approval history, newest first

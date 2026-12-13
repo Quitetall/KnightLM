@@ -215,6 +215,37 @@ impl Db {
         self.update_ai_session(id, "archived = ?1", false)
     }
 
+    /// Delete an archived session with its turns, event log and approvals, as
+    /// the person asked. Games it started stay, no longer tied to it; the
+    /// audit log keeps its rows. A session still listed is refused: archive
+    /// comes first, so a delete is never one click from the open list.
+    pub fn delete_archived_ai_session(&self, id: &str) -> Result<()> {
+        self.write(|tx| {
+            let session = read_ai_session(tx, id)?.ok_or_else(|| not_found("AI session", id))?;
+            if !session.archived {
+                return Err(crate::Refusal::Conflict(
+                    "archive the conversation before deleting it".into(),
+                )
+                .into());
+            }
+            tx.execute("DELETE FROM ai_turns WHERE session_id = ?1", params![id])?;
+            tx.execute(
+                "DELETE FROM ai_events WHERE stream_kind = 'session' AND stream_id = ?1",
+                params![id],
+            )?;
+            tx.execute(
+                "DELETE FROM ai_approvals WHERE session_id = ?1",
+                params![id],
+            )?;
+            tx.execute(
+                "UPDATE ai_matches SET session_id = NULL WHERE session_id = ?1",
+                params![id],
+            )?;
+            tx.execute("DELETE FROM ai_sessions WHERE id = ?1", params![id])?;
+            Ok(())
+        })
+    }
+
     /// Set a session's own spend ceiling, or clear it.
     pub fn set_ai_session_budget(&self, id: &str, tokens: Option<i64>) -> Result<AiSession> {
         self.update_ai_session(id, "token_budget = ?1", tokens)
@@ -489,6 +520,97 @@ mod tests {
         assert_eq!(db.ai_turns(&hidden.id).unwrap()[0].content, "still here");
 
         let missing = db.restore_ai_session("nope").unwrap_err();
+        assert!(matches!(
+            missing.downcast_ref::<crate::Refusal>(),
+            Some(crate::Refusal::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn deleting_an_archived_session_removes_its_log_and_keeps_its_games() {
+        let db = Db::open_memory().unwrap();
+        let gone = db
+            .create_ai_session("Gone", "chat", None, None, SessionProfile::default())
+            .unwrap();
+        let other = db
+            .create_ai_session("Other", "chat", None, None, SessionProfile::default())
+            .unwrap();
+        for session in [&gone.id, &other.id] {
+            let turn = AiTurnInput {
+                role: "assistant".into(),
+                content: "an answer".into(),
+                ..Default::default()
+            };
+            db.append_ai_turn(session, &turn).unwrap();
+            for _ in 0..1000 {
+                db.append_ai_event("session", session, r#"{"type":"content_delta"}"#)
+                    .unwrap();
+            }
+        }
+        db.write(|tx| {
+            tx.execute(
+                "INSERT INTO ai_approvals (id, origin, session_id, target_kind, target_id, action, created)
+                 VALUES ('a1', 'assistant', ?1, 'board', 'b1', 'set_notes', 0)",
+                params![gone.id],
+            )?;
+            tx.execute(
+                "INSERT INTO ai_matches (id, session_id, created) VALUES ('m1', ?1, 0)",
+                params![gone.id],
+            )?;
+            Ok::<_, anyhow::Error>(())
+        })
+        .unwrap();
+        let count = |sql: &str| -> i64 {
+            db.conn()
+                .query_row(sql, params![gone.id], |row| row.get(0))
+                .unwrap()
+        };
+
+        let listed = db.delete_archived_ai_session(&gone.id).unwrap_err();
+        assert!(matches!(
+            listed.downcast_ref::<crate::Refusal>(),
+            Some(crate::Refusal::Conflict(_))
+        ));
+        assert_eq!(
+            count("SELECT COUNT(*) FROM ai_events WHERE stream_id = ?1"),
+            1000
+        );
+
+        db.archive_ai_session(&gone.id).unwrap();
+        db.delete_archived_ai_session(&gone.id).unwrap();
+        assert_eq!(
+            count("SELECT COUNT(*) FROM ai_events WHERE stream_id = ?1"),
+            0
+        );
+        assert_eq!(
+            count("SELECT COUNT(*) FROM ai_turns WHERE session_id = ?1"),
+            0
+        );
+        assert_eq!(
+            count("SELECT COUNT(*) FROM ai_approvals WHERE session_id = ?1"),
+            0
+        );
+        assert_eq!(count("SELECT COUNT(*) FROM ai_sessions WHERE id = ?1"), 0);
+        assert_eq!(
+            count(
+                "SELECT COUNT(*) FROM ai_matches WHERE id = 'm1' AND session_id IS NULL AND ?1 <> ''"
+            ),
+            1,
+            "the game it started was deleted"
+        );
+        assert!(db.archived_ai_sessions().unwrap().is_empty());
+        assert_eq!(db.ai_turns(&other.id).unwrap().len(), 1);
+        let others: i64 = db
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM ai_events WHERE stream_id = ?1",
+                params![other.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(others, 1000);
+
+        let missing = db.delete_archived_ai_session(&gone.id).unwrap_err();
         assert!(matches!(
             missing.downcast_ref::<crate::Refusal>(),
             Some(crate::Refusal::NotFound(_))

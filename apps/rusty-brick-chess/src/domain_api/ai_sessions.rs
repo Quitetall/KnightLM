@@ -102,6 +102,21 @@ pub async fn archive_ai_session(
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
+/// `POST /api/ai/sessions/{id}/delete`: an archived session gone for good,
+/// with its turns and event log. The turn slot is held so no turn starts on
+/// it meanwhile, and one running refuses the delete.
+pub async fn delete_ai_session(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    let cancel = rbc_ai::provider::Cancellation::new();
+    let _slot = TurnSlot::claim(&state.turn_cancels, &id, cancel, TURN_RUNNING)?;
+    state
+        .with_db(move |db| db.delete_archived_ai_session(&id))
+        .await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
 /// `POST /api/ai/sessions/{id}/restore`: an archived session back in the list.
 pub async fn restore_ai_session(
     State(state): State<AppState>,

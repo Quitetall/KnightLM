@@ -3139,6 +3139,12 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("assistant.archive", "Archive", "Archivar"),
     ("assistant.archived", "Archived", "Archivadas"),
     ("assistant.restore", "Restore", "Restaurar"),
+    ("assistant.delete", "Delete", "Eliminar"),
+    (
+        "assistant.delete_confirm",
+        "Delete “{title}” for good? Its messages and stored replies go with it. Games it started stay in Play. This cannot be undone.",
+        "¿Eliminar «{title}» para siempre? Se eliminan con ella sus mensajes y respuestas guardadas. Las partidas que empezó siguen en Jugar. No se puede deshacer.",
+    ),
     (
         "assistant.no_archived",
         "No archived conversations.",

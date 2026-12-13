@@ -301,3 +301,75 @@ async fn a_text_turn_starts_no_engine() {
         started.elapsed()
     );
 }
+
+/// Deleting an archived conversation removes its turns and its event log;
+/// one still listed, or with a turn running, is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleting_an_archived_conversation_removes_its_event_log() {
+    let (url, seen) = stalling_model(1, "an answer worth keeping a log of").await;
+    let mut state = state();
+    state.model_url = Some(url);
+    let (_, session) = call(
+        &state,
+        "POST",
+        "/api/ai/sessions",
+        Some(json!({"title": "Chat"})),
+    )
+    .await;
+    let id = session["id"].as_str().unwrap().to_owned();
+    let (status, sent) = call(
+        &state,
+        "POST",
+        &format!("/api/ai/sessions/{id}/send"),
+        Some(json!({"message": "hello"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    let events = |state: &AppState| state.db.ai_events("session", &id, 0).unwrap().len();
+    assert!(events(&state) > 0, "the turn left no event log to delete");
+    let delete = format!("/api/ai/sessions/{id}/delete");
+
+    let (status, _) = call(&state, "POST", &delete, None).await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "a listed conversation was deleted"
+    );
+
+    // The model stalls on the next turn, which holds the conversation.
+    let (status, _) = call(&state, "DELETE", &format!("/api/ai/sessions/{id}"), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let turn = running(
+        &state,
+        format!("/api/ai/sessions/{id}/send"),
+        Some(json!({"message": "and again"})),
+    );
+    wait_for_requests(&seen, 2).await;
+    let (status, _) = call(&state, "POST", &delete, None).await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "a conversation was deleted under its running turn"
+    );
+    call(
+        &state,
+        "POST",
+        &format!("/api/ai/sessions/{id}/cancel"),
+        None,
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(5), turn)
+        .await
+        .expect("the cancelled turn did not end")
+        .unwrap();
+
+    let (status, _) = call(&state, "POST", &delete, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(events(&state), 0);
+    let (_, turns) = call(&state, "GET", &format!("/api/ai/sessions/{id}/turns"), None).await;
+    assert_eq!(turns, json!([]));
+    let (_, archived) = call(&state, "GET", "/api/ai/sessions?archived=true", None).await;
+    assert_eq!(archived, json!([]));
+    let (status, _) = call(&state, "POST", &delete, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
