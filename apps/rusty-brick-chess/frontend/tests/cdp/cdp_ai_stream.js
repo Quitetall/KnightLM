@@ -138,7 +138,8 @@ withProvider(Number(process.env.RBC_CDP_PROVIDER_PORT || 8100), reply, () => wit
   const sends = (await fetched(sendRoute)).length;
   await setField(".chat-input textarea", "over the ceiling");
   await press(".chat-input button", "Send");
-  await waitFor(() => evaluate('/ceiling/.test(document.querySelector(".chat-msg.error")?.textContent || "")'), "a spent ceiling did not say why nothing was sent");
+  // The composer's own alert, not a stopped turn's stored error above it.
+  await waitFor(() => evaluate('/ceiling/.test(document.querySelector(\'.chat-msg.error[role="alert"]\')?.textContent || "")'), "a spent ceiling did not say why nothing was sent");
   assert.equal((await fetched(sendRoute)).length, sends, "a message went out over the ceiling");
   await press(".composer-budget button", "No ceiling");
   await waitFor(() => evaluate('!/ of /.test(document.querySelector(".token-used")?.textContent || " of ")'), "lifting the ceiling did not show");
