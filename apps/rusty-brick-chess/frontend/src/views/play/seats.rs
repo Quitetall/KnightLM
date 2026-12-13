@@ -144,8 +144,8 @@ pub fn match_config(
 
 /// The seat a model key (`Models::ai_options`) stands for, when a seat can
 /// name it. `knightlm` is the managed runtime's provider (`provider:<id>`),
-/// known once it is registered. Settings' default model has no seat: a seat
-/// names `provider:<id>` or `local:<name>`, and it is `local/assistant`.
+/// known once it is registered. Settings' default model is the seat
+/// `local/assistant`, which the server accepts and plays through the model URL.
 pub fn seat_for_key(key: &str, knightlm: Option<&str>) -> Option<SeatRef> {
     let seat = |provider: &str, model: &str| SeatRef {
         provider: provider.into(),
@@ -155,6 +155,7 @@ pub fn seat_for_key(key: &str, knightlm: Option<&str>) -> Option<SeatRef> {
         "bot" => Some(seat(TEST_BOT_PROVIDER, TEST_BOT_MODEL)),
         "lamu" => Some(seat(LAMU_PROVIDER, LAMU_KNIGHTLM_MODEL)),
         "knightlm" => knightlm.map(|provider| seat(provider, "knightlm")),
+        "default" => Some(seat("local", "assistant")),
         other => {
             let (provider, model) = other
                 .strip_prefix("reg:")
@@ -175,6 +176,8 @@ pub fn key_for_seat(seat: &SeatRef, knightlm: Option<&str>) -> String {
         "lamu".into()
     } else if knightlm == Some(provider.as_str()) && model == "knightlm" {
         "knightlm".into()
+    } else if provider == "local" && model == "assistant" {
+        "default".into()
     } else if provider.starts_with("local:") {
         format!("{provider}|{model}")
     } else {
@@ -615,6 +618,7 @@ mod tests {
             "bot",
             "lamu",
             "knightlm",
+            "default",
             "local:Ollama|qwen3:8b",
             "reg:provider:p2|gpt-x",
         ] {
@@ -629,7 +633,6 @@ mod tests {
             })
         );
         // No seat can name these, so the browser's own memory keeps them.
-        assert_eq!(seat_for_key("default", runtime), None);
         assert_eq!(seat_for_key("knightlm", None), None);
         assert_eq!(seat_for_key("nonsense", runtime), None);
         // KnightLM from another runtime is a registered provider like any other.

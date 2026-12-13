@@ -309,7 +309,11 @@ impl Models {
                 ai_api::manage_lamu_model(LamuAction::Load, LAMU_KNIGHTLM_MODEL).await?;
                 Ok(model_seat(LAMU_PROVIDER, LAMU_KNIGHTLM_MODEL))
             }
-            "default" if !default_model.trim().is_empty() => Ok(model_seat("local", "assistant")),
+            // The default model plays through Settings' model URL; without one it
+            // has nothing to play with.
+            "default" if default_model.trim().is_empty() => {
+                Err(i18n::t(lang, "play.choose_model").into())
+            }
             other => seat_for_key(other, None)
                 .map(|seat| model_seat(&seat.provider, &seat.model))
                 .ok_or_else(|| i18n::t(lang, "play.choose_model").into()),
