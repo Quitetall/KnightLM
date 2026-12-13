@@ -1031,6 +1031,7 @@ fn board_data(board: &Board) -> Value {
         "parent_kind": board.parent_kind,
         "parent_id": board.parent_id,
         "kind": board.kind,
+        "variant": board.variant,
         "start_fen": board.start_fen,
         "revision": board.revision,
         "mutability": board.mutability,
