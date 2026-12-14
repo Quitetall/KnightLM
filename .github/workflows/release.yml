@@ -85,8 +85,10 @@ jobs:
       # it runs on every x86-64 CPU. See scripts/fetch_bundled_stockfish.sh.
       - name: Bundle Stockfish
         shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
         run: |
-          case "${{ matrix.platform }}" in
+          case "$PLATFORM" in
             ubuntu-*) os=linux ;;
             macos-*) os=macos ;;
             windows-*) os=windows ;;
