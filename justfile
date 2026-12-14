@@ -87,6 +87,7 @@ check:
     python3 scripts/test_brief.py
     python3 scripts/test_model_map.py
     python3 scripts/test_arm.py
+    python3 scripts/test_arm_queue.py
     python3 scripts/test_arm_tui.py
     python3 scripts/arm.py check
     python3 scripts/test_check_python_pins.py

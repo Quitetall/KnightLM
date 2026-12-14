@@ -133,12 +133,18 @@ just arm check lower-lr    # refuses an unknown key, an unknown module or a miss
 just arm show lower-lr     # the change against its parent, the full recipe, and the exact commands
 ```
 
-Commit it and open a pull request. The owner's merge is the go.
+```sh
+just arm submit lower-lr   # commits arms/lower-lr/, pushes it and opens a draft pull request: the request
+```
+
+That is all you do. You need no GPU and no passing CI, and the pull request is never merged. Someone with the GPU
+queues it with `just arm run --pr N`, and the scorecard comes back to your pull request as a comment
+([requests](arms/README.md#requests)).
 
 Two things to know first:
 
-- **Nothing runs by itself.** `just arm show` prints commands, and a person runs them on the owner's GPU. The paths in
-  them (`$C`, `$R`, `$PY`) are that machine's.
+- **Config runs sooner than code.** A request that changes only `arm.toml` and `README.md` runs after a glance. One
+  that adds Python waits until someone has read it, because it runs on the owner's machine with their access.
 - **Only the old recipe can be varied today.** `arms/main` is Run 1 short. The arms of the [new design](docs/model/one-model.md#arms)
   need a board format and a trainer that do not exist yet, so `just arm check` refuses them.
 
