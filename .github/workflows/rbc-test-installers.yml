@@ -52,6 +52,14 @@ jobs:
         with:
           node-version: 22
 
+      # The Windows image no longer ships unzip, which install-action needs for cargo-binstall.
+      - name: Install unzip (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) { choco install unzip -y --no-progress }
+          unzip -v | Select-Object -First 1
+
       - uses: taiki-e/install-action@30ee8b493d5884068ba48641294278e854ddbf2a # cargo-binstall
 
       - name: Install frontend tools
