@@ -1,5 +1,5 @@
 //! The workspace tab strip, working like En Croissant's tabs: `+` opens a blank
-//! New tab, rename by double-click or F2, middle-click closes, drag reorders,
+//! New tab, rename by double-click or F2, middle-click closes, drag (or the menu) reorders,
 //! right-click opens Rename / Duplicate / Close / Close others, and a tab with
 //! unsaved moves asks before it closes.
 
@@ -37,7 +37,6 @@ pub fn workspaces_bar(state: AppState) -> impl IntoView {
     let SettingsState { language, .. } = state.settings;
     let activate_workspace = crate::handlers::activate_workspace(state);
     let commit_rename = crate::handlers::commit_rename(state);
-    let move_workspace = crate::handlers::move_workspace(state);
     let new_workspace = crate::handlers::new_workspace(state);
     let open_page_tab = crate::handlers::open_page_tab(state);
     let new_blank_tab = crate::handlers::new_blank_tab(state);
@@ -166,33 +165,6 @@ pub fn workspaces_bar(state: AppState) -> impl IntoView {
                                         .into_any()
                                 }
                             }}
-                            // Shown on hover and keyboard focus; drag and the menu do the same.
-                            <span class="ws-tools">
-                                <button
-                                    class="ws-icon"
-                                    title=move || tr("common.rename")
-                                    aria-label=move || tr("ws.rename")
-                                    on:click=move |_| start_rename(key)
-                                >
-                                    "✎"
-                                </button>
-                                <button
-                                    class="ws-icon"
-                                    title=move || tr("ws.move_left")
-                                    aria-label=move || tr("ws.move_left_label")
-                                    on:click=move |_| move_workspace(key, -1)
-                                >
-                                    "‹"
-                                </button>
-                                <button
-                                    class="ws-icon"
-                                    title=move || tr("ws.move_right")
-                                    aria-label=move || tr("ws.move_right_label")
-                                    on:click=move |_| move_workspace(key, 1)
-                                >
-                                    "›"
-                                </button>
-                            </span>
                             <button
                                 class="ws-close"
                                 title=move || tr("ws.close")
@@ -252,10 +224,17 @@ fn tab_menu_view(state: AppState) -> impl IntoView {
     let duplicate = crate::handlers::duplicate_workspace(state);
     let request_close = crate::handlers::request_close(state);
     let close_others = crate::handlers::close_others(state);
+    let move_workspace = crate::handlers::move_workspace(state);
     let tr = move |key: &'static str| i18n::t(&language.get(), key);
     move || {
         let (key, x, y) = tab_menu.get()?;
         let ws = workspaces.with(|list| list.iter().find(|w| w.key == key).cloned())?;
+        let (index, count) = workspaces.with(|list| {
+            (
+                list.iter().position(|w| w.key == key).unwrap_or(0),
+                list.len(),
+            )
+        });
         let can_duplicate = ws.kind == WorkspaceKind::Analysis;
         let title = StoredValue::new(ws.title.clone());
         let done = move || tab_menu.set(None);
@@ -279,6 +258,12 @@ fn tab_menu_view(state: AppState) -> impl IntoView {
                 }>{move || tr("common.rename")}<kbd>"F2"</kbd></button>
                 <button role="menuitem" disabled=!can_duplicate on:click=move |_| { done(); duplicate(key); }>
                     {move || tr("ws.duplicate")}
+                </button>
+                <button role="menuitem" disabled={index == 0} on:click=move |_| { done(); move_workspace(key, -1); }>
+                    {move || tr("ws.move_left")}
+                </button>
+                <button role="menuitem" disabled={index + 1 >= count} on:click=move |_| { done(); move_workspace(key, 1); }>
+                    {move || tr("ws.move_right")}
                 </button>
                 <hr/>
                 <button role="menuitem" on:click=move |_| { done(); request_close(key); }>

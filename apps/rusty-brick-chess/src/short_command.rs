@@ -21,7 +21,7 @@ pub(crate) fn output_with_input(
 }
 
 fn run(command: &mut Command, input: Option<&[u8]>, limit: Duration) -> std::io::Result<Output> {
-    command
+    crate::no_window::NoWindow::no_window(command)
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {

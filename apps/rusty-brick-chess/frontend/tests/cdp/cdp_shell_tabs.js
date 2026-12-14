@@ -77,6 +77,19 @@ withBrowser(async ({ base, command, evaluate, click, view, screenshot }) => {
   await waitFor(async () => (await tabs()).length === 3, "Duplicate did not add a tab");
   assert.match((await tabs())[2], /\(2\)$/, "duplicate is not named as a copy");
 
+  // The menu moves a tab; the last tab cannot move further right.
+  const order = await tabs();
+  await evaluate(`document.querySelectorAll(".ws-tab")[2].dispatchEvent(new MouseEvent("contextmenu", {bubbles: true, clientX: 300, clientY: 80}))`);
+  await waitFor(() => evaluate(`!!document.querySelector(".ctx")`), "tab menu did not open on the last tab");
+  const menuItem = label => `[...document.querySelectorAll(".ctx button")].find(b => b.textContent.trim() === ${JSON.stringify(label)})`;
+  assert.equal(await evaluate(`${menuItem("Move right")}.disabled`), true, "the last tab offers Move right");
+  await evaluate(`${menuItem("Move left")}.click()`);
+  await waitFor(async () => JSON.stringify(await tabs()) === JSON.stringify([order[0], order[2], order[1]]), "Move left did not move the tab");
+  await evaluate(`document.querySelectorAll(".ws-tab")[1].dispatchEvent(new MouseEvent("contextmenu", {bubbles: true, clientX: 300, clientY: 80}))`);
+  await waitFor(() => evaluate(`!!document.querySelector(".ctx")`), "tab menu did not open on the moved tab");
+  await evaluate(`${menuItem("Move right")}.click()`);
+  await waitFor(async () => JSON.stringify(await tabs()) === JSON.stringify(order), "Move right did not move the tab back");
+
   // F2 renames the focused tab.
   await evaluate(`document.querySelector(".ws-tab.active .ws-name").focus()`);
   await key("F2");
@@ -139,6 +152,19 @@ withBrowser(async ({ base, command, evaluate, click, view, screenshot }) => {
   await evaluate(`(() => { const i = document.querySelector("input[type=text], input:not([type])"); i.focus(); })()`);
   await key("/");
   assert.equal(await evaluate(`!!document.querySelector(".palette")`), false, "/ in a text field opened the command bar");
+
+  // Hovering a tab changes no tab's size or place, so a neighbour never slides
+  // under the pointer between aiming and clicking.
+  await command("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 600 });
+  const boxes = () => evaluate(`[...document.querySelectorAll(".ws-tab")].map(t => { const r = t.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.width)]; })`);
+  const before = await boxes();
+  assert.ok(before.length >= 1, "no tabs to hover");
+  const target = await evaluate(`(() => { const r = document.querySelectorAll(".ws-tab")[0].getBoundingClientRect(); return {x: r.left + r.width / 3, y: r.top + r.height / 2}; })()`);
+  await command("Input.dispatchMouseEvent", { type: "mouseMoved", ...target });
+  await waitFor(() => evaluate(`getComputedStyle(document.querySelectorAll(".ws-tab")[0].querySelector(".ws-close")).opacity === "1"`), "hover did not show the close button");
+  assert.deepEqual(await boxes(), before, "hovering a tab moved or resized the tabs");
+  await screenshot("tab-hover");
+  await command("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 600 });
 
   console.log("RBC_SHELL_TABS_PASS");
 }).catch(error => {

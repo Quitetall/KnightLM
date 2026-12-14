@@ -17,8 +17,8 @@ withBrowser(async ({ evaluate, click, press, setField, view, watchFetch, fetched
   await press(".boards button", "New board");
   await waitFor(async () => (await boards(workspace)).length === 1, "the board was not stored");
 
-  // Rename through the tab's own control.
-  await click('.ws-tab.active [aria-label="Rename workspace"]');
+  // Rename by double-clicking the tab's name.
+  await evaluate(`document.querySelector(".ws-tab.active .ws-name").dispatchEvent(new MouseEvent("dblclick",{bubbles:true}))`);
   await waitFor(() => evaluate('!!document.querySelector(".ws-rename")'), "the rename field did not open");
   await evaluate(`(() => {
     const field = document.querySelector(".ws-rename");
