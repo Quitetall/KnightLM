@@ -1,0 +1,20 @@
+name: arm-request
+# An experiment request (arms/README.md#requests) is a PR that changes an arm. This checks the arm
+# and blocks nothing: the request is logged by being open, whatever this says. ci.yml skips a PR
+# that changes only arms/<name>/ folders other than main.
+on:
+  pull_request:
+    paths:
+      - "arms/**"
+permissions:
+  contents: read
+jobs:
+  arm-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      # Standard library only: no install step.
+      - run: python3 scripts/arm.py check

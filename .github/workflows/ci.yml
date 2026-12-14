@@ -4,7 +4,14 @@ name: scaffold
 on:
   push:
     branches: [main]
+  # An experiment request, a PR that changes only arms/<name>/ (not arms/main), skips this workflow:
+  # it is never merged, so nothing here gates it, and arm-request.yml checks the arm in seconds.
+  # A promotion changes arms/main and runs everything.
   pull_request:
+    paths:
+      - "**"
+      - "!arms/*/**"
+      - "arms/main/**"
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}

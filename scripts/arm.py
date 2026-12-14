@@ -5,9 +5,14 @@
     python3 scripts/arm.py check [NAME ...]          # validate (all arms by default); exit 1 on any error
     python3 scripts/arm.py new NAME [--from PARENT]  # scaffold arms/NAME from PARENT (default main)
 
+    python3 scripts/arm.py submit NAME               # open the arm's PR: a request to run it
+    python3 scripts/arm.py requests                  # open requests
+    python3 scripts/arm.py run --pr N                # queue a request on BLUT, after the owner's go
+    python3 scripts/arm.py report --pr N             # post a run's result on its PR again
+
 `arms/main` is the full recipe of the current best arm; every other arm `extends` main or another arm
-and lists only what differs. The format and the rules are in arms/README.md. This script runs nothing:
-it prints the commands an arm stands for. Standard library only (Python 3.11+).
+and lists only what differs. The format and the rules are in arms/README.md. list, show, check and new
+run nothing; submit, requests, run and report live in scripts/arm_queue.py. Standard library only.
 """
 
 import argparse
@@ -360,7 +365,8 @@ def quote(arg):
     return arg if re.fullmatch(r"[\w@%+=:,./$<>{}()-]+", arg) else "'" + arg.replace("'", "'\\''") + "'"
 
 
-def step_command(step, spec, name, arms_dir=ARMS):
+def step_parts(step, spec, name, arms_dir=ARMS):
+    """(env, module, args) of one step, placeholders filled; `$VAR`s are left for the caller to expand."""
     args = [fill(a, spec, name, arms_dir) for a in step.get("args", [])]
     if step.get("hp"):
         source = module_source(step["module"]) or ""
@@ -373,12 +379,21 @@ def step_command(step, spec, name, arms_dir=ARMS):
             args += ["--rows", str(rows)]
     if step.get("gpu") and '"--gpu"' in (module_source(step["module"]) or ""):
         args.append("--gpu")  # `gpu = true` marks a GPU step; trainers with a preflight launch only with --gpu
-    env = " ".join(f"{k}={fill(str(v), spec, name, arms_dir)}" for k, v in step.get("env", {}).items())
-    line = " ".join(["$PY", "-m", step["module"], *(quote(a) for a in args)])
-    return f"{env} {line}".strip()
+    env = {k: fill(str(v), spec, name, arms_dir) for k, v in step.get("env", {}).items()}
+    return env, step["module"], args
 
 
-def eval_command(spec, name, label, env_override=None, arms_dir=ARMS):
+def render(env, module, args):
+    line = " ".join(["$PY", "-m", module, *(quote(a) for a in args)])
+    return f"{' '.join(f'{k}={v}' for k, v in env.items())} {line}".strip()
+
+
+def step_command(step, spec, name, arms_dir=ARMS):
+    return render(*step_parts(step, spec, name, arms_dir))
+
+
+def eval_parts(spec, name, label, env_override=None, arms_dir=ARMS):
+    """(env, module, args) of the arm's evaluation under `label`."""
     ev = spec["eval"]
     suite = resolve("main", arms_dir)["eval"]["suites"][ev["suite"]]
     args = ["--predictor", ev["predictor"], "--label", label]
@@ -386,8 +401,85 @@ def eval_command(spec, name, label, env_override=None, arms_dir=ARMS):
     args += [fill(a, spec, name, arms_dir) for a in ev.get("extra", [])]
     env = {k: fill(str(v), spec, name, arms_dir) for k, v in ev.get("env", {}).items()}
     env.update(env_override or {})
-    prefix = " ".join(f"{k}={v}" for k, v in env.items())
-    return f"{prefix} $PY -m {EVAL_MODULE} {' '.join(quote(a) for a in args)}".strip()
+    return env, EVAL_MODULE, args
+
+
+def eval_command(spec, name, label, env_override=None, arms_dir=ARMS):
+    return render(*eval_parts(spec, name, label, env_override, arms_dir))
+
+
+def run_steps(name, arms_dir=ARMS):
+    """The steps a run executes, in order, as dicts: stage, step, env, module, args, gpu, label.
+
+    The same steps `commands` prints, minus the comparison: a comparison needs the scorecard the
+    evaluation writes, which has a time stamp in its name, so the runner does it after the run.
+    `label` is set on evaluation steps: the scorecard lands in `$K/eval-<label>-<stamp>/`.
+    """
+    spec = resolve(name, arms_dir)
+    out = []
+    for stage, steps in (
+        ("data", spec.get("data", {}).get("build", [])),
+        ("train", spec.get("train", {}).get("steps", [])),
+    ):
+        for step in steps:
+            env, module, args = step_parts(step, spec, name, arms_dir)
+            out.append(
+                {
+                    "stage": stage,
+                    "step": step.get("name", ""),
+                    "env": env,
+                    "module": module,
+                    "args": args,
+                    "gpu": bool(step.get("gpu")),
+                    "optional": bool(step.get("optional")),
+                    "label": None,
+                }
+            )
+    ev = spec.get("eval", {})
+    if ev.get("suite", "none") != "none":
+        if spec.get("compare") == "untrained":
+            label = f"{spec['run']}-base"
+            env, module, args = eval_parts(spec, name, label, dict.fromkeys(ev.get("env", {}), ""), arms_dir)
+            out.append(
+                {
+                    "stage": "eval",
+                    "step": "untrained",
+                    "env": env,
+                    "module": module,
+                    "args": args,
+                    "gpu": True,
+                    "optional": False,
+                    "label": label,
+                }
+            )
+        env, module, args = eval_parts(spec, name, spec["run"], None, arms_dir)
+        out.append(
+            {
+                "stage": "eval",
+                "step": ev["suite"],
+                "env": env,
+                "module": module,
+                "args": args,
+                "gpu": True,
+                "optional": False,
+                "label": spec["run"],
+            }
+        )
+    for step in ev.get("steps", []):
+        env, module, args = step_parts(step, spec, name, arms_dir)
+        out.append(
+            {
+                "stage": "eval",
+                "step": step.get("name", ""),
+                "env": env,
+                "module": module,
+                "args": args,
+                "gpu": bool(step.get("gpu")),
+                "optional": bool(step.get("optional")),
+                "label": None,
+            }
+        )
+    return out
 
 
 def commands(name, arms_dir=ARMS):
@@ -624,7 +716,15 @@ def cmd_new(args):
     return 0
 
 
+QUEUE_COMMANDS = ("submit", "requests", "run", "report")
+
+
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in QUEUE_COMMANDS:  # experiment requests: scripts/arm_queue.py
+        import arm_queue
+
+        return arm_queue.main(argv)
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("list").set_defaults(func=cmd_list)
