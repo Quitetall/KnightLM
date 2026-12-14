@@ -103,7 +103,12 @@ impl Engine {
     }
 
     pub fn spawn_with(path: &str, timeout_secs: u64, options: EngineOptions) -> Result<Self> {
-        let mut child = Command::new(path)
+        let mut command = Command::new(path);
+        // The desktop app is a windowed program: without this, Windows opens a console window
+        // for the engine that stays while it runs.
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

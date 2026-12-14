@@ -19,7 +19,7 @@ pub struct Console {
 
 impl Console {
     pub fn spawn(path: &str) -> Result<Self> {
-        let mut child = Command::new(path)
+        let mut child = crate::no_window::NoWindow::no_window(&mut Command::new(path))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

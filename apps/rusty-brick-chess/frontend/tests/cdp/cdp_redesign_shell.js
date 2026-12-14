@@ -69,15 +69,20 @@ withBrowser(async ({ base, command, evaluate, click, view, open, destination, sc
       input.dispatchEvent(new Event("input", {bubbles:true}));
       input.dispatchEvent(new KeyboardEvent("keydown", {key:"Enter",bubbles:true}));
     })()`);
-    await click('.ws-tab.active [aria-label="Rename workspace"]');
+    await evaluate(`document.querySelector(".ws-tab.active .ws-name").dispatchEvent(new MouseEvent("dblclick",{bubbles:true}))`);
     await rename("Parity analysis");
     await waitFor(async () => (await workspaceNames())[0] === "Parity analysis", "rename control did not save");
     await evaluate(`document.querySelector(".ws-tab.active .ws-name").dispatchEvent(new MouseEvent("dblclick",{bubbles:true}))`);
     await rename("Renamed again");
     await waitFor(async () => (await workspaceNames())[0] === "Renamed again", "double-click rename did not save");
-    await click('.ws-tab.active [aria-label="Move workspace right"]');
+    const menuMove = async label => {
+      await evaluate(`document.querySelector(".ws-tab.active").dispatchEvent(new MouseEvent("contextmenu", {bubbles: true, clientX: 300, clientY: 80}))`);
+      await waitFor(() => evaluate(`!!document.querySelector(".ctx")`), "tab menu did not open");
+      await evaluate(`[...document.querySelectorAll(".ctx button")].find(b => b.textContent.trim() === ${JSON.stringify(label)}).click()`);
+    };
+    await menuMove("Move right");
     await waitFor(async () => (await workspaceNames())[1] === "Renamed again", "move right did not reorder");
-    await click('.ws-tab.active [aria-label="Move workspace left"]');
+    await menuMove("Move left");
     await waitFor(async () => (await workspaceNames())[0] === "Renamed again", "move left did not reorder");
     await click(".ws-tab:not(.active) .ws-close");
     await waitFor(async () => (await workspaceNames()).length === 3, "inactive workspace did not close");

@@ -136,7 +136,7 @@ runpy.run_module(m,run_name='__main__',alter_sys=True)\n";
                 .args(["--port", &port.to_string()])
                 .args(["--device", if python.cuda { "cuda" } else { "cpu" }]);
         }
-        command
+        crate::no_window::NoWindow::no_window(&mut command)
             .current_dir(&code)
             .env("PYTHONPATH", &code)
             .env("PYTHONUNBUFFERED", "1")

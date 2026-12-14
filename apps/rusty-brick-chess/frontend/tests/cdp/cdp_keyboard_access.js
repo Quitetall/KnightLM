@@ -64,7 +64,8 @@ withBrowser(async ({ command, evaluate, click, clickText, setField, destination,
   await waitFor(() => evaluate('document.activeElement.dataset.square === "a8"'), "promotion lost keyboard focus");
   await setField(".ws-new","analysis","change");
   await view("analysis");
-  await activate('.ws-tab.active [aria-label="Rename workspace"]');
+  await evaluate('document.querySelector(".ws-tab.active .ws-name").focus()');
+  await key("F2");
   await waitFor(()=>evaluate('document.activeElement.classList.contains("ws-rename")'),"workspace rename did not focus its input");
   await setField(".ws-rename","Keyboard workspace");
   await key("Enter");

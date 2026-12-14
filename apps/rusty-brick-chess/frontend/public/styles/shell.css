@@ -38,7 +38,7 @@ kbd {
   height: 36px; padding: 0 .25rem 0 .6rem; margin-bottom: -1px;
   border: 1px solid transparent; border-bottom: none;
   border-radius: var(--radius-s) var(--radius-s) 0 0;
-  color: var(--muted); cursor: default; user-select: none;
+  color: var(--muted); cursor: default; user-select: none; position: relative;
 }
 .ws-tab:hover { background: color-mix(in srgb, var(--raised) 60%, transparent); color: var(--ink-2); }
 .ws-tab.active {
@@ -59,13 +59,6 @@ kbd {
   width: 10rem; font: inherit; font-size: .82rem; color: var(--ink); background: var(--sunk);
   border: 1px solid var(--act); border-radius: 4px; padding: .2rem .35rem;
 }
-.ws-tools { display: inline-flex; }
-.ws-icon {
-  width: 0; padding: 0; overflow: hidden; opacity: 0; border: none; background: none;
-  color: var(--muted); cursor: pointer; font-size: .8rem; border-radius: 4px; height: 22px;
-}
-.ws-tab:hover .ws-icon, .ws-tab:focus-within .ws-icon { width: 1.25rem; opacity: 1; }
-.ws-icon:hover { color: var(--ink); background: var(--raised); }
 .ws-close {
   display: inline-grid; place-items: center; width: 22px; height: 22px; flex: 0 0 auto;
   border: none; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; padding: 0;

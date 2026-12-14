@@ -51,7 +51,10 @@ pub struct Lamu(Child);
 
 impl Lamu {
     fn spawn(command: &mut Command) -> std::io::Result<Lamu> {
-        command.kill_on_drop(true).spawn().map(Lamu)
+        crate::no_window::NoWindow::no_window(command)
+            .kill_on_drop(true)
+            .spawn()
+            .map(Lamu)
     }
 }
 

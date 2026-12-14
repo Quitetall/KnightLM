@@ -17,6 +17,7 @@ pub mod launch_guard;
 mod mcp;
 pub mod model_runtime;
 pub mod net;
+pub mod no_window;
 mod origin_guard;
 mod pieces;
 mod provider_api;

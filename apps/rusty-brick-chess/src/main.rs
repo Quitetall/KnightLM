@@ -107,17 +107,27 @@ fn open_browser(addr: &str) {
     let result = {
         #[cfg(target_os = "macos")]
         {
-            std::process::Command::new("open").arg(&url).spawn()
+            rusty_brick_chess::no_window::NoWindow::no_window(&mut std::process::Command::new(
+                "open",
+            ))
+            .arg(&url)
+            .spawn()
         }
         #[cfg(target_os = "windows")]
         {
-            std::process::Command::new("cmd")
-                .args(["/C", "start", "", &url])
-                .spawn()
+            rusty_brick_chess::no_window::NoWindow::no_window(&mut std::process::Command::new(
+                "cmd",
+            ))
+            .args(["/C", "start", "", &url])
+            .spawn()
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
-            std::process::Command::new("xdg-open").arg(&url).spawn()
+            rusty_brick_chess::no_window::NoWindow::no_window(&mut std::process::Command::new(
+                "xdg-open",
+            ))
+            .arg(&url)
+            .spawn()
         }
     };
     if let Err(error) = result {

@@ -263,7 +263,7 @@ fn run_within(
 ) -> Result<(ExitStatus, Vec<u8>)> {
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(command, 0);
-    let mut child = command
+    let mut child = crate::no_window::NoWindow::no_window(command)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
