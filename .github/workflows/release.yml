@@ -4,7 +4,18 @@ on:
   push:
     tags:
       - "v*"
+  # A manual run can rebuild an existing tag's release with this workflow: `tag` names the
+  # release (and the code that is checked out), `platforms` limits which bundles are built.
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build and upload to (empty: build this ref, upload nothing new)"
+        required: false
+        default: ""
+      platforms:
+        description: 'JSON list of bundle runners, for example ["windows-2022"]'
+        required: false
+        default: '["ubuntu-22.04", "macos-14", "windows-2022"]'
 
 # Each job that uploads to the release asks for write access itself.
 permissions:
@@ -18,12 +29,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [ubuntu-22.04, macos-14, windows-2022]
+        platform: ${{ fromJSON(inputs.platforms || '["ubuntu-22.04", "macos-14", "windows-2022"]') }}
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Linux system dependencies
         if: matrix.platform == 'ubuntu-22.04'
@@ -39,6 +51,14 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
 
+
+      # The Windows image no longer ships unzip, which install-action needs for cargo-binstall.
+      - name: Install unzip (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) { choco install unzip -y --no-progress }
+          unzip -v | Select-Object -First 1
 
       - name: Install frontend tooling
         uses: taiki-e/install-action@30ee8b493d5884068ba48641294278e854ddbf2a # cargo-binstall
@@ -65,8 +85,10 @@ jobs:
       # it runs on every x86-64 CPU. See scripts/fetch_bundled_stockfish.sh.
       - name: Bundle Stockfish
         shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
         run: |
-          case "${{ matrix.platform }}" in
+          case "$PLATFORM" in
             ubuntu-*) os=linux ;;
             macos-*) os=macos ;;
             windows-*) os=windows ;;
@@ -83,8 +105,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: apps/rusty-brick-chess
-          tagName: ${{ github.ref_name }}
-          releaseName: "RustyBrickChess ${{ github.ref_name }}"
+          tagName: ${{ inputs.tag || github.ref_name }}
+          releaseName: "RustyBrickChess ${{ inputs.tag || github.ref_name }}"
           releaseBody: |
             RustyBrickChess desktop pre-alpha for Linux and Windows (plus a Linux web-server tarball) (no macOS build yet:
             GitHub has not assigned a macOS runner; build from source on a Mac). A tag with
@@ -109,7 +131,7 @@ jobs:
               plays at about random strength and does not chat yet; the test bot does.
             - Pre-alpha: expect rough edges. Nothing here is a strength claim.
           releaseDraft: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: ${{ contains(inputs.tag || github.ref_name, '-') }}
 
   # The standalone web server (the same wasm frontend and the same server crate the desktop app
   # embeds), for people who want a browser app or a server instead of the desktop window.
@@ -120,17 +142,26 @@ jobs:
     name: web server (linux-x64)
     needs: bundle
     # the macOS bundle job is always cancelled, which would skip this job without `always()`
-    if: ${{ always() && !cancelled() }}
+    if: ${{ always() && !cancelled() && (github.event_name != 'workflow_dispatch' || contains(inputs.platforms, 'ubuntu')) }}
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.tag || github.ref }}
 
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: wasm32-unknown-unknown
 
+
+      # The Windows image no longer ships unzip, which install-action needs for cargo-binstall.
+      - name: Install unzip (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) { choco install unzip -y --no-progress }
+          unzip -v | Select-Object -First 1
 
       - name: Install frontend tooling
         uses: taiki-e/install-action@30ee8b493d5884068ba48641294278e854ddbf2a # cargo-binstall
@@ -174,9 +205,9 @@ jobs:
           kill "$pid"
 
       - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') || inputs.tag != ''
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: gh release upload "$TAG" rusty-brick-chess-web-linux-x64.tar.gz --clobber
