@@ -33,5 +33,20 @@ withBrowser(async ({ evaluate, click, clickText, setField, view, open }) => {
   await evaluate('[...document.querySelectorAll(".archived-session")].find(row=>row.textContent.includes("Rail rename test")).querySelector(".session-restore").click()');
   await waitFor(() => evaluate('document.querySelector(".rail-archived")?.getAttribute("aria-pressed") === "false" && document.querySelector(".dock-tab.active")?.textContent.includes("Rail rename test")'), "restore did not bring the chat back and open it");
   assert.equal(await evaluate('document.querySelectorAll(".dock-tab").length'), count + 1);
+  // Delete, from the archived list only, asks first and then removes it for good.
+  await click('.dock-tab.active ~ button[aria-label="Archive"]');
+  await waitFor(() => evaluate(`document.querySelectorAll(".dock-tab").length === ${count}`), "the second archive did not remove the chat");
+  await click(".rail-archived");
+  const row = '[...document.querySelectorAll(".archived-session")].find(row=>row.textContent.includes("Rail rename test"))';
+  await waitFor(() => evaluate(`!!${row}`), "the archived chat is not listed again");
+  await evaluate("window.confirm = () => false");
+  await evaluate(`${row}.querySelector(".session-delete").click()`);
+  await new Promise(resolve => setTimeout(resolve, 500));
+  assert.ok(await evaluate(`!!${row}`), "a declined delete removed the chat");
+  await evaluate("window.confirm = () => true");
+  await evaluate(`${row}.querySelector(".session-delete").click()`);
+  await waitFor(() => evaluate(`!${row}`), "the confirmed delete left the chat listed");
+  const stored = await evaluate('fetch("/api/ai/sessions?archived=true").then(r => r.json()).then(list => list.some(s => s.title === "Rail rename test"))');
+  assert.equal(stored, false, "the deleted chat is still stored");
   console.log("AI_RAIL2_PASS");
 }).catch(error => { console.error(error); console.log("AI_RAIL2_FAIL"); process.exitCode = 1; });

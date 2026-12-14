@@ -139,7 +139,7 @@ All optional.
 |---|---|
 | `RBC_ADDR` | server bind address; default `127.0.0.1:8090` |
 | `RBC_DB` | database file; default is the per-user path in the table above |
-| `RBC_DATA` | data directory for models, sounds and the managed KnightLM install |
+| `RBC_DATA` | data directory for models, sounds, the managed KnightLM install and `app-config.json` (the engines, the model URL, the MCP token and scopes, and the providers and keys confirmed on this device: these never come from a database file) |
 | `RBC_STATIC` | frontend directory to serve |
 | `RBC_DEPTH` | default analysis depth, 15 |
 | `STOCKFISH_PATH` | engine to use. Unset: the Stockfish bundled with the desktop installers (`engine/stockfish`), then `stockfish` on `PATH` (desktop shell only); with none, analysis answers "No chess engine found" and the rest of the app works. A path saved in Settings or chosen from the File menu overrides all of these. |
@@ -183,7 +183,8 @@ adjust how many replies it generates and how much they vary. Turn off
 For Assistant chat, select **KnightLM (LAMU)** in the composer and send a
 message. RBC uses the local LAMU service if it is healthy. Otherwise it
 starts `lamu serve` on loopback, and LAMU loads the registered model when the
-request arrives. Set `RBC_LAMU_BIN` if `lamu` is outside the app's `PATH`, and
+request arrives. A LAMU that RBC started is asked to stop when RBC exits, so
+it can stop its model backends and free their GPU memory. Set `RBC_LAMU_BIN` if `lamu` is outside the app's `PATH`, and
 `RBC_LAMU_PORT` to override the default LAMU port of `8020`. KnightLM
 uses text replies in the Assistant. Other model IDs use the endpoint from
 **Settings**. Model discovery in Play reads the runtime's catalog.
@@ -227,8 +228,10 @@ Engines, Tournaments, Assistant, Compare and Stats. A few things that are easy t
   turn: it shows as queued until the assistant reads it. What it never read is sent as the next
   message, or put back in the box if you stop the turn. Under the composer, **Tokens used**
   counts the conversation, and a **Token ceiling** stops it at that many tokens until you raise
-  or clear it. **Archived** lists archived conversations, each with **Restore**. The approvals
-  panel's **History** lists what was asked, approved and denied.
+  or clear it. **Archived** lists archived conversations, each with **Restore** and **Delete**;
+  Delete asks first, then removes the conversation and its stored replies for good (games it
+  started stay in Play). The approvals panel's **History** lists what was asked, approved and
+  denied.
 - **Study.** **New study** opens with a first chapter. Play moves on the board to write the line;
   a move played earlier in the line asks before it replaces the rest (the old line stays in the
   board's history). Each move takes a comment and a mark. Arrows drawn with a right-drag are kept

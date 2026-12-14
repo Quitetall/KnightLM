@@ -6,6 +6,7 @@
 mod accounts;
 mod ai_host;
 pub mod api;
+mod app_config;
 pub mod archive;
 mod console;
 pub mod domain_api;
@@ -16,6 +17,7 @@ pub mod launch_guard;
 mod mcp;
 pub mod model_runtime;
 pub mod net;
+mod origin_guard;
 mod pieces;
 mod provider_api;
 mod providers;
@@ -223,6 +225,10 @@ pub fn router(state: api::AppState) -> Router {
             post(domain_api::restore_ai_session),
         )
         .route(
+            "/api/ai/sessions/{id}/delete",
+            post(domain_api::delete_ai_session),
+        )
+        .route(
             "/api/ai/sessions/{id}/budget",
             axum::routing::put(domain_api::set_ai_budget),
         )
@@ -230,9 +236,11 @@ pub fn router(state: api::AppState) -> Router {
             "/api/ai/sessions/{id}/target",
             post(domain_api::set_ai_target),
         )
+        // Read only: a stored turn is replayed to the model as history, so only
+        // turns the server ran are written.
         .route(
             "/api/ai/sessions/{id}/turns",
-            get(domain_api::list_ai_turns).post(domain_api::append_ai_turn),
+            get(domain_api::list_ai_turns),
         )
         .route("/api/ai/sessions/{id}/send", post(domain_api::send_ai_turn))
         .route(
@@ -318,6 +326,7 @@ pub fn router(state: api::AppState) -> Router {
             post(domain_api::takeback_match_move),
         )
         .route("/api/ai/matches/{id}/chat", post(domain_api::chat_match))
+        .route("/api/ai/matches/{id}/stop", post(domain_api::stop_match))
         .route(
             "/api/ai/matches/{id}/watch/step",
             post(domain_api::watch_step),
@@ -463,34 +472,49 @@ pub fn router(state: api::AppState) -> Router {
         .layer(tower_http::catch_panic::CatchPanicLayer::custom(
             api::panic_response,
         ))
+        .layer(axum::middleware::from_fn(origin_guard::guard))
         .with_state(state)
 }
 
-/// Default per-user data root (`$XDG_DATA_HOME/rustybrickchess`).
-pub fn default_data_root() -> std::path::PathBuf {
-    if let Ok(dir) = std::env::var("XDG_DATA_HOME")
-        && !dir.trim().is_empty()
-    {
-        return std::path::Path::new(&dir).join("rustybrickchess");
+/// Default per-user data root: `$XDG_DATA_HOME/rustybrickchess`, else
+/// `~/.local/share/rustybrickchess`, else `%APPDATA%\rustybrickchess`.
+pub fn default_data_root() -> anyhow::Result<std::path::PathBuf> {
+    data_root_from(|name| std::env::var(name).ok())
+}
+
+/// Never a relative path: that would be read against whatever folder the app
+/// was started from, and could adopt a stray database there.
+fn data_root_from(var: impl Fn(&str) -> Option<String>) -> anyhow::Result<std::path::PathBuf> {
+    let absolute = |name: &str| {
+        var(name)
+            .map(std::path::PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    if let Some(dir) = absolute("XDG_DATA_HOME") {
+        return Ok(dir.join("rustybrickchess"));
     }
-    if let Ok(home) = std::env::var("HOME")
-        && !home.trim().is_empty()
-    {
-        return std::path::Path::new(&home).join(".local/share/rustybrickchess");
+    if let Some(home) = absolute("HOME") {
+        return Ok(home.join(".local/share/rustybrickchess"));
     }
-    std::path::PathBuf::from(".")
+    if let Some(dir) = absolute("APPDATA") {
+        return Ok(dir.join("rustybrickchess"));
+    }
+    anyhow::bail!(
+        "no per-user data folder: XDG_DATA_HOME, HOME and APPDATA are unset; set RBC_DB to the database file"
+    )
 }
 
 /// Path of the default database file.
-pub fn default_db_path() -> std::path::PathBuf {
-    default_data_root().join("rusty-brick-chess.db")
+pub fn default_db_path() -> anyhow::Result<std::path::PathBuf> {
+    Ok(default_data_root()?.join("rusty-brick-chess.db"))
 }
 
 /// The database file: `RBC_DB`, else [`default_db_path`].
-pub fn db_path_from_env() -> std::path::PathBuf {
-    std::env::var("RBC_DB")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| default_db_path())
+pub fn db_path_from_env() -> anyhow::Result<std::path::PathBuf> {
+    match std::env::var("RBC_DB") {
+        Ok(path) => Ok(std::path::PathBuf::from(path)),
+        Err(_) => default_db_path(),
+    }
 }
 
 /// Bind address used when `RBC_ADDR` is unset.
@@ -502,31 +526,32 @@ pub fn addr_from_env() -> String {
 }
 
 /// Directory that holds the selectable `.db` files: the database file's own.
-pub fn db_dir_from_env() -> std::path::PathBuf {
-    db_path_from_env()
+pub fn db_dir_from_env() -> anyhow::Result<std::path::PathBuf> {
+    Ok(db_path_from_env()?
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .unwrap_or_else(|| std::path::PathBuf::from(".")))
 }
 
 /// Directory for downloaded models and uploaded sounds.
-pub fn data_dir_from_env() -> std::path::PathBuf {
-    std::env::var("RBC_DATA")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| db_dir_from_env().join("data"))
+pub fn data_dir_from_env() -> anyhow::Result<std::path::PathBuf> {
+    match std::env::var("RBC_DATA") {
+        Ok(dir) => Ok(std::path::PathBuf::from(dir)),
+        Err(_) => Ok(db_dir_from_env()?.join("data")),
+    }
 }
 
 /// State and paths assembled from the environment (`RBC_DB`, `RBC_DATA`, ...).
 pub fn state_from_env() -> anyhow::Result<(api::AppState, String)> {
-    let db_path = db_path_from_env().display().to_string();
+    let db_path = db_path_from_env()?.display().to_string();
     if let Some(parent) = std::path::Path::new(&db_path).parent() {
         std::fs::create_dir_all(parent)?;
     }
     let db = rbc_db::Db::open(&db_path)?;
     accounts::migrate_plaintext_token_at_startup(&db);
-    let db_dir = db_dir_from_env();
-    let data_dir = data_dir_from_env();
+    let db_dir = db_dir_from_env()?;
+    let data_dir = data_dir_from_env()?;
     std::fs::create_dir_all(&data_dir)?;
     Ok((
         with_env_defaults(api::AppState::new(db, db_dir, data_dir)),
@@ -536,6 +561,9 @@ pub fn state_from_env() -> anyhow::Result<(api::AppState, String)> {
 
 /// `state` with the engine, model and depth the environment names.
 fn with_env_defaults(mut state: api::AppState) -> api::AppState {
+    if let Err(error) = app_config::adopt(&state.data_dir, &state.db) {
+        eprintln!("RustyBrickChess: the app's config was not created: {error:#}");
+    }
     // STOCKFISH_PATH, else the Stockfish the installer ships, else none.
     state.engine_path = engine_locate::resolve_here(None).map(|e| e.path.display().to_string());
     state.model_url = std::env::var("MODEL_URL").ok();
@@ -561,6 +589,13 @@ pub async fn serve_listener(
 ) -> anyhow::Result<()> {
     let (state, db_path) = state_from_env()?;
     let mut app = router(state);
+    if let Some(warning) = listener
+        .local_addr()
+        .ok()
+        .and_then(|bound| origin_guard::exposure_warning(bound, token.is_some()))
+    {
+        eprintln!("{warning}");
+    }
     if let Some(token) = token {
         app = app.layer(axum::middleware::from_fn_with_state(
             std::sync::Arc::new(token),
@@ -599,8 +634,56 @@ pub async fn serve_from_env() -> anyhow::Result<()> {
 pub async fn serve_mcp_stdio(db: &rbc_db::Db) -> anyhow::Result<()> {
     let state = with_env_defaults(api::AppState::new(
         db.clone(),
-        db_dir_from_env(),
-        data_dir_from_env(),
+        db_dir_from_env()?,
+        data_dir_from_env()?,
     ));
     tokio::task::spawn_blocking(move || mcp::serve_stdio(&state)).await?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::data_root_from;
+    use std::path::Path;
+
+    /// An absolute path on this platform: Windows wants a drive prefix.
+    fn abs(name: &str) -> String {
+        if cfg!(windows) {
+            format!("C:\\{name}")
+        } else {
+            format!("/{name}")
+        }
+    }
+
+    fn root(vars: &[(&str, &str)]) -> anyhow::Result<std::path::PathBuf> {
+        data_root_from(|name| {
+            vars.iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_owned())
+        })
+    }
+
+    #[test]
+    fn the_data_root_is_a_per_user_folder_or_an_error_never_the_current_one() {
+        let (xdg, home, appdata) = (abs("xdg"), abs("home"), abs("appdata"));
+        assert_eq!(
+            root(&[("XDG_DATA_HOME", &xdg), ("HOME", &home)]).unwrap(),
+            Path::new(&xdg).join("rustybrickchess")
+        );
+        assert_eq!(
+            root(&[("HOME", &home), ("APPDATA", &appdata)]).unwrap(),
+            Path::new(&home).join(".local/share/rustybrickchess")
+        );
+        // Windows, where HOME is usually unset.
+        assert_eq!(
+            root(&[("APPDATA", &appdata)]).unwrap(),
+            Path::new(&appdata).join("rustybrickchess")
+        );
+        // Empty or relative values are passed over.
+        assert_eq!(
+            root(&[("XDG_DATA_HOME", ""), ("HOME", "."), ("APPDATA", &appdata)]).unwrap(),
+            Path::new(&appdata).join("rustybrickchess")
+        );
+        let error = root(&[("HOME", "  ")]).unwrap_err().to_string();
+        assert!(error.contains("RBC_DB"), "{error}");
+    }
 }

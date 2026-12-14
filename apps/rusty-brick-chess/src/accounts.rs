@@ -271,31 +271,28 @@ pub enum Migration {
     Kept(String),
 }
 
+/// How long storing may take: a locked keyring asks the person to unlock it.
+const STORE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Store `value` in the keyring through `secret-tool` and read it back.
 pub fn store_in_keyring(value: &str) -> Result<String, String> {
-    use std::io::Write;
-    let mut child = std::process::Command::new("secret-tool")
-        .args([
+    let output = crate::short_command::output_with_input(
+        std::process::Command::new("secret-tool").args([
             "store",
             "--label=RustyBrickChess Lichess token",
             "service",
             KEYRING_SERVICE,
             "account",
             KEYRING_ACCOUNT,
-        ])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|error| format!("secret-tool is not available: {error}"))?;
-    child
-        .stdin
-        .take()
-        .ok_or("secret-tool gave no stdin")?
-        .write_all(value.as_bytes())
-        .map_err(|error| format!("could not hand the value to secret-tool: {error}"))?;
-    let status = child.wait().map_err(|error| error.to_string())?;
-    if !status.success() {
+        ]),
+        value.as_bytes(),
+        STORE_WAIT,
+    )
+    .map_err(|error| match error.kind() {
+        std::io::ErrorKind::TimedOut => "the keyring did not answer in time".to_string(),
+        _ => format!("secret-tool is not available: {error}"),
+    })?;
+    if !output.status.success() {
         return Err("secret-tool store failed (is a keyring unlocked?)".into());
     }
     let reference = format!("keyring:{KEYRING_SERVICE}/{KEYRING_ACCOUNT}");
@@ -325,6 +322,11 @@ pub fn migrate_plaintext_token(
         return Ok(Migration::NotNeeded);
     }
     match store(&legacy) {
+        // An unlink, a new link or a database switch while the keyring was asked: the row
+        // moved is no longer the one there, and writing the reference would undo that.
+        Ok(_) if db.setting(LEGACY_TOKEN_SETTING)?.as_deref().map(str::trim) != Some(&legacy) => {
+            Ok(Migration::NotNeeded)
+        }
         Ok(reference) => {
             db.set_settings(&[
                 (TOKEN_REF_SETTING, Some(&reference)),
@@ -336,9 +338,20 @@ pub fn migrate_plaintext_token(
     }
 }
 
-/// Startup hook: migrate and tell the person, never printing the value.
+/// Startup hook: migrate and tell the person, never printing the value. It runs on its own
+/// thread, so a keyring waiting on an unlock prompt nobody sees does not hold up the server.
 pub fn migrate_plaintext_token_at_startup(db: &rbc_db::Db) {
-    match migrate_plaintext_token(db, &store_in_keyring) {
+    let db = db.clone();
+    let spawned = std::thread::Builder::new()
+        .name("rbc-token-migration".into())
+        .spawn(move || report_migration(migrate_plaintext_token(&db, &store_in_keyring)));
+    if let Err(error) = spawned {
+        eprintln!("RustyBrickChess WARNING: token migration could not start: {error}");
+    }
+}
+
+fn report_migration(outcome: Result<Migration>) {
+    match outcome {
         Ok(Migration::NotNeeded) => {}
         Ok(Migration::Moved(reference)) => eprintln!(
             "RustyBrickChess: moved your saved Lichess token into the keyring ({reference}) \
@@ -466,6 +479,20 @@ mod token_tests {
             Some(SECRET)
         );
         assert!(!settings.contains_key(TOKEN_REF_SETTING));
+    }
+
+    #[test]
+    fn a_token_unlinked_while_it_was_being_stored_is_not_linked_again() {
+        let db = rbc_db::Db::open_memory().expect("db");
+        db.set_setting(LEGACY_TOKEN_SETTING, SECRET).expect("seed");
+        let outcome = migrate_plaintext_token(&db, &|_| {
+            db.set_settings(&[(TOKEN_REF_SETTING, None), (LEGACY_TOKEN_SETTING, None)])
+                .expect("unlink");
+            Ok("keyring:rusty-brick-chess/lichess-token".into())
+        })
+        .expect("migrate");
+        assert_eq!(outcome, Migration::NotNeeded);
+        assert!(db.settings().expect("settings").is_empty());
     }
 
     #[test]

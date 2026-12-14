@@ -255,6 +255,63 @@ async fn editing_a_provider_changes_its_url_and_clears_its_key_but_keeps_its_id(
     assert!(body.contains("http://"), "the refusal says why: {body}");
 }
 
+/// A key goes only to the address it was saved for: an edit that moves the
+/// address leaves it unsent until the person saves the reference again, and
+/// a reference to one of the person's other secrets, or to one of the app's
+/// own tokens, is refused.
+#[tokio::test]
+async fn a_key_does_not_follow_its_provider_to_another_address() {
+    const MOVING_KEY_REF: &str = "RBC_TEST_PROVIDER_MOVING_KEY";
+    unsafe { std::env::set_var(MOVING_KEY_REF, SECRET) };
+    let state = state();
+    let (status, body) = add(
+        state.clone(),
+        &format!(r#"{{"label":"Moving","base_url":"http://127.0.0.1:9/v1","key_ref":"{MOVING_KEY_REF}"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let added: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(added["key_resolves"], true, "{body}");
+    let path = format!("/api/providers/{}", added["id"].as_str().unwrap());
+    let (_, body) = call(
+        state.clone(),
+        "PUT",
+        &path,
+        Some(r#"{"base_url":"http://203.0.113.9/v1"}"#),
+    )
+    .await;
+    let moved: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(moved["key_resolves"], false, "{body}");
+    let (_, body) = call(state.clone(), "POST", &format!("{path}/test"), None).await;
+    assert!(body.contains("key_unconfirmed"), "{body}");
+    let (_, body) = call(
+        state.clone(),
+        "PUT",
+        &path,
+        Some(&format!(r#"{{"key_ref":"{MOVING_KEY_REF}"}}"#)),
+    )
+    .await;
+    let saved: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(saved["key_resolves"], true, "{body}");
+    for other in [
+        "GITHUB_TOKEN",
+        "HOME",
+        "keyring:other-app/me",
+        "keyring:rusty-brick-chess/lichess-token",
+        "RBC_DESKTOP_TOKEN",
+    ] {
+        let (status, body) = call(
+            state.clone(),
+            "PUT",
+            &path,
+            Some(&format!(r#"{{"key_ref":"{other}"}}"#)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{other}: {body}");
+    }
+    unsafe { std::env::remove_var(MOVING_KEY_REF) };
+}
+
 #[tokio::test]
 async fn a_seat_may_name_the_default_model_but_not_another_bare_local_one() {
     let state = state();

@@ -1,5 +1,5 @@
 //! The rail of conversations: the list and the one restored on open, a new
-//! chat, search, rename, pin and archive.
+//! chat, search, rename, pin, archive and delete.
 
 use leptos::prelude::*;
 
@@ -61,6 +61,27 @@ pub(super) fn rail(chat: Chat, ctx: AppState) -> impl IntoView {
             match ai_api::list_archived_ai_sessions().await {
                 Ok(list) => archived.set(list),
                 Err(failure) => error.set(failure),
+            }
+        });
+    };
+    let delete = move |id: String, title: String| {
+        let lang = language.get_untracked();
+        let ask = i18n::tf(&lang, "assistant.delete_confirm", &[("title", title)]);
+        let confirmed = web_sys::window()
+            .and_then(|w| w.confirm_with_message(&ask).ok())
+            .unwrap_or(false);
+        if !confirmed {
+            return;
+        }
+        // Outlives the view: a write is finished even if the view closes.
+        spawn_detached(async move {
+            match ai_api::delete_ai_session(&id).await {
+                Ok(()) => {
+                    let _ = archived.try_update(|list| list.retain(|s| s.id != id));
+                }
+                Err(failure) => {
+                    let _ = error.try_set(failure);
+                }
             }
         });
     };
@@ -212,6 +233,7 @@ pub(super) fn rail(chat: Chat, ctx: AppState) -> impl IntoView {
                         .filter(|session| matches(session))
                         .map(|session| {
                             let id = session.id.clone();
+                            let (delete_id, title) = (session.id.clone(), session.title.clone());
                             view! {
                                 <div class="archived-session" style="display:flex;gap:.2rem;align-items:center;">
                                     <span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title=session.title.clone()>
@@ -219,6 +241,9 @@ pub(super) fn rail(chat: Chat, ctx: AppState) -> impl IntoView {
                                     </span>
                                     <button class="session-restore" on:click=move |_| restore(id.clone())>
                                         {move || i18n::t(&language.get(), "assistant.restore")}
+                                    </button>
+                                    <button class="session-delete" on:click=move |_| delete(delete_id.clone(), title.clone())>
+                                        {move || i18n::t(&language.get(), "assistant.delete")}
                                     </button>
                                 </div>
                             }

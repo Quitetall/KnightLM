@@ -412,6 +412,17 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("play.ended", "ended", "terminada"),
     ("play.step", "Step", "Paso"),
     ("play.step5", "5 plies", "5 jugadas"),
+    ("play.stop", "Stop", "Detener"),
+    (
+        "play.stopped",
+        "Stopped before the model answered.",
+        "Detenido antes de que el modelo respondiera.",
+    ),
+    (
+        "play.call_busy",
+        "This game is already waiting for a model. Wait for it, or stop it.",
+        "Esta partida ya espera a un modelo. Espera o detenlo.",
+    ),
     ("play.resume", "Resume", "Continuar"),
     ("play.takeback", "Take back", "Deshacer"),
     ("play.rematch", "Rematch", "Revancha"),
@@ -2391,6 +2402,16 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "El motor no devolvió ninguna línea.",
     ),
     (
+        "api.database_switched",
+        "Another database was opened in another window, so nothing was changed. Open the game again from the Library.",
+        "Se abrió otra base de datos en otra ventana, así que no se cambió nada. Vuelve a abrir la partida desde la Biblioteca.",
+    ),
+    (
+        "api.switch_during_reply",
+        "The Assistant is writing a reply. Wait for it, or stop it, then switch databases.",
+        "El Asistente está escribiendo una respuesta. Espera a que termine, o detenla, y luego cambia de base de datos.",
+    ),
+    (
         "analysis.report_accuracy",
         "White {white}% · Black {black}%",
         "Blancas {white}% · Negras {black}%",
@@ -2781,6 +2802,11 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "imported {n} game(s)",
         "{n} partida(s) importada(s)",
     ),
+    (
+        "status.d05_skipped",
+        "imported {n} game(s), skipped {skipped} that could not be read: {problems}",
+        "{n} partida(s) importada(s), {skipped} omitida(s) por no poder leerse: {problems}",
+    ),
     ("status.d06", "{name} is empty", "{name} está vacío"),
     ("status.d08", "{name}: {error}", "{name}: {error}"),
     (
@@ -2797,6 +2823,11 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "status.d10",
         "imported {n} game(s) from {source}",
         "{n} partida(s) importada(s) desde {source}",
+    ),
+    (
+        "status.d10_skipped",
+        "imported {n} game(s) from {source}, skipped {skipped} that could not be read: {problems}",
+        "{n} partida(s) importada(s) desde {source}, {skipped} omitida(s) por no poder leerse: {problems}",
     ),
     (
         "status.d11",
@@ -3128,6 +3159,12 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("assistant.archive", "Archive", "Archivar"),
     ("assistant.archived", "Archived", "Archivadas"),
     ("assistant.restore", "Restore", "Restaurar"),
+    ("assistant.delete", "Delete", "Eliminar"),
+    (
+        "assistant.delete_confirm",
+        "Delete “{title}” for good? Its messages and stored replies go with it. Games it started stay in Play. This cannot be undone.",
+        "¿Eliminar «{title}» para siempre? Se eliminan con ella sus mensajes y respuestas guardadas. Las partidas que empezó siguen en Jugar. No se puede deshacer.",
+    ),
     (
         "assistant.no_archived",
         "No archived conversations.",

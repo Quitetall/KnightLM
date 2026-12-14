@@ -605,16 +605,42 @@ pub fn pgn_is_annotated(text: &str) -> bool {
 fn load_pgn_states(text: &str) -> Result<Vec<GameState>> {
     let game = pgn::parse(text).context("parse PGN")?;
     let record = reader::to_game_record(&game, "brick-chess", "pgn").map_err(|e| {
-        // Name the first move that does not play, by replaying ever longer
-        // beginnings of the line: the reader's error does not say which.
-        let failing = (1..=game.movetext.len()).find(|&n| {
-            let mut head = game.clone();
-            head.movetext.truncate(n);
-            reader::to_game_record(&head, "brick-chess", "pgn").is_err()
-        });
-        match failing {
-            Some(n) => anyhow::anyhow!("ply {n} ({}): {e:#}", game.movetext[n - 1].san),
-            None => e,
+        // Name the first move that does not play: the reader's error does not
+        // say which. Once a beginning of the line fails every longer one does,
+        // so a binary search over the main line (variations left out) finds it
+        // without replaying a crafted long game once per ply.
+        let line: Vec<pgn::PgnNode> = game
+            .movetext
+            .iter()
+            .map(|node| pgn::PgnNode {
+                san: node.san.clone(),
+                nags: Vec::new(),
+                pre_comment: None,
+                post_comment: None,
+                variations: Vec::new(),
+            })
+            .collect();
+        let plays = |n: usize| {
+            let head = pgn::PgnGame {
+                tags: game.tags.clone(),
+                movetext: line[..n].to_vec(),
+                result: game.result.clone(),
+            };
+            reader::to_game_record(&head, "brick-chess", "pgn").is_ok()
+        };
+        // The whole line is known to fail; the empty one is taken to play.
+        let (mut good, mut bad) = (0, line.len());
+        while bad > good + 1 {
+            let mid = (good + bad) / 2;
+            if plays(mid) {
+                good = mid;
+            } else {
+                bad = mid;
+            }
+        }
+        match bad {
+            0 => e,
+            n => anyhow::anyhow!("ply {n} ({}): {e:#}", line[n - 1].san),
         }
     })?;
     record_states(&record)
@@ -675,5 +701,34 @@ fn format_name(format: Format) -> &'static str {
         Format::Epd => "EPD",
         Format::UciPosition => "UCI position",
         Format::UciMoves => "UCI moves",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_pgn_with_a_bad_last_move_is_named_without_replaying_every_beginning() {
+        let shuffles = 5_000;
+        let pgn = format!(
+            "{}Ke5 *",
+            "Nf3 (1. d4 d5 2. c4 e6 3. Nc3 Nf6) Nf6 Ng1 Ng8 ".repeat(shuffles)
+        );
+        let started = std::time::Instant::now();
+        let error = load_pgn_states(&pgn).unwrap_err().to_string();
+        assert!(
+            error.starts_with(&format!("ply {} (Ke5)", shuffles * 4 + 1)),
+            "{error}"
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(20),
+            "{:?}",
+            started.elapsed()
+        );
+        let error = load_pgn_states("1. e4 e5 2. Ke3 Nc6 3. Nf3 *")
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with("ply 3 (Ke3)"), "{error}");
     }
 }

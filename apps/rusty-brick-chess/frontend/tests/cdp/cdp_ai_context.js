@@ -2,10 +2,13 @@
 // board on screen and the drift warning between them, Replay, a context the
 // model refuses as too long, and an older turn stored before full prompts were
 // kept. The model is scripted here, on RBC_CDP_PROVIDER_PORT (8100 by default);
-// the app's MODEL_URL must point at it.
+// the app's MODEL_URL must point at it, and the app must run on this computer
+// (the older-turn fixture is written into its database file).
 const assert = require("node:assert/strict");
 const { withBrowser, waitFor } = require("./browser");
 const { withProvider, plainTurn } = require("./mock_provider");
+const { createHash, randomUUID } = require("node:crypto");
+const { DatabaseSync } = require("node:sqlite");
 
 function reply(say, request) {
   if (request.user === "oversize context fixture") {
@@ -88,17 +91,24 @@ withProvider(Number(process.env.RBC_CDP_PROVIDER_PORT || 8100), reply, () => wit
   await send("oversize context fixture");
   await waitFor(() => evaluate('/context|too long|shorten/i.test(document.querySelector(".chat-msg.error")?.textContent || "")'), "a context the model refused as too long was not explained");
 
-  // A turn stored with context data only, as older builds kept it.
+  // A turn stored with context data only, as older builds kept it. No route
+  // writes a turn the server did not run, so it goes into the database file.
   await newChat();
-  assert.ok(await evaluate(`(async () => {
-    const id = localStorage.getItem("rbc.ai.session");
-    const data = JSON.stringify({position: {fen: "8/8/8/8/8/2k5/5R2/7K w - - 0 1"}});
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(data));
-    const sha = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
-    const response = await fetch("/api/ai/sessions/" + id + "/turns", {method: "POST", headers: {"content-type": "application/json"},
-      body: JSON.stringify({role: "assistant", content: "Older fixture", context_json: data, context_sha256: sha})});
-    return response.ok;
-  })()`), "the older turn could not be stored");
+  const id = await session();
+  const file = await evaluate(`fetch("/api/databases").then(answer => answer.json())
+    .then(databases => databases.find(database => database.current)?.path || "")`);
+  assert.ok(file, "the app did not say which database it has open");
+  const data = JSON.stringify({position: {fen: "8/8/8/8/8/2k5/5R2/7K w - - 0 1"}});
+  const db = new DatabaseSync(file);
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    db.prepare(`INSERT INTO ai_turns (id, session_id, seq, role, content, context_json, context_sha256, created)
+      SELECT ?, ?, COALESCE(MAX(seq), 0) + 1, 'assistant', 'Older fixture', ?, ?, CAST(strftime('%s','now') AS INTEGER)
+      FROM ai_turns WHERE session_id = ?`)
+      .run(randomUUID(), id, data, createHash("sha256").update(data).digest("hex"), id);
+  } finally {
+    db.close();
+  }
   await command("Page.reload");
   await waitFor(() => evaluate(`performance.getEntriesByType("navigation")[0]?.type === "reload"
     && document.querySelector("main")?.dataset.view === "assistant"

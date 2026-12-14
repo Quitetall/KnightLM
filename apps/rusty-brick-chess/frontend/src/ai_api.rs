@@ -57,6 +57,13 @@ pub async fn list_archived_ai_sessions() -> Result<Vec<AiSession>, String> {
     get_with("/api/ai/sessions", &query).json().await
 }
 
+/// Delete an archived session, its turns and its event log, for good.
+pub async fn delete_ai_session(id: &str) -> Result<(), String> {
+    post_empty(&format!("/api/ai/sessions/{id}/delete"))
+        .done()
+        .await
+}
+
 pub async fn restore_ai_session(id: &str) -> Result<AiSession, String> {
     post_empty(&format!("/api/ai/sessions/{id}/restore"))
         .json()

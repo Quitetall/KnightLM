@@ -42,10 +42,17 @@ withBrowser(async ({ evaluate, click, clickText, setField, view, open }) => {
   await setFiles([["[Result \"*\"]\n\n1. e5 *", "broken.pgn"]], true);
   await waitFor(() => evaluate('document.querySelector(".topbar .status")?.textContent.includes("broken.pgn")'), "invalid PGN did not show a scoped error");
   if (await names() !== "Dropped,FileA,FileB") throw new Error("invalid import changed the game list");
+  // One illegal game in a file does not cost the others: it is skipped and named.
+  await setFiles([[pgn("Mixed", "e4") + "\n\n" + pgn("Illegal", "e5"), "mixed.pgn"]], true);
+  await waitFor(async () => await names() === "Dropped,FileA,FileB,Mixed", "a file with one illegal game imported nothing");
+  await waitFor(() => evaluate(`(() => {
+    const text = document.querySelector(".topbar .status")?.textContent || "";
+    return text.includes("mixed.pgn") && text.includes("skipped 1") && text.includes("game 2 (Illegal - Opponent)");
+  })()`), "the skipped game was not reported");
   await setField(selector, original, "change");
   await waitFor(async () => await selected() === original && await names() === "Pasted", "switching back lost original database");
   await setField(selector, alternate, "change");
-  await waitFor(async () => await selected() === alternate && await names() === "Dropped,FileA,FileB", "switching forward lost imported games");
+  await waitFor(async () => await selected() === alternate && await names() === "Dropped,FileA,FileB,Mixed", "switching forward lost imported games");
   const chosen = await evaluate('[...document.querySelectorAll("[data-game-id]")].find(row => row.children[1].textContent === "Dropped")?.dataset.gameId');
   await click(`[data-game-id="${chosen}"]`);
   await view("analysis");

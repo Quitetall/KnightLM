@@ -53,10 +53,14 @@ pub async fn get_game(
 async fn edited(
     state: &AppState,
     id: i64,
+    on: OnOpenDatabase,
     edit: impl FnOnce(&Db) -> anyhow::Result<bool> + Send + 'static,
 ) -> Result<Json<Game>, ApiError> {
     state
-        .with_db(move |db| if edit(db)? { db.get(id) } else { Ok(None) })
+        .with_db(move |db| {
+            let _on = on.hold(db)?;
+            if edit(db)? { db.get(id) } else { Ok(None) }
+        })
         .await?
         .map(Json)
         .ok_or(ApiError::NotFound)
@@ -65,18 +69,23 @@ async fn edited(
 pub async fn update_game(
     State(state): State<AppState>,
     Path(id): Path<i64>,
+    on: OnOpenDatabase,
     Json(tags): Json<GameTags>,
 ) -> Result<Json<Game>, ApiError> {
-    edited(&state, id, move |db| db.update_tags(id, &tags)).await
+    edited(&state, id, on, move |db| db.update_tags(id, &tags)).await
 }
 
 pub async fn add_tree_move(
     State(state): State<AppState>,
     Path(id): Path<i64>,
+    on: OnOpenDatabase,
     Json(body): Json<AddTreeMove>,
 ) -> Result<Json<TreeMoveAdded>, ApiError> {
     let (game, path) = state
-        .with_db(move |db| db.add_tree_move(id, &body.parent, &body.san, body.clock.as_deref()))
+        .with_db(move |db| {
+            let _on = on.hold(db)?;
+            db.add_tree_move(id, &body.parent, &body.san, body.clock.as_deref())
+        })
         .await?;
     Ok(Json(TreeMoveAdded { game, path }))
 }
@@ -84,33 +93,43 @@ pub async fn add_tree_move(
 pub async fn update_tree(
     State(state): State<AppState>,
     Path(id): Path<i64>,
+    on: OnOpenDatabase,
     Json(body): Json<PgnText>,
 ) -> Result<Json<Game>, ApiError> {
-    edited(&state, id, move |db| db.update_pgn_tree(id, &body.pgn)).await
+    edited(&state, id, on, move |db| db.update_pgn_tree(id, &body.pgn)).await
 }
 
 pub async fn delete_tree_node(
     State(state): State<AppState>,
     Path(id): Path<i64>,
+    on: OnOpenDatabase,
     Json(body): Json<TreePath>,
 ) -> Result<Json<Game>, ApiError> {
-    edited(&state, id, move |db| db.delete_tree_node(id, &body.path)).await
+    edited(&state, id, on, move |db| {
+        db.delete_tree_node(id, &body.path)
+    })
+    .await
 }
 
 pub async fn promote_variation(
     State(state): State<AppState>,
     Path(id): Path<i64>,
+    on: OnOpenDatabase,
     Json(body): Json<TreePath>,
 ) -> Result<Json<Game>, ApiError> {
-    edited(&state, id, move |db| db.promote_variation(id, &body.path)).await
+    edited(&state, id, on, move |db| {
+        db.promote_variation(id, &body.path)
+    })
+    .await
 }
 
 pub async fn truncate_moves(
     State(state): State<AppState>,
     Path(id): Path<i64>,
+    on: OnOpenDatabase,
     Json(body): Json<TruncateMoves>,
 ) -> Result<Json<Game>, ApiError> {
-    edited(&state, id, move |db| db.truncate_mainline(id, body.ply)).await
+    edited(&state, id, on, move |db| db.truncate_mainline(id, body.ply)).await
 }
 
 pub async fn game_pgn(
@@ -127,8 +146,15 @@ pub async fn game_pgn(
 pub async fn delete_game(
     State(state): State<AppState>,
     Path(id): Path<i64>,
+    on: OnOpenDatabase,
 ) -> Result<StatusCode, ApiError> {
-    if state.with_db(move |db| db.delete_game(id)).await? {
+    let deleted = state
+        .with_db(move |db| {
+            let _on = on.hold(db)?;
+            db.delete_game(id)
+        })
+        .await?;
+    if deleted {
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(ApiError::NotFound)

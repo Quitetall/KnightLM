@@ -16,11 +16,24 @@ removes the reference) and keeps its id, so seats that name it still do
 (`PUT /api/providers/{id}`). A refused change shows the server's reason under the
 row and changes nothing.
 
-- A key reference is a name, never a value: an environment variable name
-  (`OPENAI_API_KEY`) or `keyring:<service>/<account>`. A value that looks like a key
-  is refused with 400, and the refusal does not repeat it. Responses report whether
-  the reference resolves, not what it resolves to; no secret reaches the database,
-  the audit log or a response.
+- A key reference is a name, never a value: an environment variable named
+  `…_API_KEY` or `RBC_…` (`OPENAI_API_KEY`), or `keyring:rusty-brick-chess/<account>`.
+  Other names (`GITHUB_TOKEN`, another app's keyring entry) and the app's own tokens
+  (`RBC_…_TOKEN`, the Lichess token's `keyring:rusty-brick-chess/lichess-token`) are
+  refused with 400, as is a value that looks like a key, and the refusal does not
+  repeat it. Responses
+  report whether the reference resolves, not what it resolves to; no secret reaches
+  the database, the audit log or a response.
+- A key is sent only to the address it was saved for, on this device. Saving a
+  provider (add, or **Edit** then save with the reference filled in) confirms its
+  reference for its base URL's scheme, host and port. A provider whose address
+  changed without the reference being saved again, or one that came in a database
+  file opened here, sends no key: its key shows as not usable and a test fails with
+  `key_unconfirmed` until you edit and save it.
+- A provider with no key is used only at an address saved on this device, or on this
+  machine (`127.0.0.1`, `localhost`, `[::1]`). One that came in a database file opened
+  here gets no chat or position until you edit and save it; a test fails with
+  `provider_unconfirmed`.
 - **KnightLM server** preset: Settings has an "Add KnightLM server" button, and
   `POST /api/providers {"preset": "knightlm"}` does the same. It fills the label
   `KnightLM server` and the local base URL (`http://127.0.0.1:8000/v1`, or what
@@ -123,6 +136,11 @@ this game, save to library, export PGN, new game). The setup offers four choices
   Reset; `POST .../watch/step|pause|resume|reset`). The reasoning a side keeps is the comment on
   its ply: a dot marks those plies on the scoresheet, and the panel under it shows the reasoning
   for the move on the board (the latest, or the one picked).
+
+While Play waits on a model (a move, a run of plies, a chat), **Stop** ends the wait
+(`POST /api/ai/matches/{id}/stop`): a run of plies keeps the plies already played, and a move or
+chat answers that it stopped. Pause during a run of plies stops it the same way and keeps its
+plies. A game waits on one model call at a time; a second is refused until the first ends.
 
 Start position: a game with a person or the engine starts from the standard position or, with
 **Chess960**, from one of the 960 positions picked at random (`ruleset: "chess960-v1"`, the

@@ -105,7 +105,7 @@ async function call(token, body) {
   out.analyzeAnswered = Boolean((await answered(15, "analyze", { board_id: board.id })).summary);
 
   // Rotation: the old token stops working, the new one starts.
-  const rotated = await (await fetch(`${BASE}/api/mcp/rotate`, { method: "POST" })).json();
+  const rotated = await (await fetch(`${BASE}/api/mcp/rotate`, { method: "POST", headers: { "x-rbc": "1" } })).json();
   out.oldAfterRotate = (await call(token, { jsonrpc: "2.0", id: 10, method: "ping" })).status;
   out.newAfterRotate = (await call(rotated.token, { jsonrpc: "2.0", id: 11, method: "ping" })).status;
 

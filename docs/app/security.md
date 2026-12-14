@@ -81,6 +81,31 @@ any other route, on `/mcp/`, or on a `GET` is refused by the guard
 (`a_bearer_opens_post_mcp_and_nothing_else`, and end to end in
 `tests/launch_token.rs`).
 
+**The browser boundary.** Browser mode has no launch token, and any page in
+any browser on the computer can address a loopback port. Every build therefore
+refuses, before any route runs (`src/origin_guard.rs`, `tests/origin_boundary.rs`):
+
+- a `Host` that is neither `localhost` nor an IP address, so a page reached
+  through DNS rebinding (`evil.example` resolving to `127.0.0.1`) reads nothing,
+  the MCP token included;
+- an `Origin` other than the server's own (or `null`), so a cross-site page
+  cannot post to the API;
+- a write with a form `Content-Type` (`text/plain`, urlencoded, multipart)
+  unless it carries the app's `x-rbc: 1` header, for browsers that leave
+  `Origin` off a form post;
+- `PUT /api/mcp/scopes`, `POST /api/mcp/rotate` and
+  `POST /api/ai/approvals/{id}/approve|deny` without `x-rbc: 1` or a same-origin
+  `Origin`, so a client that was handed only a URL or an approval id cannot
+  grant itself scopes or approve its own request. A local process that sets the
+  header on purpose is not stopped; that is the limit of an app without
+  accounts.
+
+Every response carries `X-Frame-Options: DENY` and
+`Content-Security-Policy: frame-ancestors 'none'`, so no site can frame the app
+and steer a click onto Approve. The server prints a warning when `RBC_ADDR`
+binds an address other computers can reach (`0.0.0.0`, a LAN address) without
+a launch token: anyone who can reach it can use the whole app.
+
 **Auto-approve scopes.** `PUT /api/mcp/scopes` stores the scopes MCP may take
 without asking and refuses the whole write if one name is not a scope, so a
 typo cannot quietly grant nothing or something else. Each change is audited
@@ -122,8 +147,8 @@ No tool in the registry is classified `Destructive` yet.
 checks the rule on a made-up one: it needs approval until the `destructive`
 scope is granted, and no other scope counts.
 
-- **Transport security** is out of scope: the server binds loopback and has no
-  TLS story. That belongs to a deployment decision, not to this code.
+- **Transport security** is out of scope: the server binds loopback by default
+  and has no TLS story. That belongs to a deployment decision, not to this code.
 
 ## Reproducing
 

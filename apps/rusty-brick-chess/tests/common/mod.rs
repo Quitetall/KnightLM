@@ -12,16 +12,32 @@ use rusty_brick_chess::api::AppState;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-/// A state over a new in-memory database, with no engine and no model.
+thread_local! {
+    /// The data folders of this thread's states. Each test runs on a thread of
+    /// its own, so they are removed when it ends.
+    static DATA_DIRS: std::cell::RefCell<Vec<tempfile::TempDir>> = const {
+        std::cell::RefCell::new(Vec::new())
+    };
+}
+
+/// A state over a new in-memory database, with no engine and no model, and a
+/// data folder of its own: the install's config lives there, and a shared one
+/// would carry one test's MCP token or engine into another.
 pub fn state() -> AppState {
+    let data = tempfile::Builder::new()
+        .prefix("rbc-data-")
+        .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
+        .expect("data folder");
+    let path = data.path().to_owned();
+    DATA_DIRS.with(|dirs| dirs.borrow_mut().push(data));
     AppState::new(
         rbc_db::Db::open_memory().expect("memory database"),
         std::env::temp_dir(),
-        std::env::temp_dir(),
+        path,
     )
 }
 
-/// One request through the router: the status, and the answer as JSON, or as
+/// One request through the router, as the app's pages make it: the status, and the answer as JSON, or as
 /// a JSON string when it is not JSON.
 pub async fn call(
     state: &AppState,
@@ -29,7 +45,11 @@ pub async fn call(
     path: &str,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
-    let request = Request::builder().method(method).uri(path);
+    // As the app's own pages send it (see origin_guard).
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("x-rbc", "1");
     let request = match body {
         Some(json) => request
             .header("content-type", "application/json")

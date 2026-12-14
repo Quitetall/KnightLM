@@ -27,6 +27,12 @@ const STANDARD_TAGS: &[&str] = &[
     "SetUp",
 ];
 
+/// Games [`Db::import_pgn_batched`] stores in one transaction.
+const IMPORT_BATCH: usize = 500;
+
+/// Skipped games [`Db::import_pgn_batched`] says why of.
+const REASONS_KEPT: usize = 5;
+
 #[derive(Debug, Clone, Default)]
 pub struct ArchiveGame {
     pub event: Option<String>,
@@ -65,6 +71,71 @@ impl Db {
             refresh_catalogs(tx, prepared.iter().map(PreparedImport::names))?;
             Ok(ids)
         })
+    }
+
+    /// Import every game of `pgn` that can be stored, [`IMPORT_BATCH`] at a
+    /// time. A game that cannot be replayed is skipped. Returns the new ids,
+    /// how many games were skipped and why the first [`REASONS_KEPT`] were,
+    /// each named by its number in the text and its players. Text that cannot
+    /// be read as PGN counts as one skipped game and ends the import. A PGN
+    /// with no game that can be stored is refused, with the first reason.
+    ///
+    /// Each batch is a transaction of its own, so the writer is free between
+    /// batches and only one batch is held in memory; a failed write leaves the
+    /// batches before it stored.
+    pub fn import_pgn_batched(&self, pgn: &str) -> Result<(Vec<i64>, usize, Vec<String>)> {
+        let mut games = knightlm_notation::pgn::read_games(pgn.as_bytes())
+            .enumerate()
+            .peekable();
+        let (mut ids, mut skipped, mut reasons) = (Vec::new(), 0, Vec::new());
+        let mut cut = false;
+        while !cut && games.peek().is_some() {
+            let mut batch = Vec::new();
+            while batch.len() < IMPORT_BATCH
+                && let Some((index, game)) = games.next()
+            {
+                // Text the reader cannot follow (a truncated download) ends
+                // the import there: the reader cannot resume past it.
+                let game = match game {
+                    Ok(game) => game,
+                    Err(error) => {
+                        skipped += 1;
+                        if reasons.len() < REASONS_KEPT {
+                            reasons.push(format!("game {}: {error}", index + 1));
+                        }
+                        cut = true;
+                        break;
+                    }
+                };
+                let who = |tag: &str| game.tags.get(tag).map_or("?", String::as_str).to_owned();
+                let name = format!("game {} ({} - {})", index + 1, who("White"), who("Black"));
+                match prepare_import(game) {
+                    Ok(prepared) => batch.push(prepared),
+                    Err(error) => {
+                        skipped += 1;
+                        if reasons.len() < REASONS_KEPT {
+                            reasons.push(format!("{name}: {error:#}"));
+                        }
+                    }
+                }
+            }
+            if batch.is_empty() {
+                continue;
+            }
+            ids.extend(self.write(|tx| {
+                let ids = batch
+                    .iter()
+                    .map(|game| store_import(tx, game, None, true))
+                    .collect::<Result<Vec<_>>>()?;
+                refresh_catalogs(tx, batch.iter().map(PreparedImport::names))?;
+                anyhow::Ok(ids)
+            })?);
+        }
+        if ids.is_empty() {
+            let reason = reasons.first().map_or("no games in PGN", String::as_str);
+            anyhow::bail!(Refusal::Invalid(reason.to_owned()));
+        }
+        Ok((ids, skipped, reasons))
     }
 
     /// Import as many games as possible, skipping the ones that cannot be
@@ -140,13 +211,15 @@ impl Db {
         Ok(id)
     }
 
-    /// Open a transaction around many imports (bulk loading).
+    /// Open a transaction around many imports (bulk loading). It takes the
+    /// write lock first, waiting for another writer, as every transaction does
+    /// (see `Db::open_file`).
     ///
     /// The catalogs are emptied with the first batch, so a load that never
     /// reaches [`Self::finish_bulk`] has them rebuilt by the next read.
     pub fn begin_bulk(&self) -> Result<()> {
         self.conn().execute_batch(
-            "BEGIN;
+            "BEGIN IMMEDIATE;
              DELETE FROM player_stats;
              DELETE FROM event_stats;",
         )?;
@@ -342,4 +415,76 @@ fn store_import(
         )?;
     }
     Ok(id)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    fn game(white: &str, moves: &str) -> String {
+        format!("[White \"{white}\"]\n[Black \"B\"]\n[Result \"*\"]\n\n{moves} *\n\n")
+    }
+
+    #[test]
+    fn a_batched_import_skips_the_games_it_cannot_replay_and_says_why() {
+        let db = Db::open_memory().unwrap();
+        let mut pgn = String::new();
+        for n in 0..IMPORT_BATCH + 10 {
+            pgn.push_str(&game(&format!("P{n}"), "1. e4 e5"));
+            if n % 80 == 50 {
+                pgn.push_str(&game(&format!("Bad{n}"), "1. e5"));
+            }
+        }
+        let (ids, skipped, reasons) = db.import_pgn_batched(&pgn).unwrap();
+        assert_eq!(ids.len(), IMPORT_BATCH + 10);
+        assert_eq!(skipped, 6);
+        assert_eq!(reasons.len(), REASONS_KEPT);
+        assert!(
+            reasons[0].starts_with("game 52 (Bad50 - B): "),
+            "{reasons:?}"
+        );
+        assert_eq!(db.count().unwrap(), (IMPORT_BATCH + 10) as i64);
+        // Every batch's players reach the catalog.
+        let players: i64 = db
+            .conn()
+            .query_row("SELECT count(*) FROM player_stats", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(players, (IMPORT_BATCH + 10 + 1) as i64);
+    }
+
+    #[test]
+    fn a_batched_import_cut_off_mid_game_keeps_the_games_before_the_cut() {
+        let db = Db::open_memory().unwrap();
+        let mut pgn = String::new();
+        for n in 0..IMPORT_BATCH + 3 {
+            pgn.push_str(&game(&format!("P{n}"), "1. e4 e5"));
+        }
+        // A truncated download: the last game ends inside a comment.
+        pgn.push_str("[White \"Cut\"]\n[Black \"B\"]\n[Result \"*\"]\n\n1. e4 {the download st");
+        let (ids, skipped, reasons) = db.import_pgn_batched(&pgn).unwrap();
+        assert_eq!(ids.len(), IMPORT_BATCH + 3);
+        assert_eq!(skipped, 1);
+        assert!(
+            reasons[0].starts_with(&format!("game {}: ", IMPORT_BATCH + 4)),
+            "{reasons:?}"
+        );
+        assert_eq!(db.count().unwrap(), (IMPORT_BATCH + 3) as i64);
+        // Unreadable text before any game is stored is still refused.
+        let error = db.import_pgn_batched("1. e4 {cut").unwrap_err();
+        assert!(error.downcast_ref::<Refusal>().is_some(), "{error:#}");
+    }
+
+    #[test]
+    fn a_batched_import_with_nothing_to_store_is_refused_with_the_first_reason() {
+        let db = Db::open_memory().unwrap();
+        let error = db.import_pgn_batched(&game("Only", "1. e5")).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<Refusal>(),
+            Some(Refusal::Invalid(reason)) if reason.starts_with("game 1 (Only - B): ")
+        ));
+        let error = db.import_pgn_batched("").unwrap_err();
+        assert!(error.downcast_ref::<Refusal>().is_some(), "{error:#}");
+        assert_eq!(db.count().unwrap(), 0);
+    }
 }

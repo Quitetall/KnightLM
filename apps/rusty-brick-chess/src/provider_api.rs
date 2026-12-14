@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 use crate::api::blocking;
 use crate::api::{ApiError, AppState};
 use crate::providers::{
-    LOCAL_CANDIDATES, ProbeError, Probed, acceptable_base_url, capabilities_of,
-    probe_endpoint_models, resolve_secret, validate_key_ref,
+    LOCAL_CANDIDATES, ProbeError, Probed, acceptable_base_url, capabilities_of, origin,
+    probe_endpoint_models, provider_key, validate_provider_key_ref,
 };
 use rbc_wire::{
     EditProvider, LocalEndpoint, LocalScan, ModelCard, ModelSeats, NewProvider, ProbeFailure,
@@ -22,11 +22,12 @@ use rbc_wire::{
 
 /// A row as the client sees it. Blocking: whether its key resolves can mean a
 /// keyring lookup that waits for a person.
-fn provider_view(row: &rbc_db::ProviderRow) -> Provider {
+fn provider_view(data_dir: &std::path::Path, row: &rbc_db::ProviderRow) -> Provider {
     let models: Vec<ModelCard> = serde_json::from_str(&row.models_json).unwrap_or_default();
-    // Whether the named secret resolves, and from where. Never the value.
+    // Whether the named secret resolves, and from where. Never the value. A
+    // reference not saved for this address here is not looked up at all.
     let (resolved, source) = match row.key_ref.as_deref() {
-        Some(reference) => match resolve_secret(reference) {
+        Some(reference) => match provider_key(data_dir, reference, &row.base_url) {
             Ok(Some((_, source))) => (true, format!("{source:?}")),
             Ok(None) => (false, "unresolved".to_string()),
             Err(_) => (false, "unusable".to_string()),
@@ -48,13 +49,40 @@ fn provider_view(row: &rbc_db::ProviderRow) -> Provider {
 }
 
 /// One row as the client sees it, worked out off the async workers.
-async fn one_provider(row: rbc_db::ProviderRow) -> Result<Json<Provider>, ApiError> {
-    Ok(Json(blocking(move || provider_view(&row)).await?))
+async fn one_provider(
+    state: &AppState,
+    row: rbc_db::ProviderRow,
+) -> Result<Json<Provider>, ApiError> {
+    let data_dir = state.data_dir.clone();
+    Ok(Json(
+        blocking(move || provider_view(&data_dir, &row)).await?,
+    ))
+}
+
+/// Record that the person saved this row here: chat may go to its address,
+/// and its key reference (if any) may be sent there.
+async fn confirm_provider(state: &AppState, row: &rbc_db::ProviderRow) -> Result<(), ApiError> {
+    let (data_dir, origin) = (state.data_dir.clone(), origin(&row.base_url));
+    let key_ref = row.key_ref.clone();
+    blocking(move || {
+        crate::app_config::update(&data_dir, |config| {
+            config.trust(key_ref.as_deref(), &origin)
+        })
+    })
+    .await??;
+    Ok(())
 }
 
 pub async fn list_providers(State(state): State<AppState>) -> Result<Json<ProviderList>, ApiError> {
+    let data_dir = state.data_dir.clone();
     let providers = state
-        .with_db(|db| Ok(db.list_providers()?.iter().map(provider_view).collect()))
+        .with_db(move |db| {
+            Ok(db
+                .list_providers()?
+                .iter()
+                .map(|row| provider_view(&data_dir, row))
+                .collect())
+        })
         .await?;
     Ok(Json(ProviderList { providers }))
 }
@@ -89,7 +117,7 @@ pub async fn add_provider(
         ));
     }
     if let Some(reference) = body.key_ref.as_deref() {
-        validate_key_ref(reference).map_err(ApiError::BadRequest)?;
+        validate_provider_key_ref(reference).map_err(ApiError::BadRequest)?;
     }
     let label = label.to_owned();
     let base_url = body.base_url.trim().to_owned();
@@ -115,7 +143,8 @@ pub async fn add_provider(
             Ok(row)
         })
         .await?;
-    one_provider(row).await
+    confirm_provider(&state, &row).await?;
+    one_provider(&state, row).await
 }
 
 pub async fn edit_provider(
@@ -131,7 +160,7 @@ pub async fn edit_provider(
         ));
     }
     if let Some(Some(reference)) = body.key_ref.as_ref() {
-        validate_key_ref(reference).map_err(ApiError::BadRequest)?;
+        validate_provider_key_ref(reference).map_err(ApiError::BadRequest)?;
     }
     let label = body.label.as_deref().map(str::trim).map(str::to_owned);
     if label.as_deref() == Some("") {
@@ -141,6 +170,10 @@ pub async fn edit_provider(
         .key_ref
         .map(|inner| inner.map(|value| value.trim().to_string()))
         .map(|inner| inner.filter(|value| !value.is_empty()));
+    // Saving the reference (or its absence) confirms the row at its address,
+    // as Settings does on every save; an edit that only moves the address
+    // does not carry the key along.
+    let restated = key_ref.is_some();
     let base_url = body.base_url.map(|url| url.trim().to_owned());
     let updated = state
         .with_db(move |db| {
@@ -152,10 +185,11 @@ pub async fn edit_provider(
             )
         })
         .await?;
-    match updated {
-        Some(row) => one_provider(row).await,
-        None => Err(ApiError::NotFound),
+    let row = updated.ok_or(ApiError::NotFound)?;
+    if restated {
+        confirm_provider(&state, &row).await?;
     }
+    one_provider(&state, row).await
 }
 
 pub async fn delete_provider(
@@ -184,7 +218,13 @@ pub async fn refresh_models(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let row = registered(&state, &id).await?;
-    let (outcome, latency) = probe(row.base_url.clone(), row.key_ref.clone(), None).await;
+    let (outcome, latency) = probe(
+        state.data_dir.clone(),
+        row.base_url.clone(),
+        row.key_ref.clone(),
+        None,
+    )
+    .await;
     // A failed probe says nothing about which models exist: the stored list stays.
     let probed = outcome.map_err(|error| ApiError::Upstream(error.message))?;
     remember_knightlm(&state, &row, probed.knightlm).await;
@@ -211,13 +251,14 @@ pub struct ProbeBody {
 /// Ask an endpoint for its models off the async workers, and time it. A probe
 /// that panicked reads as unreachable, never with the panic's text.
 async fn probe(
+    data_dir: std::path::PathBuf,
     base_url: String,
     key_ref: Option<String>,
     model: Option<String>,
 ) -> (Result<Probed, ProbeError>, u64) {
     let started = std::time::Instant::now();
     let outcome = tokio::task::spawn_blocking(move || {
-        probe_endpoint_models(&base_url, key_ref.as_deref(), model.as_deref())
+        probe_endpoint_models(&data_dir, &base_url, key_ref.as_deref(), model.as_deref())
     })
     .await
     .unwrap_or_else(|_| {
@@ -233,11 +274,12 @@ async fn probe(
 /// failed, the model count, and the round trip. `detail` repeats the message for
 /// older clients.
 async fn run_probe(
+    data_dir: std::path::PathBuf,
     base_url: String,
     key_ref: Option<String>,
     model: Option<String>,
 ) -> ProviderTest {
-    let (outcome, latency_ms) = probe(base_url, key_ref, model).await;
+    let (outcome, latency_ms) = probe(data_dir, base_url, key_ref, model).await;
     match outcome {
         Ok(probed) => ProviderTest {
             ok: true,
@@ -271,18 +313,25 @@ pub async fn test_provider(
 ) -> Result<Json<ProviderTest>, ApiError> {
     let row = registered(&state, &id).await?;
     let model = body.and_then(|Json(body)| body.model);
-    let answer = run_probe(row.base_url.clone(), row.key_ref.clone(), model).await;
+    let answer = run_probe(
+        state.data_dir.clone(),
+        row.base_url.clone(),
+        row.key_ref.clone(),
+        model,
+    )
+    .await;
     remember_knightlm(&state, &row, answer.knightlm).await;
     Ok(Json(answer))
 }
 
 /// What is running on this machine right now.
-pub async fn scan_local() -> Json<LocalScan> {
+pub async fn scan_local(State(state): State<AppState>) -> Json<LocalScan> {
     let mut found = Vec::new();
     for (label, default) in LOCAL_CANDIDATES {
         let (base_url, models) = match crate::providers::candidate_base(label, default) {
             Ok(base_url) => {
-                let (outcome, _) = probe(base_url.clone(), None, None).await;
+                let (outcome, _) =
+                    probe(state.data_dir.clone(), base_url.clone(), None, None).await;
                 (base_url, outcome.ok().map(|probed| probed.ids))
             }
             Err(_) => ((*default).to_owned(), None),

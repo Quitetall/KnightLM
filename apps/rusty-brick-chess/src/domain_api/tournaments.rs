@@ -218,22 +218,33 @@ pub async fn create_tournament(
         .zip(1..)
         .map(|(seat, seed)| Entrant::seat(seat, seed))
         .collect();
-    let id = format!(
-        "tour-{}-{}",
-        crate::ai_host::now_ms(),
-        body.name
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric())
-            .take(16)
-            .collect::<String>()
-    );
+    let name: String = body
+        .name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(16)
+        .collect();
+    // Held from choosing the id to saving it: saving overwrites a tournament
+    // of the same id, and two of one name made in one millisecond had one.
+    let _action = state.tournament_actions.lock().await;
+    let id = state
+        .with_db(move |db| {
+            let mut at = crate::ai_host::now_ms();
+            loop {
+                let id = format!("tour-{at}-{name}");
+                if db.tournament(&id)?.is_none() {
+                    return Ok(id);
+                }
+                at += 1;
+            }
+        })
+        .await?;
     let mut running = Running::new(id, body.name.clone(), Tournament::new(format, entrants));
     running.pause();
     if let Some(concurrency) = body.concurrency {
         running.concurrency = concurrency.clamp(1, MAX_CONCURRENCY);
     }
     running.budget.max_tokens = body.max_tokens;
-    let _action = state.tournament_actions.lock().await;
     save_tournament(&state, &running).await?;
     Ok(Json(running))
 }

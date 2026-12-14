@@ -59,7 +59,7 @@ pub struct AppState {
     pub data_dir: std::path::PathBuf,
     pub engine_path: Option<String>,
     pub model_url: Option<String>,
-    pub lamu_child: Arc<tokio::sync::Mutex<Option<tokio::process::Child>>>,
+    pub lamu_child: Arc<tokio::sync::Mutex<Option<crate::lamu_runtime::Lamu>>>,
     pub tournament_actions: Arc<tokio::sync::Mutex<()>>,
     /// The tournaments the server is playing on its own.
     pub tournament_runs: crate::domain_api::TournamentRuns,
@@ -73,6 +73,9 @@ pub struct AppState {
     pub turn_cancels: Arc<Mutex<std::collections::HashMap<String, rbc_ai::provider::Cancellation>>>,
     /// Where a message sent while a session's turn runs goes, by session id.
     pub turn_steering: Arc<Mutex<std::collections::HashMap<String, rbc_ai::agent::Steering>>>,
+    /// The model call running for each match, by match id (a move or a run of
+    /// watched plies) and by `<id>/chat`: what Stop and Pause reach into.
+    pub match_calls: Arc<Mutex<std::collections::HashMap<String, crate::domain_api::MatchCall>>>,
 }
 
 impl AppState {
@@ -92,6 +95,7 @@ impl AppState {
             console: Default::default(),
             turn_cancels: Default::default(),
             turn_steering: Default::default(),
+            match_calls: Default::default(),
         }
     }
 
@@ -549,16 +553,19 @@ mod tests {
     async fn all_engines_take_their_slots_one_at_a_time() {
         let _turn = ENGINE_TESTS.lock().await;
         let dir = tempfile::tempdir().unwrap();
-        let state = state_with_engine(dir.path());
+        let state = AppState {
+            data_dir: dir.path().to_path_buf(),
+            ..state_with_engine(dir.path())
+        };
         let engine = state.engine_path.clone().unwrap();
         let entries: Vec<_> = (1..=4)
             .map(|n| serde_json::json!({"name": format!("Engine {n}"), "path": engine}))
             .collect();
         let entries = serde_json::to_string(&entries).unwrap();
-        state
-            .with_db(move |db| db.set_setting("engines", &entries))
-            .await
-            .unwrap();
+        crate::app_config::update(dir.path(), |config| {
+            config.settings.insert("engines".into(), entries)
+        })
+        .unwrap();
         let _long_jobs = ENGINES.acquire_many(ENGINE_SLOTS as u32 - 1).await.unwrap();
         let body = AnalyzeBody {
             fen: knightlm_core::state::START_FEN.into(),
