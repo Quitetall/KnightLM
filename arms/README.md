@@ -3,8 +3,9 @@
 New here? [Add an experiment](../CONTRIBUTING.md#add-an-experiment) is the short version, with an example. This page
 is the reference.
 
-Status: the format and `just arm` (list, show, check, new) are in place. Nothing runs an arm for you yet:
-`just arm show NAME` prints the commands and a person runs them, with the owner's go for every GPU step.
+Status: the format, `just arm` (list, show, check, new) and [requests](#requests) are in place. Anyone opens a
+request with `just arm submit NAME`; someone with the GPU queues it on BLUT with `just arm run --pr N`, which asks
+for their go, and the result comes back to the pull request.
 **`main` is still the old recipe, Run 1 short.** The arms of the [current design](../docs/model/one-model.md#arms) wait for
 their board format and trainer, and `just arm check` refuses them until then.
 
@@ -90,16 +91,58 @@ replaces main's steps.
 
 1. `just arm new NAME` creates the folder and a branch `arm/NAME`. Write the hypothesis and the changes;
    `just arm show NAME` prints the diff and the commands; `just arm check NAME` validates it.
-2. Commit, push the branch and open a pull request. CI runs `just check`, which validates every arm.
-3. The owner reviews and merges. **The merge is the go.** Nobody pushes to `main` directly.
-4. The arm runs on the owner's GPU and is scored on its suite; its `status` and `[results]` are
-   updated by a follow-up pull request. (Today a person runs `just arm show`'s commands; the runner,
-   the queue and the Weights & Biases feed are the next pull requests.)
-5. **Promotion.** When an arm beats main, the owner promotes it: its recipe becomes `arms/main`, any arm
-   code moves into `model/`, a changed view gets Rust prompt parity so RBC can serve it, and the old
-   main is kept under `arms/_archive/`. Scorecards have no composite score, so the decision reads the
-   axes: the play axes (raw legality, CPL, claim truth) improve, none gets worse beyond its noise,
-   and the result holds on a second seed.
+2. `just arm submit NAME` commits the folder, pushes the branch and opens a draft pull request: the
+   [request](#requests). It needs no GPU, no passing CI and nobody's approval.
+3. Someone with the GPU runs `just arm run --pr N`. **Their answer to its prompt is the go.**
+4. The run goes through the BLUT host queue; its scorecard and the comparison with `compare` come back
+   to the pull request as a comment. The request is never merged: a losing arm's PR is closed with its
+   result on it, and that is the record.
+5. **Promotion.** When an arm beats main, the owner promotes it in a separate pull request: its recipe
+   becomes `arms/main`, any arm code moves into `model/`, a changed view gets Rust prompt parity so RBC
+   can serve it, and the old main is kept under `arms/_archive/`. That pull request runs the full CI and is
+   merged as usual. Scorecards have no composite score, so the decision reads the axes: the play axes
+   (raw legality, CPL, claim truth) improve, none gets worse beyond its noise, and the result holds on a
+   second seed.
+
+## Requests
+
+A **request** is any open pull request that adds or changes an `arms/<name>/arm.toml` other than main's.
+`just arm requests` lists them with their author, kind and state. Nothing has to pass first: CI skips a
+pull request that touches only arm folders (`arm-request.yml` runs `just arm check` on it and blocks
+nothing), and a fork can open one too; a request needs no label.
+
+```sh
+just arm submit lower-lr          # anyone: commit arms/lower-lr/, push, open the draft PR
+just arm requests                 # the GPU owner: what is waiting
+just arm run --pr 214 --dry-run   # everything it would run, checked and typechecked; nothing queued
+just arm run --pr 214             # the same, then a prompt: type the arm's name to queue it
+just arm report --pr 214          # post the last result on the PR again
+```
+
+`just arm run` sorts a request into one of two kinds:
+
+| Kind | What the PR changes | How it runs |
+| --- | --- | --- |
+| config | only `arm.toml` and `README.md` files under `arms/<name>/` | on current main with the PR's arm files copied in |
+| code | anything else, arm `.py` files included | at the PR's own commit, and only with `--reviewed` |
+
+Code runs with the GPU owner's access, keys included, so a code request waits until someone has read the
+diff. A config request cannot add code, and its values cannot reach a shell either:
+
+- each step is a `model.*` module run as an argument list through `blut run`, never a shell line;
+- `$C`, `$R`, `$K`, `$BASE`, `$PY` and `$KNIGHTLM_BIN` are expanded by the runner; `$( )`, backticks and
+  any other variable are refused;
+- an arm may set only `KNIGHTLM_*` environment variables, its predictor must live in `model/`, and its run
+  name cannot contain a slash;
+- a path outside the artifacts, the venvs and the checkout, or one that climbs with `..`, is shown under
+  "needs a read" and the run waits for `--reviewed`.
+
+The run is pinned to the commit `just arm run` fetched: a push after the go is not part of it. The records
+(the request, the DAG, the log and the report) are kept under
+`/mnt/4tb/artifacts/KnightLM/keep/arm-requests/pr-<N>-<commit>/`; the run itself is a `systemd --user` unit
+named `knightlm-arm-pr-<N>-<commit>`. The train and evaluation steps hold no BLUT GPU lease of their
+own: the trainer takes the GPU through its own recipe, so two GPU runs should not be queued at once
+until the queue's GPU pool is set up.
 
 Status values: `main`, `proposed`, `queued`, `running`, `done`, `promoted`, `rejected`.
 
