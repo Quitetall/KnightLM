@@ -47,6 +47,7 @@ PHASE_RULE = (
 SKIP_REASONS = (
     "malformed_json",
     "malformed_fen",
+    "impossible_position",
     "no_evals",
     "low_depth",
     "empty_pvs",
@@ -123,6 +124,26 @@ def parse_fen(text):
     return f"{placement} {side} {castling} {ep}", side, placement
 
 
+def impossible(placement):
+    """True for material no game can reach, which the Lichess analysis board allows and the rules
+    code refuses: a pawn on the first or last rank, more than 8 pawns or 16 pieces a side, or more
+    promoted pieces (a second queen, a third rook, bishop or knight) than missing pawns."""
+    ranks = placement.split("/")
+    if any(ch in "Pp" for ch in ranks[0] + ranks[7]):
+        return True
+    for pawn, queen, rook, bishop, knight in ("PQRBN", "pqrbn"):
+        pawns = placement.count(pawn)
+        promoted = (
+            max(0, placement.count(queen) - 1)
+            + max(0, placement.count(rook) - 2)
+            + max(0, placement.count(bishop) - 2)
+            + max(0, placement.count(knight) - 2)
+        )
+        if pawns + promoted > 8:
+            return True
+    return False
+
+
 def board_fen(board):
     """A 4-field FEN for a Board. En passant is written only when a legal en passant capture exists."""
     ranks = []
@@ -144,6 +165,49 @@ def board_fen(board):
     return f"{'/'.join(ranks)} {board.turn} {board.castling or '-'} {ep}"
 
 
+def standard_castling(placement, moves):
+    """The line with castling written as the king's two-square move (`e1g1`).
+
+    Lichess evaluation lines write castling as the king taking its own rook (`e1h1`, `e8a8`); ctok
+    and the legal-move lists use `e1g1` and `e8c8`, and `<m:e1h1>` is a different (rook) move. The
+    line is replayed on a bare placement (no legality checks) to know which piece stands where; a
+    move from an empty square leaves the rest of the line as it is.
+    """
+    board = {}
+    for row, rank in enumerate(placement.split("/")):
+        col = 0
+        for ch in rank:
+            if ch.isdigit():
+                col += int(ch)
+            else:
+                board["abcdefgh"[col] + str(8 - row)] = ch
+                col += 1
+    out = []
+    for i, move in enumerate(moves):
+        start, end, promotion = move[:2], move[2:4], move[4:]
+        piece = board.get(start)
+        if piece is None:
+            return out + moves[i:]
+        if piece in "Kk" and start[1] == end[1]:
+            rook = "R" if piece == "K" else "r"
+            kingside = end[0] > start[0]
+            rook_from = None
+            if board.get(end) == rook:  # the king onto its own rook
+                rook_from, end = end, ("g" if kingside else "c") + start[1]
+                move = start + end
+            elif abs(ord(end[0]) - ord(start[0])) == 2:
+                rook_from = ("h" if kingside else "a") + start[1]
+            if rook_from:
+                board.pop(rook_from, None)
+                board[("f" if kingside else "d") + start[1]] = rook
+        if piece in "Pp" and start[0] != end[0] and end not in board:  # en passant
+            board.pop(end[0] + start[1], None)
+        board.pop(start)
+        board[end] = (promotion.upper() if piece.isupper() else promotion.lower()) if promotion else piece
+        out.append(move)
+    return out
+
+
 # --- Workers (module level so every start method can pickle them) -----------------------------
 
 
@@ -158,6 +222,8 @@ def eval_row(line, min_depth):
     if parsed is None:
         return "malformed_fen"
     fen, side, placement = parsed
+    if impossible(placement):
+        return "impossible_position"
     if not isinstance(evals, list) or not evals:
         return "no_evals"
     try:
@@ -181,6 +247,7 @@ def eval_row(line, min_depth):
             return "no_score"
     except (AttributeError, TypeError, ValueError):
         return "malformed_json"
+    moves = standard_castling(placement, moves[:MAX_PLY])
     key = key_of_fen(fen)
     phase = phase_of(placement)
     row = {
@@ -193,7 +260,7 @@ def eval_row(line, min_depth):
         "mate": mate,
         "wc": side_chance(side, cp, mate),
         "move": moves[0],
-        "line": " ".join(moves[:MAX_PLY]),
+        "line": " ".join(moves),
     }
     return key, phase, json.dumps(row, separators=(",", ":"))
 
