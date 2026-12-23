@@ -1,0 +1,500 @@
+"""Stage 3 trainer: a plain LLM learns positions from Stockfish-scored boards (docs/one-model.md).
+
+    python -m model.train.positions --data DIR --out DIR [--mode lora|full] [--targets wc,move] ...        # CPU preflight
+    python -m model.train.positions --data DIR --out DIR --gpu --max-minutes 10 ...                      # a GPU run
+
+Each row is one ctok/2 board (`model/tokenizer/ctok2.py`) from the stage 2 shards
+(`model/corpus/lichess_evals.py`), followed by its targets: by default the side to move's win chance
+(`<wc:NN>`), then Stockfish's best move (`<m:uci>`). The loss covers the target tokens only. The
+host model's text decoder runs on the board and the output layer is applied only where a target
+is predicted, so the 248k-token vocabulary costs almost nothing. Phases (opening, middlegame,
+endgame) are drawn with equal weight unless `--phase-weights` says otherwise.
+
+Without `--gpu` this is the preflight: it loads the real base on the CPU, checks the data and the
+rows, and takes two optimiser steps at batch 2; nothing is launched. With `--gpu` it trains until
+`--max-steps`, `--max-positions` or `--max-minutes`, logs speed, scores a holdout sample, and writes
+`summary.json` (positions per second, and what one night buys). `--save` also writes the model.
+
+It follows BLUT's program contract, so a `blut exp` arm can run it: `BLUT_OUT_DIR` and `BLUT_SEED`
+are honoured, `BLUT_SMOKE=1` caps it at 20 steps, and progress goes to stdout as `BLUT_STATUS`.
+Every GPU run needs the owner's go on the exact command.
+"""
+
+import argparse
+import glob
+import json
+import math
+import os
+import random
+import subprocess
+import sys
+import threading
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from queue import Queue
+
+from model.tokenizer import ctok2
+
+PHASES = ("opening", "middlegame", "endgame")
+NIGHT_HOURS = 10
+LORA_TARGETS = (
+    r"model\.language_model\.layers\.\d+\."
+    r"(linear_attn\.(out_proj|in_proj_qkv|in_proj_z)|mlp\.(gate_proj|up_proj|down_proj)|"
+    r"self_attn\.(q_proj|k_proj|v_proj|o_proj))"
+)
+
+
+class Refused(Exception):
+    pass
+
+
+def status(kind, **fields):
+    print("BLUT_STATUS " + json.dumps({"kind": kind, **fields}, separators=(",", ":")), flush=True)
+
+
+# --- data -------------------------------------------------------------------------------------
+
+
+def shard_files(data, split, phase):
+    return sorted(glob.glob(str(Path(data) / f"{split}-{phase}-*.jsonl.zst")))
+
+
+def read_shard(path):
+    proc = subprocess.Popen(["zstd", "-dcq", path], stdout=subprocess.PIPE, text=True)
+    try:
+        for line in proc.stdout:
+            if line.strip():
+                yield json.loads(line)
+    finally:
+        proc.stdout.close()
+        proc.kill()
+        proc.wait()
+
+
+def phase_stream(files, rng, buffer_rows):
+    """Endless records of one phase: shards in a shuffled order each pass, through a shuffle buffer."""
+    if not files:
+        return
+    buffer = []
+    while True:
+        order = list(files)
+        rng.shuffle(order)
+        for path in order:
+            for record in read_shard(path):
+                if len(buffer) < buffer_rows:
+                    buffer.append(record)
+                    continue
+                i = rng.randrange(len(buffer))
+                yield buffer[i]
+                buffer[i] = record
+
+
+def mixed_stream(data, split, weights, seed, buffer_rows=20000):
+    rng = random.Random(seed)
+    streams, kept = [], []
+    for phase, weight in zip(PHASES, weights, strict=True):
+        files = shard_files(data, split, phase)
+        if weight > 0 and files:
+            streams.append(phase_stream(files, random.Random(f"{seed}-{phase}"), buffer_rows))
+            kept.append(weight)
+    if not streams:
+        raise Refused(f"no {split} shards in {data}")
+    while True:
+        yield next(rng.choices(streams, weights=kept)[0])
+
+
+def encode_batch(records, targets, base, pad_id):
+    """(input_ids, attention_mask, target_positions, target_ids) as nested lists, right-padded."""
+    rows, positions, labels = [], [], []
+    for record in records:
+        board, wanted = ctok2.encode_row(record, targets)
+        ids = [base + i for i in board + wanted[:-1]]
+        rows.append(ids)
+        first = len(board) - 1  # the hidden state at </pos> predicts the first target
+        positions.append([first + k for k in range(len(wanted))])
+        labels.append([base + t for t in wanted])
+    width = max(len(r) for r in rows)
+    mask = [[1] * len(r) + [0] * (width - len(r)) for r in rows]
+    rows = [r + [pad_id] * (width - len(r)) for r in rows]
+    return rows, mask, positions, labels
+
+
+def batches(stream, batch_size, targets, base, pad_id, skipped):
+    while True:
+        records = []
+        while len(records) < batch_size:
+            record = next(stream)
+            try:
+                ctok2.encode_row(record, targets)
+            except ctok2.EncodeError:
+                skipped["encode"] += 1
+                continue
+            records.append(record)
+        yield records, encode_batch(records, targets, base, pad_id)
+
+
+def prefetch(iterator, depth=8):
+    queue = Queue(maxsize=depth)
+
+    def fill():
+        try:
+            for item in iterator:
+                queue.put(item)
+        except Exception as error:  # surfaced in the training thread
+            queue.put(error)
+
+    threading.Thread(target=fill, daemon=True).start()
+    while True:
+        item = queue.get()
+        if isinstance(item, Exception):
+            raise item
+        yield item
+
+
+def check_data(data):
+    manifest = Path(data) / "manifest.json"
+    if not manifest.exists():
+        raise Refused(f"no manifest.json in {data} (build it with model.corpus.lichess_evals)")
+    meta = json.loads(manifest.read_text())
+    if meta.get("format") != "knightlm-evals/1":
+        raise Refused(f"{manifest}: format {meta.get('format')!r}, expected knightlm-evals/1")
+    counts = {phase: len(shard_files(data, "train", phase)) for phase in PHASES}
+    if not any(counts.values()):
+        raise Refused(f"no train shards in {data}")
+    return meta, counts
+
+
+# --- model ------------------------------------------------------------------------------------
+
+
+FAST_KERNELS = (
+    "FusedRMSNormGated",
+    "causal_conv1d_fn",
+    "causal_conv1d_update",
+    "chunk_gated_delta_rule",
+    "fused_recurrent_gated_delta_rule",
+)
+
+
+def use_torch_kernels():
+    """The CPU preflight: Qwen3.5's fast kernels are CUDA-only, so use the torch fallback."""
+    try:
+        import transformers.models.qwen3_5.modeling_qwen3_5 as qwen
+    except ImportError:
+        return
+    for name in FAST_KERNELS:
+        if hasattr(qwen, name):
+            setattr(qwen, name, None)
+    qwen.is_fast_path_available = False
+
+
+def load(base_dir, mode, device, rank, alpha, seed):
+    import torch
+    from transformers import AutoModelForImageTextToText, AutoTokenizer
+
+    from model.tokenizer import hf
+
+    if device == "cpu":
+        use_torch_kernels()
+
+    tokenizer = AutoTokenizer.from_pretrained(base_dir, local_files_only=True)
+    dtype = torch.bfloat16 if device == "cuda" else torch.float32
+    model = AutoModelForImageTextToText.from_pretrained(base_dir, dtype=dtype, local_files_only=True)
+    base = hf.extend_tokenizer(tokenizer, ctok2.TOKENS)
+    model.resize_token_embeddings(len(tokenizer), pad_to_multiple_of=64, mean_resizing=False)
+    embed = model.get_input_embeddings().weight
+    hf.init_new_rows(embed.data, tokenizer, base, seed=seed, tokens=ctok2.TOKENS)
+    tied = model.get_output_embeddings().weight.data_ptr() == embed.data_ptr()
+    if not tied:
+        hf.init_new_rows(model.get_output_embeddings().weight.data, tokenizer, base, seed=seed, tokens=ctok2.TOKENS)
+    for p in model.model.visual.parameters():
+        p.requires_grad_(False)
+    if mode == "lora":
+        from peft import LoraConfig, get_peft_model
+
+        config = LoraConfig(
+            r=rank,
+            lora_alpha=alpha,
+            target_modules=LORA_TARGETS,
+            trainable_token_indices={"embed_tokens": list(range(base, base + ctok2.SIZE))},
+        )
+        model = get_peft_model(model, config)
+        core = model.get_base_model()
+    else:
+        core = model
+    model.to(device)
+    return model, core, tokenizer, base, tied
+
+
+def forward_targets(core, input_ids, attention_mask, positions):
+    """Logits at the target positions only: (rows * targets, vocab)."""
+    import torch
+
+    hidden = core.model(input_ids=input_ids, attention_mask=attention_mask).last_hidden_state
+    rows = torch.arange(hidden.shape[0], device=hidden.device).unsqueeze(1).expand_as(positions)
+    picked = hidden[rows, positions]  # (B, T, H)
+    return core.lm_head(picked).float().reshape(-1, core.lm_head.weight.shape[0])
+
+
+def to_tensors(batch, device):
+    import torch
+
+    rows, mask, positions, labels = batch
+    return (
+        torch.tensor(rows, device=device),
+        torch.tensor(mask, device=device),
+        torch.tensor(positions, device=device),
+        torch.tensor(labels, device=device).reshape(-1),
+    )
+
+
+# --- scoring ----------------------------------------------------------------------------------
+
+
+def score_holdout(core, records, targets, base, pad_id, device, batch_size=64):
+    """Top-1 against Stockfish's move, the unmasked legal rate and the win-chance error."""
+    import torch
+
+    from model.eval.explain import Board
+
+    out = {"rows": 0, "move_match": 0, "legal": 0, "wc_abs_error": 0.0}
+    core.eval()
+    with torch.no_grad():
+        for i in range(0, len(records), batch_size):
+            chunk = records[i : i + batch_size]
+            ids, mask, positions, _ = to_tensors(encode_batch(chunk, targets, base, pad_id), device)
+            logits = forward_targets(core, ids, mask, positions).reshape(len(chunk), len(targets), -1)
+            for j, record in enumerate(chunk):
+                out["rows"] += 1
+                for k, target in enumerate(targets):
+                    best = int(logits[j, k].argmax()) - base
+                    if target == "move":
+                        move = ctok2.move_of(best) if ctok2.is_move(best) else None
+                        out["move_match"] += move == record["move"]
+                        out["legal"] += move is not None and move in Board(record["fen"] + " 0 1").legal_moves()
+                    elif target == "wc":
+                        wc_ids = logits[j, k, base + ctok2.WC_FIRST : base + ctok2.WC_FIRST + ctok2.WC_STEPS]
+                        guess = ctok2.wc_value(ctok2.WC_FIRST + int(wc_ids.argmax()))
+                        out["wc_abs_error"] += abs(guess - record["wc"])
+    core.train()
+    n = max(out["rows"], 1)
+    return {
+        "rows": out["rows"],
+        "move_top1": round(out["move_match"] / n, 4) if "move" in targets else None,
+        "legal_unmasked": round(out["legal"] / n, 4) if "move" in targets else None,
+        "wc_mean_abs_error": round(out["wc_abs_error"] / n, 4) if "wc" in targets else None,
+    }
+
+
+def holdout_sample(data, n, seed):
+    if n <= 0:
+        return []
+    stream = mixed_stream(data, "holdout", (1, 1, 1), seed, buffer_rows=min(5000, 10 * n))
+    return [next(stream) for _ in range(n)]
+
+
+# --- training ---------------------------------------------------------------------------------
+
+
+def lr_at(step, total, peak, warmup):
+    if step < warmup:
+        return peak * (step + 1) / warmup
+    if not total:
+        return peak
+    progress = min(1.0, (step - warmup) / max(1, total - warmup))
+    return peak * 0.5 * (1 + math.cos(math.pi * progress))
+
+
+def train(args):
+    import torch
+
+    device = "cuda" if args.gpu else "cpu"
+    if args.gpu and not torch.cuda.is_available():
+        raise Refused("--gpu but CUDA is not available")
+    meta, shard_counts = check_data(args.data)
+    torch.manual_seed(args.seed)
+    model, core, tokenizer, base, tied = load(args.base_dir, args.mode, device, args.rank, args.alpha, args.seed)
+    pad_id = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else tokenizer.eos_token_id
+    trainable = [p for p in model.parameters() if p.requires_grad]
+    n_trainable = sum(p.numel() for p in trainable)
+    optimizer = torch.optim.AdamW(trainable, lr=args.lr, weight_decay=0.0, fused=device == "cuda")
+    skipped = {"encode": 0}
+    stream = mixed_stream(args.data, "train", args.phase_weights, args.seed)
+    feed = prefetch(batches(stream, args.batch_size, args.targets, base, pad_id, skipped))
+    holdout = holdout_sample(args.data, args.holdout_rows, args.seed + 1)
+    total = args.max_steps
+    if args.max_positions:
+        total = min(total or 10**12, math.ceil(args.max_positions / args.batch_size))
+    header = {
+        "started": datetime.now(UTC).isoformat(timespec="seconds"),
+        "device": torch.cuda.get_device_name() if args.gpu else "cpu",
+        "mode": args.mode,
+        "targets": list(args.targets),
+        "batch_size": args.batch_size,
+        "lr": args.lr,
+        "rank": args.rank if args.mode == "lora" else None,
+        "trainable_parameters": n_trainable,
+        "tied_embeddings": tied,
+        "ctok_base": base,
+        "ctok_vocab_sha256": ctok2.vocab_sha256(),
+        "data": str(args.data),
+        "data_counts": meta.get("counts"),
+        "train_shards": shard_counts,
+        "phase_weights": list(args.phase_weights),
+        "seed": args.seed,
+    }
+    print(json.dumps(header), flush=True)
+    log = (args.out / "metrics.jsonl").open("w")
+    model.train()
+    step, positions, start, timed_start, timed_positions = 0, 0, time.perf_counter(), None, 0
+    limit_s = args.max_minutes * 60 if args.max_minutes else None
+    while True:
+        if total and step >= total:
+            break
+        if limit_s and time.perf_counter() - start >= limit_s:
+            break
+        _, batch = next(feed)
+        ids, mask, pos, labels = to_tensors(batch, device)
+        lr = lr_at(step, total, args.lr, args.warmup_steps)
+        for group in optimizer.param_groups:
+            group["lr"] = lr
+        logits = forward_targets(core, ids, mask, pos)
+        loss = torch.nn.functional.cross_entropy(logits, labels)
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(trainable, 1.0)
+        optimizer.step()
+        optimizer.zero_grad(set_to_none=True)
+        step += 1
+        positions += len(batch[0])
+        if step == args.warmup_timing_steps:
+            if device == "cuda":
+                torch.cuda.synchronize()
+                torch.cuda.reset_peak_memory_stats()
+            timed_start, timed_positions = time.perf_counter(), positions
+        if step % args.log_every == 0 or (total and step == total):
+            if device == "cuda":
+                torch.cuda.synchronize()
+            now = time.perf_counter()
+            rate = (positions - timed_positions) / (now - timed_start) if timed_start and now > timed_start else None
+            vram = round(torch.cuda.max_memory_allocated() / 2**20) if device == "cuda" else 0
+            row = {
+                "step": step,
+                "positions": positions,
+                "loss": round(loss.item(), 4),
+                "lr": lr,
+                "positions_per_s": round(rate, 1) if rate else None,
+                "elapsed_s": round(now - start, 1),
+                "vram_mb": vram,
+            }
+            log.write(json.dumps(row) + "\n")
+            log.flush()
+            status("step", step=step, total=total or 0, loss=row["loss"], lr=lr, vram_mb=vram)
+    if device == "cuda":
+        torch.cuda.synchronize()
+    end = time.perf_counter()
+    timed = (end - timed_start) if timed_start else None
+    rate = (positions - timed_positions) / timed if timed else None
+    tokens_per_row = sum(len(r) for r in batch[0]) / len(batch[0])
+    scores = score_holdout(core, holdout, args.targets, base, pad_id, device) if holdout else None
+    summary = {
+        **header,
+        "finished": datetime.now(UTC).isoformat(timespec="seconds"),
+        "steps": step,
+        "positions": positions,
+        "wall_s": round(end - start, 1),
+        "timed_from_step": args.warmup_timing_steps if timed_start else None,
+        "positions_per_s": round(rate, 1) if rate else None,
+        "tokens_per_s": round(rate * tokens_per_row) if rate else None,
+        "padded_tokens_per_row": round(tokens_per_row, 1),
+        f"positions_per_{NIGHT_HOURS}h_night": round(rate * 3600 * NIGHT_HOURS) if rate else None,
+        "peak_vram_mb": round(torch.cuda.max_memory_allocated() / 2**20) if device == "cuda" else None,
+        "final_loss": round(loss.item(), 4),
+        "skipped_rows": skipped,
+        "holdout": scores,
+    }
+    if args.save:
+        save(model, tokenizer, base, args.out / "model", args.mode)
+        summary["saved"] = str(args.out / "model")
+    (args.out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    print(json.dumps(summary), flush=True)
+    status("done")
+    return summary
+
+
+def save(model, tokenizer, base, out, mode):
+    out.mkdir(parents=True, exist_ok=True)
+    model.save_pretrained(out)
+    tokenizer.save_pretrained(out)
+    (out / "ctok-manifest.json").write_text(
+        json.dumps({**ctok2.manifest(), "base": base, "mode": mode}, indent=2, sort_keys=True) + "\n"
+    )
+
+
+def parse(argv=None):
+    from model.train.bases import BASES
+
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--data", type=Path, required=True, help="a stage 2 directory (knightlm-evals/1)")
+    p.add_argument("--out", type=Path, default=os.environ.get("BLUT_OUT_DIR"), help="a new directory")
+    p.add_argument("--base", default="qwen3_5-0.8b", choices=sorted(BASES))
+    p.add_argument("--base-dir", type=Path, help="default: the pinned directory of --base")
+    p.add_argument("--mode", choices=("lora", "full"), default="lora")
+    p.add_argument("--targets", default="wc,move", help="comma list of wc and move, in output order")
+    p.add_argument("--batch-size", type=int, default=128)
+    p.add_argument("--lr", type=float, default=None, help="default 2e-4 (lora) or 2e-5 (full)")
+    p.add_argument("--rank", type=int, default=16)
+    p.add_argument("--alpha", type=int, default=32)
+    p.add_argument("--warmup-steps", type=int, default=50)
+    p.add_argument("--max-steps", type=int, default=0)
+    p.add_argument("--max-positions", type=int, default=0)
+    p.add_argument("--max-minutes", type=float, default=0)
+    p.add_argument("--phase-weights", default="1,1,1", help="opening,middlegame,endgame")
+    p.add_argument("--holdout-rows", type=int, default=1000)
+    p.add_argument("--log-every", type=int, default=20)
+    p.add_argument("--warmup-timing-steps", type=int, default=10, help="steps before the speed clock starts")
+    p.add_argument("--seed", type=int, default=int(os.environ.get("BLUT_SEED", "42")))
+    p.add_argument("--save", action="store_true")
+    p.add_argument("--gpu", action="store_true", help="train on the GPU; without it, the CPU preflight")
+    args = p.parse_args(argv)
+    if args.out is None:
+        p.error("--out (or BLUT_OUT_DIR) is required")
+    args.targets = tuple(t.strip() for t in args.targets.split(",") if t.strip())
+    if not args.targets or any(t not in ("wc", "move") for t in args.targets):
+        p.error("--targets takes wc and/or move")
+    args.phase_weights = tuple(float(w) for w in args.phase_weights.split(","))
+    if len(args.phase_weights) != 3 or min(args.phase_weights) < 0 or not any(args.phase_weights):
+        p.error("--phase-weights takes three non-negative numbers, not all zero")
+    args.base_dir = args.base_dir or Path(BASES[args.base]["dir"])
+    if args.lr is None:
+        args.lr = 2e-4 if args.mode == "lora" else 2e-5
+    if os.environ.get("BLUT_SMOKE") == "1":
+        args.max_steps = min(args.max_steps or 20, 20)
+    if not args.gpu:  # the preflight: two steps at batch 2 on the CPU, a small holdout check
+        # Hide the GPU before torch is imported: some kernel libraries open a CUDA context on import.
+        os.environ["CUDA_VISIBLE_DEVICES"] = ""
+        args.batch_size, args.max_steps, args.max_minutes, args.max_positions = 2, 2, 0, 0
+        args.holdout_rows, args.log_every, args.warmup_timing_steps, args.warmup_steps = 4, 1, 1, 1
+    return args
+
+
+def main(argv=None):
+    args = parse(argv)
+    try:
+        if not (args.base_dir / "config.json").exists():
+            raise Refused(f"base weights not found: {args.base_dir}")
+        if args.out.exists() and any(args.out.iterdir()):
+            raise Refused(f"{args.out} is not empty; use a new --out")
+        args.out.mkdir(parents=True, exist_ok=True)
+        summary = train(args)
+    except Refused as error:
+        print(f"REFUSED: {error}", file=sys.stderr)
+        status("failed", reason=str(error))
+        return 2
+    if not args.gpu:
+        print("preflight: ok (nothing was launched; add --gpu to train)", file=sys.stderr)
+    return 0 if summary["steps"] else 3
+
+
+if __name__ == "__main__":
+    sys.exit(main())

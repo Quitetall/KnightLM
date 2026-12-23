@@ -66,7 +66,7 @@ Yardsticks, never parts of KnightLM: DeepMind's 9M searchless model, Stockfish a
    positions are held out of the stage 2 data (`compare holdout` writes them as `--holdout-fens`).
 2. **Data.** Lichess evaluations and puzzles (CC0), balanced across openings, middlegames and endgames, whole positions
    held out, scores below a minimum depth dropped.
-3. **Trainer and a 10-minute speed test.** *Gate:* how many positions one night buys, measured, before one is planned.
+3. **Trainer and a 10-minute speed test** (`python -m model.train.positions`, on the [ctok/2](tokenizer.md#ctok2-win-chance-and-unknown-clocks) board). *Gate:* how many positions one night buys, measured, before one is planned.
 4. **Short runs**, about an hour an arm, scored per game stage. *Gate:* every square read on at least 99% of boards at
    every stage, unmasked legal moves at least 99%, and a curve still rising.
 5. **One night on the winner**, then games against the yardsticks. *Stop:* under about 1200 after one night and one

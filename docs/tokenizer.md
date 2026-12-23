@@ -97,6 +97,29 @@ size would; the position disambiguates. Chess960 castling written as
 "king takes own rook" also falls on a queen line and has a token, but Chess960 is
 **not claimed** (below).
 
+## ctok/2: win chance and unknown clocks
+
+`ctok/2` (`model/tokenizer/ctok2.py`) is the board format of the [new design](one-model.md#design). It keeps
+every ctok/1 token at its ctok/1 id and takes two new sections from the front of the reserved range:
+
+| range | ids | count | tokens | used by |
+|---|---|---|---|---|
+| clock | 2325-2326 | 2 | `<hm:?>` `<fm:?>`: the halfmove clock and the fullmove number are unknown | Lichess evaluations, which carry no clocks |
+| winchance | 2327-2390 | 64 | `<wc:00>` .. `<wc:63>`: the side to move's chance of winning in 64 equal steps (`<wc:NN>` covers `[NN/64, (NN+1)/64)`) | the win-chance target |
+| reserved | 2391-2559 | 169 | `<reserved:000>` ... | future |
+
+`SIZE = 2560`. A stage 3 row is the T1 board without the move list, then the targets:
+
+```
+<pos> <side> <cr:..>+ ep (<hm:N> | <hm:?>) (digit+ | <fm:?>) <rep:?> <board> p0..p63 </pos>  <wc:NN> <m:uci>
+```
+
+A four-field FEN gets `<hm:?> <fm:?>`; a six-field FEN gets the exact ctok/1 clock tokens, so its board
+is the same ids as in ctok/1. `<rep:?>` because an evaluation has no game history. With the `wc,move`
+targets the row is 73 to 76 board tokens plus two. The trainer (`model/train/positions.py`) adds the 2,560
+tokens after the host vocabulary with `hf.extend_tokenizer(tokenizer, ctok2.TOKENS)`; a `<wc:NN>` row is
+initialised from the words "NN percent", `<hm:?>` and `<fm:?>` from "unknown".
+
 ## T1: board-native sequence
 
 ```
