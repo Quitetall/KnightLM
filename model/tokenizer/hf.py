@@ -82,8 +82,10 @@ def descriptor(token):
         return "white to move" if rest == "w" else "black to move"
     if kind == "cr":
         return CASTLE_WORDS[rest]
-    if kind in ("hm", "d", "rep"):
+    if kind in ("hm", "d", "rep", "fm"):
         return "unknown" if rest == "?" else rest
+    if kind == "wc":
+        return f"{round((int(rest) + 0.5) * 100 / 64)} percent"
     if kind == "term":
         return rest.replace("_", " ")
     if kind in ("k", "g"):
@@ -101,20 +103,24 @@ def move_parts(token):
     return uci[:2], uci[2:4], PROMO_WORDS[uci[4]] if len(uci) == 5 else None
 
 
-def extend_tokenizer(tokenizer):
-    """Append every ctok token; returns `base`. Refuses a tokenizer that already holds one."""
+def extend_tokenizer(tokenizer, tokens=None):
+    """Append every ctok token (ctok/1 by default, or another spec's list); returns `base`.
+
+    Refuses a tokenizer that already holds one.
+    """
     from tokenizers import AddedToken
 
-    if any(t in tokenizer.get_vocab() for t in vocab.TOKENS[:8]):
+    tokens = vocab.TOKENS if tokens is None else tokens
+    if any(t in tokenizer.get_vocab() for t in tokens[:8]):
         raise ValueError("tokenizer already contains ctok tokens")
     base = len(tokenizer)
     added = tokenizer.add_tokens(
-        [AddedToken(t, special=False, normalized=False, lstrip=False, rstrip=False) for t in vocab.TOKENS]
+        [AddedToken(t, special=False, normalized=False, lstrip=False, rstrip=False) for t in tokens]
     )
-    if added != vocab.SIZE or len(tokenizer) != base + vocab.SIZE:
-        raise ValueError(f"expected {vocab.SIZE} new tokens, got {added}")
-    for i in (0, vocab.ID["<sq:e4>"], vocab.SIZE - 1):
-        if tokenizer.convert_tokens_to_ids(vocab.TOKENS[i]) != base + i:
+    if added != len(tokens) or len(tokenizer) != base + len(tokens):
+        raise ValueError(f"expected {len(tokens)} new tokens, got {added}")
+    for i in (0, tokens.index("<sq:e4>"), len(tokens) - 1):
+        if tokenizer.convert_tokens_to_ids(tokens[i]) != base + i:
             raise ValueError("ctok tokens did not land contiguously after the host vocabulary")
     return base
 
@@ -126,8 +132,8 @@ def _mean_rows(weight, tokenizer, text):
     return weight[ids].float().mean(dim=0)
 
 
-def init_new_rows(weight, tokenizer, base, seed=0):
-    """Fill `weight[base:base+SIZE]` in place from the host rows `weight[:base]`.
+def init_new_rows(weight, tokenizer, base, seed=0, tokens=None):
+    """Fill `weight[base:base+len(tokens)]` in place from the host rows `weight[:base]`.
 
     A token with a descriptor gets the mean of the host rows of that text's
     sub-tokens; a move token gets 0.6 * mean(from square text) + 0.4 * mean(to
@@ -141,7 +147,7 @@ def init_new_rows(weight, tokenizer, base, seed=0):
     host = weight[:base].float()
     mean, std = host.mean(dim=0), host.std(dim=0)
     with torch.no_grad():
-        for i, token in enumerate(vocab.TOKENS):
+        for i, token in enumerate(vocab.TOKENS if tokens is None else tokens):
             parts = move_parts(token)
             if parts:
                 row = FROM_WEIGHT * _mean_rows(weight, tokenizer, parts[0]) + TO_WEIGHT * _mean_rows(
