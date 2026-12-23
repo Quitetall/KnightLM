@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Which explanation helps more</title>
+<meta name="claude:search" content="A blind comparison of two chess explanations for each of 50 positions. A board is shown with two unlabelled texts, A and B, and the reader picks the one that helps more or calls them even. Choices save as they are made and a counter shows progress. Also called a blind A/B test or preference survey.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#12171c);--ink:light-dark(#14202a,#e6edf2);--soft:light-dark(#5b6b78,#97a6b2);--panel:light-dark(#f1f4f6,#1b232b);--line:light-dark(#d5dde3,#2c3640);--light:#dfe6ea;--dark:#7f98a9;--accent:#ff6b2c;--accent-ink:#fff}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+header{max-width:1240px;margin:0 auto;padding:20px 20px 8px;display:flex;flex-wrap:wrap;gap:8px 24px;align-items:baseline;justify-content:space-between}
+h1{font:700 34px/1.05 "Inter Tight",Inter,sans-serif;margin:0}
+.lede{color:var(--soft);margin:4px 0 0;max-width:60ch}
+.count{font-weight:600;white-space:nowrap}
+main{max-width:1240px;margin:0 auto;padding:8px 20px 32px;display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:28px;align-items:start}
+@media(max-width:820px){main{grid-template-columns:minmax(0,1fr)}}
+.boardwrap{position:sticky;top:12px}
+@media(max-width:820px){.boardwrap{position:static}}
+svg.board{width:100%;height:auto;display:block;border-radius:6px}
+.meta{display:flex;justify-content:space-between;gap:12px;margin-top:10px;color:var(--soft);font-size:15px}
+.meta b{color:var(--ink);font-weight:600}
+.texts{display:grid;gap:14px}
+.text{background:var(--panel);border:2px solid transparent;border-radius:10px;padding:14px 16px}
+.text.picked{border-color:var(--accent)}
+.text h2{font:700 20px/1.1 "Inter Tight",Inter,sans-serif;margin:0 0 6px}
+.text p{margin:0;white-space:pre-line}
+.choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:4px}
+button{font:600 16px/1.2 Inter,sans-serif;min-height:48px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--ink)}
+button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+button.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.nav{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-top:6px}
+.nav .keys{color:var(--soft);font-size:14px}
+.strip{max-width:1240px;margin:0 auto;padding:0 20px 28px;display:flex;flex-wrap:wrap;gap:6px}
+.strip button{min-height:30px;min-width:30px;padding:2px 6px;font-size:13px;border-radius:6px}
+.strip button.done{background:var(--panel)}
+.strip button.here{outline:2px solid var(--ink)}
+.note{max-width:1240px;margin:0 auto 10px;padding:10px 20px;background:var(--panel);display:none}
+.note.show{display:block}
+@media(prefers-reduced-motion:no-preference){.text{transition:border-color .15s}}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Which explanation helps more?</h1>
+    <p class="lede">For each position, read A and B as the player to move and pick the one that would help you more. Nothing says which is which. Choices save as you go.</p>
+  </div>
+  <div class="count" id="count">0 of 0 judged</div>
+</header>
+<div class="note" id="note">These choices are not being saved here: open the page signed in to claude.ai, or use Copy results before you leave.</div>
+<main>
+  <section class="boardwrap">
+    <svg class="board" id="board" viewBox="0 0 400 400" role="img" aria-label="Chess board"></svg>
+    <div class="meta"><span id="where"></span><span><b id="side"></b> to move</span></div>
+  </section>
+  <section>
+    <div class="texts">
+      <article class="text" id="ta"><h2>A</h2><p id="a"></p></article>
+      <article class="text" id="tb"><h2>B</h2><p id="b"></p></article>
+    </div>
+    <div class="choices">
+      <button id="cA" data-c="A">A helps more</button>
+      <button id="cS" data-c="same">About the same</button>
+      <button id="cB" data-c="B">B helps more</button>
+    </div>
+    <div class="nav">
+      <button id="prev">Previous</button>
+      <span class="keys">Keys: A, S, B to choose; arrows to move</span>
+      <button id="next">Next</button>
+      <button id="copy">Copy results</button>
+    </div>
+  </section>
+</main>
+<nav class="strip" id="strip" aria-label="Positions"></nav>
+<script>
+const ITEMS = /*ITEMS*/[];
+</script>
+<script>
+{
+  const $ = id => document.getElementById(id);
+  // The solid glyphs for both colours, filled; U+FE0E asks for the text form, since the pawn is also an emoji.
+  const GLYPH = {k: "\u265A", q: "\u265B", r: "\u265C", b: "\u265D", n: "\u265E", p: "\u265F\uFE0E"};
+  const votes = {};
+  let at = 0, db = null;
+
+  function drawBoard(fen, flip) {
+    const rows = fen.split(" ")[0].split("/");
+    const cells = [];
+    rows.forEach((row, r) => {
+      let f = 0;
+      for (const ch of row) {
+        if (/\d/.test(ch)) { f += +ch; continue; }
+        cells.push([r, f, ch]);
+        f++;
+      }
+    });
+    const pos = (r, f) => flip ? [(7 - f) * 50, (7 - r) * 50] : [f * 50, r * 50];
+    let out = "";
+    for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) {
+      const [x, y] = pos(r, f);
+      out += `<rect x="${x}" y="${y}" width="50" height="50" fill="${(r + f) % 2 ? "var(--dark)" : "var(--light)"}"/>`;
+    }
+    for (let i = 0; i < 8; i++) {
+      const file = "abcdefgh"[flip ? 7 - i : i], rank = flip ? i + 1 : 8 - i;
+      out += `<text x="${i * 50 + 46}" y="397" font-size="10" text-anchor="end" fill="${i % 2 ? "var(--dark)" : "var(--light)"}">${file}</text>`;
+      out += `<text x="3" y="${i * 50 + 12}" font-size="10" fill="${i % 2 ? "var(--light)" : "var(--dark)"}">${rank}</text>`;
+    }
+    for (const [r, f, ch] of cells) {
+      const [x, y] = pos(r, f), white = ch === ch.toUpperCase();
+      out += `<text x="${x + 25}" y="${y + 40}" font-size="42" font-family="'DejaVu Sans','Segoe UI Symbol','Noto Sans Symbols 2','Apple Symbols',serif" text-anchor="middle" fill="${white ? "#ffffff" : "#16191c"}" stroke="${white ? "#16191c" : "#16191c"}" stroke-width="${white ? 1.4 : 0.6}" paint-order="stroke">${GLYPH[ch.toLowerCase()]}</text>`;
+    }
+    $("board").innerHTML = out;
+  }
+
+  function show(i) {
+    at = Math.max(0, Math.min(ITEMS.length - 1, i));
+    const item = ITEMS[at];
+    drawBoard(item.fen, item.side === "Black");
+    $("a").textContent = item.a;
+    $("b").textContent = item.b;
+    $("side").textContent = item.side;
+    $("where").textContent = `Position ${at + 1} of ${ITEMS.length}`;
+    $("board").setAttribute("aria-label", `Chess board, ${item.side} to move: ${item.fen}`);
+    paint();
+  }
+
+  function paint() {
+    const item = ITEMS[at], choice = votes[item.id];
+    for (const [id, c] of [["cA", "A"], ["cS", "same"], ["cB", "B"]]) $(id).classList.toggle("on", choice === c);
+    $("ta").classList.toggle("picked", choice === "A");
+    $("tb").classList.toggle("picked", choice === "B");
+    const done = ITEMS.filter(x => votes[x.id]).length;
+    $("count").textContent = `${done} of ${ITEMS.length} judged`;
+    $("strip").innerHTML = ITEMS.map((x, i) =>
+      `<button data-i="${i}" class="${votes[x.id] ? "done" : ""} ${i === at ? "here" : ""}" aria-label="Position ${i + 1}${votes[x.id] ? ", judged" : ""}">${i + 1}</button>`).join("");
+  }
+
+  async function choose(choice) {
+    const item = ITEMS[at];
+    votes[item.id] = choice;
+    paint();
+    if (db) {
+      try { await db.doc(`votes/${item.id}`).set({id: item.id, choice, at: new Date().toString()}); }
+      catch (e) { $("note").classList.add("show"); }
+    }
+    const next = ITEMS.findIndex((x, i) => i > at && !votes[x.id]);
+    setTimeout(() => show(next === -1 ? at : next), 250);
+  }
+
+  for (const id of ["cA", "cS", "cB"]) $(id).addEventListener("click", e => choose(e.currentTarget.dataset.c));
+  $("prev").addEventListener("click", () => show(at - 1));
+  $("next").addEventListener("click", () => show(at + 1));
+  $("strip").addEventListener("click", e => { const b = e.target.closest("button"); if (b) show(+b.dataset.i); });
+  $("copy").addEventListener("click", async () => {
+    const text = ITEMS.filter(x => votes[x.id]).map(x => JSON.stringify({id: x.id, choice: votes[x.id]})).join("\n");
+    try { await navigator.clipboard.writeText(text); $("copy").textContent = "Copied"; }
+    catch (e) { $("copy").textContent = "Copy refused"; }
+    setTimeout(() => { $("copy").textContent = "Copy results"; }, 1500);
+  });
+  addEventListener("keydown", e => {
+    if (e.target.closest("input,textarea")) return;
+    const k = e.key.toLowerCase();
+    if (k === "a") choose("A"); else if (k === "b") choose("B"); else if (k === "s") choose("same");
+    else if (e.key === "ArrowRight") show(at + 1); else if (e.key === "ArrowLeft") show(at - 1);
+  });
+
+  show(0);
+  const timer = setTimeout(() => $("note").classList.add("show"), 10000);
+  (async () => {
+    try { db = window.claude?.use ? await window.claude.use("db") : null; } catch (e) { db = null; }
+    clearTimeout(timer);
+    if (!db) { $("note").classList.add("show"); return; }
+    $("note").classList.remove("show");
+    let first = true;
+    db.collection("votes").onSnapshot(snap => {
+      for (const d of snap.docs) { const v = d.data(); if (v && v.choice) votes[d.id] = v.choice; }
+      if (first) { first = false; const open = ITEMS.findIndex(x => !votes[x.id]); show(open === -1 ? 0 : open); }
+      else paint();
+    }, () => $("note").classList.add("show"));
+  })();
+}
+</script>
+</body>
+</html>
