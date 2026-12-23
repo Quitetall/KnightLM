@@ -60,7 +60,10 @@ Yardsticks, never parts of KnightLM: DeepMind's 9M searchless model, Stockfish a
 1. **Thin coach, no training.** Facts from the rules code (`knightlm position-facts`), the engine's line and the refutation of a tempting move,
    written out by code (`python -m model.coach.build`; every sentence is held to the claim checker,
    `model/eval/explain.py`, which now also checks attacks, defences, pins, loose pieces and whole lines). *Gate:* in 50 blind comparisons with a plain engine readout, at least 30 for ours. What the model
-   later learns to say comes from here.
+   later learns to say comes from here. `python -m model.coach.compare` runs the test: `pick` takes positions from
+   rated Lichess games, one per game and an equal share per game stage; `page` writes the blind page, with A and B in
+   a seeded random order and the answer key in a separate `key.json`; `tally` unblinds the votes. The test's
+   positions are held out of the stage 2 data (`compare holdout` writes them as `--holdout-fens`).
 2. **Data.** Lichess evaluations and puzzles (CC0), balanced across openings, middlegames and endgames, whole positions
    held out, scores below a minimum depth dropped.
 3. **Trainer and a 10-minute speed test.** *Gate:* how many positions one night buys, measured, before one is planned.
