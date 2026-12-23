@@ -71,7 +71,7 @@ def run_games(
     if not match.is_file():
         raise FileNotFoundError(f"{match} not found; build -p knightlm-cli")
     stockfish_path = find_stockfish(stockfish)
-    scratch = Path(tempfile.mkdtemp(prefix="eval-games-", dir="/mnt/4tb/tmp"))
+    scratch = Path(tempfile.mkdtemp(prefix="eval-games-"))  # TMPDIR decides where
     try:
         summary_path = scratch / "summary.json"
         command = [

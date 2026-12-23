@@ -314,7 +314,7 @@ class StockfishIntegration(unittest.TestCase):
         cpl = c["axes"]["centipawn_loss"]
         self.assertEqual(cpl["raw"]["rows_scored"], 2)
         self.assertEqual(cpl["constrained"]["rows_scored"], 6)
-        self.assertIn("Stockfish 19", scorer.info()["engine"])
+        self.assertIn("Stockfish", scorer.info()["engine"])  # the version is the machine's; info() records it
         again = StockfishScorer(depth=8, workers=3).score_moves({(r["packet"]["fen"], r["target"]) for r in rows})
         first = scorer.score_moves({(r["packet"]["fen"], r["target"]) for r in rows})
         self.assertEqual(again, first)  # worker count and order do not change a score
