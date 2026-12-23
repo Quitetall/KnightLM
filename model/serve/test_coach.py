@@ -6,12 +6,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from model import tools
 from model.prompt import combined_text, play_text, tool_names
 from model.serve import coach
 from model.serve.inference import CoachGeneration, Prediction
 from model.serve.test_serve import PACKET, FakePredictor
 
-SCHEMAS = Path(__file__).resolve().parents[2] / "crates" / "contract" / "schemas"
+SCHEMAS = tools.schemas_dir()
 MARK = '<tool_call>{"name":"mark_arrow","arguments":{"from":"g1","to":"f3","color":"blue"}}</tool_call>'
 STEP = '<tool_call>{"name":"scratch_step","arguments":{"moves":["g1f3","b8c6"]}}</tool_call>'
 

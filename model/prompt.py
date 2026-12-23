@@ -26,7 +26,9 @@ def user_chat(packet):
 
 from pathlib import Path
 
-TOOLS_PATH = Path(__file__).resolve().parent.parent / "crates" / "contract" / "schemas" / "model_tools.json"
+from model import tools as _tools
+
+TOOLS_PATH = _tools.schemas_dir() / "model_tools.json"
 
 MODES = ("play", "coach")
 MAX_SUMMARY_CHARS = 1200
@@ -273,7 +275,6 @@ def roll_chat(summary, messages):
 # position last. The text comes from the Rust compiler (`knightlm cgt`), never from Python.
 
 import functools
-import os
 import subprocess
 
 # `play-t1`, `play-t3`, `play-t3-full` are arms T1 and T3: the position as ctok/1 token strings
@@ -294,19 +295,8 @@ _REPO = Path(__file__).resolve().parent.parent
 
 
 def knightlm_binary(explicit=None):
-    """The compiler binary: explicit path, KNIGHTLM_BIN, then target/release and target/debug."""
-    candidates = [
-        explicit,
-        os.environ.get("KNIGHTLM_BIN"),
-        _REPO / "target/release/knightlm",
-        _REPO / "target/debug/knightlm",
-    ]
-    for candidate in candidates:
-        if candidate and Path(candidate).is_file():
-            return Path(candidate).resolve()
-    raise FileNotFoundError(
-        "knightlm binary not found: build it (cargo build --release -p knightlm-cli) or set KNIGHTLM_BIN"
-    )
+    """The compiler binary (model.tools): explicit path, KNIGHTLM_BIN, the checkout build, the wheel."""
+    return _tools.knightlm_binary(explicit)
 
 
 @functools.lru_cache(maxsize=65536)

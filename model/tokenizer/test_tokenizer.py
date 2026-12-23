@@ -9,18 +9,17 @@ Needs the built `knightlm` binary (cargo build -p knightlm-cli); skipped without
 
 import json
 import random
-import re
 import subprocess
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from model import prompt
+from model import prompt, tools
 from model.tokenizer import cgt, moves, play, position, vocab
 from model.tokenizer.errors import TokenizerError
 
 ROOT = Path(__file__).resolve().parents[2]
-BINARY = next((p for p in (ROOT / "target/debug/knightlm", ROOT / "target/release/knightlm") if p.exists()), None)
+BINARY = tools.find_knightlm()
 HOLDOUT = Path("/mnt/4tb/artifacts/KnightLM/expire/corpus/run1-reasoning-2026-09-a/holdout-00000.jsonl")
 # The FEN fixtures of crates/notation/tests/cgt.rs (promotion, en passant, mate, stalemate, castling, Chess960).
 FIXTURE_FENS = [
@@ -113,8 +112,7 @@ class Vocabulary(unittest.TestCase):
         self.assertEqual(m["vocab_sha256"][:16], PINNED_HASH_PREFIX)
 
     def test_rules_revision_names_the_compiler_shakmaty(self):
-        lock = (ROOT / "Cargo.lock").read_text()
-        version = re.search(r'name = "shakmaty"\nversion = "([^"]+)"', lock).group(1)
+        version = tools.shakmaty_version()
         self.assertIn(f"shakmaty-{version}", vocab.RULES_REVISION)
 
 

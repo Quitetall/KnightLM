@@ -1,13 +1,13 @@
 import json
 import subprocess
 import unittest
-from pathlib import Path
 
+from model import tools
 from model.corpus.book import compact, games, inline_sequences, paragraphs_and_rows
 from model.corpus.commentary import clean_comment, extract, reject_reason
 from model.corpus.records import audit_records, make_record
 
-BINARY = Path(__file__).resolve().parents[2] / "target" / "release" / "knightlm"
+BINARY = tools.find_knightlm()
 START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 AFTER_E4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"
 
@@ -67,7 +67,7 @@ class CommentaryFilterTests(unittest.TestCase):
         self.assertEqual([p["fen"] for p in records[0]["positions"]], [START, AFTER_E4])
 
 
-@unittest.skipUnless(BINARY.exists(), "release knightlm binary not built")
+@unittest.skipIf(BINARY is None, "knightlm binary not found")
 class ReplayBinaryTests(unittest.TestCase):
     def run_pgn(self, pgn):
         done = subprocess.run(

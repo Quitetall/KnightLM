@@ -10,8 +10,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from model import tools
 from model.eval import compare, fakes, oracles, run
-from model.eval.engine import REPO, find_binary
+from model.eval.engine import REPO
 from model.eval.oracles import OracleUnavailable
 from model.eval.scorecard import predict_rows
 from model.eval.test_eval import make_corpus
@@ -23,13 +24,7 @@ ROWS = fakes.fixture_rows()
 
 def knightlm_binary():
     """The Rust tool, release or debug (CI builds debug); None when it is not built."""
-    for candidate in (os.environ.get("KNIGHTLM_BIN"), REPO / "target/release/knightlm", REPO / "target/debug/knightlm"):
-        if candidate and Path(candidate).is_file():
-            return Path(candidate).resolve()
-    try:
-        return find_binary()
-    except FileNotFoundError:
-        return None
+    return tools.find_knightlm()
 
 
 BINARY = knightlm_binary()
@@ -372,6 +367,7 @@ class EngineZeroTests(unittest.TestCase):
             file.write_text("import chess\nfrom model import prompt\nimport json\n")
             self.assertEqual(forbidden_python_imports(file), [])
 
+    @unittest.skipUnless((REPO / "Cargo.toml").is_file(), "the Rust crate graph is checked in the Rust checkout")
     def test_inference_crates_do_not_reach_the_oracle_crates(self):
         graph = crate_graph()
         for name in INFERENCE_CRATES + ORACLE_CRATES:
@@ -384,6 +380,7 @@ class EngineZeroTests(unittest.TestCase):
                 for oracle in ("knightlm_engine", "knightlm_play"):
                     self.assertNotIn(oracle, text, f"{source} uses {oracle}")
 
+    @unittest.skipUnless((REPO / "Cargo.toml").is_file(), "the Rust crate graph is checked in the Rust checkout")
     def test_the_closure_check_would_catch_a_planted_dependency(self):
         graph = crate_graph()
         graph["knightlm-player"] = (graph["knightlm-player"][0], graph["knightlm-player"][1] | {"knightlm-engine"})

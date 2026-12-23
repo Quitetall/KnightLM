@@ -14,18 +14,20 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from model import tools
+
 REPO = Path(__file__).resolve().parents[2]
 STOCKFISH_DEFAULT = Path.home() / ".local/bin/stockfish"
 
 
 def find_binary(explicit=None):
-    candidates = [explicit, os.environ.get("KNIGHTLM_BIN"), REPO / "target/release/knightlm", shutil.which("knightlm")]
-    for candidate in candidates:
-        if candidate and Path(candidate).is_file():
-            return Path(candidate).resolve()
-    raise FileNotFoundError(
-        "knightlm binary not found; build with `cargo build --release -p knightlm-cli` or set KNIGHTLM_BIN"
-    )
+    found = tools.find_knightlm(explicit) or (shutil.which("knightlm") and Path(shutil.which("knightlm")).resolve())
+    if not found:
+        raise FileNotFoundError(
+            "knightlm binary not found: install the knightlm-tools wheel, build it "
+            "(cargo build --release -p knightlm-cli), or set KNIGHTLM_BIN"
+        )
+    return found
 
 
 def find_stockfish(explicit=None):

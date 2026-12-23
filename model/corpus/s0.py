@@ -31,6 +31,7 @@ import subprocess
 from pathlib import Path
 
 from model import prompt as prompt_module
+from model import tools
 from model.corpus import pipeline
 
 FORMAT = "knightlm-s0-rules-qa-v2"
@@ -101,6 +102,10 @@ def _git(repo, *args):
 def rules_revision(repo=None):
     """What the compiler's rules are: git tree ids of the rules-layer crates at HEAD, plus whether
     those crates have uncommitted changes. Unrelated commits do not change the tree ids."""
+    if repo is None and not tools.has_rules_checkout():
+        # No Rust checkout: the knightlm-tools wheel records the same trees for the commit it was built from.
+        rules = tools.wheel_rules()
+        return {key: rules[key] for key in ("commit", "core_tree", "notation_tree", "dirty")}
     repo = Path(repo or prompt_module._REPO)
     found = {"commit": _git(repo, "rev-parse", "HEAD")}
     for crate in RULES_CRATES:

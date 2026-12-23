@@ -6,10 +6,10 @@ is involved. Square index is rank * 8 + file (a1 = 0), as in `planes.py`.
 """
 
 import json
-import os
 import subprocess
 from pathlib import Path
 
+from model import tools
 from model.encoder.planes import PIECES, square_index
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -17,15 +17,7 @@ FIXTURE = Path(__file__).parent / "fixtures" / "labels_smoke.jsonl"
 
 
 def find_binary(explicit=None):
-    for candidate in (
-        explicit,
-        os.environ.get("KNIGHTLM_BIN"),
-        ROOT / "target/release/knightlm",
-        ROOT / "target/debug/knightlm",
-    ):
-        if candidate and Path(candidate).is_file():
-            return Path(candidate)
-    return None
+    return tools.find_knightlm(explicit)
 
 
 def compile_labels(fens, binary=None, timeout_s=600):
