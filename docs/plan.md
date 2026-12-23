@@ -4,8 +4,7 @@ The model this contract leads to is described in [one model](one-model.md) (2026
 initial arms below. The state, history and scoring rules here still hold.
 
 KnightLM tests whether fresh complete state packets improve chess reasoning,
-play and context cost. Rust/Burn is canonical. Python and Mojo start as protocol
-parity slices. No arm is presumed to win.
+play and context cost. No arm is presumed to win.
 
 The intended model is a fine-tuned multimodal Qwen 3.5-class 4B/9B model.
 SmolVLM-500M-Instruct is the first small integration target, not the final capacity

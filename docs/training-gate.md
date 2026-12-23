@@ -31,7 +31,6 @@ trainer's own tokenisation of real rows.
 | 4 | A8 | T4, T5 (adapter + projector) | does a board-grounded model stop false piece claims | 940.6, 1177.6 | 0.37 h, 0.47 h | all checks + 2 real-host steps (M) | Run 1 short |
 | 5 | A9 | reasoning v2a | short compiler-grounded reasoning | 1071.7 | 0.42 h | audit, parity, tokens | Run 1 short |
 | 5 | A10 | reasoning v2b | quoting read-tool results, loss on calls only | 1331.3 | 0.53 h | all checks + 2 real-host steps (M) | Run 1 short, v2a |
-| 8 | A11 | perceiver | image to placement (a separate model) | n/a | 10-20 min GPU | unit smoke only | its own scorecard |
 
 Every LLM arm trains 20,000 rows, 625 steps of 32 (batch 8 x accumulation 4), seq_len 2048, LoRA rank 8, alpha 16, lr 2e-4,
 cosine, seed 42: the recipe of Run 1 short, so arms differ in the data and the model path only. On S0 rows batch 8 x
@@ -103,7 +102,7 @@ python3 -m model.corpus.s0_token_cost --arm t0=$C/$S0-t0 --arm t2=$C/$S0-t2 --to
 ```
 
 The other inputs are built in their own blocks: reasoning v2 (`model.corpus.reasoning2`) in A9 and A10, encoder rows
-(`model.encoder.rows`) in A7 and A8, perceiver renders in A11. A small first build: `just sample-corpus` uses the bundled sample.
+(`model.encoder.rows`) in A7 and A8. A small first build: `just sample-corpus` uses the bundled sample.
 
 ## The recipe (`model.train.run`)
 
@@ -193,7 +192,6 @@ Each step ends with its scorecard and `model.eval.compare`; the next step starts
 5. **v2a, then v2b** (A9, A10), about 1 h. Short grounded reasoning, then tool quoting with the loss mask.
 6. **T1, T3, T3-full** (A4), about 1 h, on the extended base. Second question: board-native tokens against text.
 7. **S1 joint** (A5 step 3), 25-37 min matched, or 4-6 h on all 200k rows.
-8. **Perceiver** (A11) at any time; it shares nothing with the arms above.
 
 Stop rules (any one stops the sequence until explained; none is a result about an arm):
 
@@ -235,7 +233,7 @@ Eval dirs land in `$K/eval-<label>-<stamp>` (`--out-root` puts exploratory runs 
 
 Each block is also an arm spec in [`arms/`](../../arms/README.md): `just arm show <arm>` prints its commands from the spec
 (`main` is Run 1 short; `s0-t0`, `s0-t2`, `s0-t2-full`, `s0-t1`, `s0-t3`, `s0-t3-full`, `s1-head`, `p0-encoder`, `t4-encoder`,
-`t5-encoder-cgt`, `r2a`, `r2b`, `perceiver`).
+`t5-encoder-cgt`, `r2a`, `r2b`).
 
 ### A0 Baselines (untrained base on each S0 arm's prompt)
 
@@ -461,17 +459,6 @@ reload logit error 0.0 (`$K/gaps-preflight-2026-11/preflight-r2b-masked.json`). 
 that runs read calls between turns; the Python server refuses the kind, so a v2b scorecard needs the Rust harness path. Not tested: that
 path with a model, and any v2 transcript produced by a model.
 
-### A11 Perceiver (image to placement)
-
-```bash
-python3 -m model.perceiver.train --out $R/../perceiver/run-a --positions 4000 --boards-per-style 2000 --epochs 12 --device cuda
-python3 -m model.perceiver.evaluate --checkpoint $R/../perceiver/run-a/perceiver.pt --boards-per-style 300 \
-  --out $R/../perceiver/run-a/scorecard.json
-```
-
-Rendering 12k boards takes about 4 min on one core (M); 768k crops x 12 epochs = 9.2M samples, 2.4 GB uint8 in RAM; CPU about 900 samples/s
-so about 2.8 h (M rate under a build); GPU roughly 10-20 min (U, input-bound). Read held-out whole-board exact match per style, not the
-train group. To improve transfer first add styles and augmentation. Spec: `docs/model/perceiver.md`.
 
 ## Not tested
 

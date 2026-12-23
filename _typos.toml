@@ -2,7 +2,6 @@
 [files]
 extend-exclude = [
     "fixtures/",           # recorded games and positions
-    "docs/generated/",     # rebuilt by `war admin compile`
     "docs/receipts/",
     "*.jsonl",
     "*.pgn",
@@ -11,8 +10,6 @@ extend-exclude = [
     "**/COPYING*",
     "**/*-OFL.txt",                                 # font licences, verbatim from upstream
     "*.sig",
-    "docs/work/*/checks/",                          # captured tool output
-    "docs/authority/responses/",                    # signed records
     "crates/rbc-db/assets/openings/",               # opening and player names
     "apps/rusty-brick-chess/frontend/src/i18n.rs",  # Spanish translations
 ]

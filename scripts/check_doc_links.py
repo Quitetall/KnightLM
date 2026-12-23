@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check relative Markdown links (file and #anchor) in the human-facing docs.
 
-Scope: top-level *.md, docs/ (minus machine-written OpenWarrant records), model/,
+Scope: top-level *.md, docs/ (minus machine-written records), model/,
 apps/*/ *.md and .github/. Absolute URLs are not fetched. Exit 1 on a broken link.
 
     python3 scripts/check_doc_links.py [--root DIR] [FILE ...]
@@ -14,17 +14,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 # Machine-written records: their links point at ticket files, journals and run artifacts.
-SKIP_PREFIXES = (
-    "docs/work/",
-    "docs/tickets/",
-    "docs/warrants/",
-    "docs/generated/",
-    "docs/receipts/",
-    "docs/gates/",
-    "docs/authority/",
-    "docs/sas/",
-    "docs/adr/",
-)
+SKIP_PREFIXES = ("docs/receipts/",)
 SKIP_DIRS = {"target", "node_modules", ".git", ".venv", "venv"}
 LINK = re.compile(r"(?<!\!)\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)|!\[[^\]]*\]\(([^)\s]+)\)")
 FENCE = re.compile(r"^\s*(```|~~~)")

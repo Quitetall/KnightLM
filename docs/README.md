@@ -22,7 +22,7 @@ its own `Status:` line; trust that line over the title.
 | Build the corpora, then preflight, launch, resume and score any training arm | [Training gate](training-gate.md) |
 | Serve a real checkpoint, talk to it over UCI, connect it to RBC | [Serving](serving.md) |
 | Publish a checkpoint so the app can download it | [Models in the app](../app/models.md) |
-| Run the model checks by hand, packet and SAN parity | [CPU checks and parity](cpu-checks.md) |
+| Run the model checks by hand | [CPU checks](cpu-checks.md) |
 
 ## Reading order for a newcomer
 
@@ -33,7 +33,7 @@ its own `Status:` line; trust that line over the title.
 4. [Version 1 contracts](contracts.md): the packet and the data and evidence records.
 5. [The seam](seam.md): the OpenAI-compatible contract with RBC, and what each side may import.
 6. Representations: the [tokenizer](tokenizer.md) and [Chess Graph Text](graph-text.md). Dropped, kept for their
-   results: [board encoder](board-encoder.md), [move head](move-head.md), [perceiver](perceiver.md).
+   results: [board encoder](board-encoder.md), [move head](move-head.md).
 7. Data and turns: [corpus v3](corpus-v3.md), [reasoning v2](reasoning-v2.md),
    [modes and tools](modes-and-tools.md).
 8. [Training gate](training-gate.md), then [scorecard](scorecard.md) and
@@ -75,7 +75,6 @@ Chess truth comes only from the Rust rules core (`crates/core`, `crates/notation
 | `model/tokenizer/`, `model.tokenizer` (`manifest`), `model.tokenizer.token_cost` | `ctok/1`: one token per square and per move, and their cost. The current design extends it | [tokenizer](tokenizer.md) |
 | `model/encoder/`, `model.encoder.rows` | dropped: board planes, the encoder, projector injection; rows for it | [board encoder](board-encoder.md); gate A7, A8 |
 | `model/policy_head/` | dropped: the move head. Its list of 1,968 moves (`space.py`) is still used | [move head](move-head.md) |
-| `model/perceiver/` | dropped: image to piece placement | [perceiver](perceiver.md) |
 
 ### 4. Training (`model/train/`; each GPU launch needs the owner's go)
 
@@ -92,7 +91,6 @@ belong to arms that will not run.
 | `model.encoder.align` | dropped: P1 projector alignment | gate A7 |
 | `model.encoder.task` | dropped: T4 and T5 (adapter + projector) | gate A8 |
 | `model.train.masked` | dropped: v2b, loss on the tool calls only | gate A10 |
-| `model.perceiver.train` | dropped: the perceiver | gate A11 |
 | `model.train.harness` | the reference trainer the recipe is checked against, token for token | gate, The recipe |
 | `model.run_pipeline` | the joined smoke: corpus slice to a registered adapter in one command | gate, The recipe |
 | `model.tests.crash_resume` | GPU check: kill the recipe mid-run, resume, compare | gate, The recipe |
@@ -116,7 +114,6 @@ through it; neither has run on the GPU yet. `knightlm_blut.task` has no recipe y
 | `model.eval.run` | one scorecard: legality, CPL, claim truth, tactics, S0 and move-head axes, each apart | [scorecard](scorecard.md), [strength baseline](strength-baseline.md) |
 | `model.eval.compare` | two scorecards side by side, axis by axis, no composite | [scorecard](scorecard.md) |
 | `model.eval.tactics` | the tactical set derived from the holdout | [scorecard](scorecard.md) |
-| `model.perceiver.evaluate` | the perceiver's per-style scorecard | [perceiver](perceiver.md) |
 
 `explain.py` checks every claim in a reasoning against the rules; `engine.py` is the only Stockfish
 client in Python, used to score a move after it is chosen.
@@ -133,15 +130,7 @@ client in Python, used to score a move after it is chosen.
 `scripts/check_checkpoint.py` and `scripts/publish_checkpoint.py` check a checkpoint against the
 wire contract and publish it ([models in the app](../app/models.md)).
 
-### 7. Parity (`model/parity/`)
-
-| Entry point | What it does | Documented in |
-| --- | --- | --- |
-| `model.parity.check_san` | SAN output checked against python-chess, an independent oracle | [CPU checks and parity](cpu-checks.md) |
-| `model.parity.python.knightlm_contract` | the Python port of the Rust/Python/Mojo packet parity check | [CPU checks and parity](cpu-checks.md) |
-
 ## Reference and history
 
 - [Track B: SmolVLM and Burn study](trackb-smolvlm-study.md), [scaffold verification](history/verification.md),
   [the Lichess LoRA pilot](history/pilot.md).
-- The architecture spec: [`docs/sas/KnightLM_SAS.md`](../sas/KnightLM_SAS.md).
