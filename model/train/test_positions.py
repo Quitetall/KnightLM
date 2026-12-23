@@ -82,7 +82,15 @@ class Data(unittest.TestCase):
             positions.check_data(self.dir)
 
     def test_preflight_arguments_cap_the_run(self):
-        args = positions.parse(["--data", str(self.dir), "--out", str(self.dir / "o"), "--batch-size", "512"])
+        saved = os.environ.get("CUDA_VISIBLE_DEVICES")
+        try:
+            args = positions.parse(["--data", str(self.dir), "--out", str(self.dir / "o"), "--batch-size", "512"])
+            self.assertEqual(os.environ["CUDA_VISIBLE_DEVICES"], "")  # the preflight never sees the GPU
+        finally:
+            if saved is None:
+                os.environ.pop("CUDA_VISIBLE_DEVICES", None)
+            else:
+                os.environ["CUDA_VISIBLE_DEVICES"] = saved
         self.assertEqual((args.batch_size, args.max_steps), (2, 2))
         self.assertEqual(args.targets, ("wc", "move"))
         gpu = positions.parse(["--data", str(self.dir), "--out", "x", "--gpu", "--mode", "full", "--targets", "move"])

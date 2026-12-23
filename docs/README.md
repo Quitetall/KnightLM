@@ -77,12 +77,13 @@ RustyBrickChess's crates/contract (shipped in the `knightlm-tools` wheel) and Ru
 
 ### 4. Training (`model/train/`; each GPU launch needs the owner's go)
 
-Each arm in `arms/` names the entry points below as its steps (`scripts/arm.py` resolves and checks them). The trainer for the
-[current design](one-model.md) is not written yet. `model.train.run` is the recipe behind `arms/main`; the rows marked dropped
+Each arm in `arms/` names the entry points below as its steps (`scripts/arm.py` resolves and checks them). `model.train.positions` is the
+trainer for the [current design](one-model.md) (stage 3). `model.train.run` is the recipe behind `arms/main`; the rows marked dropped
 belong to arms that will not run.
 
 | Entry point | Arm | Documented in |
 | --- | --- | --- |
+| `model.train.positions` | stage 3: `ctok/2` boards from the stage 2 shards, win chance and move targets, LoRA or full fine-tune; without `--gpu`, the CPU preflight | [one model](one-model.md), stage 3; [tokenizer](tokenizer.md#ctok2-win-chance-and-unknown-clocks) |
 | `model.train.run` | the BLUT LoRA recipe: S0 arms, Run 1, v2a | gate, The recipe; A1 to A3, A9 |
 | `model.train.ctok` | adds the `ctok/1` tokens to a base model; the current design will extend it | gate A4 |
 | `model.policy_head.train` | dropped: S1 move head (warm-up, then joint) | gate A5; [move head](move-head.md) |

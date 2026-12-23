@@ -471,6 +471,8 @@ def parse(argv=None):
     if os.environ.get("BLUT_SMOKE") == "1":
         args.max_steps = min(args.max_steps or 20, 20)
     if not args.gpu:  # the preflight: two steps at batch 2 on the CPU, a small holdout check
+        # Hide the GPU before torch is imported: some kernel libraries open a CUDA context on import.
+        os.environ["CUDA_VISIBLE_DEVICES"] = ""
         args.batch_size, args.max_steps, args.max_minutes, args.max_positions = 2, 2, 0, 0
         args.holdout_rows, args.log_every, args.warmup_timing_steps, args.warmup_steps = 4, 1, 1, 1
     return args
