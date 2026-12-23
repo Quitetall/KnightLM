@@ -74,14 +74,8 @@ resets before observation, after observation (including failure), and after
 generation. A fixture checks KV/recurrent/convolution isolation. Actual model
 adapters must implement and prove all architecture-specific resets themselves.
 
-The CPU smoke persists a two-weight linear model; its results cannot qualify any
-language or multimodal model. `verify-model` always refuses admission until an
-actual implementation and architecture-specific evidence exist. Setting a model
-revision alone never admits a model.
-
-Python and Mojo are protocol slices. Python validates boundary shape and expands
-piece placement. Mojo runs native draw-counter consistency checks, using CPython
-for JSON shape/serialization. Neither is an independent full chess rules oracle.
+No pretrained backend is admitted in Rust; the Burn smoke crate was removed in the repository split
+(tag `archive/pre-split`).
 
 ## Deferred interfaces
 

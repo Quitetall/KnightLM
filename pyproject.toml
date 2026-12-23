@@ -1,11 +1,10 @@
 # The Python side of the repository, for uv: `uv sync --group ci` makes .venv with everything the
 # model tests need, at the versions in uv.lock. Not a published package.
 #
-# Three requirement sets live elsewhere on purpose:
+# Two requirement sets live elsewhere on purpose:
 #   model/serve/requirements.txt  ships inside the app; the app pip-installs it on users' machines.
 #                                 scripts/check_python_pins.py keeps it equal to the `ci` group.
 #   model/train/requirements.txt  added on top of a CUDA training environment (docs/model/training-gate.md).
-#   model/parity/mojo/requirements.txt  the Mojo toolchain, Linux only.
 [project]
 name = "knightlm-dev"
 version = "0.1.0"
@@ -68,5 +67,4 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Imports placed by section on purpose (prompt kinds, vendored assets, constants first).
 "model/prompt.py" = ["E402"]
-"model/perceiver/pieces.py" = ["E402"]
 "model/eval/scorecard.py" = ["E402"]

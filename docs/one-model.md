@@ -86,8 +86,8 @@ Every GPU run needs the owner's go on a named command.
 
 ## The engine rule: wording waiting for the owner
 
-`SPEC.md`, the SAS and the accepted Warrants still say that no engine is in any inference path. They change only when the
-owner accepts the change. Proposed wording:
+The earlier SPEC, SAS and Warrants (archived at tag `archive/pre-split`) said that no engine is in any inference path.
+The rule changes only when the owner accepts the change. Proposed wording:
 
 > No engine is reachable while KnightLM plays. In coach mode the application may pass engine lines to the model as data.
 > The model server still neither runs nor imports an engine.

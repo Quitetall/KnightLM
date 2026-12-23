@@ -7,7 +7,7 @@ fail when a skip reason matches a pattern (`--forbid-skip REGEX`): CI uses that 
 the job that installs torch, so a missing dependency there is an error, not a skip.
 
     python3 scripts/run_py_tests.py model.eval.test_oracles ...
-    python3 scripts/run_py_tests.py --forbid-skip 'torch|Pillow|peft' model.perceiver.test_perceiver
+    python3 scripts/run_py_tests.py --forbid-skip 'torch|Pillow|peft' model.encoder.test_encoder
 """
 
 import argparse

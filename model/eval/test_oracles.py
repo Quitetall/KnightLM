@@ -300,7 +300,7 @@ class SkipTests(unittest.TestCase):
 
 
 INFERENCE_PY = ("model/serve", "model/prompt.py")
-INFERENCE_CRATES = ("knightlm-core", "knightlm-model", "knightlm-player", "knightlm-notation", "rbc-ai")
+INFERENCE_CRATES = ("knightlm-core", "knightlm-player", "knightlm-notation", "rbc-ai")
 ORACLE_CRATES = ("knightlm-engine", "knightlm-play")
 ORACLE_MODULES = ("model.eval", "chess.engine")
 
