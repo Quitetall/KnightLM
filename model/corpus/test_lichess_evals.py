@@ -45,6 +45,7 @@ def eval_lines():
         {"fen": EP_POSITION, "evals": [ev(30, 100, line="d5e6")]},
         # Skips, one per reason.
         {"fen": "8/8/8 w - -", "evals": [ev(30, 1)]},
+        {"fen": "rnb1k2r/Bppp1ppp/7n/8/4q3/RNBNQNBR/QQQ1Q1QQ/RQQQKQQR w KQkq -", "evals": [ev(30, 1)]},
         {"fen": START, "evals": []},
         {"fen": START, "evals": [ev(12, 1)]},
         {"fen": START, "evals": [{"depth": 30, "knodes": 1, "pvs": []}]},
@@ -150,6 +151,47 @@ class Units(unittest.TestCase):
         after = Board("4k3/4p3/8/3P4/8/8/8/4K3 b - -").after("e7e5")
         self.assertEqual(le.board_fen(after), EP_POSITION)
 
+    def test_castling_is_written_as_the_kings_two_square_move(self):
+        castle = "r3k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R"
+        self.assertEqual(le.standard_castling(castle, ["e1h1", "e8a8"]), ["e1g1", "e8c8"])
+        self.assertEqual(le.standard_castling(castle, ["e1a1", "e8h8"]), ["e1c1", "e8g8"])
+        # Already standard: kept, and the rook is moved so a later move from f1 is known.
+        self.assertEqual(le.standard_castling(castle, ["e1g1", "a7a6", "f1f2"]), ["e1g1", "a7a6", "f1f2"])
+        # A king move along the rank that is not castling, and a rook move onto h1, are left alone.
+        self.assertEqual(
+            le.standard_castling("4k3/8/8/8/8/8/8/4K2R", ["e1f1", "e8e7", "h1h2"]), ["e1f1", "e8e7", "h1h2"]
+        )
+        self.assertEqual(
+            le.standard_castling("4k3/8/8/8/8/8/8/R3K3", ["a1d1", "e8d8", "e1f1"]), ["a1d1", "e8d8", "e1f1"]
+        )
+        # Castling later in the line, after the pieces in between have moved.
+        line = ["g1f3", "g8f6", "e1h1", "e8h8"]
+        self.assertEqual(le.standard_castling("rnbqk1nr/8/8/8/8/8/8/RNBQK1NR", line), ["g1f3", "g8f6", "e1g1", "e8g8"])
+        # Promotion to a rook, then the king next to it on the rank is not mistaken for castling unless it lands on it.
+        self.assertEqual(le.standard_castling("7k/P7/8/8/8/8/8/4K3", ["a7a8r", "h8g7"]), ["a7a8r", "h8g7"])
+        # A move from an empty square leaves the rest unchanged.
+        self.assertEqual(le.standard_castling(castle, ["d4d5", "e1h1"]), ["d4d5", "e1h1"])
+
+    def test_eval_row_rewrites_castling_in_move_and_line(self):
+        fen = "r3k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R w KQkq -"
+        line = json.dumps(
+            {"fen": fen, "evals": [{"pvs": [{"cp": 20, "line": "e1h1 e8a8 a2a3"}], "knodes": 1, "depth": 30}]}
+        )
+        row = json.loads(le.eval_row(line, 20)[2])
+        self.assertEqual((row["move"], row["line"]), ("e1g1", "e1g1 e8c8 a2a3"))
+        self.assertIn(row["move"], Board(fen).legal_moves())
+
+    def test_impossible_material(self):
+        self.assertFalse(le.impossible(START.split()[0]))
+        self.assertFalse(le.impossible("4k3/8/8/8/8/8/1Q6/QQQ1K3"))  # 4 queens, 0 pawns: 3 promoted
+        for placement in (
+            "8/1p2pppp/p7/4PPP1/3k3P/8/P3PPPP/4K3",  # nine white pawns
+            "rnb1k2r/Bppp1ppp/7n/8/4q3/RNBNQNBR/QQQ1Q1QQ/RQQQKQQR",  # more than 16 white pieces
+            "P3k3/8/8/8/8/8/8/4K3",  # a pawn on the last rank
+            "4k3/pppppppp/8/8/8/8/8/qq2K3",  # a second black queen with all 8 pawns
+        ):
+            self.assertTrue(le.impossible(placement), placement)
+
     def test_malformed_fens(self):
         for fen in ("8/8/8 w - -", START.replace("w", "x"), "rnbqkbnr/pppppppp/9/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -"):
             self.assertIsNone(le.parse_fen(fen))
@@ -233,6 +275,7 @@ class Build(Fixture):
             {
                 "malformed_json": 1,
                 "malformed_fen": 1,
+                "impossible_position": 1,
                 "no_evals": 1,
                 "low_depth": 1,
                 "empty_pvs": 1,

@@ -25,7 +25,9 @@ Shards are `DIR/{split}-{phase}-{NNNNN}.jsonl.zst`, in input order, `--shard-row
 ```
 
 - Per position, the eval with the greatest depth is used (ties: greater `knodes`); its first pv is the best line.
-  `move` is the first UCI move of the line and `line` keeps at most 12 moves.
+  `move` is the first UCI move of the line and `line` keeps at most 12 moves. Lichess writes castling as the king
+  taking its own rook (`e1h1`); the converter rewrites it as the king's two-square move (`e1g1`), as ctok and the
+  legal-move lists have it.
 - `wc` is the side to move's win chance. White's chance from `cp` is
   `0.5 + 0.5 * (2 / (1 + exp(-0.00368208 * cp)) - 1)`; `mate > 0` is 1.0 and `mate < 0` is 0.0; for Black to move it is
   `1 - White's`. Four decimals. `cp` is clamped to plus or minus 10000 inside the formula only.
@@ -34,7 +36,9 @@ Shards are `DIR/{split}-{phase}-{NNNNN}.jsonl.zst`, in input order, `--shard-row
 - `key` is the first 16 hex characters of sha256 of `"<placement> <side> <castling>"`. En passant is left out on
   purpose, so near-duplicates collide and are held out together.
 
-Skipped positions are counted by reason in the manifest: `malformed_json`, `malformed_fen`, `no_evals`, `low_depth`
+Skipped positions are counted by reason in the manifest: `malformed_json`, `malformed_fen`, `impossible_position` (material
+no game can reach, which the Lichess analysis board allows and the rules code refuses: a pawn on the first or last
+rank, more than 8 pawns or 16 pieces a side, or more promoted pieces than missing pawns), `no_evals`, `low_depth`
 (best eval below `--min-depth`, default 20), `empty_pvs`, `empty_line`, `no_score` (neither `cp` nor a non-zero `mate`).
 
 ## Split
