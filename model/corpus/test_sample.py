@@ -8,9 +8,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from model import tools
+
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLE = ROOT / "fixtures/lichess-sample/lichess_2026-09_sample.pgn.zst"
-BINARY = next((p for p in (ROOT / "target/debug/knightlm", ROOT / "target/release/knightlm") if p.exists()), None)
+BINARY = tools.find_knightlm()
 SIZES = ["--train-games", "200", "--holdout-games", "20", "--candidates", "600"]
 
 

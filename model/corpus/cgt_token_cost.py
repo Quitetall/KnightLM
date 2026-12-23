@@ -15,10 +15,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from model import prompt
+from model import prompt, tools
 
 ROOT = Path(__file__).resolve().parents[2]
-BINARY = next((p for p in (ROOT / "target/debug/knightlm", ROOT / "target/release/knightlm") if p.exists()), None)
+BINARY = tools.find_knightlm()
 FORMS = ("fen_packet", "cgt_lite", "cgt_full")
 
 

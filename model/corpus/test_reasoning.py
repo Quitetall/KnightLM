@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from model import prompt
+from model import prompt, tools
 from model.corpus import reasoning
 from model.corpus.pipeline import MANIFEST, REASONING_FORMAT, read_corpus, sha256_file, write_corpus
 from model.corpus.render import render_completion, render_play
@@ -22,7 +22,7 @@ from model.tests import _payload  # noqa: F401  (puts the BLUT payload on sys.pa
 from knightlm_blut import materialize as mat
 
 ROOT = Path(__file__).resolve().parents[2]
-BINARY = next((p for p in (ROOT / "target/debug/knightlm", ROOT / "target/release/knightlm") if p.exists()), None)
+BINARY = tools.find_knightlm()
 START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 BANNED = re.compile(
     r"\b(best|strong|strongest|good|great|winning|wins|brilliant|blunder|mistake|should|"

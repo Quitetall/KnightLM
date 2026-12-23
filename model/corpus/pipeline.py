@@ -9,6 +9,8 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
+from model import tools
+
 CORPUS_FORMAT = "knightlm-lichess-v2"
 # v2 rows plus a `reasoning` string on every row (model/corpus/reasoning.py). Same split,
 # same audit; a separate format so neither reader can load the other by accident.
@@ -367,7 +369,7 @@ def main():
     make = commands.add_parser("build", help="compile, split, audit and shard a corpus")
     make.add_argument("--pgn", type=Path, required=True, help="Lichess .pgn or .pgn.zst")
     make.add_argument("--output", type=Path, required=True, help="new corpus directory")
-    make.add_argument("--knightlm", type=Path, default=Path("target/release/knightlm"))
+    make.add_argument("--knightlm", type=Path, default=tools.find_knightlm())
     make.add_argument("--train-games", type=int, default=1000)
     make.add_argument("--holdout-games", type=int, default=100)
     make.add_argument("--candidates", type=int, default=4000)

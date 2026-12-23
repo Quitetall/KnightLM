@@ -12,6 +12,7 @@ import subprocess
 from collections import Counter
 from pathlib import Path
 
+from model import tools
 from model.corpus.records import make_record, write_records
 
 ADAPTER = "pgn-commentary-v1"
@@ -150,7 +151,7 @@ def main():
     parser.add_argument("--pgn", type=Path, required=True)
     parser.add_argument("--source-id", required=True)
     parser.add_argument("--licence", required=True)
-    parser.add_argument("--knightlm", type=Path, default=Path("target/release/knightlm"))
+    parser.add_argument("--knightlm", type=Path, default=tools.find_knightlm())
     parser.add_argument("--records", type=Path, help="new JSONL of accepted records")
     parser.add_argument("--stats", type=Path, required=True, help="new JSON yield report")
     parser.add_argument("--timeout", type=int, default=600)

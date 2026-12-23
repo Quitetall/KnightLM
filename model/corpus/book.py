@@ -13,6 +13,7 @@ import subprocess
 from collections import Counter
 from pathlib import Path
 
+from model import tools
 from model.corpus.records import make_record, write_records
 
 ADAPTER = "book-descriptive-v1"
@@ -241,7 +242,7 @@ def build(text, binary, source_sha256, timeout=300):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--text", type=Path, required=True, help="Project Gutenberg plain text")
-    parser.add_argument("--knightlm", type=Path, default=Path("target/release/knightlm"))
+    parser.add_argument("--knightlm", type=Path, default=tools.find_knightlm())
     parser.add_argument("--records", type=Path)
     parser.add_argument("--stats", type=Path, required=True)
     args = parser.parse_args()

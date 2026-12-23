@@ -26,3 +26,7 @@ target/
 id_rsa*
 id_ed25519*
 secrets/
+
+# Written by scripts/build_knightlm_tools.sh before each build.
+/crates/cli/python/knightlm_tools/schemas/
+/crates/cli/python/knightlm_tools/rules.json

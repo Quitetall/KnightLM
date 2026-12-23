@@ -3,8 +3,8 @@
 import json
 import tempfile
 import unittest
-from pathlib import Path
 
+from model import tools
 from model.prompt import play_text
 from model.serve.test_play import PACKET, SAY, ServerTests, good
 
@@ -197,11 +197,7 @@ class ChatTests(unittest.TestCase):
 
     def test_response_keys_match_the_published_example(self):
         """crates/contract/schemas/chat_completion_example.json is the wire example Rust parses."""
-        example = json.loads(
-            (
-                Path(__file__).resolve().parents[2] / "crates" / "contract" / "schemas" / "chat_completion_example.json"
-            ).read_text()
-        )
+        example = json.loads((tools.schemas_dir() / "chat_completion_example.json").read_text())
         body = self.client(good(), mode="constrained").post("/v1/chat/completions", json=BODY).json()
 
         def shape(v):

@@ -9,6 +9,8 @@ import sys
 import unittest
 from pathlib import Path
 
+from model import tools
+
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "knightlm_uci_game_gate.sh"
 
@@ -17,6 +19,9 @@ def bin_dir():
     for name in (os.environ.get("KNIGHTLM_BIN_DIR"), REPO / "target" / "debug", REPO / "target" / "release"):
         if name and (Path(name) / "knightlm-uci").is_file() and (Path(name) / "knightlm-match").is_file():
             return Path(name)
+    uci, match = tools.find_knightlm(name="knightlm-uci"), tools.find_knightlm(name="knightlm-match")
+    if uci and match and uci.parent == match.parent:
+        return uci.parent  # the knightlm-tools wheel's scripts folder
     return None
 
 
