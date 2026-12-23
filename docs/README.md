@@ -48,6 +48,7 @@ module computes a legal move, an attack or a check.
 | Entry point | What it does | Documented in |
 | --- | --- | --- |
 | `model.corpus.pipeline` | Lichess PGN to a sharded, audited train/holdout corpus (`build`, `audit`); `--reasoning` adds reasoning v1 | gate, Build the corpora; [corpus v3](corpus-v3.md) |
+| `model.corpus.lichess_evals` | Lichess evaluations and puzzles (CC0) to audited shards (`build`, `audit`, `sample`) | [evals data](evals-data.md); [one model](one-model.md), stage 2 |
 | `model.corpus.s0` | the S0 rules-QA corpora, one per arm, answers only from the compiler | gate, Build the corpora; [graph text](graph-text.md) |
 | `model.corpus.s0_token_cost` | token counts of matched S0 arms | gate, Build the corpora |
 | `model.corpus.reasoning2` | reasoning v2 corpora (variants a and b) from compiler facts | [reasoning v2](reasoning-v2.md); gate A9, A10 |

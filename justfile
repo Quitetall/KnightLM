@@ -36,6 +36,11 @@ sample-corpus out="":
     {{ py }} -m model.corpus.pipeline audit "$out"
     echo "Corpus: $out (manifest.json, train-*.jsonl, holdout-*.jsonl). Delete it when you are done."
 
+# Stage 2 data: Lichess evaluations and puzzles (CC0, .zst) into audited shards, then the audit. OUT must be new or empty.
+evals-data evals puzzles out:
+    {{ py }} -m model.corpus.lichess_evals build --evals {{ evals }} --puzzles {{ puzzles }} --out {{ out }}
+    {{ py }} -m model.corpus.lichess_evals audit {{ out }}
+
 # Train: the CPU preflight of a recipe (prints the plan, changes nothing). Adding --gpu launches it,
 # which needs the owner's go on the exact command (docs/training-gate.md).
 train *args:
@@ -77,7 +82,7 @@ check:
         model.tokenizer.test_tokenizer model.tokenizer.test_hf model.tokenizer.test_arms model.train.test_ctok \
         model.policy_head.test_policy_head model.policy_head.test_joint model.eval.test_move_head model.serve.test_coach \
         model.serve.test_head model.eval.test_playhead model.serve.test_uci_gate \
-        model.encoder.test_task model.train.test_masked model.coach.test_writer
+        model.encoder.test_task model.train.test_masked model.coach.test_writer model.corpus.test_lichess_evals
     {{ py }} scripts/test_run_py_tests.py
     {{ py }} scripts/test_check_checkpoint.py
     {{ py }} scripts/test_docs_tools.py
