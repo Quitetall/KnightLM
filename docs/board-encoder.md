@@ -206,7 +206,7 @@ second per process for planes plus targets); none was measured on GPU.
 ### 1. Build the label tool
 
 ```sh
-cd /mnt/4tb/KnightLM && oneoff cargo build --release -p knightlm-cli   # target/release/knightlm
+uv sync   # the knightlm binaries come from the knightlm-tools wheel
 ```
 
 ### 2. Pretrain the encoder (P0)
@@ -215,7 +215,7 @@ cd /mnt/4tb/KnightLM && oneoff cargo build --release -p knightlm-cli   # target/
 python3 -m model.encoder.pretrain \
   --corpus /mnt/4tb/artifacts/KnightLM/expire/corpus/run1-reasoning-2026-09-a \
   --out /mnt/4tb/artifacts/KnightLM/expire/runs/encoder-p0-a \
-  --knightlm target/release/knightlm \
+  --knightlm .venv/bin/knightlm \
   --train-rows 200000 --walk-share 1.0 --holdout-rows 10000 \
   --epochs 20 --batch 256 --lr 1e-3 --device cuda
 ```

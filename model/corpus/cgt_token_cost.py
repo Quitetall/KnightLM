@@ -82,7 +82,7 @@ def main(argv=None):
     parser.add_argument("--binary", type=Path, default=BINARY)
     args = parser.parse_args(argv)
     if args.binary is None:
-        sys.exit("build the knightlm binary first (cargo build -p knightlm-cli)")
+        sys.exit("build the knightlm binary first (uv sync installs the knightlm-tools wheel)")
     from tokenizers import Tokenizer
 
     tok = Tokenizer.from_file(str(args.tokenizer / "tokenizer.json"))

@@ -5,7 +5,7 @@ Positions come from a corpus (the Run 1 packets); labels come from the compiler
 optimisation objective: evaluation reports every head on its own and never a composite.
 
 CPU smoke (tiny config, 200 positions): `python3 -m unittest model.encoder.test_encoder`.
-Real run (prepared, not run): see docs/model/board-encoder.md.
+Real run (prepared, not run): see docs/board-encoder.md.
 """
 
 import argparse

@@ -89,7 +89,7 @@ SHELL_VARS = {
     "K": "/mnt/4tb/artifacts/KnightLM/keep",
     "BASE": "/mnt/4tb/artifacts/KnightLM/expire/models/smolvlm-500m-a7da5b98",
     "PY": "/mnt/4tb/venvs/blut-hf-image-text/bin/python",
-    "KNIGHTLM_BIN": "$PWD/target/release/knightlm",
+    "KNIGHTLM_BIN": "/mnt/4tb/venvs/blut-hf-image-text/bin/knightlm",  # the knightlm-tools wheel in $PY's venv
 }
 PLACEHOLDER = re.compile(r"\{([a-z0-9_.:-]+)\}")
 
@@ -187,7 +187,7 @@ def check_step(name, where, step, errors):
     module = step.get("module", "")
     source = module_source(module)
     if source is None:
-        errors.append(f"{name}: {where} runs `{module}`, which is not a model entry point (docs/model/README.md)")
+        errors.append(f"{name}: {where} runs `{module}`, which is not a model entry point (docs/README.md)")
         return
     args = step.get("args", [])
     if not isinstance(args, list) or not all(isinstance(a, str) for a in args):

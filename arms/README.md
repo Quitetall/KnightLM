@@ -1,12 +1,12 @@
 # Arms: one folder per training experiment
 
-New here? [Add an experiment](../CONTRIBUTING.md#add-an-experiment) is the short version, with an example. This page
+New here? [Add an experiment](../README.md#add-an-experiment) is the short version, with an example. This page
 is the reference.
 
 Status: the format, `just arm` (list, show, check, new) and [requests](#requests) are in place. Anyone opens a
 request with `just arm submit NAME`; someone with the GPU queues it on BLUT with `just arm run --pr N`, which asks
 for their go, and the result comes back to the pull request.
-**`main` is still the old recipe, Run 1 short.** The arms of the [current design](../docs/model/one-model.md#arms) wait for
+**`main` is still the old recipe, Run 1 short.** The arms of the [current design](../docs/one-model.md#arms) wait for
 their board format and trainer, and `just arm check` refuses them until then.
 
 **`main` is the current best arm** and the template of every other arm: its `arm.toml` is the full
@@ -52,7 +52,7 @@ same suite, `untrained` for the base with no adapter, or `none`).
 
 ### Steps
 
-A step is one command of a model entry point (listed in the [model map](../docs/model/README.md)):
+A step is one command of a model entry point (listed in the [model map](../docs/README.md)):
 
 ```toml
 [[train.steps]]
@@ -148,11 +148,11 @@ Status values: `main`, `proposed`, `queued`, `running`, `done`, `promoted`, `rej
 
 ## The arms so far
 
-**The arms below predate [one model](../docs/model/one-model.md) (2026-12-10).** Those that had not run are `rejected`,
+**The arms below predate [one model](../docs/one-model.md) (2026-12-10).** Those that had not run are `rejected`,
 each with its reason; the new arms are added when their trainer exists.
 
 `just arm list` prints them. `main` is Run 1 short. The finished ones are the rules-question probes `s0-t0`, `s0-t2` and
-`s0-t2-full`, read against `s0-t0`, and `p0-encoder`, which scored itself. The [training gate](../docs/model/training-gate.md)
+`s0-t2-full`, read against `s0-t0`, and `p0-encoder`, which scored itself. The [training gate](../docs/training-gate.md)
 keeps their results, what they cost and the resource rules.
 
 Two differences from the gate's commands: arms train with main's budget flags spelled out (batch 4 x 8,

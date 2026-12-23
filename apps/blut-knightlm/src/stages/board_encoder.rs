@@ -1,6 +1,6 @@
 //! DRAFT, not wired into a recipe and never run: the two stages of the board-encoder
 //! arms (T4/T5), `pretrain_board_encoder` then `align_projector`.
-//! Spec and the exact commands: `docs/model/board-encoder.md`.
+//! Spec and the exact commands: `docs/board-encoder.md`.
 //!
 //! * `pretrain_board_encoder` runs `python -m model.encoder.pretrain`: engine-free
 //!   rules-QA pretraining of the small encoder on positions from the Run 1 corpus,

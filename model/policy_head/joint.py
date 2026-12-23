@@ -1,9 +1,9 @@
 """Joint training of the LoRA adapter and the move head (arm S1, human-only move head).
 
 Prepared, not run on a GPU: `python -m model.policy_head.train --gpu` is the entry point; the CPU tests
-drive `train_loop` on a tiny random host. Spec: docs/model/move-head.md; commands: docs/model/training-gate.md.
+drive `train_loop` on a tiny random host. Spec: docs/move-head.md; commands: docs/training-gate.md.
 
-One corpus row gives two views (docs/model/move-head.md, "Inference order"):
+One corpus row gives two views (docs/move-head.md, "Inference order"):
 
   head-read prompt  = play_prompt("play-head", packet)                  -> host -> hidden_states[-1] at the last
                                                                            token -> head -> legal-masked CE

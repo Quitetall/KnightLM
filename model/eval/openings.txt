@@ -1,4 +1,4 @@
-# Fixed opening set for the strength protocol (docs/model/strength-baseline.md).
+# Fixed opening set for the strength protocol (docs/strength-baseline.md).
 # One opening per line, 6 plies of UCI each, so White is to move afterwards.
 # Do not edit: a change is a new protocol version, and scorecards record its sha256.
 e2e4 e7e5 g1f3 b8c6 f1b5 a7a6

@@ -10,7 +10,7 @@ head over legal moves, a labelled arm").
 
 ## What it is
 
-A classifier over the 1968 moves of the `ctok/1` move space (`docs/model/tokenizer.md`; the list is
+A classifier over the 1968 moves of the `ctok/1` move space (`docs/tokenizer.md`; the list is
 `model.tokenizer.moves.UCI`, reused, never re-derived; promotions are separate classes such as
 `e7e8q`) that reads the host LLM's last hidden state. The hidden state is taken at the last prompt
 token (right-padded batches pick the last non-pad position, `head.last_hidden`), after the position

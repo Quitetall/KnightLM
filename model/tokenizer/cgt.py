@@ -1,6 +1,6 @@
 """T3: Chess Graph Text (cgt/1) <-> token ids.
 
-The text is the compiler's canonical rendering (docs/model/graph-text.md). Each
+The text is the compiler's canonical rendering (docs/graph-text.md). Each
 line becomes: a key token, then its items, then `<nl>`; a document opens with
 `<cgt/1> <v:lite|full>` and closes with `</cgt>`. A node `Nb1` is two tokens,
 `<pc:N> <sq:b1>`; the `:` after a line's source node and the single spaces

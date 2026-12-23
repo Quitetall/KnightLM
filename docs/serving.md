@@ -1,9 +1,8 @@
 # Serving a checkpoint
 
 Status: current, for the Run 1 family of checkpoints (SmolVLM-500M plus an adapter). How to serve a real checkpoint, talk to it over UCI and connect it to RBC. The
-wire contract is [the seam](seam.md); serving with no model at all (the fake predictor) is in the
-[contributing guide](../../CONTRIBUTING.md); publishing a checkpoint for the app is in
-[models in the app](../app/models.md).
+wire contract is [the seam](seam.md); serving with no model at all is `just serve-fake`. RustyBrickChess connects
+to any OpenAI-compatible address, so pointing it at `just serve` is all it needs.
 
 `model/serve` loads the pinned base plus an optional LoRA adapter, so the
 untrained base (a freshly initialised, no-op adapter) and trained checkpoints
@@ -23,11 +22,11 @@ CKPT=/mnt/4tb/artifacts/KnightLM/keep/model-provisional-base-2026-11-13
   --base-dir $BASE --adapter-dir $CKPT/adapter --mode constrained --port 8000
 
 # UCI engine for a GUI (point the GUI's engine command at this line)
-timeout 600 cargo build --release --locked -p knightlm-cli --bin knightlm-uci --bin knightlm-match
-target/release/knightlm-uci --player model --model http://127.0.0.1:8000/v1/move
+uv sync   # the knightlm binaries come from the knightlm-tools wheel
+.venv/bin/knightlm-uci --player model --model http://127.0.0.1:8000/v1/move
 
 # or a headless game against the random player
-target/release/knightlm-match --white model --black random --model http://127.0.0.1:8000/v1/move \
+.venv/bin/knightlm-match --white model --black random --model http://127.0.0.1:8000/v1/move \
   --games 1 --max-plies 100 --pgn /path/to/new/game.pgn
 ```
 
@@ -53,7 +52,7 @@ list after the model's reasoning. Every refusal has a stable code (`not_one_call
   --base-dir $BASE --adapter-dir $CKPT/adapter --mode constrained --prompt play --port 8000
 # POST /v1/play  -> {move, reasoning, code, path, raw_code, legal, raw_reply, manifest_hash}
 # --prompt play also makes /v1/move answer through the play prompt, so knightlm-uci works:
-target/release/knightlm-uci --player model --model http://127.0.0.1:8000/v1/move
+.venv/bin/knightlm-uci --player model --model http://127.0.0.1:8000/v1/move
 ```
 
 Without `--prompt play`, `/v1/move` and its manifest are unchanged (pinned by

@@ -57,7 +57,7 @@ class Classify(unittest.TestCase):
 
 class Expand(unittest.TestCase):
     def test_known_variables_nest(self):
-        self.assertEqual(q.expand("$KNIGHTLM_BIN", VARS), str(CHECKOUT / "target/release/knightlm"))
+        self.assertEqual(q.expand("$KNIGHTLM_BIN", VARS), "/mnt/4tb/venvs/blut-hf-image-text/bin/knightlm")
         self.assertEqual(q.expand("${C}/x", VARS), arm.SHELL_VARS["C"] + "/x")
 
     def test_shell_is_refused(self):

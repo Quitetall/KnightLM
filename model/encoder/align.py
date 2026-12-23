@@ -2,7 +2,7 @@
 
 One step = soft tokens in the host's image slot, text prompt and completion as in S0 rules QA,
 language-model loss on the completion only. Stage A trains the projector alone; stage B (not
-here) adds the host LoRA through the BLUT recipe. Prepared, not run: docs/model/board-encoder.md.
+here) adds the host LoRA through the BLUT recipe. Prepared, not run: docs/board-encoder.md.
 """
 
 import argparse

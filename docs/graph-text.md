@@ -213,7 +213,7 @@ Review of the first pilot (v1) found two design flaws, fixed in v2:
   group only against an arm that shows the edges.
 
 Arms: `t0` (`play`), `t2` (`play-cgt`), `t2-full` (`play-cgt-full`), and the ctok arms `t1` (`play-t1`),
-`t3` (`play-t3`), `t3-full` (`play-t3-full`, docs/model/tokenizer.md). All six share ids, questions and
+`t3` (`play-t3`), `t3-full` (`play-t3-full`, docs/tokenizer.md). All six share ids, questions and
 answers; `matched_sha256` is equal across them.
 
 ## Token cost (SmolVLM tokenizer)

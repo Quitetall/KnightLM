@@ -25,7 +25,7 @@ use super::shared::{Evaluation, Nodes, Resolved, RunArgs, Training, bad, ingredi
 use crate::stages::evaluate_checkpoint::Layout;
 use crate::stages::materialize_corpus::Rows;
 
-/// The training gate's figure for this LoRA (docs/model/training-gate.md).
+/// The training gate's figure for this LoRA (docs/training-gate.md).
 pub const DEFAULT_MIN_VRAM_MIB: u64 = 21 * 1024;
 
 /// The collate's settings in the code copy, beside `knightlm_blut/board.py`.

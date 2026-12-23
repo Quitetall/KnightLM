@@ -24,8 +24,7 @@ def find_binary(explicit=None):
     found = tools.find_knightlm(explicit) or (shutil.which("knightlm") and Path(shutil.which("knightlm")).resolve())
     if not found:
         raise FileNotFoundError(
-            "knightlm binary not found: install the knightlm-tools wheel, build it "
-            "(cargo build --release -p knightlm-cli), or set KNIGHTLM_BIN"
+            "knightlm binary not found: install the knightlm-tools wheel, build it (uv sync), or set KNIGHTLM_BIN"
         )
     return found
 

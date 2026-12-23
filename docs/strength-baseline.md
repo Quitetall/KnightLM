@@ -314,7 +314,7 @@ scores do not change with worker count.
 
 ```sh
 # build the Rust tool once (release binaries land in target/release)
-oneoff cargo build --release -p knightlm-cli
+uv sync   # the knightlm binaries come from the knightlm-tools wheel
 
 # score a predictor (Python spec or a running server)
 python3 -m model.eval.run --predictor <module:factory returning a serve Predictor> \

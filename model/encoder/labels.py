@@ -28,9 +28,7 @@ def compile_labels(fens, binary=None, timeout_s=600):
     position reached and `source_fen` where it started."""
     exe = find_binary(binary)
     if exe is None:
-        raise FileNotFoundError(
-            "knightlm binary not found (cargo build --release -p knightlm-cli, or set KNIGHTLM_BIN)"
-        )
+        raise FileNotFoundError("knightlm binary not found (uv sync, or set KNIGHTLM_BIN)")
     stdin = "".join(json.dumps(f if isinstance(f, dict) else {"fen": f}) + "\n" for f in fens)
     run = subprocess.run(
         [str(exe), "board-labels"], input=stdin, capture_output=True, text=True, timeout=timeout_s, check=True

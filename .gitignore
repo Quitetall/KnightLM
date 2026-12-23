@@ -9,8 +9,6 @@ __pycache__/
 
 # build outputs
 target/
-**/public/pkg/
-**/src-tauri/gen/
 
 # secrets: keys live in the sops+age store (`secrets set NAME`) and reach
 # programs as environment through `secrets run -- CMD`; never in the tree
@@ -27,6 +25,3 @@ id_rsa*
 id_ed25519*
 secrets/
 
-# Written by scripts/build_knightlm_tools.sh before each build.
-/crates/cli/python/knightlm_tools/schemas/
-/crates/cli/python/knightlm_tools/rules.json

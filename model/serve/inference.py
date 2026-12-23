@@ -275,7 +275,7 @@ class Predictor:
             latency_ms=latency_ms,
         )
 
-    # --- Play mode (docs/model/modes-and-tools.md): play prompt, one submit_move call ---
+    # --- Play mode (docs/modes-and-tools.md): play prompt, one submit_move call ---
 
     def _play_prompt_ids(self, packet, **prompt_kwargs):
         text = self.processor.apply_chat_template(
@@ -332,7 +332,7 @@ class Predictor:
     def last_hidden(self, prompt_ids, soft=None):
         """The host's last hidden state at the final prompt token, (1, H) float32: the move head's input.
 
-        The contract (docs/model/move-head.md): `hidden_states[-1]` of the language model, after its final
+        The contract (docs/move-head.md): `hidden_states[-1]` of the language model, after its final
         norm, at the last position of the chat-templated prompt. Soft tokens, when given, go through the
         documented `image_hidden_states` path (model/encoder/inject.py)."""
         from model.policy_head.head import last_hidden

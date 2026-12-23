@@ -153,7 +153,7 @@ def cgt_settings(kind):
 
 
 def add_move_head_axis(args, rows, records, predictor, scorer, extra_axes):
-    """The move_head axis (docs/model/move-head.md): masked and raw head moves per row, scored beside the
+    """The move_head axis (docs/move-head.md): masked and raw head moves per row, scored beside the
     language moves. Needs a predictor with logits(packet); the per-row result is kept in predictions.jsonl."""
     head = getattr(predictor, "inner", predictor)
     if not callable(getattr(head, "logits", None)):

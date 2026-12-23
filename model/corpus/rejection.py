@@ -15,7 +15,7 @@ row's prompt (`row["prompt"]`; the row also carries the packet). A completion is
   agreement  the move equals the chosen move (`row["target"]`, or `chosen(row)`: a move-policy head's move)
 
 Rewards are rules only. No engine, no evaluation of move quality: an engine-scored reward is a separate
-labelled arm (docs/model/reasoning-v2.md) and is not in this file. Duplicate completions for one row are
+labelled arm (docs/reasoning-v2.md) and is not in this file. Duplicate completions for one row are
 kept once. Kept rows are written with their claim counts; nothing is written for rejected samples except
 the reason counts in the stats.
 

@@ -1,7 +1,7 @@
 """Move-head serving: the head picks the move, the language head writes reasoning conditioned on it.
 
 `HeadPredictor` is a serve `Predictor` (base plus optional LoRA adapter) with a trained move head
-(model/policy_head, docs/model/move-head.md). Prompt kind `play-head` (model/prompt.py):
+(model/policy_head, docs/move-head.md). Prompt kind `play-head` (model/prompt.py):
 
   1. head-read prompt (no move) -> host -> last hidden state -> head -> raw logits over the 1968 moves
   2. masked to the packet's legal set; the pick m* is the masked argmax (no engine, no sampling)

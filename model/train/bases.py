@@ -28,7 +28,7 @@ BASES = {
         "evaluable": False,
         # The image-text venv must hold these, or the Gated DeltaNet layers use
         # the slow torch fallback; model.train.run refuses to launch without
-        # them. Install steps: docs/model/training-gate.md.
+        # them. Install steps: docs/training-gate.md.
         "fast_kernels": ["fla-core", "causal-conv1d"],
         # No tokens_per_second: the trainer has not run with the fast kernels
         # (a micro-benchmark gave 5.7k-13.4k, keep/qwen-fast-kernels-2026-12-11),

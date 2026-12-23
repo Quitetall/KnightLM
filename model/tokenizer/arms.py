@@ -9,7 +9,7 @@ The ctok tokens are written as their token strings (`<pos><side:w>...</pos>`) ba
 into exactly `base + local id` for each token (`tokens_to_ids` is the inverse and the parity test pins
 the equality). Train and serve therefore build the same prompt text with the same function and tokenise
 it with the same extended tokenizer. The completion is unchanged: the host-text `submit_move` call
-(arms T1 and T3 change the input only, docs/model/tokenizer.md), so model/prompt.py's parser and every
+(arms T1 and T3 change the input only, docs/tokenizer.md), so model/prompt.py's parser and every
 eval axis apply as they are.
 
     play-t1       T1 board: <pos> .. <board> 64 pieces <moves> legal moves </moves> </pos>

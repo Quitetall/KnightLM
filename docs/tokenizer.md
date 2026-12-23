@@ -15,10 +15,10 @@ token per move, one token per Chess Graph Text (CGT) structural item. Two arms u
 
 - **T1 (board-native tokens):** the position as 64 fixed-order piece tokens plus
   state tokens and, optionally, the legal-move list as move tokens.
-- **T3 (CGT as native tokens):** the `cgt/1` document of `docs/model/graph-text.md`
+- **T3 (CGT as native tokens):** the `cgt/1` document of `docs/graph-text.md`
   tokenized with node, relation and section tokens instead of stock sub-words.
 
-Both are views of the packet, not replacements (`docs/model/seam.md`): the packet
+Both are views of the packet, not replacements (`docs/seam.md`): the packet
 stays the wire format and the compiler stays the rules authority.
 
 ## Invariants it keeps
@@ -254,7 +254,7 @@ cannot read its own input:
 - GPU path: the recipe base `smolvlm-500m-ctok1` (the extended snapshot from
   `python -m model.train.ctok build-base`, verified against the pinned stock weights) and the blut-cookbooks
   trainer pass `trainable_token_indices` for `embed_tokens` and the untied `lm_head`
-  (`model.train.run --tokenizer ctok1`; docs/model/training-gate.md). Nothing has been trained.
+  (`model.train.run --tokenizer ctok1`; docs/training-gate.md). Nothing has been trained.
 - Resize on load: the base checkpoint has `vocab_size = 49280`. Before loading the
   adapter, run `resize_token_embeddings(len(tokenizer))` (both matrices grow to
   `base + 2496`); the adapter's saved matrices then replace them. The reload test
@@ -392,7 +392,7 @@ take positions and legal moves from the compiler instead of reimplementing rules
 | tests | `model/tokenizer/test_tokenizer.py`, `model/tokenizer/test_hf.py`, `model/tokenizer/test_arms.py` |
 
 Run `python -m unittest model.tokenizer.test_tokenizer model.tokenizer.test_hf` from the
-repository root after `cargo build -p knightlm-cli` (the compiler-backed tests skip
+uv sync   # the knightlm binaries come from the knightlm-tools wheel
 without the binary; the HF tests skip without `transformers` and `torch`). The
 tests cover: exact round trip of T1 and T3 (lite and full) over 3,169 distinct
 positions from compiler playouts and fixtures (4,000 with the Run 1 holdout when present), every legal move of those

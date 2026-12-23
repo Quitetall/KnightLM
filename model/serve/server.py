@@ -79,7 +79,7 @@ class HeadResponse(BaseModel):
 
 PROMPTS = ("move", "play")
 
-# --- OpenAI-compatible surface (docs/model/seam.md) ---------------------------------
+# --- OpenAI-compatible surface (docs/seam.md) ---------------------------------
 MODEL_ID = "knightlm"
 # The position packet rides in the last user message after the marker the play prompt
 # (model/prompt.py play_text) already uses; the marker is derived from it, not copied.

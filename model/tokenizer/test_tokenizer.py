@@ -4,7 +4,7 @@ move, distinct positions stay distinct, corrupted sequences are refused.
 Positions come from the Rust compiler (`knightlm playouts`: deterministic random
 playouts and the cgt fixture FENs, with legal moves from shakmaty) and from the
 Run 1 holdout when it is on disk; CGT text is the compiler's `knightlm cgt`.
-Needs the built `knightlm` binary (cargo build -p knightlm-cli); skipped without it.
+Needs the `knightlm` binary (uv sync installs the knightlm-tools wheel); skipped without it.
 """
 
 import json

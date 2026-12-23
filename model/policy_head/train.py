@@ -5,7 +5,7 @@
 
 Joint training of the LoRA adapter and the head (`--mode joint`, default) or the cheap frozen-host probe
 (`--mode head-only`), through `model.policy_head.joint`, which reuses the BLUT image-text trainer's data code,
-LoRA configuration and scheduler (docs/model/move-head.md). Output under RUN_ROOT/NAME: `adapter/` and `head/`
+LoRA configuration and scheduler (docs/move-head.md). Output under RUN_ROOT/NAME: `adapter/` and `head/`
 (+ `manifest.json` binding base, adapter, ctok and rules revisions) for `model.serve.server --adapter-dir
 --head-dir`. The `--gpu` run has NOT been executed in this repository; the preflight runs the same `execute`
 function for two optimiser steps on CPU on the real base, then reloads what it wrote through the serve loader.
@@ -83,7 +83,7 @@ def preflight(corpus, rows, epochs, mode="head-only"):
         "epochs": epochs,
         "steps": total // BATCH_ROWS,
         "estimate_minutes": [round(total * ms / 60000, 1) for ms in MS_PER_ROW[mode]],
-        "estimate_note": "unmeasured; see docs/model/training-gate.md",
+        "estimate_note": "unmeasured; see docs/training-gate.md",
     }
 
 

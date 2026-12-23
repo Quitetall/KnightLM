@@ -9,4 +9,4 @@ hypothesis = "cgt-lite text next to the encoder's soft tokens adds what the soft
 kind = "play-enc-cgt"
 
 [results]
-summary = "Dropped before training, with t4-encoder (docs/model/one-model.md)"
+summary = "Dropped before training, with t4-encoder (docs/one-model.md)"

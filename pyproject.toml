@@ -1,18 +1,20 @@
-# The Python side of the repository, for uv: `uv sync --group ci` makes .venv with everything the
-# model tests need, at the versions in uv.lock. Not a published package.
+# KnightLM's Python environment, for uv. `uv sync` installs the pinned knightlm-tools wheel (the
+# knightlm binaries, the contract schemas and the rules provenance, built in RustyBrickChess);
+# `uv sync --group ci` adds what the torch and serving tests need. Not a published package.
 #
-# Two requirement sets live elsewhere on purpose:
-#   model/serve/requirements.txt  ships inside the app; the app pip-installs it on users' machines.
-#                                 scripts/check_python_pins.py keeps it equal to the `ci` group.
-#   model/train/requirements.txt  added on top of a CUDA training environment (docs/model/training-gate.md).
+# model/train/requirements.txt is added on top of a CUDA training environment (docs/training-gate.md).
 [project]
-name = "knightlm-dev"
+name = "knightlm"
 version = "0.1.0"
 requires-python = ">=3.11"
-# `just check` runs on the standard library alone.
-dependencies = []
+dependencies = [
+    # Linux x86_64 only for now; elsewhere set KNIGHTLM_BIN to a local Rust build.
+    "knightlm-tools @ https://github.com/Quitetall/RustyBrickChess/releases/download/knightlm-tools-v0.1.0/knightlm_tools-0.1.0-py3-none-manylinux_2_28_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
 
 [dependency-groups]
+# Installed by every `uv sync`: the linter `just check` runs.
+dev = ["ruff==0.17.6"]
 # The fake model server and the serving tests (no torch).
 serve = [
     "fastapi==0.115.12",

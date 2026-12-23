@@ -40,4 +40,4 @@ gpu = true
 env = { KNIGHTLM_ENCODER_DIR = "$R/{run:p0-encoder}/encoder", KNIGHTLM_PROJECTOR_DIR = "$R/{run}/projector" }
 
 [results]
-summary = "Dropped before training: KnightLM is one plain LLM, with no second network (docs/model/one-model.md)"
+summary = "Dropped before training: KnightLM is one plain LLM, with no second network (docs/one-model.md)"

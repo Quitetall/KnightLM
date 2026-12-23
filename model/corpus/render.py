@@ -2,7 +2,7 @@
 
 Prompt: `model.prompt.play_text(packet)` (instruction, play schema, packet last).
 Completion: `model.prompt.format_play_completion(reasoning, move)`, exactly one
-`submit_move` call with `reasoning` then `move` (docs/model/modes-and-tools.md).
+`submit_move` call with `reasoning` then `move` (docs/modes-and-tools.md).
 Both come from model/prompt.py, which owns the contract and its parser. The chat
 template ends the assistant turn with its end-of-turn token and the trainer masks
 loss on the prompt.

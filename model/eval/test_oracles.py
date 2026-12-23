@@ -46,7 +46,7 @@ def script(path, maia_other_for=(), **extra):
     return path
 
 
-@unittest.skipUnless(BINARY, "needs the knightlm binary (cargo build)")
+@unittest.skipUnless(BINARY, "needs the knightlm binary (uv sync)")
 class FakeUciOracleTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())

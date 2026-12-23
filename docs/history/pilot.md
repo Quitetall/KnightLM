@@ -10,7 +10,7 @@ with CUDA and bfloat16 support. The pilot uses the pinned snapshot in
 Use a new directory for each output.
 
 ```sh
-timeout 300 cargo build --locked --release -p knightlm-cli
+uv sync   # the knightlm binaries come from the knightlm-tools wheel
 timeout 300 uv pip install --python "$PYTHON" -r model/train/requirements.txt
 timeout 300 hf download HuggingFaceTB/SmolVLM-500M-Instruct \
   config.json generation_config.json processor_config.json preprocessor_config.json \
@@ -59,7 +59,7 @@ reasoning is derived from the played move, so it explains the move after the fac
 evidence of the model's own analysis. The materializer renders such rows with
 `model/corpus/render.py`: prompt `model.prompt.play_text(packet)`, completion
 `format_play_completion(reasoning, move)`. Re-derive every reasoning from a built corpus with
-`python3 -m model.corpus.pipeline audit CORPUS --knightlm target/release/knightlm`.
+`python3 -m model.corpus.pipeline audit CORPUS --knightlm .venv/bin/knightlm`.
 The served and evaluated path for an adapter trained on it is play mode with a tool-call
 parser (`POST /v1/play`, `model.eval.run --prompt-kind play`), not the move prompt:
 see "Play mode" in [serving](../serving.md) and [strength baseline](../strength-baseline.md).

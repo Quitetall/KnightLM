@@ -5,7 +5,7 @@ engine's best line and (optionally) a tempting move followed by the engine's ref
 the engine's verdicts. Output is a short explanation. Nothing here judges a move: which move is
 best and how bad the tempting one is come from Stockfish; what each move does comes from the
 rules facts. Every sentence is written in a form `model.eval.explain` can check, so the writer's
-own text is held to the same claim checker as a model's (stage 1 of docs/model/one-model.md).
+own text is held to the same claim checker as a model's (stage 1 of docs/one-model.md).
 """
 
 VALUES = {"pawn": 1, "knight": 3, "bishop": 3, "rook": 5, "queen": 9, "king": 0}

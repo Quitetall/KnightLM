@@ -18,7 +18,7 @@ def user_chat(packet):
     return [{"role": "user", "content": [{"type": "text", "text": user_text(packet)}]}]
 
 
-# --- Modes and tools (docs/model/modes-and-tools.md) -------------------------
+# --- Modes and tools (docs/modes-and-tools.md) -------------------------
 # Additive: user_text and user_chat above are the move prompt that corpora,
 # evaluations and the served model were built on, and stay byte-identical.
 # The tool schemas are defined once, in Rust (crates/ai/src/tools.rs), and read
@@ -36,7 +36,7 @@ MAX_RECENT_MESSAGES = 6
 MAX_MESSAGE_CHARS = 800
 
 PLAY_INSTRUCTION = "You are playing chess in competition mode. Reply with exactly one tool call: call submit_move with a short reasoning field first, then a legal UCI move. Use only the tools listed.\n"
-# `play-reads` (reasoning v2 variant b, docs/model/reasoning-v2.md): the same prompt except that the read tools may be
+# `play-reads` (reasoning v2 variant b, docs/reasoning-v2.md): the same prompt except that the read tools may be
 # called before submit_move, so the "exactly one tool call" wording is replaced for that kind only.
 PLAY_READS_INSTRUCTION = "You are playing chess in competition mode. You may first call read tools to check facts, one tool call per turn, each answered by a tool result; then finish with a tool call to submit_move with a short reasoning field first, then a legal UCI move. Use only the tools listed.\n"
 COACH_INSTRUCTION = "You are a chess coach playing a game. Your first line must be `Provisional: <legal UCI move>`. You may think aloud and later write another `Provisional: <legal UCI move>` line to change it; the last legal one is your move when you stop. Then reply to the user. Use only the tools listed.\n"
@@ -116,7 +116,7 @@ def mode_chat(text):
 
 # --- Combined prefix for a long chat -------------------------------------------
 # Both schemas in one fixed prefix; each call is still checked against the schema
-# of the mode named on the `Mode:` line (docs/model/modes-and-tools.md section 3).
+# of the mode named on the `Mode:` line (docs/modes-and-tools.md section 3).
 
 
 def _blob(mode, schemas):
@@ -270,7 +270,7 @@ def roll_chat(summary, messages):
 
 # --- Play prompt with Chess Graph Text (arms T0 / T2) ---------------------------------
 # `play` is the FEN packet prompt above (arm T0, the control). `play-cgt` and `play-cgt-full`
-# are the same prompt with the position rendered as cgt/1 text (docs/model/graph-text.md)
+# are the same prompt with the position rendered as cgt/1 text (docs/graph-text.md)
 # instead of the packet JSON: same instruction, same play schema, same completion format, and the
 # position last. The text comes from the Rust compiler (`knightlm cgt`), never from Python.
 
@@ -281,8 +281,8 @@ import subprocess
 # (model/tokenizer/arms.py). They need the extended tokenizer (model/tokenizer/hf.py); the completion
 # is the same host-text play call, so parse_play_completion reads their replies unchanged.
 CTOK_KINDS = ("play-t1", "play-t3", "play-t3-full")
-# `play-head` is the move-head arm (docs/model/move-head.md); `play-enc` and `play-enc-cgt` are the board
-# encoder arms T4 and T5 (docs/model/board-encoder.md). All three are additive: every older kind keeps its bytes.
+# `play-head` is the move-head arm (docs/move-head.md); `play-enc` and `play-enc-cgt` are the board
+# encoder arms T4 and T5 (docs/board-encoder.md). All three are additive: every older kind keeps its bytes.
 HEAD_KINDS = ("play-head",)
 ENC_KINDS = ("play-enc", "play-enc-cgt")
 # `play-reads` is reasoning v2 variant b: read calls and their results before submit_move. It is a training and
@@ -374,7 +374,7 @@ def play_prompt(kind, packet, schemas=None, binary=None, head_move=None, n_board
     return prefix("play", schemas) + CGT_LABEL + cgt_text(packet, CGT_VARIANT[kind], binary)
 
 
-# --- S0 rules-QA prompt (docs/model/s0 corpus: model/corpus/s0.py) -----------------------
+# --- S0 rules-QA prompt (docs/s0 corpus: model/corpus/s0.py) -----------------------
 # A question about the position, appended after it. The completion is the play call whose
 # `reasoning` field is the answer.
 

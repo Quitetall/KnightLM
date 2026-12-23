@@ -1,25 +1,18 @@
-"""Where the `knightlm` binaries and the contract schemas come from.
-
-In this repository they come from the checkout: the Rust build under target/ and
-crates/contract/schemas. Without a checkout build they come from the pinned
-`knightlm-tools` wheel (crates/cli/pyproject.toml), which carries the same
-binaries and schemas. KNIGHTLM_BIN overrides the binary in both cases.
+"""Where the `knightlm` binaries, the contract schemas and the rules provenance come from:
+the pinned `knightlm-tools` wheel (pyproject.toml), built in RustyBrickChess from the Rust rules
+code. KNIGHTLM_BIN overrides the binary, for example with a local Rust build.
 """
 
 import os
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parent.parent
-CHECKOUT_SCHEMAS = REPO / "crates" / "contract" / "schemas"
-
 
 def find_knightlm(explicit=None, name="knightlm"):
-    """The binary: explicit path, KNIGHTLM_BIN (for `knightlm` only), target/release, target/debug,
-    then the knightlm-tools wheel. None when there is none."""
+    """The binary: explicit path, KNIGHTLM_BIN (for `knightlm` only), then the knightlm-tools wheel.
+    None when there is none."""
     candidates = [explicit]
     if name == "knightlm":
         candidates.append(os.environ.get("KNIGHTLM_BIN"))
-    candidates += [REPO / "target/release" / name, REPO / "target/debug" / name]
     for candidate in candidates:
         if candidate and Path(candidate).is_file():
             return Path(candidate).resolve()
@@ -38,40 +31,29 @@ def knightlm_binary(explicit=None, name="knightlm"):
     found = find_knightlm(explicit, name)
     if found is None:
         raise FileNotFoundError(
-            f"{name} binary not found: install the knightlm-tools wheel, build it "
-            "(cargo build --release -p knightlm-cli), or set KNIGHTLM_BIN"
+            f"{name} binary not found: run `uv sync` (the knightlm-tools wheel) or set KNIGHTLM_BIN"
         )
     return found
 
 
-def schemas_dir():
-    """The contract schemas: the checkout's crates/contract/schemas, else the knightlm-tools wheel's."""
-    if CHECKOUT_SCHEMAS.is_dir():
-        return CHECKOUT_SCHEMAS
+def _wheel():
     try:
         import knightlm_tools
     except ImportError as error:
-        raise FileNotFoundError("contract schemas not found: install the knightlm-tools wheel") from error
-    return knightlm_tools.schemas_dir()
+        raise FileNotFoundError("the knightlm-tools wheel is not installed: run `uv sync`") from error
+    return knightlm_tools
 
 
-def has_rules_checkout():
-    """Whether this is the Rust checkout (crates/core is here), so rules come from git, not the wheel."""
-    return (REPO / "crates" / "core").is_dir()
+def schemas_dir():
+    """The contract schemas (RustyBrickChess crates/contract/schemas at the wheel's commit)."""
+    return _wheel().schemas_dir()
 
 
 def wheel_rules():
-    """The rules provenance recorded in the knightlm-tools wheel."""
-    import knightlm_tools
-
-    return knightlm_tools.rules_revision()
+    """{"commit", "core_tree", "notation_tree", "dirty", "shakmaty"}: the rules the wheel was built from."""
+    return _wheel().rules_revision()
 
 
 def shakmaty_version():
-    """The shakmaty version the binary is built with: Cargo.lock in a checkout, else the wheel."""
-    lock = REPO / "Cargo.lock"
-    if lock.is_file():
-        import re
-
-        return re.search(r'name = "shakmaty"\nversion = "([^"]+)"', lock.read_text()).group(1)
+    """The shakmaty version the binary is built with."""
     return wheel_rules()["shakmaty"]

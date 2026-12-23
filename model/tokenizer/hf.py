@@ -3,7 +3,7 @@
 `extend_tokenizer` appends the whole vocabulary after the host's last id, so the
 ctok id `i` is host id `base + i` with `base = len(tokenizer)` before the call.
 `init_new_rows` fills the new rows of an embedding matrix (and, for an untied
-model, of lm_head) from the host's own rows; see docs/model/tokenizer.md.
+model, of lm_head) from the host's own rows; see docs/tokenizer.md.
 Needs `transformers` (and `torch` for init_new_rows); nothing else imports it.
 """
 

@@ -33,4 +33,4 @@ gpu = true
 env = { KNIGHTLM_BASE_DIR = "$(dirname $BASE)/smolvlm-500m-ctok1" }
 
 [results]
-summary = "Dropped before training: board tokens return as ctok/2 in the one-model arms, where the model also learns to play (docs/model/one-model.md)"
+summary = "Dropped before training: board tokens return as ctok/2 in the one-model arms, where the model also learns to play (docs/one-model.md)"

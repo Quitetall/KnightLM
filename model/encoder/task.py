@@ -1,5 +1,5 @@
 """Task training of the board-encoder arms (T4 `play-enc`, T5 `play-enc-cgt`): the LoRA adapter and the projector
-trained together, the encoder frozen. Prepared, not run on a GPU: docs/model/training-gate.md has the commands.
+trained together, the encoder frozen. Prepared, not run on a GPU: docs/training-gate.md has the commands.
 
     python3 -m model.encoder.task --corpus CORPUS --kind play-enc --encoder ENC --run NAME            # CPU preflight
     python3 -m model.encoder.task --corpus CORPUS --kind play-enc --encoder ENC --run NAME --gpu      # then trains

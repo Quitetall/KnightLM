@@ -59,9 +59,9 @@ Once, from the repository, and the shorthand the blocks below use:
 
 ```bash
 cd /mnt/4tb/KnightLM                                   # main, after this page is merged
-oneoff cargo build --release -p knightlm-cli           # labels, cgt text and corpus audits need the compiler
+uv sync   # the knightlm binaries come from the knightlm-tools wheel
 (cd apps/blut-knightlm && oneoff cargo build --release)
-export KNIGHTLM_BIN=$PWD/target/release/knightlm
+export KNIGHTLM_BIN=$PWD/.venv/bin/knightlm
 export BLUT_HF_VENV_IMAGE_TEXT=/mnt/4tb/venvs/blut-hf-image-text
 PY=$BLUT_HF_VENV_IMAGE_TEXT/bin/python
 C=/mnt/4tb/artifacts/KnightLM/expire/corpus; R=/mnt/4tb/artifacts/KnightLM/expire/runs; K=/mnt/4tb/artifacts/KnightLM/keep
@@ -107,7 +107,7 @@ The other inputs are built in their own blocks: reasoning v2 (`model.corpus.reas
 ## The recipe (`model.train.run`)
 
 The S0 arms, Run 1 and v2a train through the BLUT recipe `knightlm_lora` in `apps/blut-knightlm` (see
-[its README](../../apps/blut-knightlm/README.md)): it streams the sharded corpus, checkpoints and resumes, evaluates and registers
+[its README](../apps/blut-knightlm/README.md)): it streams the sharded corpus, checkpoints and resumes, evaluates and registers
 the adapter. `python -m model.train.run` is its entry point: without `--gpu` it is the CPU preflight and launches nothing.
 `model/train/harness.py` is the reference trainer (one epoch, whole corpus in memory, no checkpoints): the recipe's tokenisation
 is checked token for token against its `encode`, and both take their prompt text from `model.prompt`, the text the model is
@@ -231,7 +231,7 @@ Eval dirs land in `$K/eval-<label>-<stamp>` (`--out-root` puts exploratory runs 
 
 ## Per-arm blocks
 
-Each block is also an arm spec in [`arms/`](../../arms/README.md): `just arm show <arm>` prints its commands from the spec
+Each block is also an arm spec in [`arms/`](../arms/README.md): `just arm show <arm>` prints its commands from the spec
 (`main` is Run 1 short; `s0-t0`, `s0-t2`, `s0-t2-full`, `s0-t1`, `s0-t3`, `s0-t3-full`, `s1-head`, `p0-encoder`, `t4-encoder`,
 `t5-encoder-cgt`, `r2a`, `r2b`).
 
@@ -373,7 +373,7 @@ cat $R/encoder-p0-a/axis.json      # the gate (stop rule, step 3)
 
 400,000 positions x 20 epochs, about 20-40 min (U; about 20 of them single-process plane building), under 4 GB GPU, a few hundred MB of
 disk. Writes `<out>/encoder/` (`encoder.pt`, `config.json`, `heads.pt`, `manifest.json`: plane fingerprint, corpus and compiler hashes) and
-`axis.json`. Scored by `axis.json` (per head, no composite), not by `model.eval`. Spec: `docs/model/board-encoder.md`.
+`axis.json`. Scored by `axis.json` (per head, no composite), not by `model.eval`. Spec: `docs/board-encoder.md`.
 
 ### A7 Projector alignment (P1, optional before T4/T5)
 
@@ -435,7 +435,7 @@ python -m model.eval.compare $RUN1 $K/eval-r2a-<stamp>
 
 20,000 train and 1,000 holdout rows, zero failed claims. Tokens (M, first 5,000 rows) 1071.7 (p95 1249, max 1686) against Run 1's 1089.0;
 0.42 h plus about 5 min of evaluation (U). Preflight (corpus audit, prompt parity, tokenisation) passes without `--gpu`. Read the claim failure
-rate and claims per explanation. Spec: `docs/model/reasoning-v2.md`.
+rate and claims per explanation. Spec: `docs/reasoning-v2.md`.
 
 ### A10 Reasoning v2b (read-tool quoting, loss on the calls only)
 

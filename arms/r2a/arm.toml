@@ -9,4 +9,4 @@ hypothesis = "Short reasoning built only from compiler facts (reasoning v2a, zer
 corpus = "reasoning-v2-pilot-2026-11-a"
 
 [results]
-summary = "Dropped before training: explanations start from the code-written coach (docs/model/one-model.md)"
+summary = "Dropped before training: explanations start from the code-written coach (docs/one-model.md)"

@@ -1,6 +1,6 @@
 """Coach mode (chat on), torch-free: the `Provisional:` commit rule, coach tool calls and the chat turn.
 
-The contract is docs/model/modes-and-tools.md section 3. The model plays first, then replies:
+The contract is docs/modes-and-tools.md section 3. The model plays first, then replies:
 it writes `Provisional: <uci>` lines, the last legal one is the move, and if none is legal the
 constrained path chooses (a fallback, labelled, with no reply shown). The tracker here mirrors
 `ProvisionalTracker` in crates/ai/src/model_turn.rs; crates/contract/schemas/provisional_cases.json

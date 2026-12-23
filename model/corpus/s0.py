@@ -6,7 +6,7 @@ derived from compiler output: the cgt-full text (`knightlm cgt`, which refuses t
 parse back), the packet's legal-move list and `knightlm corpus-facts`. No engine, no model.
 
 Question types: side_to_move, piece_on_square, attackers_of, defenders_of, legal_moves_of,
-in_check, captures, material. "Attack" and "defend" are the cgt/1 edges (docs/model/graph-text.md):
+in_check, captures, material. "Attack" and "defend" are the cgt/1 edges (docs/graph-text.md):
 geometric, pins ignored. The prompt is the play prompt of the arm (`play` = T0 FEN packet,
 `play-cgt` = T2 cgt-lite, `play-cgt-full` = T2-full, which prints the atk/def edges; `play-t1`, `play-t3`,
 `play-t3-full` = the same positions as ctok/1 token strings, model/tokenizer/arms.py) plus one question line (model/prompt.py `qa_prompt`);
@@ -100,13 +100,14 @@ def _git(repo, *args):
 
 
 def rules_revision(repo=None):
-    """What the compiler's rules are: git tree ids of the rules-layer crates at HEAD, plus whether
-    those crates have uncommitted changes. Unrelated commits do not change the tree ids."""
-    if repo is None and not tools.has_rules_checkout():
-        # No Rust checkout: the knightlm-tools wheel records the same trees for the commit it was built from.
+    """What the compiler's rules are: git tree ids of the rules-layer crates (RULES_CRATES in the
+    RustyBrickChess repository), plus whether they had uncommitted changes. Unrelated commits do not
+    change the tree ids. By default they come from the knightlm-tools wheel, which records them for the
+    commit it was built from; `repo` reads them from a RustyBrickChess checkout instead."""
+    if repo is None:
         rules = tools.wheel_rules()
         return {key: rules[key] for key in ("commit", "core_tree", "notation_tree", "dirty")}
-    repo = Path(repo or prompt_module._REPO)
+    repo = Path(repo)
     found = {"commit": _git(repo, "rev-parse", "HEAD")}
     for crate in RULES_CRATES:
         found[crate.split("/")[1] + "_tree"] = _git(repo, "rev-parse", f"HEAD:{crate}")

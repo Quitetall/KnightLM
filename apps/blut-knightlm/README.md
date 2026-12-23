@@ -52,7 +52,7 @@ to resume a killed run from its last checkpoint.
   with; `play-reads` is not scored, because the serving predictor cannot answer it.
 * `min_vram_mib` is the free memory a GPU must have before the engine starts
   training: 12 GiB for the head (an estimate) and 21 GiB for the board (the
-  [training gate](../../docs/model/training-gate.md)'s figure at batch 4).
+  [training gate](../../docs/training-gate.md)'s figure at batch 4).
 * The trainer imports its code from a hashed directory. Compiling either recipe, a
   `plan inspect` or a dry run included, copies `model/`, the tool schemas,
   `knightlm_blut` and the pinned `blut_core` into `<run>/code/<hash>` (about 2.5 MB).
@@ -69,7 +69,7 @@ Neither registers its result; `knightlm_lora` does.
 
 ## Use
 
-Use `python3 -m model.train.run` (see the [training gate](../../docs/model/training-gate.md), The recipe): it does the CPU
+Use `python3 -m model.train.run` (see the [training gate](../../docs/training-gate.md), The recipe): it does the CPU
 preflight and launches this recipe only with `--gpu`. Directly:
 
 ```sh

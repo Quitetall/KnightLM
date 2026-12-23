@@ -85,7 +85,7 @@ class FirstLegal(Fake):
 
 
 class WorkedExample(Fake):
-    """The scripted predictor behind docs/model/strength-baseline.md's worked example.
+    """The scripted predictor behind docs/strength-baseline.md's worked example.
 
     raw:         0 matches the human move, 1 legal but different, 2 illegal, 3 garbled prose,
                  4 timeout, 5 crash.

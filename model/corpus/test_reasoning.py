@@ -76,7 +76,7 @@ def walk(games=120, plies=70, seed=20261120):
     return seen
 
 
-@unittest.skipUnless(BINARY, "knightlm binary not built (cargo build -p knightlm-cli)")
+@unittest.skipUnless(BINARY, "knightlm binary not built (uv sync installs the knightlm-tools wheel)")
 class ScorecardOverGeneratedReasoning(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

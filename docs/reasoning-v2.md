@@ -27,7 +27,7 @@ Only these, in this order, deterministic text with no variation by hash:
 4. the chosen move: UCI, piece and squares, capture, castling, en passant, promotion, check.
 
 No count of legal moves, no ranking, no plan, no "good" or "best". "Attack" and "defend" are the geometric
-`attackers_of` / `defenders_of` edges (pins ignored), as in docs/model/graph-text.md.
+`attackers_of` / `defenders_of` edges (pins ignored), as in docs/graph-text.md.
 
 ## Two variants
 

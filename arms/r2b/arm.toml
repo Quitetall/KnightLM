@@ -27,4 +27,4 @@ hp = true
 gpu = true
 
 [results]
-summary = "Dropped before training, with r2a (docs/model/one-model.md)"
+summary = "Dropped before training, with r2a (docs/one-model.md)"

@@ -394,7 +394,7 @@ def check_fast_kernels(profile, venv):
         return check(
             "missing",
             missing=missing,
-            reason=f"{', '.join(missing)} not in {where}; install them as docs/model/training-gate.md says",
+            reason=f"{', '.join(missing)} not in {where}; install them as docs/training-gate.md says",
         )
     return check("ok", packages=need)
 

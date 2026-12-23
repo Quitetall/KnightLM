@@ -30,7 +30,7 @@ were seen but could not be checked, each with its reason. A mechanical check is
 not an understanding check: an explanation can make zero checkable claims, and
 the scorecard reports that count too.
 
-Scope caveats (also in docs/model/strength-baseline.md): moves are checked
+Scope caveats (also in docs/strength-baseline.md): moves are checked
 against the side to move in the given position, so a sentence about a reply or a
 hypothetical line ("then Black plays ...", "if ...", "after ...") is counted as
 unchecked, never as true or false. Mate (`#`) is checked as check only.

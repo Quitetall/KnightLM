@@ -2,7 +2,7 @@
 
 The BLUT recipe (`model.train.run`) is checked against this module's `encode`, token for token, and
 the server builds its prompts with the same code. It was the trainer of the Lichess pilot
-(docs/model/history/pilot.md). Its loop body (batches, tensors, holdout loss, the step) is
+(docs/history/pilot.md). Its loop body (batches, tensors, holdout loss, the step) is
 `model.blut_train.lm`.
 """
 

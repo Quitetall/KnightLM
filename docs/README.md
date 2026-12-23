@@ -1,8 +1,7 @@
 # KnightLM: the map
 
-KnightLM is the ML path of this repository: corpus, tokenizer, training, evaluation and
-serving of [one language model that plays chess and talks about it](one-model.md). RBC, the chess app, is a separate product that meets it at one
-contract. If you only want the app, you do not need this folder.
+KnightLM is corpus, tokenizer, training, evaluation and serving of [one language model that plays chess and
+talks about it](one-model.md). RustyBrickChess, the chess app, is a separate repository that meets it at one contract.
 
 **This page is the one index of the model path.** Every model package and every command-line entry
 point is listed below with the page that documents it; other READMEs point here instead of repeating
@@ -17,12 +16,10 @@ its own `Status:` line; trust that line over the title.
 
 | To | Read |
 | --- | --- |
-| Set up a machine, run the CPU checks, use the fake model server | [Contributing guide](../../CONTRIBUTING.md) |
-| See every experiment, propose a new one (`just arm new`) | [Arms](../../arms/README.md): `arms/main` is the best recipe, each other arm a diff against it |
+| Set up a machine, run the checks, use the fake model server | [README](../README.md) |
+| See every experiment, propose a new one (`just arm new`) | [Arms](../arms/README.md): `arms/main` is the best recipe, each other arm a diff against it |
 | Build the corpora, then preflight, launch, resume and score any training arm | [Training gate](training-gate.md) |
 | Serve a real checkpoint, talk to it over UCI, connect it to RBC | [Serving](serving.md) |
-| Publish a checkpoint so the app can download it | [Models in the app](../app/models.md) |
-| Run the model checks by hand | [CPU checks](cpu-checks.md) |
 
 ## Reading order for a newcomer
 
@@ -41,8 +38,9 @@ its own `Status:` line; trust that line over the title.
 
 ## The code, step by step
 
-Chess truth comes only from the Rust rules core (`crates/core`, `crates/notation`) through the
-`knightlm` binary (`crates/cli`); no Python module computes a legal move, an attack or a check.
+Chess truth comes only from the Rust rules core in RustyBrickChess (its crates/core and crates/notation),
+through the `knightlm` binary of the pinned `knightlm-tools` wheel (`model/tools.py` finds it); no Python
+module computes a legal move, an attack or a check.
 "Gate A1" means block A1 of the [training gate](training-gate.md).
 
 ### 1. Data: games to audited corpora (`model/corpus/`)
@@ -64,7 +62,7 @@ Chess truth comes only from the Rust rules core (`crates/core`, `crates/notation
 ### 2. Prompt and configuration
 
 `model/prompt.py` renders every prompt for training, evaluation and serving; its goldens live in
-`crates/contract/` and Rust reproduces them byte for byte ([the seam](seam.md),
+RustyBrickChess's crates/contract (shipped in the `knightlm-tools` wheel) and Rust reproduces them byte for byte ([the seam](seam.md),
 [modes and tools](modes-and-tools.md)). `model/configs/` holds the pinned base-model profile
 (`models/smolvlm-500m.json`) and `experiment.json`.
 
@@ -96,7 +94,7 @@ belong to arms that will not run.
 | `model.tests.crash_resume` | GPU check: kill the recipe mid-run, resume, compare | gate, The recipe |
 
 The GPU work of `model.train.run` happens in the BLUT recipe `knightlm_lora`
-([`apps/blut-knightlm/`](../../apps/blut-knightlm/README.md)). `model/train/` also holds the pinned
+([`apps/blut-knightlm/`](../apps/blut-knightlm/README.md)). `model/train/` also holds the pinned
 bases (`bases.py`), the CPU preflight (`preflight.py`), resume state (`resume.py`) and loss masks
 (`segments.py`). `model/tests/` holds shared fixtures and cross-module tests. `model/blut_train/` holds the bodies of
 the training loops as functions BLUT's generic trainer can call; `model.blut_train.test_golden` pins what the move-head
@@ -123,12 +121,11 @@ client in Python, used to score a move after it is chosen.
 | Entry point | What it does | Documented in |
 | --- | --- | --- |
 | `model.serve.server` | the real server: base + adapter; `/v1/chat/completions`, `/v1/play`, `/v1/move` | [serving](serving.md), [the seam](seam.md) |
-| `model.serve.fake_server` | the same app over a first-legal-move predictor (no torch) | [contributing guide](../../CONTRIBUTING.md) |
+| `model.serve.fake_server` | the same app over a first-legal-move predictor (no torch) | [contributing guide](../README.md) |
 | `model.serve.make_provisional` | a no-op adapter, proven equal to the base | [serving](serving.md) |
 | `model.serve.probe_holdout` | raw and constrained behaviour of a checkpoint on holdout positions | [serving](serving.md) |
 
-`scripts/check_checkpoint.py` and `scripts/publish_checkpoint.py` check a checkpoint against the
-wire contract and publish it ([models in the app](../app/models.md)).
+`scripts/check_checkpoint.py` checks a checkpoint against the wire contract.
 
 ## Reference and history
 

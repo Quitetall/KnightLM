@@ -7,7 +7,7 @@ only what the compiler states and an independent oracle can re-check:
   side to move (and check), material, 0-3 facts about attackers, defenders and hanging pieces of the
   position, and the chosen move (its piece, squares, capture, check). No count, ranking, plan or
   judgement; the text never says a move is good. "Attack" and "defend" are the geometric edges of
-  docs/model/graph-text.md (pins ignored), the same as the `attackers_of` / `defenders_of` read tools.
+  docs/graph-text.md (pins ignored), the same as the `attackers_of` / `defenders_of` read tools.
 
 Two variants share the facts and the move sentence:
 

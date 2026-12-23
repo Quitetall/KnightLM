@@ -80,7 +80,7 @@ def expand(text, variables):
         return variables[key]
 
     previous = None
-    while previous != text:  # $KNIGHTLM_BIN is "$PWD/..."
+    while previous != text:  # a value may name another variable
         previous, text = text, VAR.sub(sub, text)
     return text
 
@@ -88,7 +88,6 @@ def expand(text, variables):
 def variables(worktree, checkout):
     out = dict(arm.SHELL_VARS)
     out["PWD"] = str(worktree)
-    out["KNIGHTLM_BIN"] = str(Path(checkout) / "target/release/knightlm")
     return out
 
 

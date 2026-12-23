@@ -1,5 +1,5 @@
 # Secret-scan policy, enforced by the `secret-scan` job in
-# .github/workflows/ci.yml and locally by `make check-secrets`.
+# .github/workflows/ci.yml.
 title = "KnightLM secret scan"
 
 [extend]

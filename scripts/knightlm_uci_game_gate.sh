@@ -6,7 +6,7 @@
 #
 #   scripts/knightlm_uci_game_gate.sh [games] [max_plies]
 #
-# Env: KNIGHTLM_BIN_DIR (default target/debug; needs knightlm-uci and knightlm-match),
+# Env: KNIGHTLM_BIN_DIR (default .venv/bin, from the knightlm-tools wheel; needs knightlm-uci and knightlm-match),
 #      STOCKFISH_PATH (default: stockfish on PATH), PYTHON (default python3; needs
 #      fastapi, uvicorn, httpx), GATE_DEPTH (Stockfish search depth, default 1: the
 #      shallowest limit the driver offers; it has no node limit), GATE_FAKE_ARGS
@@ -15,7 +15,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GAMES="${1:-2}"
 PLIES="${2:-60}"
-BIN="${KNIGHTLM_BIN_DIR:-$ROOT/target/debug}"
+BIN="${KNIGHTLM_BIN_DIR:-$ROOT/.venv/bin}"
 SF="${STOCKFISH_PATH:-$(command -v stockfish || true)}"
 PY="${PYTHON:-python3}"
 DEPTH="${GATE_DEPTH:-1}"

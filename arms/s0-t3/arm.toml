@@ -12,4 +12,4 @@ corpus = "s0-rules-qa-pilot-2026-11b-t3"
 kind = "play-t3"
 
 [results]
-summary = "Dropped before training, with s0-t1 (docs/model/one-model.md)"
+summary = "Dropped before training, with s0-t1 (docs/one-model.md)"

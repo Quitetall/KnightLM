@@ -26,7 +26,7 @@ def pipeline(*args):
     )
 
 
-@unittest.skipUnless(BINARY, "knightlm binary not built (cargo build -p knightlm-cli)")
+@unittest.skipUnless(BINARY, "knightlm binary not built (uv sync installs the knightlm-tools wheel)")
 @unittest.skipUnless(shutil.which("zstd"), "zstd not installed")
 class SampleCorpusTests(unittest.TestCase):
     def setUp(self):
