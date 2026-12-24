@@ -38,7 +38,8 @@ Shards are `DIR/{split}-{phase}-{NNNNN}.jsonl.zst`, in input order, `--shard-row
 
 Skipped positions are counted by reason in the manifest: `malformed_json`, `malformed_fen`, `impossible_position` (material
 no game can reach, which the Lichess analysis board allows and the rules code refuses: a pawn on the first or last
-rank, more than 8 pawns or 16 pieces a side, or more promoted pieces than missing pawns), `no_evals`, `low_depth`
+rank, more than 8 pawns or 16 pieces a side, or more promoted pieces than missing pawns, where two bishops on the
+same square colour count one as promoted), `no_evals`, `low_depth`
 (best eval below `--min-depth`, default 20), `empty_pvs`, `empty_line`, `no_score` (neither `cp` nor a non-zero `mate`).
 
 ## Split
