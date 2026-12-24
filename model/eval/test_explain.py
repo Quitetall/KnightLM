@@ -99,6 +99,23 @@ class CoachFormTests(unittest.TestCase):
         got, failed = check("Bxf7+ looks tempting: it takes the black knight on f7.", fen)
         self.assertEqual(got["capture_target"], [1, 1])
 
+    def test_a_long_after_without_a_comma_is_quick(self):
+        """A run of numbered moves with no comma must not backtrack exponentially."""
+        import time
+
+        from model.eval.explain import RE_AFTER
+
+        text = "after " + " ".join(f"{i}.e4 e5" for i in range(1, 40)) + " and so on"
+        start = time.monotonic()
+        RE_AFTER.match(text)
+        self.assertLess(time.monotonic() - start, 0.5)
+
+    def test_after_reads_numbered_moves(self):
+        fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+        text = "+0.3 e4 e5 Nf3 Nc6. After 1.e4 e5 2.Nf3, the knight on f3 attacks the pawn on e5."
+        result = check_explanation(fen, Board(fen).legal_moves(), text)
+        self.assertEqual(result["claim_types"]["attack"], {"checkable": 1, "failed": 0})
+
     def test_and_attacks_is_said_of_the_moved_piece(self):
         got, failed = check("Nf6 is best: it develops the knight and attacks the pawn on e4.")
         self.assertEqual((got["attack"], failed), ([1, 0], []))

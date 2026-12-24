@@ -182,7 +182,9 @@ RE_LOOSE_HEAD = re.compile(
     re.I,
 )  # "the white pawn on e4 and the " before "knight on d4 are hanging"
 RE_LINE = re.compile(r"^\s*(?:(?:the|best|main|engine|its|a|one)\s+)*(?:line|continuation)\s*:\s*(.+?)\s*\.?\s*$", re.I)
-RE_AFTER = re.compile(r"^\s*after\s+((?:\d+\.+\s*)?[^\s,]+(?:\s+(?:\d+\.+\s*)?[^\s,]+)*?)\s*,\s*", re.I)
+# Each token is one run of non-space text, so a long line with no comma fails in linear time.
+RE_AFTER = re.compile(r"^\s*after\s+([^\s,]+(?:\s+[^\s,]+){0,15}?)\s*,\s*", re.I)
+RE_MOVE_NUMBER_ONLY = re.compile(r"^\d+\.*$")
 RE_THEN = re.compile(r",?\s+(?:and|but)\s+(?=after\s)", re.I)  # "h3 is best: ..., and after Bh5 Nc3, ..."
 RE_LINE_END = re.compile(r"^\s*at\s+the\s+end\s+of\s+(?:the|that|this|its)\s+line\s*,\s*", re.I)
 # An engine panel row, as the coach writes it: a score (pawns, + for White, or #N for mate), then a line.
@@ -1003,7 +1005,8 @@ def check_explanation(fen, legal_moves, text, move=None):
             current = stated
             continue
         if m := RE_AFTER.match(sentence):
-            found = after_moves(lines, current, [bare(t) for t in m.group(1).split() if bare(t)])
+            sans = [bare(t) for t in m.group(1).split() if not RE_MOVE_NUMBER_ONLY.match(t)]
+            found = after_moves(lines, current, [s for s in sans if s])
             if found is not None:
                 current = found[0]
                 check_on(found[1], sentence[m.end() :], result, f"after {m.group(1)}", root=board)
