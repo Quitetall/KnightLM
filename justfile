@@ -77,7 +77,7 @@ check:
     {{ py }} scripts/run_py_tests.py \
         model.corpus.test_pipeline model.corpus.test_sample model.corpus.test_v3 model.corpus.test_reasoning model.corpus.test_reasoning2 model.corpus.test_s0 \
         model.tests.test_materialize model.tests.test_train_run model.tests.test_pipeline model.tests.test_prompt \
-        model.eval.test_eval model.eval.test_oracles model.eval.test_explain model.eval.test_playmode model.eval.test_s0 \
+        model.eval.test_eval model.eval.test_oracles model.eval.test_explain model.eval.test_playmode model.eval.test_s0 model.eval.test_positions \
         model.serve.test_play model.serve.test_chat model.encoder.test_encoder model.encoder.test_writers \
         model.tokenizer.test_tokenizer model.tokenizer.test_hf model.tokenizer.test_arms model.tokenizer.test_ctok2 model.train.test_ctok model.train.test_positions \
         model.policy_head.test_policy_head model.policy_head.test_joint model.eval.test_move_head model.serve.test_coach \
@@ -102,6 +102,6 @@ check-torch forbid="torch|transformers|peft|Pillow|numpy|fastapi|httpx|openai|no
         model.policy_head.test_policy_head model.eval.test_move_head model.serve.test_uci_gate \
         model.serve.test_serve model.serve.test_play model.serve.test_chat model.serve.test_coach model.serve.test_head \
         model.policy_head.test_joint model.encoder.test_task model.encoder.test_writers model.train.test_masked \
-        model.corpus.test_sample model.blut_train.test_golden model.blut_train.test_parity \
+        model.eval.test_positions model.corpus.test_sample model.blut_train.test_golden model.blut_train.test_parity \
         model.blut_train.test_task_parity
     {{ py }} scripts/check_checkpoint.py --fake --require-chat --python {{ py }}

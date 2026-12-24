@@ -1,0 +1,253 @@
+"""The stage 4 scorecard (model/eval/positions.py) with a fake model: no torch, no engine."""
+
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from model.eval import positions as card
+from model.eval.explain import Board
+from model.tokenizer import ctok2
+
+START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -"
+ENDGAME = "8/5k2/8/3K4/8/8/5P2/8 w - -"
+TWO_MATES = "6k1/5ppp/8/8/8/8/1R6/R5K1 w - -"  # Ra8# and Rb8#
+PUZZLE = {  # Lichess puzzle 00008, as the stage 2 converter writes it
+    "id": "00008",
+    "fen": "r6k/pp2r2p/4Rp1Q/3p4/8/1N1P2b1/PqP3PP/7K w - -",
+    "phase": "middlegame",
+    "rating": 1866,
+    "move": "e6e7",
+    "solution": ["e6e7", "b2b1", "b3c1", "b1c1", "h6c1"],
+}
+
+
+class Fake:
+    """A model that plays `moves[fen]` and says `wc[fen]`; after a win chance other than `trust`, it plays `doubt`."""
+
+    def __init__(self, moves, wc=None, top=None, trust=None, doubt=None):
+        self.moves, self.wc, self.top = moves, wc or {}, top or {}
+        self.trust, self.doubt = trust or {}, doubt or {}
+        self.calls = []
+
+    def __call__(self, fens, feds):
+        self.calls.append(len(fens))
+        out = []
+        for fen, fed in zip(fens, feds, strict=True):
+            scores = [0.0] * ctok2.SIZE
+            if not fed:  # the first target
+                scores[ctok2.wc_token(self.wc.get(fen, 0.5))] = 1.0
+            move = self.moves[fen]
+            if fen in self.trust and fed and fed[-1] != ctok2.wc_token(self.trust[fen]):
+                move = self.doubt[fen]
+            scores[ctok2.move_token(move)] = 2.0
+            top = self.top.get(fen, ctok2.move_token(move))
+            out.append((top, scores))
+        return out
+
+
+def row(fen, move, wc=0.5, phase="opening"):
+    return {"fen": fen, "move": move, "wc": wc, "phase": phase}
+
+
+class Decode(unittest.TestCase):
+    def test_each_target_follows_the_models_own_earlier_answer(self):
+        # It plays the best move only when told the true win chance; it says a wrong one, so the move must be wrong.
+        fake = Fake({START: "e2e4"}, wc={START: 0.9}, trust={START: 0.5}, doubt={START: "a2a3"})
+        [answer] = card.decode([START], ("wc", "move"), fake)
+        self.assertAlmostEqual(answer["wc"], ctok2.wc_value(ctok2.wc_token(0.9)))
+        self.assertEqual(answer["move"], "a2a3")
+
+    def test_illegal_first_choice_is_masked_but_counted(self):
+        fake = Fake({START: "e2e4"}, top={START: ctok2.move_token("e2e5")})
+        [answer] = card.decode([START], ("move",), fake)
+        self.assertEqual(answer["move"], "e2e4")
+        self.assertEqual(answer["unmasked"], "e2e5")
+        self.assertFalse(answer["legal_unmasked"])
+
+    def test_a_word_as_first_choice_is_not_a_legal_move(self):
+        fake = Fake({START: "e2e4"}, top={START: None})
+        [answer] = card.decode([START], ("move",), fake)
+        self.assertIsNone(answer["unmasked"])
+        self.assertFalse(answer["legal_unmasked"])
+
+    def test_batches(self):
+        fake = Fake({START: "e2e4"})
+        card.decode([START] * 5, ("wc", "move"), fake, batch_size=2)
+        self.assertEqual(fake.calls, [2, 2, 2, 2, 1, 1])
+
+
+class Scores(unittest.TestCase):
+    def test_per_stage_card(self):
+        rows = [row(START, "e2e4", 0.5), row(START, "d2d4", 0.5), row(ENDGAME, "d5e5", 0.9, "endgame")]
+        fake = Fake({START: "e2e4", ENDGAME: "d5e5"}, wc={START: 0.5, ENDGAME: 0.5})
+        scored = card.scorecard(rows, ("wc", "move"), fake)
+        self.assertEqual(set(scored["holdout"]), {"opening", "endgame"})
+        self.assertEqual(scored["holdout"]["opening"]["move_top1"], 0.5)
+        self.assertEqual(scored["holdout"]["opening"]["legal_unmasked"], 1.0)
+        self.assertEqual(scored["holdout"]["endgame"]["move_top1"], 1.0)
+        self.assertGreater(scored["holdout"]["endgame"]["wc_mean_abs_error"], 0.3)
+        self.assertFalse(scored["gates"]["legal_unmasked_99_every_stage"], "the middlegame is missing")
+        self.assertIsNone(scored["gates"]["board_read_99_every_stage"])
+
+    def test_move_only_has_no_win_chance(self):
+        scored = card.scorecard([row(START, "e2e4")], ("move",), Fake({START: "e2e4"}))
+        self.assertIsNone(scored["holdout"]["opening"]["wc_mean_abs_error"])
+
+    def test_legal_gate_needs_every_stage(self):
+        middle = "r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N1PN2/PP3PPP/R2QKB1R w KQ -"
+        rows = [row(START, "e2e4"), row(middle, "f1d3", phase="middlegame"), row(ENDGAME, "d5e5", phase="endgame")]
+        fake = Fake({START: "e2e4", middle: "f1d3", ENDGAME: "d5e5"})
+        self.assertTrue(card.scorecard(rows, ("move",), fake)["gates"]["legal_unmasked_99_every_stage"])
+        fake.top[ENDGAME] = None
+        self.assertFalse(card.scorecard(rows, ("move",), fake)["gates"]["legal_unmasked_99_every_stage"])
+
+    def test_centipawn_loss_of_the_played_move(self):
+        class Scorer:
+            def score_moves(self, pairs):
+                return {pair: {"status": "scored", "cpl": 0 if pair[1] == "e2e4" else 40} for pair in pairs}
+
+        rows = [row(START, "e2e4"), row(START, "e2e4")]
+        fake = Fake({START: "e2e4"})
+        scored = card.scorecard(rows, ("move",), fake, cpl_depth=8, scorer=Scorer())
+        self.assertEqual(scored["holdout"]["opening"]["cpl_mean"], 0)
+        self.assertEqual(scored["cpl_depth"], 8)
+        fake.moves[START] = "a2a3"
+        scored = card.scorecard(rows, ("move",), fake, cpl_depth=8, scorer=Scorer())
+        self.assertEqual(scored["holdout"]["opening"]["cpl_mean"], 40)
+        self.assertEqual(scored["holdout"]["opening"]["cpl_scored"], 2)
+
+    def test_needs_the_move_target(self):
+        with self.assertRaises(ValueError):
+            card.scorecard([row(START, "e2e4")], ("wc",), Fake({START: "e2e4"}))
+
+
+class Puzzles(unittest.TestCase):
+    def solver(self, puzzle, last=None):
+        """A fake that plays the puzzle's own moves (or `last` as its final move)."""
+        board, moves = Board(puzzle["fen"]), {}
+        for i, move in enumerate(puzzle["solution"]):
+            if i % 2 == 0:
+                fen = card.board_fen(board) if i else puzzle["fen"]
+                moves[fen] = last if (last and i == len(puzzle["solution"]) - 1) else move
+            board = board.after(move)
+        return Fake(moves)
+
+    def test_a_long_puzzle_played_out(self):
+        [result] = card.solve_puzzles([PUZZLE], ("move",), self.solver(PUZZLE))
+        self.assertEqual(result, {"first": True, "solved": True})
+
+    def test_a_wrong_middle_move_fails(self):
+        fake = self.solver(PUZZLE)
+        after = card.board_fen(Board(PUZZLE["fen"]).after("e6e7").after("b2b1"))
+        fake.moves[after] = next(m for m in Board(after).legal_moves() if m != "b3c1")
+        [result] = card.solve_puzzles([PUZZLE], ("move",), fake)
+        self.assertEqual(result, {"first": True, "solved": False})
+
+    def test_any_mate_counts_on_the_last_move(self):
+        puzzle = {"fen": TWO_MATES, "phase": "endgame", "rating": 900, "solution": ["a1a8"]}
+        [result] = card.solve_puzzles([puzzle], ("move",), self.solver(puzzle, last="b2b8"))
+        self.assertEqual(result, {"first": True, "solved": True})
+        [result] = card.solve_puzzles([puzzle], ("move",), self.solver(puzzle, last="b2b7"))
+        self.assertEqual(result, {"first": False, "solved": False})
+
+    def test_card_by_stage_and_rating(self):
+        easy = {"fen": TWO_MATES, "phase": "endgame", "rating": 900, "solution": ["a1a8"]}
+        fake = self.solver(PUZZLE)
+        fake.moves[TWO_MATES] = "a1a8"
+        scored = card.scorecard([row(START, "e2e4")], ("move",), _merge(fake, {START: "e2e4"}), puzzles=[PUZZLE, easy])
+        self.assertEqual(scored["puzzles"]["middlegame"]["solved"], 1.0)
+        self.assertEqual(scored["puzzles"]["endgame"]["by_rating"], {"0-1500": {"puzzles": 1, "solved": 1.0}})
+
+
+def _merge(fake, moves):
+    fake.moves.update(moves)
+    return fake
+
+
+def write_zst(path, records):
+    text = "".join(json.dumps(r) + "\n" for r in records)
+    subprocess.run(["zstd", "-q", "-o", str(path)], input=text.encode(), check=True, timeout=30)
+
+
+class Data(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        for phase, fen in (("opening", START), ("middlegame", START), ("endgame", ENDGAME)):
+            for shard in range(2):
+                write_zst(
+                    self.dir / f"holdout-{phase}-{shard:05d}.jsonl.zst",
+                    [{**row(fen, "e2e4", phase=phase), "n": shard * 100 + i} for i in range(50)],
+                )
+        puzzles = [{**PUZZLE, "id": f"{i:05d}", "phase": card.PHASES[i % 3]} for i in range(3000)]
+        write_zst(self.dir / "puzzles-holdout.jsonl.zst", puzzles)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_holdout_rows_per_stage_from_every_shard(self):
+        rows = card.holdout_rows(self.dir, 20, seed=1)
+        self.assertEqual([r["phase"] for r in rows], ["opening"] * 20 + ["middlegame"] * 20 + ["endgame"] * 20)
+        self.assertTrue(any(r["n"] >= 100 for r in rows[:20]), "the second shard is sampled too")
+        self.assertEqual(rows, card.holdout_rows(self.dir, 20, seed=1))
+        self.assertNotEqual(rows, card.holdout_rows(self.dir, 20, seed=2))
+
+    def test_puzzle_rows_per_stage(self):
+        puzzles = card.puzzle_rows(self.dir, 5, seed=1, every=4)
+        self.assertEqual([p["phase"] for p in puzzles], ["opening"] * 5 + ["middlegame"] * 5 + ["endgame"] * 5)
+        self.assertEqual(puzzles, card.puzzle_rows(self.dir, 5, seed=1, every=4))
+        self.assertEqual(card.puzzle_rows(self.dir, 0, seed=1), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+try:
+    import torch
+except ImportError:
+    torch = None
+
+
+@unittest.skipIf(torch is None, "torch is not installed")
+class TorchPredictTests(unittest.TestCase):
+    """The wrapper reads the last real token of each right-padded row and maps ids back to ctok/2."""
+
+    def core(self, base):
+        class Inner(torch.nn.Module):
+            def __init__(self, embed):
+                super().__init__()
+                self.embed = embed
+
+            def forward(self, input_ids, attention_mask):
+                # A running sum, so a padded position differs from the last real one.
+                hidden = (self.embed(input_ids) * attention_mask.unsqueeze(-1)).cumsum(1)
+                return type("Out", (), {"last_hidden_state": hidden})()
+
+        class Core(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                torch.manual_seed(0)
+                self.embed = torch.nn.Embedding(base + ctok2.SIZE + 64, 16)
+                self.model = Inner(self.embed)
+                self.lm_head = torch.nn.Linear(16, base + ctok2.SIZE + 64, bias=False)
+
+        return Core()
+
+    def test_padding_and_offsets(self):
+        base, pad = 100, 3
+        core = self.core(base)
+        predict = card.TorchPredict(core, base, pad, "cpu")
+        together = predict([ENDGAME, START], [[], [ctok2.wc_token(0.5)]])
+        alone = predict([ENDGAME], [[]])[0]
+        self.assertEqual(together[0][0], alone[0])
+        for a, b in zip(together[0][1], alone[1], strict=True):
+            self.assertAlmostEqual(a, b, places=4)
+        self.assertEqual(len(alone[1]), ctok2.SIZE)
+        self.assertTrue(core.training, "the wrapper puts the model back in training mode")
+        with torch.no_grad():
+            core.lm_head.weight.zero_()
+            core.lm_head.weight[5, 0] = 1e6  # a base-model token wins: not a ctok/2 token
+        self.assertIsNone(predict([ENDGAME], [[]])[0][0])

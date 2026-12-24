@@ -104,6 +104,14 @@ class Data(unittest.TestCase):
             del os.environ["BLUT_SMOKE"]
         self.assertEqual(args.max_steps, 20)
 
+    def test_curve_rising(self):
+        def point(top):
+            return {phase: {"move_top1": top, "legal_unmasked": 1.0} for phase in positions.PHASES}
+
+        self.assertIsNone(positions.rising([point(0.1), point(0.2)]))
+        self.assertTrue(positions.rising([point(0.1), point(0.2), point(0.3)]))
+        self.assertFalse(positions.rising([point(0.1), point(0.3), point(0.3)]))
+
     def test_lr_schedule(self):
         self.assertAlmostEqual(positions.lr_at(0, 100, 1.0, 10), 0.1)
         self.assertAlmostEqual(positions.lr_at(10, 100, 1.0, 10), 1.0)
