@@ -74,7 +74,12 @@ Yardsticks, never parts of KnightLM: DeepMind's 9M searchless model, Stockfish a
    held out, scores below a minimum depth dropped.
 3. **Trainer and a 10-minute speed test** (`python -m model.train.positions`, on the [ctok/2](tokenizer.md#ctok2-win-chance-and-unknown-clocks) board). *Gate:* how many positions one night buys, measured, before one is planned.
 4. **Short runs**, about an hour an arm, scored per game stage. *Gate:* every square read on at least 99% of boards at
-   every stage, unmasked legal moves at least 99%, and a curve still rising.
+   every stage, unmasked legal moves at least 99%, and a curve still rising. The card (`python -m model.eval.positions`,
+   which the trainer also writes as `scorecard.json`) scores each stage apart: the move it plays against Stockfish's,
+   the unmasked legal rate, the win-chance error, centipawn loss, and Lichess puzzles played out with its own moves.
+   Every answer is predicted after the model's own earlier ones, never the true ones, so a win chance said first
+   cannot leak into the move's score. `--score-every` scores a fixed holdout during the run for the curve. Board
+   reading is not measured yet.
 5. **One night on the winner**, then games against the yardsticks. *Stop:* under about 1200 after one night and one
    follow-up, or a flat curve.
 6. **Talking**, mixed in with general text. *Gate:* under 5% false checked claims, at most about 50 points of strength
@@ -100,7 +105,8 @@ Every GPU run needs the owner's go on a named command.
   (about 17 nights). The full run had a quiet CPU (load about 5); the LoRA runs did not (16 to 31), which may cost them a
   little. Not yet measured: a full fine-tune at batch 64 (it should fit, at about 15 GB), and gradient checkpointing for
   larger batches. After 10 minutes (127k positions) the full run's holdout scores were 9.2% top-1 moves, 53.8% legal
-  unmasked, and a win-chance error of 0.13.
+  unmasked, and a win-chance error of 0.13. That scoring gave the model the true win chance before its move, which
+  may flatter the move numbers; the stage 4 card predicts each answer after the model's own.
 - General chess talk. A claim about a board can be checked; most claims about openings or history cannot.
 - Playing and talking in one set of weights may cost each other strength. No published model we know of does both.
 

@@ -83,7 +83,7 @@ belong to arms that will not run.
 
 | Entry point | Arm | Documented in |
 | --- | --- | --- |
-| `model.train.positions` | stage 3: `ctok/2` boards from the stage 2 shards, win chance and move targets, LoRA or full fine-tune; without `--gpu`, the CPU preflight | [one model](one-model.md), stage 3; [tokenizer](tokenizer.md#ctok2-win-chance-and-unknown-clocks) |
+| `model.train.positions` | stage 3: `ctok/2` boards from the stage 2 shards, win chance and move targets, LoRA or full fine-tune; writes the stage 4 card at the end and, with `--score-every`, the curve; without `--gpu`, the CPU preflight | [one model](one-model.md), stage 3; [tokenizer](tokenizer.md#ctok2-win-chance-and-unknown-clocks) |
 | `model.train.run` | the BLUT LoRA recipe: S0 arms, Run 1, v2a | gate, The recipe; A1 to A3, A9 |
 | `model.train.ctok` | adds the `ctok/1` tokens to a base model; the current design will extend it | gate A4 |
 | `model.policy_head.train` | dropped: S1 move head (warm-up, then joint) | gate A5; [move head](move-head.md) |
@@ -111,6 +111,7 @@ through it; neither has run on the GPU yet. `knightlm_blut.task` has no recipe y
 
 | Entry point | What it does | Documented in |
 | --- | --- | --- |
+| `model.eval.positions` | the stage 4 card of a `model.train.positions` model, per game stage: moves against Stockfish's, unmasked legality, win chance, centipawn loss, Lichess puzzles; every answer follows the model's own earlier ones | [one model](one-model.md), stage 4 |
 | `model.eval.run` | one scorecard: legality, CPL, claim truth, tactics, S0 and move-head axes, each apart | [scorecard](scorecard.md), [strength baseline](strength-baseline.md) |
 | `model.eval.compare` | two scorecards side by side, axis by axis, no composite | [scorecard](scorecard.md) |
 | `model.eval.tactics` | the tactical set derived from the holdout | [scorecard](scorecard.md) |

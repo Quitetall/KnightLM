@@ -12,8 +12,11 @@ endgame) are drawn with equal weight unless `--phase-weights` says otherwise.
 
 Without `--gpu` this is the preflight: it loads the real base on the CPU, checks the data and the
 rows, and takes two optimiser steps at batch 2; nothing is launched. With `--gpu` it trains until
-`--max-steps`, `--max-positions` or `--max-minutes`, logs speed, scores a holdout sample, and writes
-`summary.json` (positions per second, and what one night buys). `--save` also writes the model.
+`--max-steps`, `--max-positions` or `--max-minutes`, logs speed, and writes `summary.json`
+(positions per second, and what one night buys) and `scorecard.json`, the stage 4 card per game
+stage (`model/eval/positions.py`: moves, legality, win chance, puzzles and, with `--cpl-depth`,
+centipawn loss). `--score-every N` also scores a small fixed holdout every N steps, the curve.
+`--save` also writes the model.
 
 It follows BLUT's program contract, so a `blut exp` arm can run it: `BLUT_OUT_DIR` and `BLUT_SEED`
 are honoured, `BLUT_SMOKE=1` caps it at 20 steps, and progress goes to stdout as `BLUT_STATUS`.
@@ -34,6 +37,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from queue import Queue
 
+from model.eval import positions as card
 from model.tokenizer import ctok2
 
 PHASES = ("opening", "middlegame", "endgame")
@@ -252,48 +256,6 @@ def to_tensors(batch, device):
 # --- scoring ----------------------------------------------------------------------------------
 
 
-def score_holdout(core, records, targets, base, pad_id, device, batch_size=64):
-    """Top-1 against Stockfish's move, the unmasked legal rate and the win-chance error."""
-    import torch
-
-    from model.eval.explain import Board
-
-    out = {"rows": 0, "move_match": 0, "legal": 0, "wc_abs_error": 0.0}
-    core.eval()
-    with torch.no_grad():
-        for i in range(0, len(records), batch_size):
-            chunk = records[i : i + batch_size]
-            ids, mask, positions, _ = to_tensors(encode_batch(chunk, targets, base, pad_id), device)
-            logits = forward_targets(core, ids, mask, positions).reshape(len(chunk), len(targets), -1)
-            for j, record in enumerate(chunk):
-                out["rows"] += 1
-                for k, target in enumerate(targets):
-                    best = int(logits[j, k].argmax()) - base
-                    if target == "move":
-                        move = ctok2.move_of(best) if ctok2.is_move(best) else None
-                        out["move_match"] += move == record["move"]
-                        out["legal"] += move is not None and move in Board(record["fen"] + " 0 1").legal_moves()
-                    elif target == "wc":
-                        wc_ids = logits[j, k, base + ctok2.WC_FIRST : base + ctok2.WC_FIRST + ctok2.WC_STEPS]
-                        guess = ctok2.wc_value(ctok2.WC_FIRST + int(wc_ids.argmax()))
-                        out["wc_abs_error"] += abs(guess - record["wc"])
-    core.train()
-    n = max(out["rows"], 1)
-    return {
-        "rows": out["rows"],
-        "move_top1": round(out["move_match"] / n, 4) if "move" in targets else None,
-        "legal_unmasked": round(out["legal"] / n, 4) if "move" in targets else None,
-        "wc_mean_abs_error": round(out["wc_abs_error"] / n, 4) if "wc" in targets else None,
-    }
-
-
-def holdout_sample(data, n, seed):
-    if n <= 0:
-        return []
-    stream = mixed_stream(data, "holdout", (1, 1, 1), seed, buffer_rows=min(5000, 10 * n))
-    return [next(stream) for _ in range(n)]
-
-
 # --- training ---------------------------------------------------------------------------------
 
 
@@ -313,6 +275,14 @@ def train(args):
     if args.gpu and not torch.cuda.is_available():
         raise Refused("--gpu but CUDA is not available")
     meta, shard_counts = check_data(args.data)
+    scorer = None
+    if args.cpl_depth:  # find Stockfish now, not after an hour of training
+        from model.eval.engine import StockfishScorer
+
+        try:
+            scorer = StockfishScorer(depth=args.cpl_depth)
+        except FileNotFoundError as error:
+            raise Refused(f"--cpl-depth needs Stockfish and the knightlm binary: {error}") from error
     torch.manual_seed(args.seed)
     model, core, tokenizer, base, tied = load(args.base_dir, args.mode, device, args.rank, args.alpha, args.seed)
     pad_id = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else tokenizer.eos_token_id
@@ -322,7 +292,11 @@ def train(args):
     skipped = {"encode": 0}
     stream = mixed_stream(args.data, "train", args.phase_weights, args.seed)
     feed = prefetch(batches(stream, args.batch_size, args.targets, base, pad_id, skipped))
-    holdout = holdout_sample(args.data, args.holdout_rows, args.seed + 1)
+    holdout = card.holdout_rows(args.data, args.holdout_rows, args.seed + 1)
+    puzzles = card.puzzle_rows(args.data, args.puzzles, args.seed + 1)
+    curve_rows = [r for phase in PHASES for r in [x for x in holdout if x["phase"] == phase][: args.curve_rows]]
+    predict = card.TorchPredict(core, base, pad_id, device)
+    curve, paused = [], 0.0
     total = args.max_steps
     if args.max_positions:
         total = min(total or 10**12, math.ceil(args.max_positions / args.batch_size))
@@ -343,6 +317,9 @@ def train(args):
         "train_shards": shard_counts,
         "phase_weights": list(args.phase_weights),
         "seed": args.seed,
+        "holdout_rows_per_stage": args.holdout_rows,
+        "puzzles_per_stage": args.puzzles,
+        "cpl_depth": args.cpl_depth or None,
     }
     print(json.dumps(header), flush=True)
     log = (args.out / "metrics.jsonl").open("w")
@@ -376,7 +353,8 @@ def train(args):
             if device == "cuda":
                 torch.cuda.synchronize()
             now = time.perf_counter()
-            rate = (positions - timed_positions) / (now - timed_start) if timed_start and now > timed_start else None
+            busy = now - timed_start - paused if timed_start else 0
+            rate = (positions - timed_positions) / busy if busy > 0 else None
             vram = round(torch.cuda.max_memory_allocated() / 2**20) if device == "cuda" else 0
             row = {
                 "step": step,
@@ -390,13 +368,32 @@ def train(args):
             log.write(json.dumps(row) + "\n")
             log.flush()
             status("step", step=step, total=total or 0, loss=row["loss"], lr=lr, vram_mb=vram)
+        if args.score_every and step % args.score_every == 0 and curve_rows:
+            began = time.perf_counter()
+            point = {"step": step, "positions": positions, **curve_point(curve_rows, args.targets, predict)}
+            curve.append(point)
+            log.write(json.dumps({"curve": point}) + "\n")
+            log.flush()
+            status("eval", **point)
+            if timed_start:  # the speed clock leaves out the time spent scoring
+                paused += time.perf_counter() - began
     if device == "cuda":
         torch.cuda.synchronize()
     end = time.perf_counter()
-    timed = (end - timed_start) if timed_start else None
+    timed = (end - timed_start - paused) if timed_start else None
     rate = (positions - timed_positions) / timed if timed else None
     tokens_per_row = sum(len(r) for r in batch[0]) / len(batch[0])
-    scores = score_holdout(core, holdout, args.targets, base, pad_id, device) if holdout else None
+    if args.save:  # before the card, so a failure while scoring cannot lose the run
+        save(model, tokenizer, base, args.out / "model", args.mode, args.targets)
+    scores = None
+    if holdout and "move" in args.targets:
+        status("eval", rows=len(holdout), puzzles=len(puzzles))
+        scores = card.scorecard(
+            holdout, args.targets, predict, puzzles=puzzles, cpl_depth=args.cpl_depth, scorer=scorer
+        )
+        scores["curve"] = curve
+        scores["gates"]["curve_rising"] = rising(curve)
+        (args.out / "scorecard.json").write_text(json.dumps(scores, indent=2) + "\n")
     summary = {
         **header,
         "finished": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -414,7 +411,6 @@ def train(args):
         "holdout": scores,
     }
     if args.save:
-        save(model, tokenizer, base, args.out / "model", args.mode)
         summary["saved"] = str(args.out / "model")
     (args.out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary), flush=True)
@@ -422,13 +418,33 @@ def train(args):
     return summary
 
 
-def save(model, tokenizer, base, out, mode):
+def curve_point(rows, targets, predict):
+    """Move agreement and the unmasked legal rate per game stage on a fixed holdout: one point of the curve."""
+    answers = card.decode([r["fen"] for r in rows], targets, predict)
+    scored = card.score_rows(rows, answers)
+    return {phase: {k: e[k] for k in ("move_top1", "legal_unmasked")} for phase, e in scored.items()}
+
+
+def rising(curve):
+    """Whether move agreement, averaged over the stages, is higher at the last point than halfway; None if too short.
+
+    Every point scores the same rows, so the comparison is paired. The whole curve is in the card to judge by eye.
+    """
+    if len(curve) < 3:
+        return None
+
+    def level(point):
+        return sum(point[p]["move_top1"] for p in PHASES if p in point) / sum(p in point for p in PHASES)
+
+    return level(curve[-1]) > level(curve[len(curve) // 2])
+
+
+def save(model, tokenizer, base, out, mode, targets):
     out.mkdir(parents=True, exist_ok=True)
     model.save_pretrained(out)
     tokenizer.save_pretrained(out)
-    (out / "ctok-manifest.json").write_text(
-        json.dumps({**ctok2.manifest(), "base": base, "mode": mode}, indent=2, sort_keys=True) + "\n"
-    )
+    manifest = {**ctok2.manifest(), "base": base, "mode": mode, "targets": list(targets)}
+    (out / "ctok-manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
 
 
 def parse(argv=None):
@@ -450,7 +466,11 @@ def parse(argv=None):
     p.add_argument("--max-positions", type=int, default=0)
     p.add_argument("--max-minutes", type=float, default=0)
     p.add_argument("--phase-weights", default="1,1,1", help="opening,middlegame,endgame")
-    p.add_argument("--holdout-rows", type=int, default=1000)
+    p.add_argument("--holdout-rows", type=int, default=1000, help="holdout positions per game stage, scored at the end")
+    p.add_argument("--puzzles", type=int, default=300, help="holdout puzzles per game stage, scored at the end")
+    p.add_argument("--cpl-depth", type=int, default=0, help="Stockfish depth for centipawn loss at the end (0: off)")
+    p.add_argument("--score-every", type=int, default=0, help="score the curve rows every N steps (0: off)")
+    p.add_argument("--curve-rows", type=int, default=200, help="holdout positions per game stage for the curve")
     p.add_argument("--log-every", type=int, default=20)
     p.add_argument("--warmup-timing-steps", type=int, default=10, help="steps before the speed clock starts")
     p.add_argument("--seed", type=int, default=int(os.environ.get("BLUT_SEED", "42")))
@@ -474,7 +494,8 @@ def parse(argv=None):
         # Hide the GPU before torch is imported: some kernel libraries open a CUDA context on import.
         os.environ["CUDA_VISIBLE_DEVICES"] = ""
         args.batch_size, args.max_steps, args.max_minutes, args.max_positions = 2, 2, 0, 0
-        args.holdout_rows, args.log_every, args.warmup_timing_steps, args.warmup_steps = 4, 1, 1, 1
+        args.holdout_rows, args.log_every, args.warmup_timing_steps, args.warmup_steps = 2, 1, 1, 1
+        args.puzzles, args.cpl_depth, args.score_every, args.curve_rows = 1, 0, 1, 1
     return args
 
 
