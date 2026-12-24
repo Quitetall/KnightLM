@@ -45,13 +45,13 @@ or connected to it: not Leela, not our own board encoder.
 
 The same data and budget; each adds one thing.
 
-| Arm | Trains on | Question |
-| --- | --- | --- |
-| basic | the board, then the best move | the control |
-| +judge | the win chance | does knowing who is winning help? |
-| +lines | the best lines with their verdicts | does thinking in lines help play and truth? |
-| +pieces | questions about attacks, defences, pins and loose pieces | does it help? Dropped if shuffled answers help as much |
-| raw-fen | basic, with the FEN as ordinary text | what one token per square is worth |
+| Arm | Trains on | Question | Trainer flags |
+| --- | --- | --- | --- |
+| basic | the board, then the best move | the control | `--targets move` |
+| +judge | the win chance | does knowing who is winning help? | `--targets wc,move` |
+| +lines | the best lines with their verdicts | does thinking in lines help play and truth? | `--targets line` |
+| +pieces | questions about attacks, defences, pins and loose pieces | does it help? Dropped if shuffled answers help as much | not built yet |
+| raw-fen | basic, with the FEN as ordinary text | what one token per square is worth | `--targets move --board fen` |
 
 Yardsticks, never parts of KnightLM: DeepMind's 9M searchless model, Stockfish at limited strength.
 
