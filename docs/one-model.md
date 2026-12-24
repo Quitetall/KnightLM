@@ -34,7 +34,7 @@ or connected to it: not Leela, not our own board encoder.
 
 | Part | What it is |
 | --- | --- |
-| Base | A small general model of about 0.5B to 1B first, then a 2B to 4B one once the recipe works. Qwen3.5-0.8B was the first choice, but see [speed](#known-weak-points) |
+| Base | A small general model of about 0.5B to 1B first, then a 2B to 4B one once the recipe works. Qwen3.5-0.8B was the first choice; its measured [speed](#known-weak-points) is about 7.6M positions a night |
 | Board in | `ctok/2`: [`ctok/1`](tokenizer.md) plus 64 win-chance tokens and "unknown clock" tokens (Lichess evaluations carry no clocks) |
 | Move out | a win-chance token, then a move token; illegal moves are masked when playing, and the unmasked legal rate is always reported |
 | Lines out | candidate lines as move tokens, each ending in a win-chance token; the rules code replays each one and rejects a broken one |
@@ -79,11 +79,22 @@ Every GPU run needs the owner's go on a named command.
 
 ## Known weak points
 
-- Speed. One night may cover a few million positions against ChessLFM's 126M; step 3 measures it. The two packages
-  Qwen3.5-0.8B's layers need for speed are now installed: a micro-benchmark gave 5,700 to 13,400 tokens a second, against
-  about 2,600 without them, and without them the larger batches do not fit in memory
-  (`keep/qwen-fast-kernels-2026-12-11`). Run 1's 500M model reached about 29,000 in the trainer; Qwen's trainer speed is
-  not yet measured.
+- Speed. Step 3 measured it (2026-12-23, RTX 4090, Qwen3.5-0.8B, 77 tokens a position, `wc` and `move` targets,
+  `keep/stage3-speed-2026-12-23`):
+
+  | Run | Batch | Positions a second | Tokens a second | A 10-hour night | Peak memory |
+  |---|---|---|---|---|---|
+  | Full fine-tune | 32 | 212 | 16,321 | 7.6M | 10.3 GB |
+  | LoRA rank 16 (with the 2,560 new embedding rows) | 32 | 155 | 11,922 | 5.6M | 8.9 GB |
+  | LoRA rank 16 | 64 | 162 (7.7 of 10 minutes, cut by a reboot) | about 12,500 | 5.8M | 14.9 GB |
+  | Either | 128 | out of memory at about 20 GB, before the first step | | | |
+
+  The full fine-tune is the faster of the two here, by about a third: the adapter adds small matrix products to every
+  layer and still back-propagates through the whole model. One night buys about 7.6M positions, against ChessLFM's 126M
+  (about 17 nights). The full run had a quiet CPU (load about 5); the LoRA runs did not (16 to 31), which may cost them a
+  little. Not yet measured: a full fine-tune at batch 64 (it should fit, at about 15 GB), and gradient checkpointing for
+  larger batches. After 10 minutes (127k positions) the full run's holdout scores were 9.2% top-1 moves, 53.8% legal
+  unmasked, and a win-chance error of 0.13.
 - General chess talk. A claim about a board can be checked; most claims about openings or history cannot.
 - Playing and talking in one set of weights may cost each other strength. No published model we know of does both.
 
