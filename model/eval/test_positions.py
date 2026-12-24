@@ -123,6 +123,69 @@ class Scores(unittest.TestCase):
             card.scorecard([row(START, "e2e4")], ("wc",), Fake({START: "e2e4"}))
 
 
+class LineFake:
+    """Plays `line` one move a step, then says `wc`; `wrong[k]` is its unmasked first choice at step k instead."""
+
+    def __init__(self, line, wc=0.5, wrong=None):
+        self.line, self.wc, self.wrong = line, wc, wrong or {}
+
+    def __call__(self, fens, feds):
+        out = []
+        for fed in feds:
+            k = len(fed)
+            scores = [0.0] * ctok2.SIZE
+            scores[ctok2.wc_token(self.wc)] = 1.0
+            if k < len(self.line):
+                scores[ctok2.move_token(self.line[k % len(self.line)])] = 2.0
+            top = self.wrong.get(k, max(range(ctok2.SIZE), key=scores.__getitem__))
+            out.append((top, scores))
+        return out
+
+
+class Lines(unittest.TestCase):
+    def test_a_line_then_its_win_chance(self):
+        [answer] = card.decode([START], ("line",), LineFake(["e2e4", "e7e5", "g1f3"], wc=0.7))
+        self.assertEqual(answer["move"], "e2e4")
+        self.assertEqual(answer["line"], ["e2e4", "e7e5", "g1f3"])
+        self.assertTrue(answer["line_clean"])
+        self.assertAlmostEqual(answer["wc"], ctok2.wc_value(ctok2.wc_token(0.7)))
+
+    def test_an_illegal_first_choice_inside_the_line_is_masked_and_counted(self):
+        fake = LineFake(["e2e4", "e7e5", "g1f3"], wrong={1: ctok2.move_token("e7e4")})
+        [answer] = card.decode([START], ("line",), fake)
+        self.assertEqual(answer["line"], ["e2e4", "e7e5", "g1f3"])
+        self.assertFalse(answer["line_clean"])
+        self.assertTrue(answer["legal_unmasked"], "the first move itself was legal")
+
+    def test_a_line_stops_at_the_cap(self):
+        knights = ["g1f3", "g8f6", "f3g1", "f6g8"] * 4
+        [answer] = card.decode([START], ("line",), LineFake(knights))
+        self.assertEqual(len(answer["line"]), ctok2.MAX_LINE)
+        self.assertFalse(answer["line_clean"], "it still wanted a move where a line must end")
+
+    def test_a_line_ends_at_mate(self):
+        [answer] = card.decode([TWO_MATES], ("line",), LineFake(["a1a8"], wc=0.99))
+        self.assertEqual(answer["line"], ["a1a8"])
+        self.assertTrue(answer["line_clean"])
+
+    def test_line_scores(self):
+        rows = [{**row(START, "e2e4"), "line": "e2e4 e7e5 b1c3"}]
+        scored = card.scorecard(rows, ("line",), LineFake(["e2e4", "e7e5", "g1f3"]), puzzles=[])
+        opening = scored["holdout"]["opening"]
+        self.assertEqual((opening["move_top1"], opening["line_agrees"], opening["line_plies"]), (1.0, 2, 3))
+        self.assertEqual(opening["line_clean"], 1.0)
+
+    def test_board_views(self):
+        class Tokenizer:
+            def encode(self, text, add_special_tokens):
+                return [len(text), int(add_special_tokens)]
+
+        self.assertEqual(card.board_view("ctok2", 10)(START), [10 + i for i in ctok2.encode_position(START)])
+        self.assertEqual(card.board_view("fen", 10, Tokenizer())(START), [len(START) + 1, 0])
+        with self.assertRaises(ValueError):
+            card.board_view("png", 10)
+
+
 class Puzzles(unittest.TestCase):
     def solver(self, puzzle, last=None):
         """A fake that plays the puzzle's own moves (or `last` as its final move)."""

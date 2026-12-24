@@ -12,6 +12,8 @@ A position row is the T1 board sequence without the move list, then the targets:
 
     <pos> <side:w|b> <cr:..>+ ep (<hm:N> | <hm:?>) (digit+ | <fm:?>) <rep:?> <board> p0..p63 </pos>  <wc:NN> <m:uci>
 
+The `line` target is Stockfish's best line instead, ending in its verdict: `<m:uci> <m:uci>* <wc:NN>`.
+
 Only ctok/1 tokens appear in the board part when the clocks are known, so a ctok/1 board and a
 ctok/2 board with known clocks are the same ids. docs/tokenizer.md has the full spec.
 """
@@ -26,6 +28,8 @@ MANIFEST_FORMAT = "ctok-manifest/1"
 WC_STEPS = 64
 CLOCK_TOKENS = ["<hm:?>", "<fm:?>"]
 WC_TOKENS = [f"<wc:{i:02d}>" for i in range(WC_STEPS)]
+MAX_LINE = 12  # moves of a `line` target, as many as the stage 2 shards keep
+TARGETS = ("wc", "move", "line")
 
 
 def _build():
@@ -207,14 +211,24 @@ def move_of(token_id):
     return TOKENS[token_id][3:-1]
 
 
+def line_tokens(record):
+    """Stockfish's best line (at most `MAX_LINE` moves), then the win chance it leads to."""
+    moves = record.get("line", "").split()[:MAX_LINE]
+    if not moves or moves[0] != record["move"]:
+        raise EncodeError("the line must start with the best move")
+    return [move_token(m) for m in moves] + [wc_token(record["wc"])]
+
+
 def encode_row(record, targets=("wc", "move")):
-    """(input ids, target ids) for one stage 2 record (`fen`, `wc`, `move`)."""
+    """(input ids, target ids) for one stage 2 record (`fen`, `wc`, `move`, and `line` for the line target)."""
     out = []
     for target in targets:
         if target == "wc":
             out.append(wc_token(record["wc"]))
         elif target == "move":
             out.append(move_token(record["move"]))
+        elif target == "line":
+            out.extend(line_tokens(record))
         else:
             raise EncodeError(f"unknown target {target!r}")
     return encode_position(record["fen"]), out

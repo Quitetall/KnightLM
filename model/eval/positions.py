@@ -10,7 +10,10 @@ the move cannot leak into the move's score. For each game stage (opening, middle
 - `wc_mean_abs_error`: how far its win chance is from Stockfish's, when it says one;
 - `cpl`: the centipawn loss of the move it plays, at a fixed Stockfish depth (`--cpl-depth`; 0 turns it off);
 - `puzzles`: Lichess puzzles from the holdout, played with its own moves against the puzzle's replies: the first move
-  right, and the whole puzzle solved (on the last move any mate counts, as on Lichess).
+  right, and the whole puzzle solved (on the last move any mate counts, as on Lichess);
+- for the `line` target: `line_clean` (every first choice in its line was a legal move, then a win chance),
+  `line_plies` (how long its lines are) and `line_agrees` (how many of its first moves match Stockfish's line).
+  The rules code replays the line as it is written, so each move is masked to the legal ones of its own position.
 
 Board reading, the other stage 4 gate, is not scored yet. The trainer (`model/train/positions.py`) calls `scorecard`
 at the end of a run and, with `--score-every`, during it for the curve. Stockfish only scores; it never chooses a move.
@@ -32,11 +35,21 @@ from model.tokenizer import ctok2
 
 PHASES = ("opening", "middlegame", "endgame")
 TARGETS = ("wc", "move")
+BOARD_VIEWS = ("ctok2", "fen")
 GATE_LEGAL = 0.99
 RATING_BANDS = ((0, 1500), (1500, 2000), (2000, 4000))
 
 
 # --- predicting -------------------------------------------------------------------------------
+
+
+def board_view(view, base, tokenizer=None):
+    """`fen -> ids` for the model: the ctok/2 row, or (`fen`, the raw-fen arm) the FEN as plain text and a newline."""
+    if view == "ctok2":
+        return lambda fen: [base + i for i in ctok2.encode_position(fen)]
+    if view == "fen":
+        return lambda fen: tokenizer.encode(f"{fen}\n", add_special_tokens=False)
+    raise ValueError(f"unknown board view {view!r}")
 
 
 def legal_moves(fen):
@@ -63,6 +76,9 @@ def decode(fens, targets, predict, batch_size=64):
         legal = [legal_moves(fen) for fen in chunk]
         answers = [{} for _ in chunk]
         for target in targets:
+            if target == "line":
+                decode_line(chunk, fed, legal, answers, predict)
+                continue
             for j, (top, scores) in enumerate(predict(chunk, fed)):
                 if target == "move":
                     token = first_move(top, scores, legal[j], answers[j])
@@ -91,6 +107,45 @@ def first_move(top, scores, legal, answer):
 def best_wc(scores):
     window = scores[ctok2.WC_FIRST : ctok2.WC_FIRST + ctok2.WC_STEPS]
     return ctok2.WC_FIRST + max(range(ctok2.WC_STEPS), key=window.__getitem__)
+
+
+def decode_line(fens, fed, legal, answers, predict):
+    """The `line` target: a first move, more moves while a move outscores every win chance, then the win chance.
+
+    Each move is masked to the legal moves of the position the line has reached; the line is clean when every
+    unmasked first choice was such a move, or the closing win chance.
+    """
+    boards = [Board(fen) for fen in fens]
+    for j in range(len(fens)):
+        answers[j].update(line=[], line_clean=True)
+    active = list(range(len(fens)))
+    for ply in range(ctok2.MAX_LINE + 1):
+        if not active:
+            break
+        still = []
+        for j, (top, scores) in zip(active, predict([fens[j] for j in active], [fed[j] for j in active]), strict=True):
+            answer, ends = answers[j], False
+            if ply == 0:
+                token = first_move(top, scores, legal[j], answer)
+                answer["line_clean"] = answer["legal_unmasked"]
+            else:
+                moves = boards[j].legal_moves()
+                best = best_legal(moves, scores) if moves else None
+                wc = best_wc(scores)
+                ends = best is None or ply == ctok2.MAX_LINE or scores[wc] >= scores[ctok2.move_token(best)]
+                token = wc if ends else ctok2.move_token(best)
+                clean = top == wc if ends else top is not None and ctok2.is_move(top) and ctok2.move_of(top) in moves
+                answer["line_clean"] = answer["line_clean"] and clean
+                if ends:
+                    answer["wc"] = ctok2.wc_value(wc)
+            fed[j] = fed[j] + [token]
+            if ends:
+                continue
+            move = ctok2.move_of(token)
+            answer["line"].append(move)
+            boards[j] = boards[j].after(move)
+            still.append(j)
+        active = still
 
 
 def solve_puzzles(puzzles, targets, predict, batch_size=64):
@@ -143,6 +198,10 @@ def score_rows(rows, answers, cpls=None):
             "legal_unmasked": mean(a["legal_unmasked"] for _, r, a in picked),
             "wc_mean_abs_error": mean(abs(a["wc"] - r["wc"]) for _, r, a in picked if "wc" in a),
         }
+        if all("line" in a for _, _, a in picked):
+            entry["line_clean"] = mean(a["line_clean"] for _, _, a in picked)
+            entry["line_plies"] = mean((len(a["line"]) for _, _, a in picked), 2)
+            entry["line_agrees"] = mean((agreed(a["line"], r.get("line", "").split()) for _, r, a in picked), 2)
         if cpls is not None:
             losses = [cpls[i] for i, _, _ in picked if cpls[i] is not None]
             entry["cpl_mean"] = mean(losses, 1)
@@ -150,6 +209,16 @@ def score_rows(rows, answers, cpls=None):
             entry["cpl_scored"] = len(losses)
         card[phase] = entry
     return card
+
+
+def agreed(line, stockfish):
+    """How many first moves of `line` are Stockfish's."""
+    n = 0
+    for a, b in zip(line, stockfish, strict=False):
+        if a != b:
+            break
+        n += 1
+    return n
 
 
 def score_puzzles(puzzles, results):
@@ -193,8 +262,8 @@ def gates(card):
 
 def scorecard(rows, targets, predict, puzzles=(), cpl_depth=0, batch_size=64, scorer=None):
     """The whole card for holdout `rows` (stage 2 records) and optional `puzzles` (stage 2 puzzle records)."""
-    if "move" not in targets:
-        raise ValueError("a scorecard needs the move target")
+    if not {"move", "line"} & set(targets):
+        raise ValueError("a scorecard needs the move or line target")
     answers = decode([r["fen"] for r in rows], targets, predict, batch_size)
     cpls = cpl_of(rows, answers, cpl_depth, scorer=scorer) if cpl_depth else None
     card = {"targets": list(targets), "holdout": score_rows(rows, answers, cpls), "cpl_depth": cpl_depth or None}
@@ -264,12 +333,12 @@ def puzzle_rows(data, per_phase, seed, every=64):
 class TorchPredict:
     """`predict` for a Hugging Face model whose vocabulary holds ctok/2 from id `base` on.
 
-    `board(fen)` gives the model's ids for a board; the default is the ctok/2 row.
+    `board(fen)` gives the model's ids for a board (`board_view`); the default is the ctok/2 row.
     """
 
     def __init__(self, core, base, pad_id, device, board=None):
         self.core, self.base, self.pad_id, self.device = core, base, pad_id, device
-        self.board = board or (lambda fen: [base + i for i in ctok2.encode_position(fen)])
+        self.board = board or board_view("ctok2", base)
 
     def __call__(self, fens, fed):
         import torch
@@ -298,7 +367,7 @@ class TorchPredict:
 
 
 def load_saved(model_dir, device):
-    """(core, base, pad_id, targets) for a model the trainer wrote with `--save`."""
+    """(core, base, pad_id, targets, board) for a model the trainer wrote with `--save`."""
     import torch
     from transformers import AutoModelForImageTextToText, AutoTokenizer
 
@@ -324,7 +393,8 @@ def load_saved(model_dir, device):
         core = PeftModel.from_pretrained(base_model, model_dir).get_base_model()
     core.to(device)
     pad_id = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else tokenizer.eos_token_id
-    return core, manifest["base"], pad_id, tuple(manifest.get("targets") or TARGETS)
+    board = board_view(manifest.get("board", "ctok2"), manifest["base"], tokenizer)
+    return core, manifest["base"], pad_id, tuple(manifest.get("targets") or TARGETS), board
 
 
 def main(argv=None):
@@ -344,11 +414,11 @@ def main(argv=None):
     if not args.gpu:
         os.environ["CUDA_VISIBLE_DEVICES"] = ""
     device = "cuda" if args.gpu else "cpu"
-    core, base, pad_id, targets = load_saved(args.model, device)
+    core, base, pad_id, targets, board = load_saved(args.model, device)
     card = scorecard(
         holdout_rows(args.data, args.rows, args.seed),
         targets,
-        TorchPredict(core, base, pad_id, device),
+        TorchPredict(core, base, pad_id, device, board),
         puzzles=puzzle_rows(args.data, args.puzzles, args.seed),
         cpl_depth=args.cpl_depth,
         batch_size=args.batch_size,

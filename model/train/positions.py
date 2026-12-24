@@ -5,7 +5,9 @@
 
 Each row is one ctok/2 board (`model/tokenizer/ctok2.py`) from the stage 2 shards
 (`model/corpus/lichess_evals.py`), followed by its targets: by default the side to move's win chance
-(`<wc:NN>`), then Stockfish's best move (`<m:uci>`). The loss covers the target tokens only. The
+(`<wc:NN>`), then Stockfish's best move (`<m:uci>`); `--targets line` is Stockfish's best line ending in
+its win chance instead, and `--board fen` writes the board as the FEN in ordinary text (the raw-fen arm).
+The loss covers the target tokens only. The
 host model's text decoder runs on the board and the output layer is applied only where a target
 is predicted, so the 248k-token vocabulary costs almost nothing. Phases (opening, middlegame,
 endgame) are drawn with equal weight unless `--phase-weights` says otherwise.
@@ -108,23 +110,34 @@ def mixed_stream(data, split, weights, seed, buffer_rows=20000):
         yield next(rng.choices(streams, weights=kept)[0])
 
 
-def encode_batch(records, targets, base, pad_id):
-    """(input_ids, attention_mask, target_positions, target_ids) as nested lists, right-padded."""
+IGNORE = -100  # the label of a padded target position; cross-entropy skips it
+
+
+def encode_batch(records, targets, base, pad_id, board=None):
+    """(input_ids, attention_mask, target_positions, target_ids) as nested lists, right-padded.
+
+    `board(fen)` gives the model's ids for a board (`model.eval.positions.board_view`); the default is the ctok/2 row.
+    A `line` target has a length of its own, so shorter rows repeat their last target position with an ignored label.
+    """
+    board = board or card.board_view("ctok2", base)
     rows, positions, labels = [], [], []
     for record in records:
-        board, wanted = ctok2.encode_row(record, targets)
-        ids = [base + i for i in board + wanted[:-1]]
-        rows.append(ids)
-        first = len(board) - 1  # the hidden state at </pos> predicts the first target
+        _, wanted = ctok2.encode_row(record, targets)
+        ids = board(record["fen"])
+        rows.append(ids + [base + t for t in wanted[:-1]])
+        first = len(ids) - 1  # the hidden state at the board's last token predicts the first target
         positions.append([first + k for k in range(len(wanted))])
         labels.append([base + t for t in wanted])
     width = max(len(r) for r in rows)
     mask = [[1] * len(r) + [0] * (width - len(r)) for r in rows]
     rows = [r + [pad_id] * (width - len(r)) for r in rows]
+    most = max(len(p) for p in positions)
+    positions = [p + [p[-1]] * (most - len(p)) for p in positions]
+    labels = [lab + [IGNORE] * (most - len(lab)) for lab in labels]
     return rows, mask, positions, labels
 
 
-def batches(stream, batch_size, targets, base, pad_id, skipped):
+def batches(stream, batch_size, targets, base, pad_id, skipped, board=None):
     while True:
         records = []
         while len(records) < batch_size:
@@ -135,7 +148,7 @@ def batches(stream, batch_size, targets, base, pad_id, skipped):
                 skipped["encode"] += 1
                 continue
             records.append(record)
-        yield records, encode_batch(records, targets, base, pad_id)
+        yield records, encode_batch(records, targets, base, pad_id, board)
 
 
 def prefetch(iterator, depth=8):
@@ -291,11 +304,12 @@ def train(args):
     optimizer = torch.optim.AdamW(trainable, lr=args.lr, weight_decay=0.0, fused=device == "cuda")
     skipped = {"encode": 0}
     stream = mixed_stream(args.data, "train", args.phase_weights, args.seed)
-    feed = prefetch(batches(stream, args.batch_size, args.targets, base, pad_id, skipped))
+    board = card.board_view(args.board, base, tokenizer)
+    feed = prefetch(batches(stream, args.batch_size, args.targets, base, pad_id, skipped, board))
     holdout = card.holdout_rows(args.data, args.holdout_rows, args.seed + 1)
     puzzles = card.puzzle_rows(args.data, args.puzzles, args.seed + 1)
     curve_rows = [r for phase in PHASES for r in [x for x in holdout if x["phase"] == phase][: args.curve_rows]]
-    predict = card.TorchPredict(core, base, pad_id, device)
+    predict = card.TorchPredict(core, base, pad_id, device, board)
     curve, paused = [], 0.0
     total = args.max_steps
     if args.max_positions:
@@ -305,6 +319,7 @@ def train(args):
         "device": torch.cuda.get_device_name() if args.gpu else "cpu",
         "mode": args.mode,
         "targets": list(args.targets),
+        "board": args.board,
         "batch_size": args.batch_size,
         "lr": args.lr,
         "rank": args.rank if args.mode == "lora" else None,
@@ -384,9 +399,9 @@ def train(args):
     rate = (positions - timed_positions) / timed if timed else None
     tokens_per_row = sum(len(r) for r in batch[0]) / len(batch[0])
     if args.save:  # before the card, so a failure while scoring cannot lose the run
-        save(model, tokenizer, base, args.out / "model", args.mode, args.targets)
+        save(model, tokenizer, base, args.out / "model", args.mode, args.targets, args.board)
     scores = None
-    if holdout and "move" in args.targets:
+    if holdout and {"move", "line"} & set(args.targets):  # every run plays a move
         status("eval", rows=len(holdout), puzzles=len(puzzles))
         scores = card.scorecard(
             holdout, args.targets, predict, puzzles=puzzles, cpl_depth=args.cpl_depth, scorer=scorer
@@ -439,11 +454,11 @@ def rising(curve):
     return level(curve[-1]) > level(curve[len(curve) // 2])
 
 
-def save(model, tokenizer, base, out, mode, targets):
+def save(model, tokenizer, base, out, mode, targets, board="ctok2"):
     out.mkdir(parents=True, exist_ok=True)
     model.save_pretrained(out)
     tokenizer.save_pretrained(out)
-    manifest = {**ctok2.manifest(), "base": base, "mode": mode, "targets": list(targets)}
+    manifest = {**ctok2.manifest(), "base": base, "mode": mode, "targets": list(targets), "board": board}
     (out / "ctok-manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
 
 
@@ -456,7 +471,10 @@ def parse(argv=None):
     p.add_argument("--base", default="qwen3_5-0.8b", choices=sorted(BASES))
     p.add_argument("--base-dir", type=Path, help="default: the pinned directory of --base")
     p.add_argument("--mode", choices=("lora", "full"), default="lora")
-    p.add_argument("--targets", default="wc,move", help="comma list of wc and move, in output order")
+    p.add_argument(
+        "--targets", default="wc,move", help="wc and/or move, in output order; or line alone (best line, then verdict)"
+    )
+    p.add_argument("--board", choices=card.BOARD_VIEWS, default="ctok2", help="fen: the FEN as ordinary text")
     p.add_argument("--batch-size", type=int, default=128)
     p.add_argument("--lr", type=float, default=None, help="default 2e-4 (lora) or 2e-5 (full)")
     p.add_argument("--rank", type=int, default=16)
@@ -480,8 +498,11 @@ def parse(argv=None):
     if args.out is None:
         p.error("--out (or BLUT_OUT_DIR) is required")
     args.targets = tuple(t.strip() for t in args.targets.split(",") if t.strip())
-    if not args.targets or any(t not in ("wc", "move") for t in args.targets):
-        p.error("--targets takes wc and/or move")
+    known = all(t in ctok2.TARGETS for t in args.targets)
+    if not args.targets or not known or len(set(args.targets)) < len(args.targets):
+        p.error("--targets takes wc and/or move, or line")
+    if "line" in args.targets and len(args.targets) > 1:
+        p.error("--targets line stands alone: it starts with the move and ends with the win chance")
     args.phase_weights = tuple(float(w) for w in args.phase_weights.split(","))
     if len(args.phase_weights) != 3 or min(args.phase_weights) < 0 or not any(args.phase_weights):
         p.error("--phase-weights takes three non-negative numbers, not all zero")

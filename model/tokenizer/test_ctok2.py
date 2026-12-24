@@ -81,6 +81,17 @@ class Rows(unittest.TestCase):
         with self.assertRaises(ctok2.EncodeError):
             ctok2.wc_bucket(1.01)
 
+    def test_line_target(self):
+        record = {"fen": "8/5k2/8/3K4/8/8/5P2/8 w - -", "wc": 0.9, "move": "d5e5", "line": "d5e5 f7e7 f2f4"}
+        _, line = ctok2.encode_row(record, targets=("line",))
+        self.assertEqual(line, [ctok2.move_token(m) for m in ("d5e5", "f7e7", "f2f4")] + [ctok2.wc_token(0.9)])
+        long = " ".join(["d5e5"] + ["f7e7", "e7f7"] * 10)
+        _, capped = ctok2.encode_row({**record, "line": long}, targets=("line",))
+        self.assertEqual(len(capped), ctok2.MAX_LINE + 1)
+        for bad in ("", "f2f4 d5e5"):
+            with self.assertRaises(ctok2.EncodeError):
+                ctok2.encode_row({**record, "line": bad}, targets=("line",))
+
     def test_encode_row_targets(self):
         record = {"fen": START, "wc": 0.52, "move": "e2e4"}
         board, targets = ctok2.encode_row(record)

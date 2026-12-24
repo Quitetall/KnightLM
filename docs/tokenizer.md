@@ -114,6 +114,11 @@ every ctok/1 token at its ctok/1 id and takes two new sections from the front of
 <pos> <side> <cr:..>+ ep (<hm:N> | <hm:?>) (digit+ | <fm:?>) <rep:?> <board> p0..p63 </pos>  <wc:NN> <m:uci>
 ```
 
+The `line` target (`--targets line`, the +lines arm) replaces both with Stockfish's best line, at most
+`MAX_LINE` = 12 moves, then the win chance it leads to: `<m:uci> <m:uci>* <wc:NN>`. Its first move is the
+best move. With `--board fen` (the raw-fen arm) the board part is the FEN as plain text and a newline,
+in the base model's own tokens, and the targets are the same ctok/2 tokens.
+
 A four-field FEN gets `<hm:?> <fm:?>`; a six-field FEN gets the exact ctok/1 clock tokens, so its board
 is the same ids as in ctok/1. `<rep:?>` because an evaluation has no game history. With the `wc,move`
 targets the row is 73 to 76 board tokens plus two. The trainer (`model/train/positions.py`) adds the 2,560

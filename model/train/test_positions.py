@@ -1,5 +1,7 @@
 """The stage 3 trainer's data path: shards, phase mixing, row encoding and refusals (no torch)."""
 
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -60,6 +62,30 @@ class Data(unittest.TestCase):
             self.assertEqual(lab, [base + t for t in wanted])
             self.assertEqual(sum(m), len(board) + 1)
             self.assertTrue(all(x == pad for x in row[sum(m) :]))
+
+    def test_line_targets_are_padded(self):
+        base, pad = 1000, 7
+        short = {**ROWS["endgame"], "line": "d5e5"}
+        long = {**ROWS["opening"], "line": "e7e5 g1f3 b8c6"}
+        rows, mask, pos, labels = positions.encode_batch([short, long], ("line",), base, pad)
+        self.assertEqual([len(p) for p in pos], [4, 4])
+        self.assertEqual(labels[0][2:], [positions.IGNORE, positions.IGNORE])
+        self.assertEqual(pos[0][2:], [pos[0][1]] * 2, "padded targets repeat the last real position")
+        self.assertEqual(labels[1][-1], base + ctok2.wc_token(long["wc"]))
+        self.assertEqual(sum(mask[1]), len(ctok2.encode_position(long["fen"])) + 3)
+
+    def test_board_view_sets_the_first_target_position(self):
+        board = lambda fen: [1, 2, 3]  # noqa: E731
+        rows, _, pos, _ = positions.encode_batch([ROWS["opening"]], ("move",), 1000, 7, board)
+        self.assertEqual((rows[0], pos[0]), ([1, 2, 3], [2]))
+
+    def test_target_choices(self):
+        data = ["--data", str(self.dir), "--out", "x", "--gpu"]
+        self.assertEqual(positions.parse([*data, "--targets", "line"]).targets, ("line",))
+        self.assertEqual(positions.parse([*data, "--board", "fen"]).board, "fen")
+        for bad in ("line,wc", "move,move", "pieces"):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                positions.parse([*data, "--targets", bad])
 
     def test_move_only_target(self):
         rows, _, pos, labels = positions.encode_batch([ROWS["middlegame"]], ("move",), 0, 0)
