@@ -19,7 +19,8 @@ without judgment and check each one. Claim types:
   trade            "After Kxf7, Black has won a bishop for a pawn": the net captures since the position given
   purpose          what a named move does, said of the board before and after it: "it puts the rook on
                    the open e-file", "it pushes the passed pawn", "it frees the bishop on c8" (2+ more
-                   squares), "it keeps the bishop on c8 out of g4"
+                   squares), "it keeps the bishop on c8 out of g4", "it steps out of / blocks the check
+                   from the queen on c6"
 
 Attacks and defences are geometric, as in `knightlm position-facts`: a pinned piece still attacks.
 
@@ -151,11 +152,14 @@ RE_OPEN_FILE = re.compile(r"\bputs?\s+the\s+(rook|queen)\s+on\s+the\s+(open|half
 RE_PUSH_PASSED = re.compile(r"\bpush(?:es)?\s+the\s+passed\s+pawn\b", re.I)
 RE_FREES = re.compile(rf"\bfrees?\s+the\s+{PIECE_WORD}\s+on\s+({SQUARE})\b", re.I)
 RE_KEEPS_OUT = re.compile(rf"\bkeeps?\s+the\s+{PIECE_WORD}\s+on\s+({SQUARE})\s+out\s+of\s+({SQUARE})\b", re.I)
+RE_ESCAPE = re.compile(
+    rf"\b(steps\s+out\s+of|blocks)\s+(?:the\s+)?check(?:\s+from\s+the\s+{PIECE_WORD}\s+on\s+({SQUARE}))?\b", re.I
+)
 FREES_AT_LEAST = 2  # "frees the bishop": it reaches at least this many more squares
 RE_COUNTED = re.compile(rf"\b({COUNT_WORDS})\s+({PIECE_WORDS})s?\b", re.I)
 RE_CLAUSE_END = re.compile(
     r",|\bbut\b|\bwhile\b|\bwhich\b|\bso\b|\bbecause\b"
-    r"|\band\s+(?=(?:frees|keeps|puts|pushes|develops|takes|gives|moves|opens|clears)\b)",
+    r"|\band\s+(?=(?:frees|keeps|puts|pushes|develops|takes|gives|moves|opens|clears|steps|blocks)\b)",
     re.I,
 )
 RE_PIN = re.compile(
@@ -662,6 +666,11 @@ def passed_pawn(board, square):
     )
 
 
+def attackers(board, square, by):
+    """The squares of `by`'s pieces that attack `square`, sorted."""
+    return sorted(sq for sq, p in board.pieces.items() if p[0] == by and square in board.attacks_from(sq))
+
+
 def freed(before, after, square):
     """How many more squares the piece on `square` reaches after the move than before."""
     return len(after.attacks_from(square)) - len(before.attacks_from(square))
@@ -681,6 +690,21 @@ def check_purposes(before, after, mv, clause, result):
     src, dst = mv[:2], mv[2:4]
     us = before.turn
     moved = after.pieces.get(dst)
+    for m in RE_ESCAPE.finditer(clause):
+        verb, square = m.group(1).lower(), (m.group(3) or "").lower()
+        by_king = moved is not None and moved[1] == "K"
+        named = not square or (
+            before.pieces.get(square) == (other(us), PIECE_NAMES[m.group(2).lower()])
+            and before.king(us) in before.attacks_from(square)
+        )
+        ok = (
+            before.in_check()
+            and named
+            and not after.in_check(us)
+            and (by_king if verb.startswith("steps") else not by_king and not before.is_capture(mv))
+        )
+        how = "an escape from" if verb.startswith("steps") else "a block of"
+        result.claim("purpose", ok, m.group(0), "" if ok else f"not {how} a check {square}".rstrip())
     for m in RE_OPEN_FILE.finditer(clause):
         kind, state, file = PIECE_NAMES[m.group(1).lower()], m.group(2).lower(), m.group(3).lower()
         ok = moved == (us, kind) and dst[0] == file and src[0] != file and file_state(after, file, us) == state

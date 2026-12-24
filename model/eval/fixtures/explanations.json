@@ -77,6 +77,9 @@
     {"name": "true-purpose-passed", "fen": "4k3/8/8/3P4/8/8/8/4K3 w - - 0 1", "move": null, "planted": null, "text": "d6 is best: it pushes the passed pawn.", "expect": {"purpose": [1, 0]}},
     {"name": "planted-purpose-passed", "fen": "4k3/4p3/8/3P4/8/8/8/4K3 w - - 0 1", "move": null, "planted": "purpose", "text": "d6 is best: it pushes the passed pawn.", "expect": {"purpose": [1, 1]}},
     {"name": "true-purpose-frees", "fen": "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2", "move": null, "planted": null, "text": "d3 is best: it frees the bishop on c1.", "expect": {"piece_on_square": [1, 0], "purpose": [1, 0]}},
-    {"name": "planted-purpose-frees", "fen": "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2", "move": null, "planted": "purpose", "text": "d3 is best: it frees the bishop on f1.", "expect": {"piece_on_square": [1, 0], "purpose": [1, 1]}}
+    {"name": "planted-purpose-frees", "fen": "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2", "move": null, "planted": "purpose", "text": "d3 is best: it frees the bishop on f1.", "expect": {"piece_on_square": [1, 0], "purpose": [1, 1]}},
+    {"name": "true-purpose-escape", "fen": "3rk2r/p3ppb1/1pq3b1/2p5/5B2/P2P2P1/1PP1Q2P/4RR1K w k - 0 30", "move": null, "planted": null, "text": "Kg1 is best: it steps out of the check from the queen on c6.", "expect": {"piece_on_square": [1, 0], "move_legal": [1, 0], "purpose": [1, 0]}},
+    {"name": "planted-purpose-escape", "fen": "3rk2r/p3ppb1/1pq3b1/2p5/5B2/P2P2P1/1PP1Q2P/4RR1K w k - 0 30", "move": null, "planted": "purpose", "text": "Qg2 is best: it steps out of the check from the queen on c6.", "expect": {"piece_on_square": [1, 0], "move_legal": [1, 0], "purpose": [1, 1]}},
+    {"name": "planted-purpose-escape-checker", "fen": "3rk2r/p3ppb1/1pq3b1/2p5/5B2/P2P2P1/1PP1Q2P/4RR1K w k - 0 30", "move": null, "planted": "purpose", "text": "Qf3 is best: it blocks the check from the bishop on g7.", "expect": {"piece_on_square": [1, 0], "move_legal": [1, 0], "purpose": [1, 1]}}
   ]
 }
