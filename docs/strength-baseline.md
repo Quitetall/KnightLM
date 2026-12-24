@@ -230,16 +230,19 @@ installed).
 | `move_check` | `Qh5+`, "this gives check" | the move does not give check |
 | `capture_target` | "captures the bishop on h5" | an enemy piece of that kind is not there |
 | `material` | "White has two rooks", "Black is up a pawn", "material is equal" | the count or point lead differs (P1 N3 B3 R5 Q9) |
-| `attack` | "the bishop on g5 attacks the knight on f6" | that piece does not reach an enemy piece of that kind there |
+| `attack` | "the bishop on g5 attacks the knight on f6", "the knight on d5 attacks the pawns on c7 and e7", "hanging (attacked by the queen on a2)" | that piece does not reach an enemy piece of that kind there |
 | `defend` | "the pawn on b2 defends the knight on c3" | that piece does not reach a piece of its own side there |
 | `pin` | "the knight on c3 is pinned to its king by the bishop on b4" | nothing (or not that piece) pins it to its king; pins to other pieces are not checked |
-| `loose_piece` | "the pawn on e5 is hanging / undefended / defended" | hanging: attacked and undefended; undefended: no defender; defended: one or more |
+| `loose_piece` | "the pawn on e5 is hanging / undefended / defended", "the pawns on b3 and f2 are hanging" | hanging: attacked and undefended; undefended: no defender; defended: one or more; each square on its own |
 | `line_legal` | "Line: Nxe5 dxe5 Qxd8+ Kxd8." | a move is not legal (or is ambiguous) in turn, captures nothing under `x`, or misses its `+`/`#` |
+| `trade` | "After Kxf7, Black has won a bishop for a pawn" | the net captures since the given position, piece by piece once equal losses cancel, differ; outside a line it is counted `trade_without_line` |
 
 Attacks and defences are geometric, as in `knightlm position-facts`: a pinned piece still
 attacks. After a `Line:` sentence holds, "After <a move of that line>, ..." is checked on the board
 after that move, and "At the end of the line, ..." on the board after its last move (squares,
-material, attacks, defences, pins, loose pieces). The board's own move generator, used for lines,
+material, attacks, defences, pins, loose pieces, trades). The coach's forms are read too: an engine
+panel row ("+0.5 h3 Nf6 ...") is a stated line, and in "Bf4 is best: it ..." or "Nxe5 also takes
+...", "it" and "and attacks ..." are said of the moved piece after the move. The board's own move generator, used for lines,
 is cross-checked against python-chess along random games.
 
 The axis reports, per claim type, `checkable` and `failed` counts, the number of

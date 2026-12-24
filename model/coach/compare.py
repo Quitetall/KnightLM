@@ -3,7 +3,7 @@
     python -m model.coach.compare pick --pgn GAMES.pgn.zst --out positions.jsonl [--per-phase 20,20,20] [--seed 7]
     python -m model.coach.build --positions positions.jsonl --out built.jsonl --depth 18
     python -m model.coach.compare page --built built.jsonl --out DIR [--count 17,17,16]
-    python -m model.coach.compare tally --votes votes.jsonl [--positions 50]
+    python -m model.coach.compare tally --votes votes.jsonl --versions DIR/versions.json [--positions 50]
 
 `pick` takes positions from real games: one per game, spread over openings, middlegames and
 endgames by the stage 2 phase rule (`model.corpus.lichess_evals.phase_of`). `page` writes
@@ -13,6 +13,7 @@ notes box. `tally` counts the verdicts and lists the notes. The gate: "helps" in
 """
 
 import argparse
+import hashlib
 import json
 import random
 import re
@@ -140,9 +141,16 @@ def choose(built, counts):
     return out
 
 
+def version(record):
+    """A short hash of what the reader sees: a verdict counts only for the wording it was given to."""
+    seen = json.dumps([record["panel"], record["prose"]], ensure_ascii=False, sort_keys=True)
+    return hashlib.sha1(seen.encode()).hexdigest()[:12]
+
+
 def item(record):
     side = record["fen"].split()[1]
     return {
+        "version": version(record),
         "id": record["id"],
         "fen": record["fen"],
         "side": "White" if side == "w" else "Black",
@@ -161,6 +169,8 @@ def cmd_page(args):
     args.out.mkdir(parents=True, exist_ok=True)
     data = json.dumps(items, ensure_ascii=False).replace("<", "\\u003c")
     (args.out / "index.html").write_text(TEMPLATE.read_text().replace("/*ITEMS*/[]", data))
+    versions = {i["id"]: i["version"] for i in items}
+    (args.out / "versions.json").write_text(json.dumps(versions, indent=2) + "\n")
     print(f"{len(items)} positions; {claims} checkable claims, {failed} failed", file=sys.stderr)
     return 1 if failed else 0
 
@@ -168,20 +178,31 @@ def cmd_page(args):
 # --- tally ------------------------------------------------------------------------------------
 
 
-def tally(votes, positions):
-    """Votes are {id, verdict: helps|no, note}. Returns the counts, the notes and whether the gate passed."""
-    out = {"helps": 0, "no": 0, "missing": positions - len({v["id"] for v in votes if v.get("verdict")})}
+def tally(votes, positions, versions=None):
+    """Votes are {id, verdict: helps|no|null, note, version}. With `versions` (the page's
+    versions.json), a verdict given to an earlier wording counts as stale, not as an answer.
+    Returns the counts, the notes and whether the gate passed."""
+    out = {"helps": 0, "no": 0, "stale": 0}
+    answered, notes = set(), {}
     for v in votes:
+        current = versions is None or v.get("version") == versions.get(v["id"])
         if v.get("verdict") in ("helps", "no"):
-            out[v["verdict"]] += 1
-    notes = {v["id"]: v["note"].strip() for v in votes if (v.get("note") or "").strip()}
+            if current:
+                out[v["verdict"]] += 1
+                answered.add(v["id"])
+            else:
+                out["stale"] += 1
+        if (v.get("note") or "").strip():
+            notes[v["id"]] = v["note"].strip() + ("" if current else " [earlier wording]")
+    out["missing"] = positions - len(answered)
     gate = f"helps in at least {GATE} of {positions}"
     return {**out, "gate": gate, "passed": out["helps"] >= GATE, "notes": dict(sorted(notes.items()))}
 
 
 def cmd_tally(args):
     votes = [json.loads(line) for line in args.votes.read_text().splitlines() if line.strip()]
-    result = tally(votes, args.positions)
+    versions = json.loads(args.versions.read_text()) if args.versions else None
+    result = tally(votes, args.positions, versions)
     print(json.dumps(result, indent=2, ensure_ascii=False))
     return 0 if result["passed"] else 1
 
@@ -213,6 +234,7 @@ def main(argv=None):
     three = sub.add_parser("tally")
     three.add_argument("--votes", type=Path, required=True)
     three.add_argument("--positions", type=int, default=50)
+    three.add_argument("--versions", type=Path, help="the page's versions.json: verdicts on older wording do not count")
     four = sub.add_parser("holdout")
     four.add_argument("--positions", type=Path, required=True)
     four.add_argument("--out", type=Path, required=True)
