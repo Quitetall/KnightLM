@@ -109,7 +109,8 @@ class ScoreTests(unittest.TestCase):
             writer.status(-4, line(-450), "white"), "Black is up 4 points, and even the best line loses for White."
         )
         self.assertEqual(
-            writer.status(3, line(None, -2), "white"), "White is up 3 points, but Black mates in 2, whatever White plays."
+            writer.status(3, line(None, -2), "white"),
+            "White is up 3 points, but Black mates in 2, whatever White plays.",
         )
 
     def test_trap_cost_uses_the_panel_numbers(self):
@@ -156,7 +157,8 @@ class WordingTests(unittest.TestCase):
     def test_targets_group_by_kind_without_colour(self):
         self.assertEqual(writer.listing([("pawn", "c7"), ("pawn", "e7")]), "the pawns on c7 and e7")
         self.assertEqual(
-            writer.listing([("rook", "a8"), ("king", "e8"), ("rook", "h8")]), "the rooks on a8 and h8 and the king on e8"
+            writer.listing([("rook", "a8"), ("king", "e8"), ("rook", "h8")]),
+            "the rooks on a8 and h8 and the king on e8",
         )
         self.assertEqual(writer.listing([("pawn", "b3")], "white"), "the white pawn on b3")
 

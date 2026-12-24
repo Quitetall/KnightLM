@@ -851,7 +851,7 @@ def check_move_subject(board, legal, sentence, m, move, result):
     after = board.after(mv)
     mover = after.pieces[mv[2:4]]
     name = f"the {'white' if mover[0] == 'w' else 'black'} {describe(mover).split()[-1]} on {mv[2:4]} "
-    # Each "it ..." or "and attacks ..." starts a new clause about the moved piece; the comma ends the last one's targets.
+    # Each "it ..." or "and attacks ..." starts a clause about the moved piece; the comma ends the last one's targets.
     rest = RE_IT.sub(lambda _: ", " + name, RE_CHECK_PHRASE.sub(" ", RE_CAPTURE.sub(" ", clause)))
     check_on(after, rest, result, f"after {m.group(1)}", root=board)
     return mv
