@@ -15,7 +15,7 @@ CASES = json.loads((Path(__file__).parent / "fixtures" / "cases.json").read_text
 
 
 def checked(case, facts=None):
-    text = writer.text(writer.write(facts or case["facts"], case["engine"]))
+    text = writer.text(writer.write(facts or case["facts"], case["engine"], case["fen"]))
     return text, check_explanation(case["fen"], Board(case["fen"]).legal_moves(), text)
 
 
@@ -43,7 +43,8 @@ class WriterTests(unittest.TestCase):
             ],
         )
         self.assertTrue(prose.startswith("Equal material; White is winning."), prose)
-        self.assertIn("f4 is best. At the end of its line, White has won a pawn.", prose)
+        best = "f4 is best: it challenges the pawn on e5 and frees the rook on f1."
+        self.assertIn(f"{best} At the end of its line, White has won a pawn.", prose)
         self.assertTrue(prose.endswith("Nxf6 looks tempting: it takes the knight on f6, but it costs 3.9."), prose)
         for word in ("Stockfish", "in pawns", "The best move for"):
             self.assertNotIn(word, prose)
@@ -136,6 +137,34 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual(v(lines(50), sans[:1]), ("best", None))
         mates = [{"cp": None, "mate": 2}, {"cp": 300, "mate": None}]
         self.assertEqual(v(mates, sans[:2]), ("the only move that mates", None))
+
+
+class PurposeTests(unittest.TestCase):
+    """Quiet-move reasons from the rules board, each in a form the claim checker reads."""
+
+    def said(self, fen, uci, after, quiet=True):
+        return writer.purposes(fen, {"uci": uci, "fen_after": after, "capture": None}, quiet=quiet)
+
+    def test_h3_keeps_the_bishop_out_of_g4(self):
+        fen = "r1bqkbnr/ppp2ppp/2np4/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 4"
+        after = "r1bqkbnr/ppp2ppp/2np4/4p3/2B1P3/5N1P/PPPP1PP1/RNBQK2R b KQkq - 0 4"
+        self.assertEqual(self.said(fen, "h2h3", after), ["it keeps the bishop on c8 out of g4"])
+
+    def test_rook_to_an_open_file_and_a_passed_pawn(self):
+        fen, after = "4k3/pp4pp/8/8/8/8/PP4PP/R3K3 w - - 0 1", "4k3/pp4pp/8/8/8/8/PP4PP/3RK3 b - - 1 1"
+        self.assertEqual(self.said(fen, "a1d1", after), ["it puts the rook on the open d-file"])
+        self.assertEqual(self.said(fen, "a1d1", after, quiet=False), [])  # it already takes or attacks
+        fen, after = "4k3/8/8/3P4/8/8/8/4K3 w - - 0 1", "4k3/8/3P4/8/8/8/8/4K3 b - - 0 1"
+        self.assertEqual(self.said(fen, "d5d6", after), ["it pushes the passed pawn"])
+
+    def test_a_pawn_move_frees_challenges_and_keeps_out(self):
+        fen = "rnbqkbnr/pppp1ppp/8/4p3/3PP3/8/PPP2PPP/RNBQKBNR b KQkq - 0 2"
+        after = "rnbqkbnr/ppp2ppp/3p4/4p3/3PP3/8/PPP2PPP/RNBQKBNR w KQkq - 0 3"
+        self.assertEqual(self.said(fen, "d7d6", after), ["it frees the bishop on c8"])
+        fen = "rnbqkbnr/pppp1ppp/4p3/8/3PP3/2N5/PPP2PPP/R1BQKBNR b KQkq - 1 2"
+        after = "rnbqkbnr/ppp2ppp/4p3/3p4/3PP3/2N5/PPP2PPP/R1BQKBNR w KQkq - 0 3"
+        said = self.said(fen, "d7d5", after)
+        self.assertEqual(said[:2], ["it challenges the pawn on e4", "it keeps the bishop on f1 out of c4"])
 
 
 class WordingTests(unittest.TestCase):

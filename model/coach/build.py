@@ -114,7 +114,7 @@ def build(rows, scorer, min_cpl=150, top=3):
             out.append(plan)
             continue
         try:
-            written = writer.write(facts, plan["engine"])
+            written = writer.write(facts, plan["engine"], plan["fen"])
         except ValueError as error:
             out.append({**plan, "status": "not_written", "error": str(error)})
             continue

@@ -236,6 +236,7 @@ installed).
 | `loose_piece` | "the pawn on e5 is hanging / undefended / defended", "the pawns on b3 and f2 are hanging" | hanging: attacked and undefended; undefended: no defender; defended: one or more; each square on its own |
 | `line_legal` | "Line: Nxe5 dxe5 Qxd8+ Kxd8." | a move is not legal (or is ambiguous) in turn, captures nothing under `x`, or misses its `+`/`#` |
 | `trade` | "After Kxf7, Black has won a bishop for a pawn" | the net captures since the given position, piece by piece once equal losses cancel, differ; outside a line it is counted `trade_without_line` |
+| `purpose` | "h3 is best: it keeps the bishop on c8 out of g4", "it puts the rook on the open e-file", "it pushes the passed pawn", "it frees the bishop on c8" | read in "<move> is ...: ..." clauses only, on the boards before and after that move: the square was empty and in the enemy piece's reach and the moved piece now covers it; the moved rook or queen changed file and the file has no pawns (open) or none of its side's (half-open); the moved pawn has no enemy pawn ahead on its file or the next; the named piece reaches 2+ more squares |
 
 Attacks and defences are geometric, as in `knightlm position-facts`: a pinned piece still
 attacks. After a `Line:` sentence holds, "After <a move of that line>, ..." is checked on the board

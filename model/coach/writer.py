@@ -21,6 +21,8 @@ after the move, "After <move>, ..." on the board after that move in its line), s
 own text is held to the same claim checker as a model's (stage 1 of docs/one-model.md).
 """
 
+from model.eval.explain import FREES_AT_LEAST, Board, file_state, freed, kept_out, passed_pawn
+
 VALUES = {"pawn": 1, "knight": 3, "bishop": 3, "rook": 5, "queen": 9, "king": 0}
 LINE_PLIES = 8  # a printed line stops here, unless the last move printed captures or checks
 LINE_PLIES_MAX = 12
@@ -233,8 +235,60 @@ def takes(ply):
     return "it gives check" if ply["check"] else None
 
 
-def reasons(ply):
-    """Up to two clauses on what a move does, each in a form the checker reads after the move."""
+KINDS = {"P": "pawn", "N": "knight", "B": "bishop", "R": "rook", "Q": "queen", "K": "king"}
+
+
+def purposes(fen, ply, quiet=True):
+    """What a quiet move does, from the rules board (the definitions are the checker's own): a pawn
+    move challenges a defended pawn, keeps an enemy piece out of a square, pushes a passed pawn or
+    frees a bishop, rook or queen; a rook or queen goes to an open or half-open file. `quiet` is
+    False when the move already takes or attacks something: then the file is not worth a clause."""
+    if not fen:
+        return []
+    before, after = Board(fen), Board(ply["fen_after"])
+    us, them = before.turn, "b" if before.turn == "w" else "w"
+    src, dst = ply["uci"][:2], ply["uci"][2:4]
+    kind = before.pieces[src][1]
+    out = []
+    if kind == "P":
+        hit = [
+            ("pawn", t)
+            for t in sorted(after.attacks_from(dst))
+            if after.pieces.get(t) == (them, "P") and after.defended(t)
+        ]
+        if hit:
+            out.append(f"it challenges {listing(hit)}")
+        own_pawns = [sq for sq, p in before.pieces.items() if p == (us, "P")]
+        covered = {t for sq in own_pawns for t in before.attacks_from(sq)}
+        options = [
+            (-VALUES[KINDS[p[1]]], t, sq)
+            for t in sorted(after.attacks_from(dst) - covered)
+            for sq, p in before.pieces.items()
+            if p[0] == them and p[1] in "NBQ" and kept_out(before, after, dst, sq, t)
+        ]
+        if options:
+            _, t, sq = min(options)
+            out.append(f"it keeps the {KINDS[before.pieces[sq][1]]} on {sq} out of {t}")
+        if not ply["capture"] and passed_pawn(after, dst):
+            out.append("it pushes the passed pawn")
+    if quiet and kind in "RQ" and src[0] != dst[0] and (state := file_state(after, dst[0], us)):
+        out.append(f"it puts the {KINDS[kind]} on the {state} {dst[0]}-file")
+    if kind == "P":
+        gains = [
+            (-freed(before, after, sq), sq)
+            for sq, p in before.pieces.items()
+            if p[0] == us and p[1] in "BRQ" and sq != src and after.pieces.get(sq) == p
+        ]
+        gains = [g for g in gains if -g[0] >= FREES_AT_LEAST]
+        if gains:
+            sq = min(gains)[1]
+            out.append(f"it frees the {KINDS[before.pieces[sq][1]]} on {sq}")
+    return out
+
+
+def reasons(ply, fen=None):
+    """Up to two clauses on what a move does, each in a form the checker reads after the move.
+    `fen`, the position before the move, adds the quiet-move purposes."""
     out = []
     if first := takes(ply):
         out.append(first)
@@ -251,6 +305,7 @@ def reasons(ply):
             out.append(f"it moves the {s['piece']} out of attack")
         else:
             out.append(f"it defends the {s['piece']} on {s['square']}")
+    out += purposes(fen, ply, quiet=not out)
     if not ply["castle"] and (ply["piece"], ply["from"].replace("8", "1")) in HOME:
         out.append(f"it develops the {ply['piece']}")
     return out[:2]
@@ -359,7 +414,7 @@ def engine_lines(engine):
     return engine.get("lines") or [engine["best"]]
 
 
-def write(facts, engine):
+def write(facts, engine, fen=None):
     """The engine panel and the explanation: {"panel": [rows], "paragraphs": [[sentences]], "depth"}.
 
     `engine`: {"depth", "lines": [{"cp", "mate"}, ...] (or just "best"), "tempting": {"cpl",
@@ -409,7 +464,7 @@ def write(facts, engine):
     if first["checkmate"]:
         move = [f"{first['san']} is checkmate."]
     else:
-        why = joined(reasons(first))
+        why = joined(reasons(first, fen))
         move = [f"{first['san']} is {label}: {why}." if why else f"{first['san']} is {label}."]
         end = best_plies[-1]
         if end["balance"] != first["balance"] and not end["checkmate"] and quiet(end):
