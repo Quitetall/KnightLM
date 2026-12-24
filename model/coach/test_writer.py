@@ -42,9 +42,9 @@ class WriterTests(unittest.TestCase):
                 "+0.0 Nxf6 Bxf6 f4 Kg7 Bxf6+ Qxf6 fxe5 Qxe5 h3 (tempting)",
             ],
         )
-        self.assertTrue(prose.startswith("Equal material; White is winning."), prose)
-        best = "f4 is best: it challenges the pawn on e5 and frees the rook on f1."
-        self.assertIn(f"{best} At the end of its line, White has won a pawn.", prose)
+        self.assertTrue(prose.startswith("Equal material; the white pawn on e4 is hanging."), prose)
+        best = "f4 is best: it challenges the pawn on e5 and frees the rook on f1"
+        self.assertIn(f"{best}, and after exf4 Bxf4 Kg8 Nxc7, White is winning and has won a pawn.", prose)
         self.assertTrue(prose.endswith("Nxf6 looks tempting: it takes the knight on f6, but it costs 3.9."), prose)
         for word in ("Stockfish", "in pawns", "The best move for"):
             self.assertNotIn(word, prose)
@@ -52,8 +52,8 @@ class WriterTests(unittest.TestCase):
     def test_says_what_the_best_move_does_and_states_the_pin(self):
         case = next(c for c in CASES if c["id"] == "pin")
         text, result = checked(case)
-        self.assertIn("a3 is best: it attacks the bishop on b4.", text)
-        self.assertIn("The white knight on c3 is pinned by the black bishop on b4.", text)
+        self.assertIn("a3 is best: it attacks the bishop on b4, and after Bxc3+ bxc3", text)
+        self.assertIn("Equal material; the white knight on c3 is pinned.", text)
         self.assertEqual(result["claim_types"]["pin"], {"checkable": 1, "failed": 0})
         self.assertEqual(result["claim_types"]["attack"], {"checkable": 1, "failed": 0})
 
@@ -64,7 +64,7 @@ class WriterTests(unittest.TestCase):
         e5 = next(p for p in facts["pieces"] if p["square"] == "e5")
         e5["hanging"], e5["attackers"] = True, ["c3"]  # e5 is not attacked at all
         text, result = checked(case, facts)
-        self.assertIn("The black pawn on e5 is hanging (attacked by the white knight on c3).", text)
+        self.assertIn("the black pawn on e5 is hanging", text)
         self.assertEqual(result["claim_types"]["loose_piece"]["failed"], 1)
 
         facts = copy.deepcopy(case["facts"])

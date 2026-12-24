@@ -136,8 +136,8 @@ RE_HYPOTHETICAL = re.compile(
 )
 PIECE_AT = rf"{COLOR}{PIECE_WORD}\s+(?:on|at)\s+({SQUARE})"
 RE_RELATION = re.compile(
-    rf"\b{PIECE_AT}\s+(?:also\s+|now\s+|still\s+)?(attacks|hits|challenges|is\s+attacking|defends|protects|guards|"
-    rf"is\s+defending|is\s+protecting|is\s+guarding)\s+([^.;:]*)",
+    rf"\b{PIECE_AT}\s+(?:also\s+|now\s+|still\s+)?(attacks|hits|forks|challenges|is\s+attacking|"
+    rf"defends|protects|guards|is\s+defending|is\s+protecting|is\s+guarding)\s+([^.;:]*)",
     re.I,
 )
 RE_TARGET = re.compile(rf"(?:the\s+)?{COLOR}{PIECE_WORD}s?\s+(?:on|at)\s+{SQUARE_LIST}", re.I)
@@ -175,15 +175,23 @@ RE_LOOSE = re.compile(
     rf"(?:\s*\(?\s*attacked\s+by\s+(?:the\s+)?{PIECE_AT}\)?)?",
     re.I,
 )
+RE_LOOSE_ITEM = re.compile(rf"\b{COLOR}{PIECE_WORD}s?\s+(?:on|at)\s+{SQUARE_LIST}", re.I)
+RE_LOOSE_HEAD = re.compile(
+    rf"(?:(?:the\s+)?{COLOR}{PIECE_WORD}s?\s+(?:on|at)\s+{SQUARE_LIST}(?:\s*,\s*(?:and\s+)?|\s+and\s+))+"
+    r"(?:the\s+)?$",
+    re.I,
+)  # "the white pawn on e4 and the " before "knight on d4 are hanging"
 RE_LINE = re.compile(r"^\s*(?:(?:the|best|main|engine|its|a|one)\s+)*(?:line|continuation)\s*:\s*(.+?)\s*\.?\s*$", re.I)
-RE_AFTER = re.compile(r"^\s*after\s+(?:\d+\.+\s*)?(\S+?)\s*,\s*", re.I)
+RE_AFTER = re.compile(r"^\s*after\s+((?:\d+\.+\s*)?[^\s,]+(?:\s+(?:\d+\.+\s*)?[^\s,]+)*?)\s*,\s*", re.I)
+RE_THEN = re.compile(r",?\s+(?:and|but)\s+(?=after\s)", re.I)  # "h3 is best: ..., and after Bh5 Nc3, ..."
 RE_LINE_END = re.compile(r"^\s*at\s+the\s+end\s+of\s+(?:the|that|this|its)\s+line\s*,\s*", re.I)
 # An engine panel row, as the coach writes it: a score (pawns, + for White, or #N for mate), then a line.
 RE_PANEL = re.compile(r"^\s*([+-]\d+(?:\.\d+)?|#-?\d+)\s+(.+?)(?:\s+\(tempting\))?\s*$")
 # "Bb5 is best: it attacks ...": the clause after the colon is said of the board after the move.
 RE_MOVE_SUBJECT = re.compile(r"^\s*(\S+?)\s+(?:is|looks|also)\b[^:]*?(?::\s*(.+?))?\s*\.?\s*$", re.I)
 RE_IT = re.compile(
-    r"\b(?:it|(?<=\w\s)and)\s+(?=(?:also\s+|now\s+|then\s+)?(?:attacks|hits|challenges|defends|protects|guards)\b)",
+    r"\b(?:it|(?<=\w\s)and)\s+"
+    r"(?=(?:also\s+|now\s+|then\s+)?(?:attacks|hits|forks|challenges|defends|protects|guards)\b)",
     re.I,
 )
 LINE_MOVE = re.compile(
@@ -754,7 +762,7 @@ def check_relations(board, sentence, result):
     """Attack, defence, pin and loose-piece claims about `board`."""
     for m in RE_RELATION.finditer(sentence):
         color, piece_word, src, verb = m.group(1), m.group(2), m.group(3).lower(), m.group(4).lower()
-        kind = "attack" if verb.split()[-1] in ("attacks", "hits", "challenges", "attacking") else "defend"
+        kind = "attack" if verb.split()[-1] in ("attacks", "hits", "forks", "challenges", "attacking") else "defend"
         clause = RE_CLAUSE_END.split(m.group(5))[0]
         targets = [(t.group(1), t.group(2), dst) for t in RE_TARGET.finditer(clause) for dst in squares(t.group(3))]
         for t_color, t_word, dst in targets:
@@ -772,9 +780,15 @@ def check_relations(board, sentence, result):
         else:
             ok = bool(pinners)
         result.claim("pin", ok, text, "" if ok else f"pinned to its king by {sorted(pinners) or 'nothing'}")
-    loose = [(m, sq) for m in RE_LOOSE.finditer(sentence) for sq in squares(m.group(3))]
-    for m, square in loose:
-        color, piece_word, state = m.group(1), m.group(2), " ".join(m.group(4).lower().split())
+    loose = []
+    for m in RE_LOOSE.finditer(sentence):
+        head = RE_LOOSE_HEAD.search(sentence[: m.start()])
+        items = list(RE_LOOSE_ITEM.finditer(head.group(0))) if head else []
+        for item in items:
+            loose += [(item.group(1), item.group(2), sq, m, False) for sq in squares(item.group(3))]
+        loose += [(m.group(1), m.group(2), sq, m, True) for sq in squares(m.group(3))]
+    for color, piece_word, square, m, last in loose:
+        state = " ".join(m.group(4).lower().split())
         text = f"{named(color, piece_word, square)} is {state}"
         if not piece_is(board, color, piece_word, square):
             result.claim("loose_piece", False, text, f"{square} holds {describe(board.pieces.get(square))}")
@@ -788,7 +802,7 @@ def check_relations(board, sentence, result):
         attacked = board.attacked(square, other(board.pieces[square][0]))
         reason = "" if ok else f"defended: {board.defended(square)}, attacked: {attacked}"
         result.claim("loose_piece", ok, text, reason)
-        if m.group(7):  # "(attacked by the black queen on a2)"
+        if last and m.group(7):  # "(attacked by the black queen on a2)"
             by = (m.group(5), m.group(6), m.group(7).lower())
             relation(board, "attack", "attacks", by, (color, piece_word, square), result)
 
@@ -956,19 +970,32 @@ def check_move_subject(board, legal, sentence, m, move, result):
     return mv
 
 
+def after_moves(lines, current, sans):
+    """(line, board) after the moves `sans`, played in a row in a stated line: the line the text
+    is about first, then the latest stated line that has them; None if none does."""
+    for ln in ([current] if current else []) + list(reversed(lines)):
+        names = [san for san, _ in ln]
+        for i in range(len(names) - len(sans) + 1):
+            if names[i : i + len(sans)] == sans:
+                return ln, ln[i + len(sans) - 1][1]
+    return None
+
+
 def check_explanation(fen, legal_moves, text, move=None):
     """Check one explanation. `move` is the model's committed move, used only to
     attribute a "gives check" sentence that names no move. Returns a plain dict.
 
     Stated lines ("Line: ..." sentences and engine panel rows such as "+0.5 Bb5 Bd7 ...") are
-    checked for legality and kept; "After X, ..." is checked on the board after X in the latest
-    stated line that has X, and "At the end of the line, ..." on the end of the line last used."""
+    checked for legality and kept; "After X, ..." (or "After X Y Z, ...", the moves in a row) is
+    checked on the board after them in the line the text is about, else the latest stated line
+    that has them; "..., and after X, ..." inside a sentence is read the same way; "At the end of
+    the line, ..." on the end of the line last used."""
     board = Board(fen)
     legal = set(legal_moves)
     result = Result()
     lines = []  # each [(move text, board after it)], for the stated lines that held
     current = None  # the line the last anchored sentence used
-    for sentence in split_sentences(text or ""):
+    for sentence in (part for whole in split_sentences(text or "") for part in RE_THEN.split(whole)):
         if (m := RE_LINE.match(sentence)) or (m := RE_PANEL.match(sentence)):
             stated = check_line(board, m.group(m.lastindex), result)
             if stated:
@@ -976,7 +1003,7 @@ def check_explanation(fen, legal_moves, text, move=None):
             current = stated
             continue
         if m := RE_AFTER.match(sentence):
-            found = next(((ln, b) for ln in reversed(lines) for san, b in ln if san == bare(m.group(1))), None)
+            found = after_moves(lines, current, [bare(t) for t in m.group(1).split() if bare(t)])
             if found is not None:
                 current = found[0]
                 check_on(found[1], sentence[m.end() :], result, f"after {m.group(1)}", root=board)
