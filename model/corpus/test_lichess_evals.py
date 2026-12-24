@@ -184,11 +184,18 @@ class Units(unittest.TestCase):
     def test_impossible_material(self):
         self.assertFalse(le.impossible(START.split()[0]))
         self.assertFalse(le.impossible("4k3/8/8/8/8/8/1Q6/QQQ1K3"))  # 4 queens, 0 pawns: 3 promoted
+        self.assertFalse(le.impossible("4k3/8/8/8/8/8/PPPPPPP1/2B1KB2"))  # c1 dark, f1 light: no promotion
+        self.assertFalse(le.impossible("4k3/8/8/8/8/2B5/PPPPPPP1/2B1K3"))  # c1, c3 dark, 7 pawns: one promoted
         for placement in (
             "8/1p2pppp/p7/4PPP1/3k3P/8/P3PPPP/4K3",  # nine white pawns
             "rnb1k2r/Bppp1ppp/7n/8/4q3/RNBNQNBR/QQQ1Q1QQ/RQQQKQQR",  # more than 16 white pieces
             "P3k3/8/8/8/8/8/8/4K3",  # a pawn on the last rank
             "4k3/pppppppp/8/8/8/8/8/qq2K3",  # a second black queen with all 8 pawns
+            # two bishops on the same square colour with all 8 pawns (from the full build's audit)
+            "rnbq1rk1/ppp2ppp/3b1n2/3pp3/8/1PBPP3/P1P1NPPP/RNBQK2R",  # c1 and c3, both dark
+            "nnbqbrkr/pppppppp/8/8/8/8/PPPPPPPP/NNBQBRKR",  # c1 and e1, both dark
+            "r1bqkb1r/ppppnppp/2n5/4pN2/2B1P3/8/PPPP1PPP/RN1QKB1R",  # c4 and f1, both light
+            "krb1bnrq/ppp1pppp/2np4/8/3P4/1N4P1/PPP1PP1P/1BKQNBRR",  # black c8 and e8, both light
         ):
             self.assertTrue(le.impossible(placement), placement)
 

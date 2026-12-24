@@ -127,17 +127,28 @@ def parse_fen(text):
 def impossible(placement):
     """True for material no game can reach, which the Lichess analysis board allows and the rules
     code refuses: a pawn on the first or last rank, more than 8 pawns or 16 pieces a side, or more
-    promoted pieces (a second queen, a third rook, bishop or knight) than missing pawns."""
+    promoted pieces than missing pawns. A promoted piece is a second queen, a third rook or knight,
+    or a second bishop on the same square colour."""
     ranks = placement.split("/")
     if any(ch in "Pp" for ch in ranks[0] + ranks[7]):
         return True
+    bishops = {"B": [0, 0], "b": [0, 0]}  # [dark, light] squares
+    for row, rank in enumerate(ranks):
+        col = 0
+        for ch in rank:
+            if ch.isdigit():
+                col += int(ch)
+                continue
+            if ch in bishops:
+                bishops[ch][(col + 7 - row) % 2] += 1  # a1 (col 0, rank index 0) is dark
+            col += 1
     for pawn, queen, rook, bishop, knight in ("PQRBN", "pqrbn"):
         pawns = placement.count(pawn)
         promoted = (
             max(0, placement.count(queen) - 1)
             + max(0, placement.count(rook) - 2)
-            + max(0, placement.count(bishop) - 2)
             + max(0, placement.count(knight) - 2)
+            + sum(max(0, n - 1) for n in bishops[bishop])
         )
         if pawns + promoted > 8:
             return True
