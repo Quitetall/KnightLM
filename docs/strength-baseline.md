@@ -233,17 +233,20 @@ installed).
 | `attack` | "the bishop on g5 attacks the knight on f6", "the knight on d5 attacks the pawns on c7 and e7", "hanging (attacked by the queen on a2)" | that piece does not reach an enemy piece of that kind there |
 | `defend` | "the pawn on b2 defends the knight on c3" | that piece does not reach a piece of its own side there |
 | `pin` | "the knight on c3 is pinned to its king by the bishop on b4" | nothing (or not that piece) pins it to its king; pins to other pieces are not checked |
-| `loose_piece` | "the pawn on e5 is hanging / undefended / defended", "the pawns on b3 and f2 are hanging" | hanging: attacked and undefended; undefended: no defender; defended: one or more; each square on its own |
+| `loose_piece` | "the pawn on e5 is hanging / undefended / defended", "the pawns on b3 and f2 are hanging", "the white bishop on c2 and the pawn on a2 are hanging" | hanging: attacked and undefended; undefended: no defender; defended: one or more; each square on its own |
 | `line_legal` | "Line: Nxe5 dxe5 Qxd8+ Kxd8." | a move is not legal (or is ambiguous) in turn, captures nothing under `x`, or misses its `+`/`#` |
 | `trade` | "After Kxf7, Black has won a bishop for a pawn" | the net captures since the given position, piece by piece once equal losses cancel, differ; outside a line it is counted `trade_without_line` |
 | `purpose` | "h3 is best: it keeps the bishop on c8 out of g4", "it puts the rook on the open e-file", "it pushes the passed pawn", "it frees the bishop on c8", "it steps out of the check from the queen on c6" | read in "<move> is ...: ..." clauses only, on the boards before and after that move: the square was empty and in the enemy piece's reach and the moved piece now covers it; the moved rook or queen changed file and the file has no pawns (open) or none of its side's (half-open); the moved pawn has no enemy pawn ahead on its file or the next; the named piece reaches 2+ more squares; the side to move was in check (from the named piece, if one is named), and a king move steps out of it while any other move that takes nothing blocks it |
 
 Attacks and defences are geometric, as in `knightlm position-facts`: a pinned piece still
-attacks. After a `Line:` sentence holds, "After <a move of that line>, ..." is checked on the board
-after that move, and "At the end of the line, ..." on the board after its last move (squares,
+attacks. After a `Line:` sentence holds, "After <a move of that line>, ..." (or "After Bh5 d3, ...",
+moves in a row) is checked on the board after them, in the line the text is about first, and "At the
+end of the line, ..." on the board after its last move (squares,
 material, attacks, defences, pins, loose pieces, trades). The coach's forms are read too: an engine
 panel row ("+0.5 h3 Nf6 ...") is a stated line, and in "Bf4 is best: it ..." or "Nxe5 also takes
-...", "it" and "and attacks ..." are said of the moved piece after the move. The board's own move generator, used for lines,
+...", "it" and "and attacks ..." are said of the moved piece after the move; "..., and after Bh5 d3,
+..." or "..., but after Kxf7, ..." inside such a sentence is read as an "After" sentence of its own.
+The board's own move generator, used for lines,
 is cross-checked against python-chess along random games.
 
 The axis reports, per claim type, `checkable` and `failed` counts, the number of

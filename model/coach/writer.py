@@ -26,7 +26,6 @@ from model.eval.explain import FREES_AT_LEAST, Board, attackers, file_state, fre
 VALUES = {"pawn": 1, "knight": 3, "bishop": 3, "rook": 5, "queen": 9, "king": 0}
 LINE_PLIES = 8  # a printed line stops here, unless the last move printed captures or checks
 LINE_PLIES_MAX = 12
-MAX_NOTES = 2
 ENGINE = "💻 SF"
 MATE = 100.0  # a mate counts as this many pawns when lines are compared
 ONLY_MOVE = 1.5  # the next best move is at least this much worse: "the only good move"
@@ -162,10 +161,13 @@ def standing(ranked, side):
     return them, f"even the best line loses for {us}"
 
 
-def status(balance, ranked, side):
+def status(balance, ranked, side, verdict=True):
     """ "Equal material; White is slightly better.", "Black is up a pawn and winning.", "White is
-    up a pawn, but the position is about even." """
+    up a pawn, but the position is about even." Without the `verdict` (said at the end of the told
+    line instead): "Equal material.", "Black is up a pawn." """
     favoured, phrase = standing(ranked, side)
+    if not verdict:
+        return "Equal material." if balance == 0 else f"{material(balance)}."
     if balance == 0:
         return f"Equal material; {phrase}."
     held = material(balance)
@@ -382,64 +384,139 @@ def first_occurrence(plies, i):
 
 
 def punishment(plies, balance):
-    """How a tempting line goes wrong: (sentences, the reply they are said after), from the first
-    reply that does something. A reply whose SAN came earlier in the line is not named, since
-    "After <SAN>," would point at the earlier move."""
+    """How a tempting line goes wrong: (a clause, the index of the reply it is said after), from the
+    first reply that does something; (None, None) when none does. A reply whose SAN came earlier in
+    the line is not named, since "after <SAN>," would point at the earlier move."""
     for i in range(1, min(4, len(plies)), 2):  # the opponent's replies
         ply = plies[i]
         if not first_occurrence(plies, i):
-            return [], None
+            return None, None
         name = piece(ply["color"], ply["piece"], ply["to"])
-        lead = f"After {ply['san']},"
         if ply["checkmate"]:
-            return [f"{lead} it is checkmate."], ply
+            return "it is checkmate", i
         if ply["fork"]:
-            return [f"{lead} a fork: the {name} attacks {listing(targets(ply))}."], ply
+            return f"the {name} forks {listing(targets(ply))}", i
         if ply["uncovers"] and strong_uncover(ply["uncovers"][0]):
             u = ply["uncovers"][0]
             by = piece(ply["color"], u["by_piece"], u["by"])
-            return [f"{lead} a discovered attack: the {by} attacks the {u['piece']} on {u['square']}."], ply
+            return f"the {by} now attacks the {u['piece']} on {u['square']}", i
         if ply["capture"]:
             sign = 1 if plies[0]["color"] == "white" else -1
             if ply["balance"] * sign >= balance * sign:  # the tempted side is no worse off: no punishment
                 continue
-            return [f"{lead} {gained(plies[: i + 1], ply['balance'])}."], ply
+            return gained(plies[: i + 1], ply["balance"]), i
         if hit := targets(ply):
-            return [f"{lead} the {name} attacks {listing(hit)}."], ply
-    return [], None
+            return f"the {name} attacks {listing(hit)}", i
+    return None, None
 
 
 # --- the explanation --------------------------------------------------------------------------
 
 
 def position_notes(facts):
-    """Loose pieces (the opponent's first, grouped by kind) and pins in the position as it stands."""
-    by_square = {p["square"]: p for p in facts["pieces"]}
+    """One sentence on the position as it stands, its parts joined: the loose pieces (the
+    opponent's first, grouped by kind) and the first pin. "The white pawn on e4 and the knight on
+    d4 are hanging, and the pawn on f2 is pinned." A colour is named where it changes."""
     us = facts["turn"]
-    notes = []
     loose = [p for p in facts["pieces"] if p["hanging"]]
     loose.sort(key=lambda p: (p["color"] == us, -VALUES[p["piece"]], p["square"]))
     groups = {}
     for p in loose:
-        attacker = min((by_square[s] for s in p["attackers"]), key=lambda a: (VALUES[a["piece"]] or 100, a["square"]))
-        groups.setdefault((p["color"], p["piece"]), []).append((p["square"], attacker["square"]))
-    for (color, kind), found in groups.items():
-        at = [sq for sq, _ in found]
-        what = f"The {color} {kind} on {at[0]} is" if len(at) == 1 else f"The {color} {kind}s on {and_list(at)} are"
-        attackers = {a for _, a in found}
-        by = ""
-        if len(attackers) == 1:
-            a = by_square[attackers.pop()]
-            by = f" (attacked by the {piece(a['color'], a['piece'], a['square'])})"
-        notes.append(f"{what} hanging{by}.")
-    for p in facts["pieces"]:
-        if p["pinned_by"]:
-            pinner = by_square[p["pinned_by"]]
-            notes.append(
-                f"The {piece(p['color'], p['piece'], p['square'])} is pinned by the "
-                f"{piece(pinner['color'], pinner['piece'], pinner['square'])}."
-            )
-    return notes[:MAX_NOTES]
+        groups.setdefault((p["color"], p["piece"]), []).append(p["square"])
+    said = [None]
+
+    def name(color, kind, squares):
+        words = "" if color == said[0] else f"{color} "
+        said[0] = color
+        return f"the {words}{kind}{'s' if len(squares) > 1 else ''} on {and_list(squares)}"
+
+    clauses = []
+    items = [(k, sq) for k, sq in groups.items()][:3]
+    if items:
+        many = len(items) > 1 or len(items[0][1]) > 1
+        clauses.append(f"{and_list([name(c, kind, sq) for (c, kind), sq in items])} {'are' if many else 'is'} hanging")
+    pins = sorted((p for p in facts["pieces"] if p["pinned_by"]), key=lambda p: (-VALUES[p["piece"]], p["square"]))
+    if pins:
+        clauses.append(f"{name(pins[0]['color'], pins[0]['piece'], [pins[0]['square']])} is pinned")
+    if not clauses:
+        return []
+    text = ", and ".join(clauses)
+    return [text[0].upper() + text[1:] + "."]
+
+
+NARRATE_MOST = 5  # a told stretch of a line ends by this many plies, its first move included
+
+
+def settle(plies, end, n):
+    """`end` carried on through a check's reply and a recapture, so an exchange is told whole."""
+    while end < n and (plies[end - 1]["check"] or (plies[end]["capture"] and plies[end]["to"] == plies[end - 1]["to"])):
+        end += 1
+    return end
+
+
+def outcome(plies, end, facts, said=""):
+    """What a line's first `end` plies lead to, on the board after the last of them, as clauses:
+    mate, the material won since the position given (only when the line ends with the same count,
+    so a pawn about to be won back is not called won), and the side to
+    move's loose pieces that are now defended (leaving out squares already in `said`)."""
+    last = plies[end - 1]
+    if last["checkmate"]:
+        return ["it is checkmate"]
+    parts = []
+    if last["balance"] != facts["balance"] and last["balance"] == plies[-1]["balance"]:
+        parts.append(gained(plies[:end], last["balance"]))
+    board = Board(last["fen_after"])
+    color = facts["turn"][0]
+    letters = {v: k for k, v in KINDS.items()}
+    saved = [
+        (p["piece"], p["square"])
+        for p in facts["pieces"]
+        if p["hanging"]
+        and p["color"] == facts["turn"]
+        and f"on {p['square']}" not in said
+        and board.pieces.get(p["square"]) == (color, letters[p["piece"]])
+        and board.defended(p["square"])
+    ]
+    if saved:
+        parts.append(f"{listing(saved)} {'is' if len(saved) == 1 else 'are'} defended")
+    return parts
+
+
+def told(plies, facts, said=""):
+    """(how many plies of the best line to tell, what they lead to): to the mate when one is within
+    `NARRATE_MOST` plies; else the first move, the reply and the next move, carried through any
+    exchange, and on to `NARRATE_MOST` plies when that reaches something `outcome` names.
+    (1, []) for a line of one move."""
+    n = min(len(plies), NARRATE_MOST)
+    if n < 2:
+        return 1, []
+    if mate := next((e for e in range(2, n + 1) if plies[e - 1]["checkmate"]), None):
+        return mate, ["it is checkmate"]  # a mate within reach is the point of the line
+    shortest = settle(plies, min(3, n), n)
+    for start in range(min(3, n), n + 1):
+        end = settle(plies, start, n)
+        if parts := outcome(plies, end, facts, said):
+            return end, parts
+    return shortest, []
+
+
+def closing(ranked, side, parts):
+    """The end of a told line: the engine's verdict, then what the line leads to. "the position is
+    about even and the pawn on e4 is defended", "Black is winning and has won a pawn". None for a
+    mate, whose count the told moves would change: then only `parts`, or None."""
+    favoured, phrase = standing(ranked, side)
+    if ranked[0].get("mate"):
+        return and_list(parts) if parts else None
+    if phrase.startswith("even the best line loses"):
+        phrase = f"{favoured} is winning"
+    if parts and favoured and parts[0].startswith(f"{favoured} ") and phrase.startswith(f"{favoured} is "):
+        return and_list([f"{phrase} and {parts[0][len(favoured) + 1 :]}", *parts[1:]])
+    return and_list([phrase, *parts])
+
+
+def narrate(plies, end):
+    """ "after Bh5 Nc3": the moves of a line after its first, up to `end`."""
+    return "after " + " ".join(p["san"] for p in plies[1:end])
 
 
 def line_mate(plies):
@@ -517,25 +594,25 @@ def write(facts, engine, fen=None):
         mate = line_mate(lines[trap_index]["plies"])
         panel.append({"score": panel_score(played, mate, side), "moves": moves, "tempting": True})
 
-    opening = [status(facts["balance"], ranked, side), *position_notes(facts)]
-    if facts["checkers"]:
-        opening.insert(0, f"{side.capitalize()} is in check.")
-
     best_plies = printed(lines[0])
     first = best_plies[0]
     sans = [lines[i]["plies"][0]["san"] for i in range(len(ranked))]
-    label, others = verdict(ranked, sans)
+    label, _ = verdict(ranked, sans)  # the panel shows the other good moves
+    result = None
     if first["checkmate"]:
         move = [f"{first['san']} is checkmate."]
     else:
         why = joined(reasons(first, fen))
-        move = [f"{first['san']} is {label}: {why}." if why else f"{first['san']} is {label}."]
-        end = best_plies[-1]
-        moved = end["balance"] not in (first["balance"], facts["balance"])  # not where it started
-        if moved and not end["checkmate"] and quiet(end):
-            move.append(f"At the end of its line, {gained(best_plies, end['balance'])}.")
-        if others:
-            move.append(others)
+        head = f"{first['san']} is {label}: {why}" if why else f"{first['san']} is {label}"
+        end, parts = told(best_plies, facts, why)
+        result = closing(ranked, side, parts) if end > 1 else None
+        move = [f"{head}, and {narrate(best_plies, end)}, {result}." if result else f"{head}."]
+    verdict_told = not first["checkmate"] and result is not None and not ranked[0].get("mate")
+    opening = [status(facts["balance"], ranked, side, not verdict_told)]
+    if notes := position_notes(facts):  # "Equal material; the white pawn on e4 is hanging, and ..."
+        opening = [f"{opening[0][:-1]}; {notes[0][0].lower()}{notes[0][1:]}"]
+    if facts["checkers"]:
+        opening.insert(0, f"{side.capitalize()} is in check.")
     paragraphs = [opening, move]
 
     if trap_index is not None:
@@ -544,13 +621,18 @@ def write(facts, engine, fen=None):
         mate = line_mate(lines[trap_index]["plies"]) if trap_index >= len(ranked) else None
         lost = cost(ranked, trap_index, tempting, mate)
         if t["capture"] and first["capture"] and t["captured_at"] == first["captured_at"]:
-            trap = [f"{t['san']} also takes the {t['capture']} on {t['captured_at']}, but {lost}."]
+            head = f"{t['san']} also takes the {t['capture']} on {t['captured_at']}"
         else:
-            trap = [f"{t['san']} looks tempting: {takes(t) or 'it looks active'}, but {lost}."]
-        tactic, at = punishment(plies, facts["balance"])
-        trap += tactic
-        end = plies[-1]
-        traded = at is not None and " has won " in tactic[0]  # the punishment already says the material
+            head = f"{t['san']} looks tempting: {takes(t) or 'it looks active'}"
+        tactic, i = punishment(plies, facts["balance"])
+        if tactic is None:
+            trap = [f"{head}, but {lost}."]
+        elif " has won " in tactic or tactic == "it is checkmate":  # the clause says what it costs
+            trap = [f"{head}, but {narrate(plies, i + 1)}, {tactic}."]
+        else:
+            trap = [f"{head}, but {lost}, and {narrate(plies, i + 1)}, {tactic}."]
+        end, at = plies[-1], plies[i] if i is not None else None
+        traded = tactic is not None and " has won " in tactic
         if not (traded or end["checkmate"] or (at and at["checkmate"])) and quiet(end):
             if end["balance"] != (at["balance"] if at else facts["balance"]):
                 trap.append(f"At the end of the line, {gained(plies, end['balance'])}.")
