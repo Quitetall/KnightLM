@@ -29,9 +29,11 @@ svg.board{width:100%;height:auto;display:block;border-radius:6px}
 .row{display:grid;grid-template-columns:4.2em minmax(0,1fr);gap:10px;align-items:baseline;padding:7px 12px;border-top:1px solid var(--line);font-size:15px}
 .score{font-weight:700;font-variant-numeric:tabular-nums;text-align:center;border-radius:5px;padding:1px 0}
 .score.w{background:#f4f6f7;color:#14202a;box-shadow:inset 0 0 0 1px #c9d2d8}
-.score.b{background:#2a3138;color:#f4f6f7}
+.score.b{background:#2a3138;color:#f4f6f7;box-shadow:inset 0 0 0 1px light-dark(#2a3138,#6b7a86)}
 .moves{overflow-wrap:anywhere}
 .moves .n{color:var(--soft)}
+.moves .m{white-space:nowrap}
+.engine .head span{white-space:nowrap}
 .row.tempting .moves::after{content:"tempting";margin-left:8px;font-size:13px;font-weight:600;color:var(--accent)}
 .prose{margin:16px 0 0}
 .prose p{margin:0 0 10px;max-width:62ch}
@@ -139,13 +141,16 @@ const ITEMS = /*ITEMS*/[];
     let n = +parts[5] || 1, white = parts[1] === "w";
     const out = document.createDocumentFragment();
     moves.forEach((m, i) => {
+      const move = document.createElement("span");  // a number stays with its move, and O-O stays whole
+      move.className = "m";
       if (white || i === 0) {
         const s = document.createElement("span");
         s.className = "n";
         s.textContent = white ? `${n}.` : `${n}...`;
-        out.append(s, " ");
+        move.append(s, " ");
       }
-      out.append(m, " ");
+      move.append(m);
+      out.append(move, " ");
       if (!white) n++;
       white = !white;
     });
