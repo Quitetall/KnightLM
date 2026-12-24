@@ -1,16 +1,15 @@
-"""Stage 1's blind test: the code-written coach against a plain engine readout (docs/one-model.md).
+"""Stage 1's test: does the code-written coach help, on top of the engine lines? (docs/one-model.md)
 
     python -m model.coach.compare pick --pgn GAMES.pgn.zst --out positions.jsonl [--per-phase 20,20,20] [--seed 7]
     python -m model.coach.build --positions positions.jsonl --out built.jsonl --depth 18
-    python -m model.coach.compare page --built built.jsonl --out DIR [--count 17,17,16] [--seed 7]
-    python -m model.coach.compare tally --key DIR/key.json --votes votes.jsonl
+    python -m model.coach.compare page --built built.jsonl --out DIR [--count 17,17,16]
+    python -m model.coach.compare tally --votes votes.jsonl [--positions 50]
 
 `pick` takes positions from real games: one per game, spread over openings, middlegames and
-endgames by the stage 2 phase rule (`model.corpus.lichess_evals.phase_of`). `page` pairs each
-written explanation with a readout of the same engine facts (the score, the best line, the
-tempting move and its refutation, in the same notation) and writes `index.html`, the two texts in
-a seeded random order, plus `key.json`, which says which side is ours and must stay off the page.
-`tally` unblinds the votes. The gate: ours preferred in at least 30 of 50.
+endgames by the stage 2 phase rule (`model.corpus.lichess_evals.phase_of`). `page` writes
+`index.html`: for each position the board, the engine panel (the top lines with their scores, as
+chess sites show them) and the coach's explanation under it, with "Helps" / "Doesn't help" and a
+notes box. `tally` counts the verdicts and lists the notes. The gate: "helps" in at least 30 of 50.
 """
 
 import argparse
@@ -22,7 +21,6 @@ import sys
 from pathlib import Path
 
 from model import tools
-from model.coach import build, writer
 from model.corpus.lichess_evals import phase_of
 from model.eval.explain import Board
 
@@ -131,29 +129,6 @@ def cmd_pick(args):
 # --- page -------------------------------------------------------------------------------------
 
 
-def pawns(cp):
-    return f"{cp / 100:+.1f}"
-
-
-def readout(record, facts):
-    """The plain engine readout: the same score, best line and tempting move, no explanation."""
-    engine, side = record["engine"], facts["turn"]
-    best = engine["best"]
-    by = f"Stockfish (depth {engine['depth']})"
-    if best["mate"] is not None:
-        score = f"mate in {abs(best['mate'])} for {(side if best['mate'] > 0 else writer.other(side)).capitalize()}"
-    else:
-        score = f"{pawns(best['cp'])} for {side.capitalize()}"
-    lines = [f"{by}: {score}.", f"Best line: {' '.join(p['san'] for p in writer.printed(facts['lines'][0]))}."]
-    trap = engine.get("tempting")
-    if trap and len(facts["lines"]) > 1:
-        plies = writer.printed(facts["lines"][1])
-        lines.append(
-            f"{plies[0]['san']} scores {trap['cpl'] / 100:.1f} pawns worse: {' '.join(p['san'] for p in plies)}."
-        )
-    return "\n".join(lines)
-
-
 def choose(built, counts):
     """The first `counts` written positions of each phase, in file order."""
     out = []
@@ -165,66 +140,49 @@ def choose(built, counts):
     return out
 
 
+def item(record):
+    side = record["fen"].split()[1]
+    return {
+        "id": record["id"],
+        "fen": record["fen"],
+        "side": "White" if side == "w" else "Black",
+        "depth": record["engine"]["depth"],
+        "panel": record["panel"],
+        "prose": record["prose"],
+    }
+
+
 def cmd_page(args):
     built = [json.loads(line) for line in args.built.read_text().splitlines() if line.strip()]
     rows = choose(built, args.count)
-    requests = [
-        {
-            "fen": r["fen"],
-            "lines": [r["engine"]["best"]["line"]]
-            + ([r["engine"]["tempting"]["line"]] if r["engine"].get("tempting") else []),
-        }
-        for r in rows
-    ]
-    facts = build.position_facts(tools.find_knightlm(args.knightlm_bin), requests)
-    rng = random.Random(args.seed)
-    items, key, claims = [], {}, {"checkable": 0, "failed": 0}
-    for row, fact in zip(rows, facts, strict=True):
-        ours, plain = row["text"], readout(row, fact)
-        ours_first = rng.random() < 0.5
-        key[row["id"]] = "A" if ours_first else "B"
-        a, b = (ours, plain) if ours_first else (plain, ours)
-        side = row["fen"].split()[1]
-        items.append({"id": row["id"], "fen": row["fen"], "side": "White" if side == "w" else "Black", "a": a, "b": b})
-        claims["checkable"] += row["check"]["checkable_total"]
-        claims["failed"] += row["check"]["failed_total"]
+    items = [item(r) for r in rows]
+    claims = sum(r["check"]["checkable_total"] for r in rows)
+    failed = sum(r["check"]["failed_total"] for r in rows)
     args.out.mkdir(parents=True, exist_ok=True)
     data = json.dumps(items, ensure_ascii=False).replace("<", "\\u003c")
     (args.out / "index.html").write_text(TEMPLATE.read_text().replace("/*ITEMS*/[]", data))
-    (args.out / "key.json").write_text(
-        json.dumps({"ours": key, "seed": args.seed, "positions": len(items), "claims": claims}, indent=2) + "\n"
-    )
-    print(
-        f"{len(items)} positions; ours: {claims['checkable']} checkable claims, {claims['failed']} failed",
-        file=sys.stderr,
-    )
-    return 0
+    print(f"{len(items)} positions; {claims} checkable claims, {failed} failed", file=sys.stderr)
+    return 1 if failed else 0
 
 
 # --- tally ------------------------------------------------------------------------------------
 
 
-def tally(key, votes):
-    """Votes are {id, choice: A|B|same}. Returns counts and whether the gate passed."""
-    out = {"ours": 0, "readout": 0, "same": 0, "missing": 0}
-    by_id = {v["id"]: v["choice"] for v in votes}
-    for pid, ours in key["ours"].items():
-        choice = by_id.get(pid)
-        if choice is None:
-            out["missing"] += 1
-        elif choice == "same":
-            out["same"] += 1
-        else:
-            out["ours" if choice == ours else "readout"] += 1
-    gate = f"ours preferred in at least {GATE} of {key['positions']}"
-    return {**out, "gate": gate, "passed": out["ours"] >= GATE}
+def tally(votes, positions):
+    """Votes are {id, verdict: helps|no, note}. Returns the counts, the notes and whether the gate passed."""
+    out = {"helps": 0, "no": 0, "missing": positions - len({v["id"] for v in votes if v.get("verdict")})}
+    for v in votes:
+        if v.get("verdict") in ("helps", "no"):
+            out[v["verdict"]] += 1
+    notes = {v["id"]: v["note"].strip() for v in votes if (v.get("note") or "").strip()}
+    gate = f"helps in at least {GATE} of {positions}"
+    return {**out, "gate": gate, "passed": out["helps"] >= GATE, "notes": dict(sorted(notes.items()))}
 
 
 def cmd_tally(args):
-    key = json.loads(args.key.read_text())
     votes = [json.loads(line) for line in args.votes.read_text().splitlines() if line.strip()]
-    result = tally(key, votes)
-    print(json.dumps(result, indent=2))
+    result = tally(votes, args.positions)
+    print(json.dumps(result, indent=2, ensure_ascii=False))
     return 0 if result["passed"] else 1
 
 
@@ -252,11 +210,9 @@ def main(argv=None):
     two.add_argument("--built", type=Path, required=True)
     two.add_argument("--out", type=Path, required=True)
     two.add_argument("--count", type=lambda s: [int(x) for x in s.split(",")], default=[17, 17, 16])
-    two.add_argument("--seed", type=int, default=7)
-    two.add_argument("--knightlm-bin")
     three = sub.add_parser("tally")
-    three.add_argument("--key", type=Path, required=True)
     three.add_argument("--votes", type=Path, required=True)
+    three.add_argument("--positions", type=int, default=50)
     four = sub.add_parser("holdout")
     four.add_argument("--positions", type=Path, required=True)
     four.add_argument("--out", type=Path, required=True)

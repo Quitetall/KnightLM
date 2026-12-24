@@ -2,7 +2,8 @@
 
     python -m model.coach.build --positions IN.jsonl --out OUT.jsonl [--depth 14]
 
-IN rows are `{"id", "fen"}`. For each position: Stockfish's best line (`knightlm rank-positions`);
+IN rows are `{"id", "fen"}`. For each position: Stockfish's top lines (`knightlm rank-positions
+--lines N`, `--lines` here, default 3);
 the tempting move, the capture or check other than the best move that grabs the most and that
 Stockfish scores at least `--tempting-cpl` worse (`knightlm score-moves`, whose reply line is the
 refutation); the rules facts of both lines (`knightlm position-facts`); the writer's text; and the
@@ -61,9 +62,9 @@ def position_facts(binary, requests):
     return [json.loads(line) for line in done.stdout.splitlines() if line.strip()]
 
 
-def build(rows, scorer, min_cpl=150):
+def build(rows, scorer, min_cpl=150, top=3):
     fens = [row["fen"] for row in rows]
-    ranks = scorer.rank(fens, lines=1)
+    ranks = scorer.rank(fens, lines=top)
     pairs = []
     for fen in fens:
         rank = ranks[fen]
@@ -77,24 +78,34 @@ def build(rows, scorer, min_cpl=150):
             plans.append({"id": row.get("id"), "fen": fen, "status": rank["status"]})
             requests.append({"fen": fen})
             continue
-        best = rank["lines"][0]
-        lines = [best["line"]]
+        ranked = [
+            {"move": line["move"], "cp": line["cp"], "mate": line["mate"], "line": line["line"]}
+            for line in rank["lines"]
+            if line["line"]
+        ]
+        best = ranked[0]
+        lines = [line["line"] for line in ranked]
         tempting, record = pick_tempting(fen, rank["best_move"], scores, min_cpl)
         trap = None
         if tempting and record:
-            lines.append([tempting, *record["reply_line"]])
-            trap = {"move": tempting, "cpl": record["cpl"], "line": lines[1]}
+            pv = next((i for i, line in enumerate(ranked) if line["move"] == tempting), None)
+            line = ranked[pv]["line"] if pv is not None else [tempting, *record["reply_line"]]
+            if pv is None:
+                lines.append(line)
+            trap = {
+                "move": tempting,
+                "cpl": record["cpl"],
+                "played_cp": record.get("played_cp"),
+                "pv": pv,
+                "line": line,
+            }
         requests.append({"fen": fen, "lines": lines})
         plans.append(
             {
                 "id": row.get("id"),
                 "fen": fen,
                 "status": "ok",
-                "engine": {
-                    "depth": scorer.depth,
-                    "best": {"move": best["move"], "cp": best["cp"], "mate": best["mate"], "line": best["line"]},
-                    "tempting": trap,
-                },
+                "engine": {"depth": scorer.depth, "best": best, "lines": ranked, "tempting": trap},
             }
         )
     out = []
@@ -103,13 +114,13 @@ def build(rows, scorer, min_cpl=150):
             out.append(plan)
             continue
         try:
-            paragraphs = writer.write(facts, plan["engine"])
+            written = writer.write(facts, plan["engine"])
         except ValueError as error:
             out.append({**plan, "status": "not_written", "error": str(error)})
             continue
-        text = writer.text(paragraphs)
+        text = writer.text(written)
         check = check_explanation(plan["fen"], Board(plan["fen"]).legal_moves(), text)
-        out.append({**plan, "text": text, "check": check})
+        out.append({**plan, "panel": written["panel"], "prose": writer.prose(written), "text": text, "check": check})
     return out
 
 
@@ -120,12 +131,13 @@ def main(argv=None):
     p.add_argument("--depth", type=int, default=14)
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--tempting-cpl", type=int, default=150, help="how much worse a tempting move must score")
+    p.add_argument("--lines", type=int, default=3, help="engine lines in the panel")
     p.add_argument("--knightlm-bin")
     p.add_argument("--stockfish")
     args = p.parse_args(argv)
     rows = [json.loads(line) for line in args.positions.read_text().splitlines() if line.strip()]
     scorer = StockfishScorer(depth=args.depth, workers=args.workers, binary=args.knightlm_bin, stockfish=args.stockfish)
-    out = build(rows, scorer, args.tempting_cpl)
+    out = build(rows, scorer, args.tempting_cpl, args.lines)
     with args.out.open("w") as stream:
         for record in out:
             stream.write(json.dumps({**record, "scorer": scorer.info()}) + "\n")

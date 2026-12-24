@@ -143,7 +143,12 @@ RE_LOOSE = re.compile(
 )
 RE_LINE = re.compile(r"^\s*(?:(?:the|best|main|engine|its|a|one)\s+)*(?:line|continuation)\s*:\s*(.+?)\s*\.?\s*$", re.I)
 RE_AFTER = re.compile(r"^\s*after\s+(?:\d+\.+\s*)?(\S+?)\s*,\s*", re.I)
-RE_LINE_END = re.compile(r"^\s*at\s+the\s+end\s+of\s+(?:the|that|this)\s+line\s*,\s*", re.I)
+RE_LINE_END = re.compile(r"^\s*at\s+the\s+end\s+of\s+(?:the|that|this|its)\s+line\s*,\s*", re.I)
+# An engine panel row, as the coach writes it: a score (pawns, + for White, or #N for mate), then a line.
+RE_PANEL = re.compile(r"^\s*([+-]\d+(?:\.\d+)?|#-?\d+)\s+(.+?)(?:\s+\(tempting\))?\s*$")
+# "Bb5 is best: it attacks ...": the clause after the colon is said of the board after the move.
+RE_MOVE_SUBJECT = re.compile(r"^\s*(\S+?)\s+(?:is|looks)\b[^:]*?(?::\s*(.+?))?\s*\.?\s*$", re.I)
+RE_IT = re.compile(r"\bit\s+(?=(?:also\s+|now\s+|then\s+)?(?:attacks|hits|defends|protects|guards)\b)", re.I)
 LINE_MOVE = re.compile(
     r"^(?:(O-O-O|O-O|0-0-0|0-0)|([KQRBN])?([a-h])?([1-8])?(x)?([a-h][1-8])(?:=?([QRBN]))?)([+#])?[!?]*$"
 )
@@ -720,10 +725,7 @@ def check_sentence(board, legal_moves, sentence, move, result):
         if hypothetical:
             result.skip("later_ply_or_hypothetical")
             continue
-        piece_word, square = m.group(1).lower(), m.group(2).lower()
-        have = board.pieces.get(square)
-        ok = have is not None and have[1] == PIECE_NAMES[piece_word] and have[0] != board.turn
-        result.claim("capture_target", ok, m.group(0), "" if ok else f"{square} holds {describe(have)}")
+        check_capture(board, m, result)
     tokens = move_tokens(sentence)
     check_phrase = RE_CHECK_PHRASE.search(sentence)
     named_moves = []
@@ -757,24 +759,75 @@ def check_sentence(board, legal_moves, sentence, move, result):
             result.skip("check_without_named_move")
 
 
+def check_capture(board, m, result):
+    """An RE_CAPTURE match, said of `board` before the capture: the target is there and is the opponent's."""
+    piece_word, square = m.group(1).lower(), m.group(2).lower()
+    have = board.pieces.get(square)
+    ok = have is not None and have[1] == PIECE_NAMES[piece_word] and have[0] != board.turn
+    result.claim("capture_target", ok, m.group(0), "" if ok else f"{square} holds {describe(have)}")
+
+
+def check_move_subject(board, legal, sentence, m, move, result):
+    """ "<move> is best: <clause>." Returns the move's UCI when the sentence was checked this way.
+
+    The move itself is checked on the current board (legal, captures, check). In the clause,
+    "takes the ... on <square>" and "with check" are said of the board before the move; the rest
+    ("it attacks ...", "the ... on <square> is hanging") of the board after it, with "it" read as
+    the moved piece."""
+    token = line_token(m.group(1))
+    candidates = resolve(board, legal, token) if token else []
+    if len(candidates) != 1:
+        return None
+    mv = candidates[0]
+    if m.group(2) is None:  # "h3 is best." names the move's line but says nothing after the move
+        check_sentence(board, legal, sentence, move, result)
+        return mv
+    check_sentence(board, legal, m.group(1), move, result)
+    clause = m.group(2)
+    for c in RE_CAPTURE.finditer(clause):
+        check_capture(board, c, result)
+    if (phrase := RE_CHECK_PHRASE.search(clause)) and not token.get("suffix"):
+        ok = board.gives_check(mv)
+        result.claim("move_check", ok, f"{mv}: {phrase.group(0)}", "" if ok else "the move does not give check")
+    after = board.after(mv)
+    mover = after.pieces[mv[2:4]]
+    name = f"the {'white' if mover[0] == 'w' else 'black'} {describe(mover).split()[-1]} on {mv[2:4]} "
+    rest = RE_IT.sub(name, RE_CHECK_PHRASE.sub(" ", RE_CAPTURE.sub(" ", clause)))
+    check_on(after, rest, result, f"after {m.group(1)}")
+    return mv
+
+
 def check_explanation(fen, legal_moves, text, move=None):
     """Check one explanation. `move` is the model's committed move, used only to
-    attribute a "gives check" sentence that names no move. Returns a plain dict."""
+    attribute a "gives check" sentence that names no move. Returns a plain dict.
+
+    Stated lines ("Line: ..." sentences and engine panel rows such as "+0.5 Bb5 Bd7 ...") are
+    checked for legality and kept; "After X, ..." is checked on the board after X in the latest
+    stated line that has X, and "At the end of the line, ..." on the end of the line last used."""
     board = Board(fen)
     legal = set(legal_moves)
     result = Result()
-    line = None  # [(move text, board after it)] of the last stated line that held
+    lines = []  # each [(move text, board after it)], for the stated lines that held
+    current = None  # the line the last anchored sentence used
     for sentence in split_sentences(text or ""):
-        if m := RE_LINE.match(sentence):
-            line = check_line(board, m.group(1), result)
+        if (m := RE_LINE.match(sentence)) or (m := RE_PANEL.match(sentence)):
+            stated = check_line(board, m.group(m.lastindex), result)
+            if stated:
+                lines.append(stated)
+            current = stated
             continue
-        if line and (m := RE_AFTER.match(sentence)):
-            at = next((b for san, b in line if san == bare(m.group(1))), None)
-            if at is not None:
-                check_on(at, sentence[m.end() :], result, f"after {m.group(1)}")
+        if m := RE_AFTER.match(sentence):
+            found = next(((ln, b) for ln in reversed(lines) for san, b in ln if san == bare(m.group(1))), None)
+            if found is not None:
+                current = found[0]
+                check_on(found[1], sentence[m.end() :], result, f"after {m.group(1)}")
                 continue
-        if line and (m := RE_LINE_END.match(sentence)):
-            check_on(line[-1][1], sentence[m.end() :], result, "end of line")
+        if current and (m := RE_LINE_END.match(sentence)):
+            check_on(current[-1][1], sentence[m.end() :], result, "end of line")
+            continue
+        if (m := RE_MOVE_SUBJECT.match(sentence)) and check_move_subject(board, legal, sentence, m, move, result):
+            san = bare(m.group(1))
+            current = next((ln for ln in reversed(lines) if ln and ln[0][0] == san), current)
             continue
         check_sentence(board, legal, sentence, move, result)
     return result.as_dict()
