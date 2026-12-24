@@ -21,7 +21,7 @@ after the move, "After <move>, ..." on the board after that move in its line), s
 own text is held to the same claim checker as a model's (stage 1 of docs/one-model.md).
 """
 
-from model.eval.explain import FREES_AT_LEAST, Board, file_state, freed, kept_out, passed_pawn
+from model.eval.explain import FREES_AT_LEAST, Board, attackers, file_state, freed, kept_out, passed_pawn
 
 VALUES = {"pawn": 1, "knight": 3, "bishop": 3, "rook": 5, "queen": 9, "king": 0}
 LINE_PLIES = 8  # a printed line stops here, unless the last move printed captures or checks
@@ -238,7 +238,56 @@ def takes(ply):
 KINDS = {"P": "pawn", "N": "knight", "B": "bishop", "R": "rook", "Q": "queen", "K": "king"}
 
 
-def purposes(fen, ply, quiet=True):
+def escape(fen, ply):
+    """ "it steps out of the check from the queen on c6" (a king move) or "it blocks the check from
+    ..." (any other move that does not take the checker), when the side to move is in check once.
+    `reasons` shortens it to "it steps out of the check" when its next clause names the checker."""
+    if not fen or ply["capture"]:
+        return []
+    before = Board(fen)
+    us, them = before.turn, "b" if before.turn == "w" else "w"
+    checkers = attackers(before, before.king(us), them) if before.in_check() else []
+    if len(checkers) != 1:
+        return []
+    by = f"the {KINDS[before.pieces[checkers[0]][1]]} on {checkers[0]}"
+    verb = "steps out of" if before.pieces[ply["uci"][:2]][1] == "K" else "blocks"
+    return [f"it {verb} the check from {by}"]
+
+
+def supports(before, after, dst, said):
+    """What a move does for its own side's threatened pieces: it defends a piece that is pinned or
+    attacked more times than defended (not by a cheaper piece, which wins it anyway), or a pawn move
+    defends a knight in the opponent's half (an outpost); it attacks a piece that pins one of ours.
+    Squares already in `said` are left out."""
+    us, them = before.turn, "b" if before.turn == "w" else "w"
+    mover = after.pieces[dst]
+    half = "5678" if us == "w" else "1234"
+    defends = []
+    for t in sorted(after.attacks_from(dst)):
+        p = after.pieces.get(t)
+        if not p or p[0] != us or p[1] in "PK" or before.pieces.get(t) != p or f"on {t}" in said:
+            continue
+        hit, cover = attackers(before, t, them), attackers(before, t, us)
+        cheaper = any(VALUES[KINDS[before.pieces[a][1]]] < VALUES[KINDS[p[1]]] for a in hit)
+        threatened = hit and not cheaper and (before.pinners(t) or len(hit) > len(cover))
+        outpost = mover[1] == "P" and p[1] == "N" and t[1] in half
+        if threatened or outpost:
+            defends.append((KINDS[p[1]], t))
+    out = [f"it defends {listing(defends)}"] if defends else []
+    pins = {
+        e
+        for sq, p in after.pieces.items()
+        if p[0] == us and p[1] != "K"
+        for e in after.pinners(sq)
+        if e in after.attacks_from(dst) and f"on {e}" not in said
+    }
+    if pins:
+        e = min(pins)
+        out.append(f"it attacks the {KINDS[after.pieces[e][1]]} on {e}")
+    return out
+
+
+def purposes(fen, ply, quiet=True, said=""):
     """What a quiet move does, from the rules board (the definitions are the checker's own): a pawn
     move challenges a defended pawn, keeps an enemy piece out of a square, pushes a passed pawn or
     frees a bishop, rook or queen; a rook or queen goes to an open or half-open file. `quiet` is
@@ -249,7 +298,7 @@ def purposes(fen, ply, quiet=True):
     us, them = before.turn, "b" if before.turn == "w" else "w"
     src, dst = ply["uci"][:2], ply["uci"][2:4]
     kind = before.pieces[src][1]
-    out = []
+    out = supports(before, after, dst, said)
     if kind == "P":
         hit = [
             ("pawn", t)
@@ -289,7 +338,7 @@ def purposes(fen, ply, quiet=True):
 def reasons(ply, fen=None):
     """Up to two clauses on what a move does, each in a form the checker reads after the move.
     `fen`, the position before the move, adds the quiet-move purposes."""
-    out = []
+    out = escape(fen, ply)
     if first := takes(ply):
         out.append(first)
     if hit := targets(ply, king=not ply["check"]):
@@ -305,7 +354,11 @@ def reasons(ply, fen=None):
             out.append(f"it moves the {s['piece']} out of attack")
         else:
             out.append(f"it defends the {s['piece']} on {s['square']}")
-    out += purposes(fen, ply, quiet=not out)
+    out += purposes(fen, ply, quiet=not out, said=" ".join(out))
+    if out and " the check from " in out[0]:
+        named = out[0].rsplit(" on ", 1)[1]
+        if any(f"on {named}" in c for c in out[1:2]):  # the next clause names the checker: say it once
+            out[0] = out[0].split(" from ")[0]
     if not ply["castle"] and (ply["piece"], ply["from"].replace("8", "1")) in HOME:
         out.append(f"it develops the {ply['piece']}")
     return out[:2]

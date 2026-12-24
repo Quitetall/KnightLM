@@ -167,6 +167,38 @@ class PurposeTests(unittest.TestCase):
         self.assertEqual(said[:2], ["it challenges the pawn on e4", "it keeps the bishop on f1 out of c4"])
 
 
+class SupportTests(unittest.TestCase):
+    """Reasons about checks and threatened pieces, from the rules board."""
+
+    def reasons(self, fen, uci, after, capture=None):
+        return writer.purposes(fen, {"uci": uci, "fen_after": after, "capture": capture})
+
+    def test_a_rook_defends_a_knight_attacked_twice(self):
+        fen = "rnbqk2r/pp3pp1/2p1p2p/3p4/1bPPnB2/2N1PN1P/PP3PP1/R2QKB1R w KQkq - 1 8"
+        after = "rnbqk2r/pp3pp1/2p1p2p/3p4/1bPPnB2/2N1PN1P/PP3PP1/2RQKB1R b Kkq - 2 8"
+        self.assertEqual(self.reasons(fen, "a1c1", after), ["it defends the knight on c3"])
+
+    def test_a_queen_defends_a_pinned_knight_and_attacks_the_pinner(self):
+        fen = "r3k1nr/pp1n1ppp/8/q4p2/1b1P4/2N1P3/PP3PPP/R1BQK1NR w KQkq - 3 10"
+        after = "r3k1nr/pp1n1ppp/8/q4p2/1b1P4/1QN1P3/PP3PPP/R1B1K1NR b KQkq - 4 10"
+        self.assertEqual(
+            self.reasons(fen, "d1b3", after), ["it defends the knight on c3", "it attacks the bishop on b4"]
+        )
+
+    def test_a_pawn_defends_an_advanced_knight(self):
+        fen = "rnbq1rk1/1p2bppp/p4n2/3pN1B1/2pP4/2N5/PPP1BPPP/R2QK2R w KQ - 4 10"
+        after = "rnbq1rk1/1p2bppp/p4n2/3pN1B1/2pP1P2/2N5/PPP1B1PP/R2QK2R b KQ - 0 10"
+        self.assertEqual(self.reasons(fen, "f2f4", after), ["it defends the knight on e5"])
+
+    def test_check_escapes(self):
+        fen = "3rk2r/p3ppb1/1pq3b1/2p5/5B2/P2P2P1/1PP1Q2P/4RR1K w k - 0 30"
+        step = {"uci": "h1g1", "capture": None}
+        self.assertEqual(writer.escape(fen, step), ["it steps out of the check from the queen on c6"])
+        block = {"uci": "e2f3", "capture": None}
+        self.assertEqual(writer.escape(fen, block), ["it blocks the check from the queen on c6"])
+        self.assertEqual(writer.escape(fen, {"uci": "e2f3", "capture": "queen"}), [])  # "it takes ..." says it
+
+
 class WordingTests(unittest.TestCase):
     def ply(self, color, capture=None, promotion=None):
         return {"color": color, "capture": capture, "promotion": promotion}
