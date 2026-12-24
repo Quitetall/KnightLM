@@ -199,6 +199,24 @@ class SupportTests(unittest.TestCase):
         self.assertEqual(writer.escape(fen, {"uci": "e2f3", "capture": "queen"}), [])  # "it takes ..." says it
 
 
+class BrevityTests(unittest.TestCase):
+    """Material and mates are said once."""
+
+    def test_a_line_ending_in_mate_is_a_mate_score(self):
+        self.assertEqual(writer.line_mate([{"checkmate": False}, {"checkmate": True}]), -1)  # mated in 1
+        self.assertEqual(writer.line_mate([{"checkmate": False}] * 2 + [{"checkmate": True}]), 2)
+        self.assertIsNone(writer.line_mate([{"checkmate": False}] * 3))
+        best = {"cp": 180, "mate": None}
+        lost = writer.cost([best], 1, {"cpl": 835, "played_cp": -1000}, mate=-1)
+        self.assertEqual(lost, "it allows mate in 1")  # not "it costs 8.2": the capped score hides the mate
+
+    def test_a_trade_is_said_once(self):
+        for case in CASES:
+            written = writer.write(case["facts"], case["engine"], case["fen"])
+            for paragraph in writer.prose(written).split("\n\n"):
+                self.assertLessEqual(paragraph.count(" has won "), 1, paragraph)
+
+
 class WordingTests(unittest.TestCase):
     def ply(self, color, capture=None, promotion=None):
         return {"color": color, "capture": capture, "promotion": promotion}
