@@ -442,15 +442,25 @@ def position_notes(facts):
     return notes[:MAX_NOTES]
 
 
-def cost(ranked, trap_index, tempting):
+def line_mate(plies):
+    """A line that ends in checkmate as a mate score for the side to move: N when it mates in N,
+    -N when it is mated in N; None for any other line."""
+    if not plies or not plies[-1]["checkmate"]:
+        return None
+    n = len(plies)
+    return (n + 1) // 2 if n % 2 else -(n // 2)
+
+
+def cost(ranked, trap_index, tempting, mate=None):
     """What the tempting move gives up, in the panel's own numbers: "it costs 3.9", "it misses
-    the mate", "it allows mate in 2"."""
+    the mate", "it allows mate in 2". `mate` is the tempting line's own mate (`line_mate`), for a
+    line scored outside the top lines, whose score is capped and carries no mate."""
     best = ranked[0]
     if trap_index < len(ranked):
         trap = ranked[trap_index]
         cp, mate = trap.get("cp"), trap.get("mate")
     else:
-        cp, mate = tempting.get("played_cp"), None
+        cp = tempting.get("played_cp")
         if cp is None:
             cp = (best.get("cp") or 0) - tempting["cpl"]
     if mate is not None and mate < 0:
@@ -504,7 +514,8 @@ def write(facts, engine, fen=None):
         if played is None:
             played = (ranked[0].get("cp") or 0) - tempting["cpl"]
         moves = [p["san"] for p in printed(lines[trap_index])]
-        panel.append({"score": panel_score(played, None, side), "moves": moves, "tempting": True})
+        mate = line_mate(lines[trap_index]["plies"])
+        panel.append({"score": panel_score(played, mate, side), "moves": moves, "tempting": True})
 
     opening = [status(facts["balance"], ranked, side), *position_notes(facts)]
     if facts["checkers"]:
@@ -520,7 +531,8 @@ def write(facts, engine, fen=None):
         why = joined(reasons(first, fen))
         move = [f"{first['san']} is {label}: {why}." if why else f"{first['san']} is {label}."]
         end = best_plies[-1]
-        if end["balance"] != first["balance"] and not end["checkmate"] and quiet(end):
+        moved = end["balance"] not in (first["balance"], facts["balance"])  # not where it started
+        if moved and not end["checkmate"] and quiet(end):
             move.append(f"At the end of its line, {gained(best_plies, end['balance'])}.")
         if others:
             move.append(others)
@@ -529,7 +541,8 @@ def write(facts, engine, fen=None):
     if trap_index is not None:
         plies = printed(lines[trap_index])
         t = plies[0]
-        lost = cost(ranked, trap_index, tempting)
+        mate = line_mate(lines[trap_index]["plies"]) if trap_index >= len(ranked) else None
+        lost = cost(ranked, trap_index, tempting, mate)
         if t["capture"] and first["capture"] and t["captured_at"] == first["captured_at"]:
             trap = [f"{t['san']} also takes the {t['capture']} on {t['captured_at']}, but {lost}."]
         else:
@@ -537,7 +550,8 @@ def write(facts, engine, fen=None):
         tactic, at = punishment(plies, facts["balance"])
         trap += tactic
         end = plies[-1]
-        if not (end["checkmate"] or (at and at["checkmate"])) and quiet(end):
+        traded = at is not None and " has won " in tactic[0]  # the punishment already says the material
+        if not (traded or end["checkmate"] or (at and at["checkmate"])) and quiet(end):
             if end["balance"] != (at["balance"] if at else facts["balance"]):
                 trap.append(f"At the end of the line, {gained(plies, end['balance'])}.")
         paragraphs.append(trap)
