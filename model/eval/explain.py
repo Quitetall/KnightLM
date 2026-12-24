@@ -17,6 +17,9 @@ without judgment and check each one. Claim types:
   loose_piece      "the knight on f6 is hanging / undefended / defended": hanging means attacked and undefended
   line_legal       "Line: Nxe5 dxe5 Qxd8+ Kxd8": every move legal in turn, with its x, + and # right
   trade            "After Kxf7, Black has won a bishop for a pawn": the net captures since the position given
+  purpose          what a named move does, said of the board before and after it: "it puts the rook on
+                   the open e-file", "it pushes the passed pawn", "it frees the bishop on c8" (2+ more
+                   squares), "it keeps the bishop on c8 out of g4"
 
 Attacks and defences are geometric, as in `knightlm position-facts`: a pinned piece still attacks.
 
@@ -53,6 +56,7 @@ CLAIM_TYPES = (
     "loose_piece",
     "line_legal",
     "trade",
+    "purpose",
 )
 UNCHECKED_REASONS = (
     "later_ply_or_hypothetical",
@@ -131,7 +135,7 @@ RE_HYPOTHETICAL = re.compile(
 )
 PIECE_AT = rf"{COLOR}{PIECE_WORD}\s+(?:on|at)\s+({SQUARE})"
 RE_RELATION = re.compile(
-    rf"\b{PIECE_AT}\s+(?:also\s+|now\s+|still\s+)?(attacks|hits|is\s+attacking|defends|protects|guards|"
+    rf"\b{PIECE_AT}\s+(?:also\s+|now\s+|still\s+)?(attacks|hits|challenges|is\s+attacking|defends|protects|guards|"
     rf"is\s+defending|is\s+protecting|is\s+guarding)\s+([^.;:]*)",
     re.I,
 )
@@ -143,8 +147,17 @@ PIECES = (
     rf"(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+)(?:{COUNT_WORDS})\s+(?:{PIECE_WORDS})s?)*"
 )
 RE_TRADE = re.compile(rf"\b(white|black)\s+has\s+won\s+({PIECES})(?:\s+for\s+({PIECES}))?", re.I)
+RE_OPEN_FILE = re.compile(r"\bputs?\s+the\s+(rook|queen)\s+on\s+the\s+(open|half-open)\s+([a-h])-file\b", re.I)
+RE_PUSH_PASSED = re.compile(r"\bpush(?:es)?\s+the\s+passed\s+pawn\b", re.I)
+RE_FREES = re.compile(rf"\bfrees?\s+the\s+{PIECE_WORD}\s+on\s+({SQUARE})\b", re.I)
+RE_KEEPS_OUT = re.compile(rf"\bkeeps?\s+the\s+{PIECE_WORD}\s+on\s+({SQUARE})\s+out\s+of\s+({SQUARE})\b", re.I)
+FREES_AT_LEAST = 2  # "frees the bishop": it reaches at least this many more squares
 RE_COUNTED = re.compile(rf"\b({COUNT_WORDS})\s+({PIECE_WORDS})s?\b", re.I)
-RE_CLAUSE_END = re.compile(r",|\bbut\b|\bwhile\b|\bwhich\b|\bso\b|\bbecause\b", re.I)
+RE_CLAUSE_END = re.compile(
+    r",|\bbut\b|\bwhile\b|\bwhich\b|\bso\b|\bbecause\b"
+    r"|\band\s+(?=(?:frees|keeps|puts|pushes|develops|takes|gives|moves|opens|clears)\b)",
+    re.I,
+)
 RE_PIN = re.compile(
     rf"\b{PIECE_AT}\s+is\s+(?:now\s+|still\s+)?pinned\b"
     r"(?!\s+(?:to|against)\s+(?:the\s+|its\s+|his\s+|her\s+)?(?:white\s+|black\s+)?(?:queen|rook|bishop|knight|pawn))"
@@ -166,7 +179,8 @@ RE_PANEL = re.compile(r"^\s*([+-]\d+(?:\.\d+)?|#-?\d+)\s+(.+?)(?:\s+\(tempting\)
 # "Bb5 is best: it attacks ...": the clause after the colon is said of the board after the move.
 RE_MOVE_SUBJECT = re.compile(r"^\s*(\S+?)\s+(?:is|looks|also)\b[^:]*?(?::\s*(.+?))?\s*\.?\s*$", re.I)
 RE_IT = re.compile(
-    r"\b(?:it|(?<=\w\s)and)\s+(?=(?:also\s+|now\s+|then\s+)?(?:attacks|hits|defends|protects|guards)\b)", re.I
+    r"\b(?:it|(?<=\w\s)and)\s+(?=(?:also\s+|now\s+|then\s+)?(?:attacks|hits|challenges|defends|protects|guards)\b)",
+    re.I,
 )
 LINE_MOVE = re.compile(
     r"^(?:(O-O-O|O-O|0-0-0|0-0)|([KQRBN])?([a-h])?([1-8])?(x)?([a-h][1-8])(?:=?([QRBN]))?)([+#])?[!?]*$"
@@ -626,6 +640,66 @@ def check_trades(root, board, sentence, result):
         result.claim("trade", ok, m.group(0), "" if ok else f"net for {m.group(1).lower()}: {diff}")
 
 
+# --- what a quiet move does (shared with model/coach/writer.py, which says these) ------------------
+
+
+def file_state(board, file, color):
+    """ "open" (no pawns on the file), "half-open" (none of `color`'s, some of the other's), or None."""
+    pawns = [p[0] for sq, p in board.pieces.items() if p[1] == "P" and sq[0] == file]
+    if not pawns:
+        return "open"
+    return "half-open" if color not in pawns else None
+
+
+def passed_pawn(board, square):
+    """No enemy pawn ahead of this pawn on its own file or the next ones."""
+    color = board.pieces[square][0]
+    f, r = FILES.index(square[0]), int(square[1])
+    ahead = range(r + 1, 9) if color == "w" else range(1, r)
+    enemy = (other(color), "P")
+    return not any(
+        p == enemy and abs(FILES.index(sq[0]) - f) <= 1 and int(sq[1]) in ahead for sq, p in board.pieces.items()
+    )
+
+
+def freed(before, after, square):
+    """How many more squares the piece on `square` reaches after the move than before."""
+    return len(after.attacks_from(square)) - len(before.attacks_from(square))
+
+
+def kept_out(before, after, mover_square, piece_square, target):
+    """The moved piece now covers `target`, an empty square the enemy piece on `piece_square` reached."""
+    return (
+        target not in before.pieces
+        and target in before.attacks_from(piece_square)
+        and target in after.attacks_from(mover_square)
+    )
+
+
+def check_purposes(before, after, mv, clause, result):
+    """Purpose claims about the move `mv` (UCI) in a "<move> is best: ..." clause."""
+    src, dst = mv[:2], mv[2:4]
+    us = before.turn
+    moved = after.pieces.get(dst)
+    for m in RE_OPEN_FILE.finditer(clause):
+        kind, state, file = PIECE_NAMES[m.group(1).lower()], m.group(2).lower(), m.group(3).lower()
+        ok = moved == (us, kind) and dst[0] == file and src[0] != file and file_state(after, file, us) == state
+        result.claim("purpose", ok, m.group(0), "" if ok else f"{file}-file is {file_state(after, file, us)}")
+    for m in RE_PUSH_PASSED.finditer(clause):
+        ok = moved == (us, "P") and passed_pawn(after, dst)
+        result.claim("purpose", ok, m.group(0), "" if ok else "the moved pawn is not passed")
+    for m in RE_FREES.finditer(clause):
+        kind, square = PIECE_NAMES[m.group(1).lower()], m.group(2).lower()
+        stays = square != dst and before.pieces.get(square) == (us, kind) and after.pieces.get(square) == (us, kind)
+        gain = freed(before, after, square) if stays else None
+        ok = stays and gain >= FREES_AT_LEAST
+        result.claim("purpose", ok, m.group(0), "" if ok else f"{square} gains {gain} squares")
+    for m in RE_KEEPS_OUT.finditer(clause):
+        kind, square, target = PIECE_NAMES[m.group(1).lower()], m.group(2).lower(), m.group(3).lower()
+        ok = before.pieces.get(square) == (other(us), kind) and kept_out(before, after, dst, square, target)
+        result.claim("purpose", ok, m.group(0), "" if ok else f"the move does not cover {target} against {square}")
+
+
 def piece_is(board, color, piece_word, square):
     have = board.pieces.get(square)
     return have is not None and have[1] == PIECE_NAMES[piece_word] and (color is None or have[0] == color.lower()[0])
@@ -656,7 +730,7 @@ def check_relations(board, sentence, result):
     """Attack, defence, pin and loose-piece claims about `board`."""
     for m in RE_RELATION.finditer(sentence):
         color, piece_word, src, verb = m.group(1), m.group(2), m.group(3).lower(), m.group(4).lower()
-        kind = "attack" if verb.split()[-1] in ("attacks", "hits", "attacking") else "defend"
+        kind = "attack" if verb.split()[-1] in ("attacks", "hits", "challenges", "attacking") else "defend"
         clause = RE_CLAUSE_END.split(m.group(5))[0]
         targets = [(t.group(1), t.group(2), dst) for t in RE_TARGET.finditer(clause) for dst in squares(t.group(3))]
         for t_color, t_word, dst in targets:
@@ -849,6 +923,7 @@ def check_move_subject(board, legal, sentence, m, move, result):
         ok = board.gives_check(mv)
         result.claim("move_check", ok, f"{mv}: {phrase.group(0)}", "" if ok else "the move does not give check")
     after = board.after(mv)
+    check_purposes(board, after, mv, clause, result)
     mover = after.pieces[mv[2:4]]
     name = f"the {'white' if mover[0] == 'w' else 'black'} {describe(mover).split()[-1]} on {mv[2:4]} "
     # Each "it ..." or "and attacks ..." starts a clause about the moved piece; the comma ends the last one's targets.
