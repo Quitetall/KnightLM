@@ -73,8 +73,10 @@ class PageAndTally(unittest.TestCase):
             "prose": "White is up a pawn and winning.",
             "check": {"checkable_total": 3, "failed_total": 0},
         }
+        out = compare.item(record)
+        self.assertEqual(out.pop("version"), compare.version(record))
         self.assertEqual(
-            compare.item(record),
+            out,
             {
                 "id": "endgame-01",
                 "fen": record["fen"],
@@ -97,6 +99,20 @@ class PageAndTally(unittest.TestCase):
         self.assertEqual(out["notes"], {"p1": "clear", "p2": "missed the fork", "p3": "half done"})
         self.assertFalse(out["passed"])
         self.assertTrue(compare.tally([{"id": f"p{i}", "verdict": "helps"} for i in range(30)], 50)["passed"])
+
+    def test_a_verdict_counts_only_for_the_wording_it_was_given_to(self):
+        record = {"panel": [{"score": "+0.1", "moves": ["e4"], "tempting": False}], "prose": "Equal material."}
+        same = compare.version(record)
+        self.assertEqual(same, compare.version(json.loads(json.dumps(record))))
+        self.assertNotEqual(same, compare.version({**record, "prose": "Equal material; about even."}))
+        votes = [
+            {"id": "p1", "verdict": "helps", "version": "new1"},
+            {"id": "p2", "verdict": "helps", "version": "old2", "note": "wordy"},
+            {"id": "p3", "verdict": "no"},
+        ]
+        out = compare.tally(votes, 3, {"p1": "new1", "p2": "new2", "p3": "new3"})
+        self.assertEqual((out["helps"], out["no"], out["stale"], out["missing"]), (1, 0, 2, 2))
+        self.assertEqual(out["notes"], {"p2": "wordy [earlier wording]"})
 
     def test_template_has_the_data_slot_and_holdout_file(self):
         page = compare.TEMPLATE.read_text()

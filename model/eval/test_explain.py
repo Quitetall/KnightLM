@@ -99,6 +99,21 @@ class CoachFormTests(unittest.TestCase):
         got, failed = check("Bxf7+ looks tempting: it takes the black knight on f7.", fen)
         self.assertEqual(got["capture_target"], [1, 1])
 
+    def test_and_attacks_is_said_of_the_moved_piece(self):
+        got, failed = check("Nf6 is best: it develops the knight and attacks the pawn on e4.")
+        self.assertEqual((got["attack"], failed), ([1, 0], []))
+        got, failed = check("Nf6 is best: it develops the knight and attacks the bishop on c4.")
+        self.assertEqual(got["attack"], [1, 1])
+
+    def test_also_takes_names_the_tempting_line(self):
+        fen = "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4"
+        text = "+0.5 O-O Nxe4\n-3.9 Bxf7+ Kxf7 Nxe5+ Nxe5\n\nBxf7+ also takes the pawn on f7, but it costs 4.4. At the end of the line, Black has won a bishop and a knight for two pawns."
+        got, failed = check(text, fen)
+        self.assertEqual(failed, [])
+        self.assertEqual((got["capture_target"], got["trade"]), ([1, 0], [1, 0]))
+        got, failed = check(text.replace("a bishop and a knight", "a bishop"), fen)
+        self.assertEqual(got["trade"], [1, 1])
+
     def test_end_of_its_line_follows_the_named_move(self):
         text = "+0.3 Nf6 d3 Bc5\n-1.2 d5 exd5 Nd4\n\nNf6 is best. At the end of its line, material is equal."
         got, failed = check(text)

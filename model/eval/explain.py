@@ -16,13 +16,14 @@ without judgment and check each one. Claim types:
   pin              "the knight on f6 is pinned (to its king) (by the bishop on g5)": only pins to the king
   loose_piece      "the knight on f6 is hanging / undefended / defended": hanging means attacked and undefended
   line_legal       "Line: Nxe5 dxe5 Qxd8+ Kxd8": every move legal in turn, with its x, + and # right
+  trade            "After Kxf7, Black has won a bishop for a pawn": the net captures since the position given
 
 Attacks and defences are geometric, as in `knightlm position-facts`: a pinned piece still attacks.
 
 Line context. After a `Line:` sentence passes, "After <a move of that line>, ..." is checked on
 the board after that move, and "At the end of the line, ..." on the board after its last move
-(squares, material, attacks, defences, pins, loose pieces). Without a passing line, such a
-sentence is handled as before.
+(squares, material, attacks, defences, pins, loose pieces, trades). Without a passing line, such a
+sentence is handled as before, and a trade claim is not checked.
 
 Nothing here uses an engine or a model, and there is no composite: the result is a
 count of checkable claims and failed claims per type, plus a count of claims that
@@ -51,8 +52,15 @@ CLAIM_TYPES = (
     "pin",
     "loose_piece",
     "line_legal",
+    "trade",
 )
-UNCHECKED_REASONS = ("later_ply_or_hypothetical", "mate_not_verified", "move_not_legal", "check_without_named_move")
+UNCHECKED_REASONS = (
+    "later_ply_or_hypothetical",
+    "mate_not_verified",
+    "move_not_legal",
+    "check_without_named_move",
+    "trade_without_line",
+)
 PIECE_NAMES = {"king": "K", "queen": "Q", "rook": "R", "bishop": "B", "knight": "N", "pawn": "P"}
 VALUES = {"P": 1, "N": 3, "B": 3, "R": 5, "Q": 9, "K": 0}
 NUMBERS = {
@@ -127,7 +135,15 @@ RE_RELATION = re.compile(
     rf"is\s+defending|is\s+protecting|is\s+guarding)\s+([^.;:]*)",
     re.I,
 )
-RE_TARGET = re.compile(rf"(?:the\s+)?{PIECE_AT}", re.I)
+RE_TARGET = re.compile(rf"(?:the\s+)?{COLOR}{PIECE_WORD}s?\s+(?:on|at)\s+{SQUARE_LIST}", re.I)
+COUNT_WORDS = r"a|an|one|two|three|four|five|six|seven|eight|nine|ten|\d+"
+PIECE_WORDS = r"queen|rook|bishop|knight|pawn"
+PIECES = (
+    rf"(?:{COUNT_WORDS})\s+(?:{PIECE_WORDS})s?"
+    rf"(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+)(?:{COUNT_WORDS})\s+(?:{PIECE_WORDS})s?)*"
+)
+RE_TRADE = re.compile(rf"\b(white|black)\s+has\s+won\s+({PIECES})(?:\s+for\s+({PIECES}))?", re.I)
+RE_COUNTED = re.compile(rf"\b({COUNT_WORDS})\s+({PIECE_WORDS})s?\b", re.I)
 RE_CLAUSE_END = re.compile(r",|\bbut\b|\bwhile\b|\bwhich\b|\bso\b|\bbecause\b", re.I)
 RE_PIN = re.compile(
     rf"\b{PIECE_AT}\s+is\s+(?:now\s+|still\s+)?pinned\b"
@@ -137,8 +153,9 @@ RE_PIN = re.compile(
     re.I,
 )
 RE_LOOSE = re.compile(
-    rf"\b{PIECE_AT}\s+(?:is|stands|remains|stays)\s+(?:now\s+|still\s+)?"
-    r"(hanging|loose|en\s+prise|undefended|unprotected|unguarded|not\s+defended|not\s+protected|defended|protected)\b",
+    rf"\b{COLOR}{PIECE_WORD}s?\s+(?:on|at)\s+{SQUARE_LIST}\s+(?:is|are|stands|remains|stays)\s+(?:now\s+|still\s+)?"
+    r"(hanging|loose|en\s+prise|undefended|unprotected|unguarded|not\s+defended|not\s+protected|defended|protected)\b"
+    rf"(?:\s*\(?\s*attacked\s+by\s+(?:the\s+)?{PIECE_AT}\)?)?",
     re.I,
 )
 RE_LINE = re.compile(r"^\s*(?:(?:the|best|main|engine|its|a|one)\s+)*(?:line|continuation)\s*:\s*(.+?)\s*\.?\s*$", re.I)
@@ -147,8 +164,10 @@ RE_LINE_END = re.compile(r"^\s*at\s+the\s+end\s+of\s+(?:the|that|this|its)\s+lin
 # An engine panel row, as the coach writes it: a score (pawns, + for White, or #N for mate), then a line.
 RE_PANEL = re.compile(r"^\s*([+-]\d+(?:\.\d+)?|#-?\d+)\s+(.+?)(?:\s+\(tempting\))?\s*$")
 # "Bb5 is best: it attacks ...": the clause after the colon is said of the board after the move.
-RE_MOVE_SUBJECT = re.compile(r"^\s*(\S+?)\s+(?:is|looks)\b[^:]*?(?::\s*(.+?))?\s*\.?\s*$", re.I)
-RE_IT = re.compile(r"\bit\s+(?=(?:also\s+|now\s+|then\s+)?(?:attacks|hits|defends|protects|guards)\b)", re.I)
+RE_MOVE_SUBJECT = re.compile(r"^\s*(\S+?)\s+(?:is|looks|also)\b[^:]*?(?::\s*(.+?))?\s*\.?\s*$", re.I)
+RE_IT = re.compile(
+    r"\b(?:it|(?<=\w\s)and)\s+(?=(?:also\s+|now\s+|then\s+)?(?:attacks|hits|defends|protects|guards)\b)", re.I
+)
 LINE_MOVE = re.compile(
     r"^(?:(O-O-O|O-O|0-0-0|0-0)|([KQRBN])?([a-h])?([1-8])?(x)?([a-h][1-8])(?:=?([QRBN]))?)([+#])?[!?]*$"
 )
@@ -575,6 +594,38 @@ def check_material(board, sentence, result):
         )
 
 
+def squares(text):
+    return [s.lower() for s in re.findall(SQUARE, text, re.I)]
+
+
+def counted(text):
+    """ "a bishop and two pawns" as {"B": 1, "P": 2}."""
+    out = {}
+    for m in RE_COUNTED.finditer(text or ""):
+        kind = PIECE_NAMES[m.group(2).lower()]
+        out[kind] = out.get(kind, 0) + number(m.group(1))
+    return out
+
+
+def check_trades(root, board, sentence, result):
+    """ "Black has won a bishop for a pawn", said of `board` reached by a line from `root`: the net
+    captures, piece by piece, once equal losses on both sides cancel. Without a line, not checked."""
+    for m in RE_TRADE.finditer(sentence):
+        if root is None:
+            result.skip("trade_without_line")
+            continue
+        winner, loser = m.group(1).lower()[0], other(m.group(1).lower()[0])
+        won, gave = counted(m.group(2)), counted(m.group(3))
+        claimed = {k: won.get(k, 0) - gave.get(k, 0) for k in "QRBNP"}
+        actual = {
+            k: (root.count(loser, k) - board.count(loser, k)) - (root.count(winner, k) - board.count(winner, k))
+            for k in "QRBNP"
+        }
+        ok = claimed == actual
+        diff = ", ".join(f"{k} {v:+d}" for k, v in actual.items() if v) or "nothing"
+        result.claim("trade", ok, m.group(0), "" if ok else f"net for {m.group(1).lower()}: {diff}")
+
+
 def piece_is(board, color, piece_word, square):
     have = board.pieces.get(square)
     return have is not None and have[1] == PIECE_NAMES[piece_word] and (color is None or have[0] == color.lower()[0])
@@ -584,26 +635,32 @@ def named(color, piece_word, square):
     return f"{color.lower() + ' ' if color else ''}{piece_word.lower()} on {square.lower()}"
 
 
+def relation(board, kind, verb, by, target, result):
+    """One attack or defence claim: the piece `by` (colour, kind word, square) reaches `target`."""
+    (color, piece_word, src), (t_color, t_word, dst) = by, target
+    text = f"{named(color, piece_word, src)} {verb} {named(t_color, t_word, dst)}"
+    if not piece_is(board, color, piece_word, src):
+        result.claim(kind, False, text, f"{src} holds {describe(board.pieces.get(src))}")
+        return
+    if not piece_is(board, t_color, t_word, dst):
+        result.claim(kind, False, text, f"{dst} holds {describe(board.pieces.get(dst))}")
+        return
+    same = board.pieces[src][0] == board.pieces[dst][0]
+    reaches = dst in board.attacks_from(src)
+    ok = reaches and same == (kind == "defend")
+    reason = "" if ok else ("it does not reach that square" if not reaches else "wrong side for that verb")
+    result.claim(kind, ok, text, reason)
+
+
 def check_relations(board, sentence, result):
     """Attack, defence, pin and loose-piece claims about `board`."""
     for m in RE_RELATION.finditer(sentence):
         color, piece_word, src, verb = m.group(1), m.group(2), m.group(3).lower(), m.group(4).lower()
         kind = "attack" if verb.split()[-1] in ("attacks", "hits", "attacking") else "defend"
         clause = RE_CLAUSE_END.split(m.group(5))[0]
-        for t in RE_TARGET.finditer(clause):
-            t_color, t_word, dst = t.group(1), t.group(2), t.group(3).lower()
-            text = f"{named(color, piece_word, src)} {verb} {named(t_color, t_word, dst)}"
-            if not piece_is(board, color, piece_word, src):
-                result.claim(kind, False, text, f"{src} holds {describe(board.pieces.get(src))}")
-                continue
-            if not piece_is(board, t_color, t_word, dst):
-                result.claim(kind, False, text, f"{dst} holds {describe(board.pieces.get(dst))}")
-                continue
-            same = board.pieces[src][0] == board.pieces[dst][0]
-            reaches = dst in board.attacks_from(src)
-            ok = reaches and same == (kind == "defend")
-            reason = "" if ok else ("it does not reach that square" if not reaches else "wrong side for that verb")
-            result.claim(kind, ok, text, reason)
+        targets = [(t.group(1), t.group(2), dst) for t in RE_TARGET.finditer(clause) for dst in squares(t.group(3))]
+        for t_color, t_word, dst in targets:
+            relation(board, kind, verb, (color, piece_word, src), (t_color, t_word, dst), result)
     for m in RE_PIN.finditer(sentence):
         color, piece_word, square = m.group(1), m.group(2), m.group(3).lower()
         text = m.group(0)
@@ -617,14 +674,10 @@ def check_relations(board, sentence, result):
         else:
             ok = bool(pinners)
         result.claim("pin", ok, text, "" if ok else f"pinned to its king by {sorted(pinners) or 'nothing'}")
-    for m in RE_LOOSE.finditer(sentence):
-        color, piece_word, square, state = (
-            m.group(1),
-            m.group(2),
-            m.group(3).lower(),
-            " ".join(m.group(4).lower().split()),
-        )
-        text = m.group(0)
+    loose = [(m, sq) for m in RE_LOOSE.finditer(sentence) for sq in squares(m.group(3))]
+    for m, square in loose:
+        color, piece_word, state = m.group(1), m.group(2), " ".join(m.group(4).lower().split())
+        text = f"{named(color, piece_word, square)} is {state}"
         if not piece_is(board, color, piece_word, square):
             result.claim("loose_piece", False, text, f"{square} holds {describe(board.pieces.get(square))}")
             continue
@@ -637,6 +690,9 @@ def check_relations(board, sentence, result):
         attacked = board.attacked(square, other(board.pieces[square][0]))
         reason = "" if ok else f"defended: {board.defended(square)}, attacked: {attacked}"
         result.claim("loose_piece", ok, text, reason)
+        if m.group(7):  # "(attacked by the black queen on a2)"
+            by = (m.group(5), m.group(6), m.group(7).lower())
+            relation(board, "attack", "attacks", by, (color, piece_word, square), result)
 
 
 def line_token(text):
@@ -702,12 +758,14 @@ def check_line(board, text, result):
     return plies if ok else None
 
 
-def check_on(board, text, result, label):
-    """Position claims about a line's board; failures are labelled with where they were checked."""
+def check_on(board, text, result, label, root=None):
+    """Position claims about a line's board; failures are labelled with where they were checked.
+    `root` is the position the line starts from, for trade claims."""
     before = len(result.failures)
     check_squares(board, text, result)
     check_material(board, text, result)
     check_relations(board, text, result)
+    check_trades(root, board, text, result)
     for failure in result.failures[before:]:
         failure["claim"] = f"{label}: {failure['claim']}"
 
@@ -715,6 +773,7 @@ def check_on(board, text, result, label):
 def check_sentence(board, legal_moves, sentence, move, result):
     check_squares(board, sentence, result)
     check_material(board, sentence, result)
+    check_trades(None, board, sentence, result)
     hypothetical = bool(RE_HYPOTHETICAL.search(sentence))
     if hypothetical:
         if RE_RELATION.search(sentence) or RE_PIN.search(sentence) or RE_LOOSE.search(sentence):
@@ -792,8 +851,9 @@ def check_move_subject(board, legal, sentence, m, move, result):
     after = board.after(mv)
     mover = after.pieces[mv[2:4]]
     name = f"the {'white' if mover[0] == 'w' else 'black'} {describe(mover).split()[-1]} on {mv[2:4]} "
-    rest = RE_IT.sub(name, RE_CHECK_PHRASE.sub(" ", RE_CAPTURE.sub(" ", clause)))
-    check_on(after, rest, result, f"after {m.group(1)}")
+    # Each "it ..." or "and attacks ..." starts a new clause about the moved piece; the comma ends the last one's targets.
+    rest = RE_IT.sub(lambda _: ", " + name, RE_CHECK_PHRASE.sub(" ", RE_CAPTURE.sub(" ", clause)))
+    check_on(after, rest, result, f"after {m.group(1)}", root=board)
     return mv
 
 
@@ -820,10 +880,10 @@ def check_explanation(fen, legal_moves, text, move=None):
             found = next(((ln, b) for ln in reversed(lines) for san, b in ln if san == bare(m.group(1))), None)
             if found is not None:
                 current = found[0]
-                check_on(found[1], sentence[m.end() :], result, f"after {m.group(1)}")
+                check_on(found[1], sentence[m.end() :], result, f"after {m.group(1)}", root=board)
                 continue
         if current and (m := RE_LINE_END.match(sentence)):
-            check_on(current[-1][1], sentence[m.end() :], result, "end of line")
+            check_on(current[-1][1], sentence[m.end() :], result, "end of line", root=board)
             continue
         if (m := RE_MOVE_SUBJECT.match(sentence)) and check_move_subject(board, legal, sentence, m, move, result):
             san = bare(m.group(1))

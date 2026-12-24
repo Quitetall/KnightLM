@@ -47,6 +47,8 @@ label.notes{display:block;margin-top:14px;font-weight:600;font-size:15px}
 label.notes span{font-weight:400;color:var(--soft)}
 textarea{display:block;width:100%;min-height:92px;margin-top:6px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:15px/1.5 Inter,sans-serif;resize:vertical}
 .saved{min-height:1.4em;font-size:14px;color:var(--soft);margin-top:4px}
+.earlier{display:none;margin:10px 0 0;font-size:14px;color:var(--soft)}
+.earlier.show{display:block}
 .nav{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-top:8px}
 .nav .keys{color:var(--soft);font-size:14px}
 #next{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
@@ -79,6 +81,7 @@ textarea{display:block;width:100%;min-height:92px;margin-top:6px;padding:10px 12
       <div id="rows"></div>
     </div>
     <div class="prose" id="prose"></div>
+    <p class="earlier" id="earlier" aria-live="polite"></p>
     <div class="verdict">
       <button id="helps" data-v="helps">Helps</button>
       <button id="nohelp" data-v="no">Doesn't help</button>
@@ -103,7 +106,7 @@ const ITEMS = /*ITEMS*/[];
   const $ = id => document.getElementById(id);
   // The solid glyphs for both colours, filled; U+FE0E asks for the text form, since the pawn is also an emoji.
   const GLYPH = {k: "\u265A", q: "\u265B", r: "\u265C", b: "\u265D", n: "\u265E", p: "\u265F\uFE0E"};
-  const votes = {};  // id -> {verdict, note}
+  const votes = {};  // id -> {verdict, note, version}: a verdict counts only for the wording (version) it was given to
   let at = 0, db = null, timer = null;
 
   function drawBoard(fen, flip) {
@@ -188,17 +191,24 @@ const ITEMS = /*ITEMS*/[];
     paint();
   }
 
+  const current = x => votes[x.id]?.version === x.version ? votes[x.id]?.verdict : undefined;
+
   function paint() {
-    const item = ITEMS[at], v = votes[item.id]?.verdict;
+    const item = ITEMS[at], v = current(item), saved = votes[item.id];
+    const old = saved?.verdict && saved.version !== item.version ? saved.verdict : saved?.earlier;
+    $("earlier").textContent = old && !v
+      ? `You marked an earlier wording "${old === "helps" ? "Helps" : "Doesn't help"}". The text has changed since; judge this one again.`
+      : "";
+    $("earlier").classList.toggle("show", Boolean(old && !v));
     $("helps").classList.toggle("on", v === "helps");
     $("nohelp").classList.toggle("on", v === "no");
     $("helps").setAttribute("aria-pressed", v === "helps");
     $("nohelp").setAttribute("aria-pressed", v === "no");
-    const done = ITEMS.filter(x => votes[x.id]?.verdict).length;
-    const helps = ITEMS.filter(x => votes[x.id]?.verdict === "helps").length;
+    const done = ITEMS.filter(x => current(x)).length;
+    const helps = ITEMS.filter(x => current(x) === "helps").length;
     $("count").textContent = `${done} of ${ITEMS.length} answered, ${helps} helped`;
     $("strip").innerHTML = ITEMS.map((x, i) => {
-      const w = votes[x.id]?.verdict;
+      const w = current(x);
       const cls = (w === "helps" ? "yes" : w === "no" ? "no" : "") + (i === at ? " here" : "");
       const said = w === "helps" ? ", helps" : w === "no" ? ", doesn't help" : "";
       return `<button data-i="${i}" class="${cls}" aria-label="Position ${i + 1}${said}">${i + 1}</button>`;
@@ -208,8 +218,14 @@ const ITEMS = /*ITEMS*/[];
   async function save(item) {
     const v = votes[item.id] || {};
     if (!db) return;
+    // A verdict on an earlier wording is kept as `earlier`, never carried over to this one.
+    const verdict = v.version === item.version ? v.verdict || null : null;
+    const earlier = v.version !== item.version && v.verdict ? v.verdict : v.earlier || null;
+    votes[item.id] = {...v, verdict, earlier, version: item.version};
     try {
-      await db.doc(`votes/${item.id}`).set({id: item.id, verdict: v.verdict || null, note: v.note || "", at: new Date().toString()});
+      await db.doc(`votes/${item.id}`).set({
+        id: item.id, verdict, note: v.note || "", version: item.version, earlier, at: new Date().toString(),
+      });
       if (ITEMS[at].id === item.id) $("saved").textContent = "Saved";
     } catch (e) { $("note").classList.add("show"); }
   }
@@ -225,7 +241,7 @@ const ITEMS = /*ITEMS*/[];
 
   function verdict(v) {
     const item = ITEMS[at];
-    votes[item.id] = {...votes[item.id], verdict: v};
+    votes[item.id] = {...votes[item.id], verdict: v, version: item.version};
     paint();
     save(item);
   }
@@ -242,13 +258,13 @@ const ITEMS = /*ITEMS*/[];
   $("text").addEventListener("blur", flush);
   $("prev").addEventListener("click", () => show(at - 1));
   $("next").addEventListener("click", () => {
-    const open = ITEMS.findIndex((x, i) => i > at && !votes[x.id]?.verdict);
+    const open = ITEMS.findIndex((x, i) => i > at && !current(x));
     show(open === -1 ? at + 1 : open);
   });
   $("strip").addEventListener("click", e => { const b = e.target.closest("button"); if (b) show(+b.dataset.i); });
   $("copy").addEventListener("click", async () => {
     flush();
-    const text = ITEMS.filter(x => votes[x.id]).map(x => JSON.stringify({id: x.id, ...votes[x.id]})).join("\n");
+    const text = ITEMS.filter(x => votes[x.id]).map(x => JSON.stringify({...votes[x.id], id: x.id})).join("\n");
     try { await navigator.clipboard.writeText(text); $("copy").textContent = "Copied"; }
     catch (e) { $("copy").textContent = "Copy refused"; }
     setTimeout(() => { $("copy").textContent = "Copy answers"; }, 1500);
@@ -274,9 +290,12 @@ const ITEMS = /*ITEMS*/[];
         const v = d.data();
         if (!v) continue;
         const typing = document.activeElement === $("text") && ITEMS[at].id === d.id;
-        votes[d.id] = {verdict: v.verdict || votes[d.id]?.verdict, note: typing ? votes[d.id]?.note : v.note || ""};
+        votes[d.id] = {
+          verdict: v.verdict || null, version: v.version || null, earlier: v.earlier || null,
+          note: typing ? votes[d.id]?.note : v.note || "",
+        };
       }
-      if (first) { first = false; const open = ITEMS.findIndex(x => !votes[x.id]?.verdict); show(open === -1 ? 0 : open); }
+      if (first) { first = false; const open = ITEMS.findIndex(x => !current(x)); show(open === -1 ? 0 : open); }
       else {
         paint();
         if (document.activeElement !== $("text")) $("text").value = votes[ITEMS[at].id]?.note || "";

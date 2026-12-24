@@ -43,15 +43,15 @@ class WriterTests(unittest.TestCase):
             ],
         )
         self.assertTrue(prose.startswith("Equal material; White is winning."), prose)
-        self.assertIn("f4 is best. At the end of its line, White is up a pawn.", prose)
-        self.assertIn("Nxf6 looks tempting: it takes the black knight on f6, but it costs 3.9. After Bxf6,", prose)
+        self.assertIn("f4 is best. At the end of its line, White has won a pawn.", prose)
+        self.assertTrue(prose.endswith("Nxf6 looks tempting: it takes the knight on f6, but it costs 3.9."), prose)
         for word in ("Stockfish", "in pawns", "The best move for"):
             self.assertNotIn(word, prose)
 
     def test_says_what_the_best_move_does_and_states_the_pin(self):
         case = next(c for c in CASES if c["id"] == "pin")
         text, result = checked(case)
-        self.assertIn("a3 is best: it attacks the black bishop on b4.", text)
+        self.assertIn("a3 is best: it attacks the bishop on b4.", text)
         self.assertIn("The white knight on c3 is pinned by the black bishop on b4.", text)
         self.assertEqual(result["claim_types"]["pin"], {"checkable": 1, "failed": 0})
         self.assertEqual(result["claim_types"]["attack"], {"checkable": 1, "failed": 0})
@@ -98,13 +98,19 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual(writer.panel_score(None, 3, "black"), "#-3")
         self.assertEqual(writer.panel_score(None, -2, "black"), "#2")
 
-    def test_standing_from_the_side_to_move(self):
+    def test_status_joins_material_and_standing(self):
         line = lambda cp, mate=None: [{"cp": cp, "mate": mate}]  # noqa: E731
-        self.assertEqual(writer.standing(line(20), "white"), "the position is about even")
-        self.assertEqual(writer.standing(line(80), "black"), "Black is slightly better")
-        self.assertEqual(writer.standing(line(-200), "white"), "even the best line leaves White clearly worse")
-        self.assertEqual(writer.standing(line(-450), "white"), "even the best line loses for White")
-        self.assertEqual(writer.standing(line(None, -3), "white"), "Black mates in 3, whatever White plays")
+        self.assertEqual(writer.status(0, line(60), "white"), "Equal material; White is slightly better.")
+        self.assertEqual(writer.status(1, line(20), "black"), "White is up a pawn, but the position is about even.")
+        self.assertEqual(writer.status(-1, line(400), "black"), "Black is up a pawn and winning.")
+        self.assertEqual(writer.status(-2, line(-200), "black"), "Black is up 2 points, but White is clearly better.")
+        self.assertEqual(writer.status(8, line(None, 4), "white"), "White is up 8 points and mates in 4.")
+        self.assertEqual(
+            writer.status(-4, line(-450), "white"), "Black is up 4 points, and even the best line loses for White."
+        )
+        self.assertEqual(
+            writer.status(3, line(None, -2), "white"), "White is up 3 points, but Black mates in 2, whatever White plays."
+        )
 
     def test_trap_cost_uses_the_panel_numbers(self):
         ranked = [{"cp": 120, "mate": None}, {"cp": -210, "mate": None}]
@@ -115,22 +121,53 @@ class ScoreTests(unittest.TestCase):
         )
         self.assertEqual(writer.cost(ranked + [{"cp": None, "mate": -2}], 2, {"cpl": 900}), "it allows mate in 2")
 
-    def test_how_many_moves_are_good(self):
+    def test_how_the_best_move_stands_among_the_top_lines(self):
         sans = ["Bf4", "Nc3", "h3"]
         lines = lambda *cps: [{"cp": cp, "mate": None} for cp in cps]  # noqa: E731
+        v = writer.verdict
+        self.assertEqual(v(lines(120, -60, -80), sans), ("the only good move", None))
+        self.assertEqual(v(lines(50, 40, 30), sans), ("best", "Nc3 and h3 are about as good."))
+        self.assertEqual(v(lines(50, 40, -30), sans), ("best", "Nc3 is about as good."))
+        self.assertEqual(v(lines(50, 0, -30), sans), ("best", None))
+        self.assertEqual(v(lines(9170, 1750, 1600), sans), ("best", "Nc3 and h3 also win."))
+        self.assertEqual(v(lines(9170, 350, 100), sans), ("best", "Nc3 also wins."))
+        self.assertEqual(v(lines(-350, -600, -700), sans), ("best", None))  # every move loses: none is "good"
+        self.assertEqual(v(lines(50), sans[:1]), ("best", None))
+        mates = [{"cp": None, "mate": 2}, {"cp": 300, "mate": None}]
+        self.assertEqual(v(mates, sans[:2]), ("the only move that mates", None))
+
+
+class WordingTests(unittest.TestCase):
+    def ply(self, color, capture=None, promotion=None):
+        return {"color": color, "capture": capture, "promotion": promotion}
+
+    def test_gains_are_said_as_pieces(self):
+        w, b = "white", "black"
+        bxf7 = [self.ply(w, "pawn"), self.ply(b, "bishop")]
+        self.assertEqual(writer.gained(bxf7, -2), "Black has won a bishop for a pawn")
+        more = bxf7 + [self.ply(w, "pawn"), self.ply(b, "knight")]
+        self.assertEqual(writer.gained(more, -4), "Black has won a bishop and a knight for two pawns")
+        self.assertEqual(writer.gained([self.ply(w, "rook")], 5), "White has won a rook")
+        even = [self.ply(w, "knight"), self.ply(b, "knight")]
+        self.assertEqual(writer.gained(even, 0), "material is equal")  # nothing net: the count instead
+        promoted = [self.ply(w, None, "queen"), self.ply(b, "queen")]
+        self.assertEqual(writer.gained(promoted, -1), "Black is up a pawn")
+
+    def test_targets_group_by_kind_without_colour(self):
+        self.assertEqual(writer.listing([("pawn", "c7"), ("pawn", "e7")]), "the pawns on c7 and e7")
         self.assertEqual(
-            writer.breadth(lines(120, -60, -80), sans), "It is the only good move: Nc3, the next best, is 1.8 worse."
+            writer.listing([("rook", "a8"), ("king", "e8"), ("rook", "h8")]), "the rooks on a8 and h8 and the king on e8"
         )
-        self.assertEqual(writer.breadth(lines(50, 40, 30), sans), "Nc3 and h3 are about as good.")
-        self.assertEqual(writer.breadth(lines(50, 40, -30), sans), "Nc3 is about as good.")
-        self.assertIsNone(writer.breadth(lines(50, 0, -30), sans))
-        self.assertEqual(writer.breadth(lines(9170, 1750, 1600), sans), "Nc3 and h3 also win.")
-        self.assertEqual(writer.breadth(lines(9170, 350, 100), sans), "Nc3 also wins.")
-        self.assertIsNone(writer.breadth(lines(-350, -600, -700), sans))  # every move loses: none is "good"
-        self.assertIsNone(writer.breadth(lines(50), sans[:1]))
+        self.assertEqual(writer.listing([("pawn", "b3")], "white"), "the white pawn on b3")
+
+    def test_clauses_share_a_subject(self):
         self.assertEqual(
-            writer.breadth([{"cp": None, "mate": 2}, {"cp": 300, "mate": None}], sans[:2]),
-            "It is the only move that mates.",
+            writer.joined(["it takes the pawn on e5", "it attacks the bishop on f4"]),
+            "it takes the pawn on e5 and attacks the bishop on f4",
+        )
+        self.assertEqual(
+            writer.joined(["it attacks the rook on e1", "the white bishop on g2 now attacks the pawn on b7"]),
+            "it attacks the rook on e1, and the white bishop on g2 now attacks the pawn on b7",
         )
 
 
