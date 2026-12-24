@@ -58,6 +58,55 @@ class FixtureTests(unittest.TestCase):
             check_explanation("not a fen", [], "text")
 
 
+ITALIAN = "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3"
+
+
+def check(text, fen=ITALIAN):
+    result = check_explanation(fen, Board(fen).legal_moves(), text)
+    return counts(result), [f["claim"] for f in result["failures"]]
+
+
+class CoachFormTests(unittest.TestCase):
+    """The coach's engine panel and move-led sentences (model/coach/writer.py)."""
+
+    def test_panel_rows_are_stated_lines(self):
+        got, failed = check(
+            "💻 SF, depth 18. Scores in pawns, + favours White.\n+0.3 Nf6 d3 Bc5\n-1.2 d5 exd5 Nd4 (tempting)"
+        )
+        self.assertEqual(got, {"line_legal": [2, 0]})
+        got, failed = check("+0.3 Nf6 Qh8 Bc5")  # no white queen reaches h8
+        self.assertEqual(got, {"line_legal": [1, 1]})
+
+    def test_after_a_move_in_any_stated_line(self):
+        text = "+0.3 Nf6 d3 Bc5\n-1.2 d5 exd5 Nd4\n\nAfter Nf6, the black knight on f6 attacks the white pawn on e4. After exd5, White is up a pawn."
+        got, failed = check(text)
+        self.assertEqual(failed, [])
+        self.assertEqual(got["attack"], [1, 0])
+        self.assertEqual(got["material"], [1, 0])
+
+    def test_move_led_sentence_is_said_after_the_move(self):
+        got, failed = check("Nf6 is best: it attacks the white pawn on e4.")
+        self.assertEqual((got["attack"], failed), ([1, 0], []))
+        got, failed = check("Nf6 is best: it attacks the white bishop on c4.")
+        self.assertEqual(got["attack"], [1, 1])
+
+    def test_a_capture_is_said_before_the_move(self):
+        fen = "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4"
+        got, failed = check("Bxf7+ looks tempting: it takes the black pawn on f7 with check, but it costs 3.9.", fen)
+        self.assertEqual(failed, [])
+        self.assertEqual(got["capture_target"], [1, 0])
+        self.assertEqual(got["move_check"], [1, 0])
+        got, failed = check("Bxf7+ looks tempting: it takes the black knight on f7.", fen)
+        self.assertEqual(got["capture_target"], [1, 1])
+
+    def test_end_of_its_line_follows_the_named_move(self):
+        text = "+0.3 Nf6 d3 Bc5\n-1.2 d5 exd5 Nd4\n\nNf6 is best. At the end of its line, material is equal."
+        got, failed = check(text)
+        self.assertEqual((got["material"], failed), ([1, 0], []))
+        got, failed = check(text.replace("Nf6 is best.", "d5 is best."))  # its line: d5 exd5 Nd4, White up a pawn
+        self.assertEqual(got["material"], [1, 1])
+
+
 class AggregateTests(unittest.TestCase):
     def test_counts_per_type_and_no_composite(self):
         per_row = [run(item) for item in FIXTURES] + [None]

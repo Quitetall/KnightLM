@@ -1,4 +1,4 @@
-"""Stage 1's blind test: PGN parsing, position choice, the readout, the page key and the tally."""
+"""Stage 1's test: PGN parsing, position choice, the page data and the tally."""
 
 import json
 import tempfile
@@ -48,44 +48,6 @@ class Picking(unittest.TestCase):
         self.assertLess(sum(len(r) for r in out.values()), 15)
 
 
-def ply(san, capture=False, check=False):
-    return {"san": san, "capture": capture, "check": check}
-
-
-class Readout(unittest.TestCase):
-    record = {
-        "engine": {
-            "depth": 18,
-            "best": {"move": "f1d3", "cp": 35, "mate": None, "line": ["f1d3"]},
-            "tempting": {"move": "c4d5", "cpl": 390, "line": ["c4d5"]},
-        }
-    }
-    facts = {
-        "turn": "white",
-        "lines": [
-            {"plies": [ply("Bd3"), ply("dxc4"), ply("Bxc4", capture=True)]},
-            {"plies": [ply("cxd5", True), ply("Nxd5", True)]},
-        ],
-    }
-
-    def test_score_lines_and_tempting_move(self):
-        text = compare.readout(self.record, self.facts)
-        self.assertEqual(
-            text.splitlines(),
-            [
-                "Stockfish (depth 18): +0.3 for White.",
-                "Best line: Bd3 dxc4 Bxc4.",
-                "cxd5 scores 3.9 pawns worse: cxd5 Nxd5.",
-            ],
-        )
-
-    def test_mate_for_the_side_to_move_and_against_it(self):
-        mate = {
-            "engine": {**self.record["engine"], "best": {**self.record["engine"]["best"], "mate": -2}, "tempting": None}
-        }
-        self.assertTrue(compare.readout(mate, self.facts).startswith("Stockfish (depth 18): mate in 2 for Black."))
-
-
 class PageAndTally(unittest.TestCase):
     def test_choose_takes_written_rows_per_phase(self):
         built = [
@@ -102,17 +64,44 @@ class PageAndTally(unittest.TestCase):
         with self.assertRaises(SystemExit):
             compare.choose(built, (3, 1, 1))
 
-    def test_tally_unblinds(self):
-        key = {"ours": {"p1": "A", "p2": "B", "p3": "A", "p4": "B"}, "positions": 4}
-        votes = [{"id": "p1", "choice": "A"}, {"id": "p2", "choice": "A"}, {"id": "p3", "choice": "same"}]
-        out = compare.tally(key, votes)
-        self.assertEqual((out["ours"], out["readout"], out["same"], out["missing"]), (1, 1, 1, 1))
+    def test_page_item_carries_the_panel_and_prose(self):
+        record = {
+            "id": "endgame-01",
+            "fen": "8/5k2/8/3K4/8/8/5P2/8 b - - 0 50",
+            "engine": {"depth": 18},
+            "panel": [{"score": "+4.1", "moves": ["Kf6", "Ke4"], "tempting": False}],
+            "prose": "White is up a pawn and winning.",
+            "check": {"checkable_total": 3, "failed_total": 0},
+        }
+        self.assertEqual(
+            compare.item(record),
+            {
+                "id": "endgame-01",
+                "fen": record["fen"],
+                "side": "Black",
+                "depth": 18,
+                "panel": record["panel"],
+                "prose": record["prose"],
+            },
+        )
+
+    def test_tally_counts_verdicts_and_keeps_notes(self):
+        votes = [
+            {"id": "p1", "verdict": "helps", "note": " clear "},
+            {"id": "p2", "verdict": "no", "note": "missed the fork"},
+            {"id": "p3", "verdict": None, "note": "half done"},
+            {"id": "p4", "verdict": "helps", "note": ""},
+        ]
+        out = compare.tally(votes, 5)
+        self.assertEqual((out["helps"], out["no"], out["missing"]), (2, 1, 2))
+        self.assertEqual(out["notes"], {"p1": "clear", "p2": "missed the fork", "p3": "half done"})
         self.assertFalse(out["passed"])
-        thirty = {"ours": {f"p{i}": "A" for i in range(50)}, "positions": 50}
-        self.assertTrue(compare.tally(thirty, [{"id": f"p{i}", "choice": "A"} for i in range(30)])["passed"])
+        self.assertTrue(compare.tally([{"id": f"p{i}", "verdict": "helps"} for i in range(30)], 50)["passed"])
 
     def test_template_has_the_data_slot_and_holdout_file(self):
-        self.assertIn("/*ITEMS*/[]", compare.TEMPLATE.read_text())
+        page = compare.TEMPLATE.read_text()
+        self.assertIn("/*ITEMS*/[]", page)
+        self.assertNotIn("Stockfish", page)  # the engine is "💻 SF"
         with tempfile.TemporaryDirectory() as tmp:
             src, out = Path(tmp) / "p.jsonl", Path(tmp) / "h.jsonl"
             src.write_text(json.dumps({"id": "x", "fen": ENDING, "phase": "endgame"}) + "\n")

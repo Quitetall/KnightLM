@@ -1,7 +1,7 @@
 # One model: KnightLM plays chess and talks about it
 
 Status: the owner's direction since 2026-12-10. Nothing on this page has trained. Step 1 is under way: the facts
-command and the writer (`model/coach`) are done; the 50-position blind comparison is next. The direction replaces the arms that gave the
+command and the writer (`model/coach`) are done; the owner's 50-position review is next. The direction replaces the arms that gave the
 LLM help from a second network (T4, T5, the move head) and the text arms that had not run (T1, T3, reasoning v2).
 
 KnightLM is **one plain language model** that learns chess itself and talks about it. No chess network is built into it
@@ -14,8 +14,8 @@ or connected to it: not Leela, not our own board encoder.
 - **Truthful teaching wins ties.** It should beat a 1500 to 1800 player, and after that teaching comes first.
 - **The rules code lists legal moves and applies them.** It never judges a move.
 - **The model's own scores choose the move.**
-- **Explanations are facts first, then words.** Checks decide whether a claim is true; a person, comparing blind, decides
-  whether an explanation is useful.
+- **Explanations are facts first, then words.** Checks decide whether a claim is true; a person decides whether an
+  explanation is useful.
 - **Reading an image is a separate tool**, outside the model, and an existing one.
 
 ## Why a plain LLM can do this
@@ -57,13 +57,19 @@ Yardsticks, never parts of KnightLM: DeepMind's 9M searchless model, Stockfish a
 
 ## Order of work and gates
 
-1. **Thin coach, no training.** Facts from the rules code (`knightlm position-facts`), the engine's line and the refutation of a tempting move,
-   written out by code (`python -m model.coach.build`; every sentence is held to the claim checker,
-   `model/eval/explain.py`, which now also checks attacks, defences, pins, loose pieces and whole lines). *Gate:* in 50 blind comparisons with a plain engine readout, at least 30 for ours. What the model
-   later learns to say comes from here. `python -m model.coach.compare` runs the test: `pick` takes positions from
-   rated Lichess games, one per game and an equal share per game stage; `page` writes the blind page, with A and B in
-   a seeded random order and the answer key in a separate `key.json`; `tally` unblinds the votes. The test's
-   positions are held out of the stage 2 data (`compare holdout` writes them as `--holdout-fens`).
+1. **Thin coach, no training.** Facts from the rules code (`knightlm position-facts`), the engine's top lines and the
+   refutation of a tempting move, written out by code (`python -m model.coach.build`; every sentence is held to the
+   claim checker, `model/eval/explain.py`, which now also checks attacks, defences, pins, loose pieces and whole
+   lines). The output is an engine panel, as chess sites show it (`💻 SF`, depth, the top lines with scores in pawns
+   from White's side, the tempting move marked), then a short explanation that leads with the best move in the
+   active voice: "Bf4 is best: it attacks ...", how many moves are good, and how the tempting move fails, with the
+   tactic named. *Gate:* the owner reads 50 positions, each with the engine lines and our explanation, and marks
+   whether the explanation helps; at least 30 of 50 "helps". Each position has a notes box, and the notes are read
+   at the end. (The first plan was a blind choice against a plain engine readout; the owner replaced it on
+   2026-12-23, since the engine lines belong on screen anyway.) What the model later learns to say comes from here.
+   `python -m model.coach.compare` runs the test: `pick` takes positions from rated Lichess games, one per game and
+   an equal share per game stage; `page` writes the review page; `tally` counts the verdicts and lists the notes.
+   The test's positions are held out of the stage 2 data (`compare holdout` writes them as `--holdout-fens`).
 2. **Data.** Lichess evaluations and puzzles (CC0), balanced across openings, middlegames and endgames, whole positions
    held out, scores below a minimum depth dropped.
 3. **Trainer and a 10-minute speed test** (`python -m model.train.positions`, on the [ctok/2](tokenizer.md#ctok2-win-chance-and-unknown-clocks) board). *Gate:* how many positions one night buys, measured, before one is planned.
