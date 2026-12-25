@@ -111,7 +111,7 @@ through it; neither has run on the GPU yet. `knightlm_blut.task` has no recipe y
 
 | Entry point | What it does | Documented in |
 | --- | --- | --- |
-| `model.eval.positions` | the stage 4 card of a `model.train.positions` model, per game stage: moves against Stockfish's, unmasked legality, win chance, centipawn loss, Lichess puzzles; every answer follows the model's own earlier ones | [one model](one-model.md), stage 4 |
+| `model.eval.positions` | the stage 4 card of a `model.train.positions` model, per game stage: moves against Stockfish's, unmasked legality, win chance, centipawn loss, Lichess puzzles; every answer follows the model's own earlier ones. With `--games`, stage 5 games against Stockfish, on instinct and looking ahead (`model/eval/player.py`) | [one model](one-model.md), stages 4 and 5 |
 | `model.eval.run` | one scorecard: legality, CPL, claim truth, tactics, S0 and move-head axes, each apart | [scorecard](scorecard.md), [strength baseline](strength-baseline.md) |
 | `model.eval.compare` | two scorecards side by side, axis by axis, no composite | [scorecard](scorecard.md) |
 | `model.eval.tactics` | the tactical set derived from the holdout | [scorecard](scorecard.md) |

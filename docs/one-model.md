@@ -81,7 +81,11 @@ Yardsticks, never parts of KnightLM: DeepMind's 9M searchless model, Stockfish a
    cannot leak into the move's score. `--score-every` scores a fixed holdout during the run for the curve. Board
    reading is not measured yet.
 5. **One night on the winner**, then games against the yardsticks. *Stop:* under about 1200 after one night and one
-   follow-up, or a flat curve.
+   follow-up, or a flat curve. `python -m model.eval.positions --games N --opponent-depth D --lookahead 0,1` plays a
+   saved model against Stockfish at a fixed depth through `knightlm-match` (`model/eval/player.py`), once on instinct
+   and once looking ahead: the rules code lists and applies the moves, the model scores the positions a ply or two
+   ahead with its own win chance, and checkmate or stalemate on the way ends a branch. Looking ahead needs the win
+   chance as the first target (the +judge arm).
 6. **Talking**, mixed in with general text. *Gate:* under 5% false checked claims, at most about 50 points of strength
    lost, and preferred blind to the code-written coach.
 7. **A larger base.**

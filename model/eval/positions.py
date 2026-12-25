@@ -15,6 +15,9 @@ the move cannot leak into the move's score. For each game stage (opening, middle
   `line_plies` (how long its lines are) and `line_agrees` (how many of its first moves match Stockfish's line).
   The rules code replays the line as it is written, so each move is masked to the legal ones of its own position.
 
+With `--games N` it also plays N games against Stockfish at `--opponent-depth` (stage 5), through `model.eval.player`,
+once for each `--lookahead` setting, so strength on instinct and with search are reported apart.
+
 Board reading, the other stage 4 gate, is not scored yet. The trainer (`model/train/positions.py`) calls `scorecard`
 at the end of a run and, with `--score-every`, during it for the curve. Stockfish only scores; it never chooses a move.
 """
@@ -397,6 +400,22 @@ def load_saved(model_dir, device):
     return core, manifest["base"], pad_id, tuple(manifest.get("targets") or TARGETS), board
 
 
+def play_games(predict, targets, args):
+    """Games against Stockfish at a fixed depth, once per look-ahead setting: instinct and search apart."""
+    from model.eval import games
+    from model.eval.player import Player
+
+    out = {}
+    for plies in args.lookahead:
+        server, url = games.serve_predictor(Player(predict, targets, plies, args.batch_size))
+        try:
+            summary = games.run_games(url, args.games, args.game_mode, opponent_depth=args.opponent_depth)
+        finally:
+            server.shutdown()
+        out[f"lookahead_{plies}"] = games.games_axis(summary)
+    return out
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--model", type=Path, required=True, help="a directory the trainer wrote with --save")
@@ -405,24 +424,36 @@ def main(argv=None):
     p.add_argument("--rows", type=int, default=1000, help="holdout positions per game stage")
     p.add_argument("--puzzles", type=int, default=300, help="holdout puzzles per game stage (0: none)")
     p.add_argument("--cpl-depth", type=int, default=12, help="Stockfish depth for centipawn loss (0: off)")
+    p.add_argument("--games", type=int, default=0, help="games against Stockfish, an even number (0: none)")
+    p.add_argument("--opponent-depth", type=int, default=1, help="Stockfish's fixed search depth in the games")
+    p.add_argument("--game-mode", choices=("constrained", "raw"), default="constrained", help="raw: illegal moves lose")
+    p.add_argument("--lookahead", default="0", help="plies the model looks ahead in the games, e.g. 0,1 to play both")
     p.add_argument("--batch-size", type=int, default=64)
     p.add_argument("--seed", type=int, default=int(os.environ.get("BLUT_SEED", "42")))
     p.add_argument("--gpu", action="store_true")
     args = p.parse_args(argv)
     if args.out is None:
         p.error("--out (or BLUT_OUT_DIR) is required")
+    if args.games % 2:
+        p.error("--games must be even: every opening is played with both colours")
+    args.lookahead = [int(n) for n in args.lookahead.split(",")]
     if not args.gpu:
         os.environ["CUDA_VISIBLE_DEVICES"] = ""
     device = "cuda" if args.gpu else "cpu"
     core, base, pad_id, targets, board = load_saved(args.model, device)
-    card = scorecard(
-        holdout_rows(args.data, args.rows, args.seed),
-        targets,
-        TorchPredict(core, base, pad_id, device, board),
-        puzzles=puzzle_rows(args.data, args.puzzles, args.seed),
-        cpl_depth=args.cpl_depth,
-        batch_size=args.batch_size,
-    )
+    predict = TorchPredict(core, base, pad_id, device, board)
+    card = {"targets": list(targets)}
+    if args.rows:
+        card = scorecard(
+            holdout_rows(args.data, args.rows, args.seed),
+            targets,
+            predict,
+            puzzles=puzzle_rows(args.data, args.puzzles, args.seed),
+            cpl_depth=args.cpl_depth,
+            batch_size=args.batch_size,
+        )
+    if args.games:
+        card["games"] = play_games(predict, targets, args)
     card["model"] = str(args.model)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "scorecard.json").write_text(json.dumps(card, indent=2) + "\n")
