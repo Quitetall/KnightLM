@@ -84,8 +84,40 @@ class PageAndTally(unittest.TestCase):
                 "depth": 18,
                 "panel": record["panel"],
                 "prose": record["prose"],
+                "lines": compare.links(record["fen"], record["panel"], record["prose"])[0],
+                "links": [[]],
             },
         )
+
+    def test_moves_in_the_lines_and_the_text_show_their_boards(self):
+        fen = "r1bqk1nr/ppp2ppp/1bnp4/4p3/2BPP3/2P2N2/PP3PPP/RNBQK2R w KQkq - 0 7"
+        panel = [
+            {"score": "+0.5", "moves": ["h3", "Nf6", "O-O"], "tempting": False},
+            {"score": "-3.9", "moves": ["Bxf7+", "Kxf7"], "tempting": True},
+        ]
+        prose = (
+            "Equal material; the pawn on e4 is hanging.\n\n"
+            "h3 is best: it keeps the bishop on c8 out of g4, and after Nf6 O-O, White is slightly better.\n\n"
+            "Bxf7+ looks tempting: it takes the pawn on f7 with check, but after Kxf7, Black has won a bishop "
+            "for a pawn. At the end of the line, Black is better."
+        )
+        lines, spans = compare.links(fen, panel, prose)
+        self.assertEqual([[s["san"] for s in ln] for ln in lines], [["h3", "Nf6", "O-O"], ["Bxf7", "Kxf7"]])
+        castle = lines[0][2]
+        self.assertEqual((castle["from"], castle["to"]), ("e1", "g1"))
+        self.assertTrue(castle["board"].endswith("/PP3PP1/RNBQ1RK1"))  # the rook came across too
+        named = [
+            [(text[a:b], line, ply) for a, b, line, ply in found]
+            for text, found in zip(prose.split("\n\n"), spans, strict=True)
+        ]
+        self.assertEqual(named[0], [])  # squares are not moves
+        self.assertEqual(named[1], [("h3", 0, 0), ("Nf6", 0, 1), ("O-O", 0, 2)])
+        self.assertEqual(named[2], [("Bxf7+", 1, 0), ("Kxf7", 1, 1), ("At the end of the line", 1, 1)])
+
+    def test_a_named_move_without_a_row_gets_its_own_line(self):
+        lines, spans = compare.links(ENDING, [{"score": "+4.1", "moves": ["Ke5"], "tempting": False}], "Kc5 also wins.")
+        self.assertEqual([[s["san"] for s in ln] for ln in lines], [["Ke5"], ["Kc5"]])
+        self.assertEqual(spans, [[[0, 3, 1, 0]]])
 
     def test_tally_counts_verdicts_and_keeps_notes(self):
         votes = [
