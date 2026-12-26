@@ -9,7 +9,7 @@
 endgames by the stage 2 phase rule (`model.corpus.lichess_evals.phase_of`). `page` writes
 `index.html`: for each position the board, the engine panel (the top lines with their scores, as
 chess sites show them) and the coach's explanation under it, with "Helps" / "Doesn't help" and a
-notes box. `tally` counts the verdicts and lists the notes. The gate: "helps" in at least 30 of 50.
+notes box. Every move in the lines and the explanation is a button that shows the board after it. `tally` counts the verdicts and lists the notes. The gate: "helps" in at least 30 of 50.
 """
 
 import argparse
@@ -23,12 +23,15 @@ from pathlib import Path
 
 from model import tools
 from model.corpus.lichess_evals import phase_of
-from model.eval.explain import Board
+from model.eval.explain import Board, bare, line_token, resolve
 
 PHASES = ("opening", "middlegame", "endgame")
 TEMPLATE = Path(__file__).with_name("compare_page.html")
 GATE = 30
 MOVE_NUMBER = re.compile(r"^\d+\.+$")
+RE_SUBJECT = re.compile(r"^(\S+?)\s+(?:is|looks|also)\b")  # "h3 is best: ...", as the writer begins a move's paragraph
+RE_AFTER = re.compile(r"\bafter\s+((?:\d+\.+)?[^\s,.]+(?:\s+(?:\d+\.+)?[^\s,.]+){0,15}?)\s*,", re.I)
+RE_LINE_END = re.compile(r"\bat the end of the line\b", re.I)
 RESULTS = {"1-0", "0-1", "1/2-1/2", "*"}
 
 
@@ -141,6 +144,85 @@ def choose(built, counts):
     return out
 
 
+def placement(board):
+    """The first FEN field of a board."""
+    rows = []
+    for rank in "87654321":
+        row, empty = "", 0
+        for file in "abcdefgh":
+            piece = board.pieces.get(file + rank)
+            if piece is None:
+                empty += 1
+                continue
+            row += (str(empty) if empty else "") + (piece[1] if piece[0] == "w" else piece[1].lower())
+            empty = 0
+        rows.append(row + (str(empty) if empty else ""))
+    return "/".join(rows)
+
+
+def steps(fen, moves):
+    """The board after each move of a line: [{san, board, from, to}], up to the first move that is not legal."""
+    board, out = Board(fen), []
+    for move in moves:
+        token = line_token(move)
+        found = resolve(board, board.legal_moves(), token) if token else []
+        if len(found) != 1:
+            break
+        board = board.after(found[0])
+        out.append({"san": bare(move), "board": placement(board), "from": found[0][:2], "to": found[0][2:4]})
+    return out
+
+
+def find(lines, current, sans):
+    """(line, first ply) of the moves `sans` played in a row: the line the text is about first, then the others."""
+    order = ([current] if current is not None else []) + [i for i in range(len(lines)) if i != current]
+    for i in order:
+        names = [s["san"] for s in lines[i]]
+        for at in range(len(names) - len(sans) + 1):
+            if names[at : at + len(sans)] == sans:
+                return i, at
+    return None
+
+
+def links(fen, panel, prose):
+    """The lines a page can step through, and where the explanation names their moves.
+
+    Returns (lines, spans): lines[i] is `steps` of panel row i, and after those, one per move the
+    text names that starts no row. spans holds one list per paragraph of [start, end, line, ply]:
+    the paragraph's first move, each move of "after X Y,", read in the line the paragraph is about
+    as the checker reads it, and "At the end of the line", the last board of that line."""
+    lines = [steps(fen, row["moves"]) for row in panel]
+    spans = []
+    for text in prose.split("\n\n"):
+        found, current = [], None
+        if (m := RE_SUBJECT.match(text)) and (first := steps(fen, [m.group(1)])):
+            san = first[0]["san"]
+            current = next((i for i, ln in enumerate(lines) if ln and ln[0]["san"] == san), None)
+            if current is None:
+                lines.append(first)
+                current = len(lines) - 1
+            found.append([m.start(1), m.end(1), current, 0])
+        marks = sorted(
+            [(m.start(), "after", m) for m in RE_AFTER.finditer(text)]
+            + [(m.start(), "end", m) for m in RE_LINE_END.finditer(text)],
+            key=lambda x: x[0],
+        )
+        for _, kind, m in marks:
+            if kind == "end":
+                if current is not None and lines[current]:
+                    found.append([m.start(), m.end(), current, len(lines[current]) - 1])
+                continue
+            words = [w for w in re.finditer(r"\S+", m.group(1)) if not MOVE_NUMBER.match(w.group())]
+            at = find(lines, current, [bare(w.group()) for w in words])
+            if at is None:
+                continue
+            current, ply = at
+            start = m.start(1)
+            found += [[start + w.start(), start + w.end(), current, ply + k] for k, w in enumerate(words)]
+        spans.append(found)
+    return lines, spans
+
+
 def version(record):
     """A short hash of what the reader sees: a verdict counts only for the wording it was given to."""
     seen = json.dumps([record["panel"], record["prose"]], ensure_ascii=False, sort_keys=True)
@@ -149,6 +231,7 @@ def version(record):
 
 def item(record):
     side = record["fen"].split()[1]
+    lines, spans = links(record["fen"], record["panel"], record["prose"])
     return {
         "version": version(record),
         "id": record["id"],
@@ -157,6 +240,8 @@ def item(record):
         "depth": record["engine"]["depth"],
         "panel": record["panel"],
         "prose": record["prose"],
+        "lines": lines,
+        "links": spans,
     }
 
 
