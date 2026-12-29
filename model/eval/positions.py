@@ -282,10 +282,14 @@ def sample_identity(records):
     return {"rows": len(records), "sha256": hashlib.sha256(data.encode()).hexdigest()}
 
 
-def scorecard(rows, targets, predict, puzzles=(), cpl_depth=0, batch_size=64, scorer=None, read_boards=0):
+def scorecard(
+    rows, targets, predict, puzzles=(), cpl_depth=0, batch_size=64, scorer=None, read_boards=0, successor_depths=()
+):
     """The whole card for holdout `rows` (stage 2 records) and optional `puzzles` (stage 2 puzzle records)."""
     if not {"move", "line"} & set(targets):
         raise ValueError("a scorecard needs the move or line target")
+    if successor_depths and not read_boards:
+        raise ValueError("successors require a reading sample")
     answers = decode([r["fen"] for r in rows], targets, predict, batch_size)
     cpls = cpl_of(rows, answers, cpl_depth, scorer=scorer) if cpl_depth else None
     card = {"targets": list(targets), "holdout": score_rows(rows, answers, cpls), "cpl_depth": cpl_depth or None}
@@ -302,6 +306,16 @@ def scorecard(rows, targets, predict, puzzles=(), cpl_depth=0, batch_size=64, sc
         card["inputs"]["reading"] = sample_identity([r for group in selected.values() for r in group])
         card["reading_protocol"] = reading.PROTOCOL
         card["primitives"] = {p: reading.diagnostics(group, predict, batch_size) for p, group in selected.items()}
+        if successor_depths:
+            card["successors"] = {}
+            for depth in successor_depths:
+                by_phase = {}
+                for phase, group in selected.items():
+                    lines = reading.successor_lines(group, depth)
+                    report = reading.measure(group, predict, batch_size, lines)
+                    report["lines"] = sample_identity(lines)
+                    by_phase[phase] = report
+                card["successors"][str(depth)] = by_phase
     card["gates"] = gates(card)
     return card
 
@@ -474,6 +488,14 @@ def main(argv=None):
     p.add_argument("--model", type=Path, required=True, help="a directory the trainer wrote with --save")
     p.add_argument("--data", type=Path, required=True, help="a stage 2 directory (knightlm-evals/1)")
     p.add_argument("--out", type=Path, default=os.environ.get("BLUT_OUT_DIR"), help="where scorecard.json goes")
+    p.add_argument(
+        "--successor-depths",
+        type=int,
+        nargs="+",
+        choices=range(1, ctok2.MAX_LINE + 1),
+        default=[],
+        help="also reconstruct all squares and state after N plies",
+    )
     p.add_argument("--read-boards", type=int, default=0, help="boards to read per phase (0: off, match --rows to gate)")
     p.add_argument("--rows", type=int, default=1000, help="holdout positions per game stage")
     p.add_argument("--puzzles", type=int, default=300, help="holdout puzzles per game stage (0: none)")
@@ -490,6 +512,8 @@ def main(argv=None):
         p.error("--out (or BLUT_OUT_DIR) is required")
     if not 0 <= args.read_boards <= args.rows or args.batch_size < 1:
         p.error("require 0 <= --read-boards <= --rows and a positive batch size")
+    if args.successor_depths and not args.read_boards:
+        p.error("--successor-depths requires --read-boards")
     if args.games % 2:
         p.error("--games must be even: every opening is played with both colours")
     args.lookahead = [int(n) for n in args.lookahead.split(",")]
@@ -508,6 +532,7 @@ def main(argv=None):
             cpl_depth=args.cpl_depth,
             batch_size=args.batch_size,
             read_boards=args.read_boards,
+            successor_depths=args.successor_depths,
         )
     if args.rows:
         card["sample_seed"] = args.seed

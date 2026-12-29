@@ -359,6 +359,10 @@ class TorchPredictTests(unittest.TestCase):
         self.assertTrue(core.training)
 
     def test_auxiliary_training_step_and_final_card(self):
+        self.training_step(["--questions", "square", "state"], "question_loss")
+        self.training_step(["--reconstruct-depth", "2", "--successor-depths", "1", "2"], "reconstruction_loss")
+
+    def training_step(self, options, metric):
         from unittest.mock import patch
 
         from model.train import positions as train
@@ -380,9 +384,7 @@ class TorchPredictTests(unittest.TestCase):
                     str(out),
                     "--targets",
                     "move",
-                    "--questions",
-                    "square",
-                    "state",
+                    *options,
                     "--read-boards",
                     "2",
                 ]
@@ -401,7 +403,11 @@ class TorchPredictTests(unittest.TestCase):
             ):
                 result = train.train(args)
             self.assertFalse(torch.equal(initial, core.lm_head.weight))
-            self.assertGreater(json.loads((out / "metrics.jsonl").read_text())["question_loss"], 0)
+            self.assertGreater(json.loads((out / "metrics.jsonl").read_text())[metric], 0)
+            if metric == "reconstruction_loss":
+                scores = result["holdout"]["successors"]
+                self.assertEqual(set(scores), {"1", "2"})
+                self.assertEqual(scores["2"]["opening"]["squares"], 128)
             self.assertEqual(result["holdout"]["reading"]["opening"]["boards"], 2)
             self.assertFalse(result["holdout"]["gates"]["board_read_99_every_stage"])
 
