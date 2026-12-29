@@ -88,6 +88,7 @@ class Player:
         fens = sorted(set(leaves(root, [])))
         answers = decode(fens, ("wc",), self.predict_ids, self.batch_size) if fens else []
         scores = {f: a["wc"] for f, a in zip(fens, answers, strict=True)}
-        ranked = sorted(((1.0 - value(child, scores), move) for move, child in root[1]), reverse=True)
-        best, move = ranked[0]
+        best, move = min(
+            ((1.0 - value(child, scores), move) for move, child in root[1]), key=lambda pair: (-pair[0], pair[1])
+        )
         return move, f"{move} (win chance {best:.2f} after {self.lookahead} plies, {len(fens)} positions scored)"

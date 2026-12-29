@@ -55,7 +55,7 @@ class LookAhead(unittest.TestCase):
 
     def test_mate_ends_the_search(self):
         move = Player(Material(), ("wc", "move"), lookahead=1).predict(packet(TWO_MATES), "constrained").move
-        self.assertIn(move, ("a1a8", "b2b8"))
+        self.assertEqual(move, "a1a8")
 
     def test_mate_and_stalemate_values(self):
         mated = tree(Board("7k/6Q1/6K1/8/8/8/8/8 b - -"), 1)
@@ -101,6 +101,7 @@ class Shim(unittest.TestCase):
                 self.assertEqual(json.loads(response.read())["move"], "d1d2")
         finally:
             server.shutdown()
+            server.server_close()
 
 
 if __name__ == "__main__":

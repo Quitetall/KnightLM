@@ -259,6 +259,9 @@ def measure(rows, predict, batch_size, lines=None):
         raise ValueError("one successor line per position required")
     jobs = []
     changed = set()
+    transitions = {}
+    groups = Counter()
+    hits = Counter()
     for i, row in enumerate(rows):
         ctok2.encode_position(row["fen"])
         if not standard_rights(row["fen"]):
@@ -267,8 +270,21 @@ def measure(rows, predict, batch_size, lines=None):
         if lines is not None:
             questions = successor(board, lines[i])
             for square, q in zip(SQUARES, questions[:64], strict=True):
-                if piece_at(board, square) != q.answer:
-                    changed.add((i, q.suffix[-1]))
+                old = piece_at(board, square)
+                key = (i, q.suffix[-1])
+                if old != q.answer:
+                    changed.add(key)
+                    kind = "vacated" if q.answer == EMPTY else ("arrival" if old == EMPTY else "capture")
+                    if (
+                        len(lines[i]) == 1
+                        and kind == "vacated"
+                        and board.pieces[square][1] == "P"
+                        and square != lines[i][0][:2]
+                    ):
+                        kind = "ep_removal"
+                else:
+                    kind = "stable_empty" if old == EMPTY else "stable_piece"
+                transitions[key] = kind
             jobs.extend((i, q) for q in questions)
             continue
         jobs.extend((i, square_question(board, s)) for s in SQUARES)
@@ -287,6 +303,9 @@ def measure(rows, predict, batch_size, lines=None):
                     state_errors.add(i)
                 continue
             if lines is not None:
+                kind = transitions[i, q.suffix[-1]]
+                groups[kind] += 1
+                hits[kind] += correct
                 counts["changed_correct" if (i, q.suffix[-1]) in changed else "unchanged_correct"] += correct
             label = "empty" if q.answer == EMPTY else "occupied"
             counts[label] += 1
@@ -324,6 +343,10 @@ def measure(rows, predict, batch_size, lines=None):
 
     if lines is not None:
         report.update(
+            by_change={
+                k: {"squares": groups[k], "correct": hits[k], "accuracy": rate(hits[k], groups[k])}
+                for k in ("vacated", "arrival", "capture", "ep_removal", "stable_empty", "stable_piece")
+            },
             changed_squares=len(changed),
             changed_accuracy=rate(counts["changed_correct"], len(changed)),
             unchanged_accuracy=rate(counts["unchanged_correct"], 64 * n - len(changed)),

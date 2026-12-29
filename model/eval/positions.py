@@ -96,15 +96,26 @@ def decode(fens, targets, predict, batch_size=64):
     return out
 
 
+TIE_POLICY = "exact-max-uci-ascending/1"
+
+
+def legal_maxima(moves, scores):
+    """Preserve exact ties, including those introduced by low precision."""
+    ranked = [(scores[ctok2.move_token(m)], m) for m in moves]
+    best = max(score for score, _ in ranked)
+    return sorted(m for score, m in ranked if score == best)
+
+
 def best_legal(moves, scores):
-    return max(moves, key=lambda m: scores[ctok2.move_token(m)])
+    return legal_maxima(moves, scores)[0]
 
 
 def first_move(top, scores, legal, answer):
     """Play the best legal move and note whether the unmasked first choice was legal; the move's token."""
     unmasked = ctok2.move_of(top) if top is not None and ctok2.is_move(top) else None
-    played = best_legal(legal, scores)
-    answer.update(move=played, unmasked=unmasked, legal_unmasked=unmasked in legal)
+    tied = legal_maxima(legal, scores)
+    played = tied[0]
+    answer.update(move=played, tied=tied, unmasked=unmasked, legal_unmasked=unmasked in legal)
     return ctok2.move_token(played)
 
 
@@ -203,6 +214,9 @@ def score_rows(rows, answers, cpls=None):
             "legal_count": sum(a["legal_unmasked"] for _, _, a in picked),
             "wc_mean_abs_error": mean(abs(a["wc"] - r["wc"]) for _, r, a in picked if "wc" in a),
         }
+        if all("tied" in a for _, _, a in picked):
+            entry["tie_rows"] = sum(len(a["tied"]) > 1 for _, _, a in picked)
+            entry["tie_expected_top1"] = mean((r["move"] in a["tied"]) / len(a["tied"]) for _, r, a in picked)
         if all("line" in a for _, _, a in picked):
             entry["line_clean"] = mean(a["line_clean"] for _, _, a in picked)
             entry["line_plies"] = mean((len(a["line"]) for _, _, a in picked), 2)
@@ -293,6 +307,7 @@ def scorecard(
     answers = decode([r["fen"] for r in rows], targets, predict, batch_size)
     cpls = cpl_of(rows, answers, cpl_depth, scorer=scorer) if cpl_depth else None
     card = {"targets": list(targets), "holdout": score_rows(rows, answers, cpls), "cpl_depth": cpl_depth or None}
+    card["tie_policy"] = TIE_POLICY
     card["inputs"] = {"holdout": sample_identity(rows), "puzzles": sample_identity(puzzles)}
     if puzzles:
         card["puzzles"] = score_puzzles(puzzles, solve_puzzles(puzzles, targets, predict, batch_size))
@@ -479,6 +494,7 @@ def play_games(predict, targets, args):
             summary = games.run_games(url, args.games, args.game_mode, opponent_depth=args.opponent_depth)
         finally:
             server.shutdown()
+            server.server_close()
         out[f"lookahead_{plies}"] = games.games_axis(summary)
     return out
 
@@ -538,6 +554,7 @@ def main(argv=None):
         card["sample_seed"] = args.seed
     if args.games:
         card["games"] = play_games(predict, targets, args)
+    card["tie_policy"] = TIE_POLICY
     card["model"] = str(args.model)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "scorecard.json").write_text(json.dumps(card, indent=2) + "\n")
