@@ -79,6 +79,28 @@ class Decode(unittest.TestCase):
 
 
 class Scores(unittest.TestCase):
+    def test_legality_gate_uses_counts_before_rounding(self):
+        # 989/999 rounds to 0.9900 but is below the required 99%.
+        rows = [row(START, "e2e4", phase=p) for p in card.PHASES for _ in range(999)]
+        answers = [{"move": "e2e4", "legal_unmasked": i >= 10} for i in range(len(rows))]
+        holdout = card.score_rows(rows, answers)
+        self.assertEqual(holdout["opening"]["legal_unmasked"], 0.99)
+        self.assertFalse(card.gates({"holdout": holdout})["legal_unmasked_99_every_stage"])
+        rows.append(row(START, "e2e4"))
+        answers.append({"move": "e2e4", "legal_unmasked": True})
+        self.assertTrue(card.gates({"holdout": card.score_rows(rows, answers)})["legal_unmasked_99_every_stage"])
+
+    def test_sample_identity_includes_order_and_labels(self):
+        rows = [row(START, "e2e4"), row(START, "d2d4")]
+        predict = Fake({START: "e2e4"})
+
+        def identity(sample):
+            return card.scorecard(sample, ("move",), predict)["inputs"]
+
+        self.assertEqual(identity(rows), identity([dict(reversed(list(r.items()))) for r in rows]))
+        self.assertNotEqual(identity(rows), identity(rows[::-1]))
+        self.assertNotEqual(identity(rows), identity([rows[0], rows[0]]))
+
     def test_per_stage_card(self):
         rows = [row(START, "e2e4", 0.5), row(START, "d2d4", 0.5), row(ENDGAME, "d5e5", 0.9, "endgame")]
         fake = Fake({START: "e2e4", ENDGAME: "d5e5"}, wc={START: 0.5, ENDGAME: 0.5})
@@ -256,6 +278,15 @@ class Data(unittest.TestCase):
         self.assertTrue(any(r["n"] >= 100 for r in rows[:20]), "the second shard is sampled too")
         self.assertEqual(rows, card.holdout_rows(self.dir, 20, seed=1))
         self.assertNotEqual(rows, card.holdout_rows(self.dir, 20, seed=2))
+
+    def test_reject_short_or_corrupt_samples(self):
+        with self.assertRaisesRegex(ValueError, "opening"):
+            card.holdout_rows(self.dir, 101, seed=1)
+        with self.assertRaisesRegex(ValueError, "opening"):
+            card.puzzle_rows(self.dir, 1001, seed=1, every=1)
+        (self.dir / "holdout-opening-00000.jsonl.zst").write_bytes(b"broken")
+        with self.assertRaises(subprocess.CalledProcessError):
+            card.holdout_rows(self.dir, 2, seed=1)
 
     def test_puzzle_rows_per_stage(self):
         puzzles = card.puzzle_rows(self.dir, 5, seed=1, every=4)

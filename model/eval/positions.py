@@ -39,7 +39,7 @@ from model.tokenizer import ctok2
 PHASES = ("opening", "middlegame", "endgame")
 TARGETS = ("wc", "move")
 BOARD_VIEWS = ("ctok2", "fen")
-GATE_LEGAL = 0.99
+GATE_LEGAL_PERCENT = 99
 RATING_BANDS = ((0, 1500), (1500, 2000), (2000, 4000))
 
 
@@ -199,6 +199,7 @@ def score_rows(rows, answers, cpls=None):
             "rows": len(picked),
             "move_top1": mean(a["move"] == r["move"] for _, r, a in picked),
             "legal_unmasked": mean(a["legal_unmasked"] for _, r, a in picked),
+            "legal_count": sum(a["legal_unmasked"] for _, _, a in picked),
             "wc_mean_abs_error": mean(abs(a["wc"] - r["wc"]) for _, r, a in picked if "wc" in a),
         }
         if all("line" in a for _, _, a in picked):
@@ -259,8 +260,16 @@ def cpl_of(rows, answers, depth, workers=8, scorer=None):
 def gates(card):
     """The stage 4 gates this card can decide; the rest are None (not measured here)."""
     phases = [card["holdout"][p] for p in PHASES if p in card["holdout"]]
-    legal = len(phases) == len(PHASES) and all(e["legal_unmasked"] >= GATE_LEGAL for e in phases)
+    legal = len(phases) == len(PHASES) and all(
+        e["rows"] > 0 and 100 * e["legal_count"] >= GATE_LEGAL_PERCENT * e["rows"] for e in phases
+    )
     return {"legal_unmasked_99_every_stage": legal, "board_read_99_every_stage": None, "curve_rising": None}
+
+
+def sample_identity(records):
+    """Hash ordered inputs including reference labels. Ignore JSON object key order."""
+    data = json.dumps(records, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return {"rows": len(records), "sha256": hashlib.sha256(data.encode()).hexdigest()}
 
 
 def scorecard(rows, targets, predict, puzzles=(), cpl_depth=0, batch_size=64, scorer=None):
@@ -270,6 +279,7 @@ def scorecard(rows, targets, predict, puzzles=(), cpl_depth=0, batch_size=64, sc
     answers = decode([r["fen"] for r in rows], targets, predict, batch_size)
     cpls = cpl_of(rows, answers, cpl_depth, scorer=scorer) if cpl_depth else None
     card = {"targets": list(targets), "holdout": score_rows(rows, answers, cpls), "cpl_depth": cpl_depth or None}
+    card["inputs"] = {"holdout": sample_identity(rows), "puzzles": sample_identity(puzzles)}
     if puzzles:
         card["puzzles"] = score_puzzles(puzzles, solve_puzzles(puzzles, targets, predict, batch_size))
     card["gates"] = gates(card)
@@ -283,14 +293,21 @@ def read_jsonl_zst(path):
     proc = subprocess.Popen(["zstd", "-dcq", str(path)], stdout=subprocess.PIPE, text=True)
     try:
         yield from proc.stdout
+        if code := proc.wait(timeout=30):
+            raise subprocess.CalledProcessError(code, proc.args)
     finally:
         proc.stdout.close()
-        proc.kill()
-        proc.wait()
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=10)
 
 
 def holdout_rows(data, per_phase, seed):
     """`per_phase` holdout records of each game stage, drawn evenly from all of its shards; the same for one seed."""
+    if per_phase < 0:
+        raise ValueError("negative holdout sample size")
+    if not per_phase:
+        return []
     rows = []
     for phase in PHASES:
         rng = random.Random(f"{seed}-holdout-{phase}")
@@ -304,7 +321,13 @@ def holdout_rows(data, per_phase, seed):
                     picked.append(line)
                 elif (k := rng.randrange(seen)) < per_phase:  # reservoir sampling: every row equally likely
                     picked[k] = line
-        rows += [json.loads(line) for line in picked]
+        if len(picked) != per_phase:
+            raise ValueError(f"{phase}: requested {per_phase} holdout rows, found {len(picked)}")
+        for line in picked:
+            record = json.loads(line)
+            if record["phase"] != phase:
+                raise ValueError(f"{phase}: wrong phase in holdout shard")
+            rows.append(record)
     return rows
 
 
@@ -315,7 +338,9 @@ def puzzle_rows(data, per_phase, seed, every=64):
     are a fair sample, and the read stops once every stage has its share.
     """
     path = Path(data) / "puzzles-holdout.jsonl.zst"
-    if per_phase <= 0 or not path.exists():
+    if per_phase < 0:
+        raise ValueError("negative puzzle sample size")
+    if not per_phase:
         return []
     picked = {phase: [] for phase in PHASES}
     salt = f"{seed}".encode()
@@ -327,6 +352,9 @@ def puzzle_rows(data, per_phase, seed, every=64):
             picked[record["phase"]].append(record)
         if all(len(v) >= per_phase for v in picked.values()):
             break
+    for phase, group in picked.items():
+        if len(group) != per_phase:
+            raise ValueError(f"{phase}: requested {per_phase} puzzles, sampled {len(group)}")
     return [r for phase in PHASES for r in picked[phase]]
 
 
@@ -452,6 +480,8 @@ def main(argv=None):
             cpl_depth=args.cpl_depth,
             batch_size=args.batch_size,
         )
+    if args.rows:
+        card["sample_seed"] = args.seed
     if args.games:
         card["games"] = play_games(predict, targets, args)
     card["model"] = str(args.model)

@@ -306,8 +306,9 @@ def train(args):
     stream = mixed_stream(args.data, "train", args.phase_weights, args.seed)
     board = card.board_view(args.board, base, tokenizer)
     feed = prefetch(batches(stream, args.batch_size, args.targets, base, pad_id, skipped, board))
-    holdout = card.holdout_rows(args.data, args.holdout_rows, args.seed + 1)
-    puzzles = card.puzzle_rows(args.data, args.puzzles, args.seed + 1)
+    sample_seed = args.seed + 1 if args.eval_seed is None else args.eval_seed
+    holdout = card.holdout_rows(args.data, args.holdout_rows, sample_seed)
+    puzzles = card.puzzle_rows(args.data, args.puzzles, sample_seed)
     curve_rows = [r for phase in PHASES for r in [x for x in holdout if x["phase"] == phase][: args.curve_rows]]
     predict = card.TorchPredict(core, base, pad_id, device, board)
     curve, paused = [], 0.0
@@ -406,6 +407,7 @@ def train(args):
         scores = card.scorecard(
             holdout, args.targets, predict, puzzles=puzzles, cpl_depth=args.cpl_depth, scorer=scorer
         )
+        scores["sample_seed"] = sample_seed
         scores["curve"] = curve
         scores["gates"]["curve_rising"] = rising(curve)
         (args.out / "scorecard.json").write_text(json.dumps(scores, indent=2) + "\n")
@@ -491,6 +493,7 @@ def parse(argv=None):
     p.add_argument("--curve-rows", type=int, default=200, help="holdout positions per game stage for the curve")
     p.add_argument("--log-every", type=int, default=20)
     p.add_argument("--warmup-timing-steps", type=int, default=10, help="steps before the speed clock starts")
+    p.add_argument("--eval-seed", type=int, help="fixed holdout and puzzle seed (default: training seed + 1)")
     p.add_argument("--seed", type=int, default=int(os.environ.get("BLUT_SEED", "42")))
     p.add_argument("--save", action="store_true")
     p.add_argument("--gpu", action="store_true", help="train on the GPU; without it, the CPU preflight")
