@@ -200,7 +200,9 @@ def measure(rows, predict, batch_size):
             counts[label] += 1
             counts[label + "_correct"] += correct
             counts["invalid"] += top not in PIECES
-            counts["piece_only"] += max(PIECES, key=scores.__getitem__) == q.answer
+            constrained = max(PIECES, key=scores.__getitem__)
+            counts["piece_only"] += constrained == q.answer
+            counts["piece_only_occupied"] += constrained == q.answer != EMPTY
             if not correct:
                 errors[i] += 1
                 actual = ctok2.TOKENS[top][4:-1] if top in PIECES else "invalid"
@@ -217,6 +219,10 @@ def measure(rows, predict, batch_size):
         "occupied_accuracy": rate(counts["occupied_correct"], counts["occupied"]),
         "empty_accuracy": rate(counts["empty_correct"], counts["empty"]),
         "invalid_outputs": counts["invalid"],
+        "occupied_squares": counts["occupied"],
+        "empty_squares": counts["empty"],
+        "always_empty_accuracy": rate(counts["empty"], 64 * n),
+        "piece_only_occupied_accuracy": rate(counts["piece_only_occupied"], counts["occupied"]),
         "piece_only_accuracy": rate(counts["piece_only"], 64 * n),
         "placement_and_state_exact": n - len(set(errors) | state_errors),
         "confusion": dict(sorted(confusion.items())),

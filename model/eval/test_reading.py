@@ -60,6 +60,17 @@ class Reading(unittest.TestCase):
         with self.assertRaises(ValueError):
             reading.measure([{"fen": START}], lambda *_: [], 1)
 
+    def test_empty_predictor_is_a_baseline_only(self):
+        def empty(fens, suffixes):
+            return [(reading.EMPTY, {t: int(t == reading.EMPTY) for t in reading.PIECES}) for _ in fens]
+
+        report = reading.measure([{"fen": EP}], empty, 13)
+        self.assertEqual(report["occupied_squares"], 4)
+        self.assertEqual(report["piece_only_accuracy"], report["always_empty_accuracy"])
+        self.assertEqual(report["square_accuracy"], 60 / 64)
+        self.assertEqual(report["piece_only_occupied_accuracy"], 0)
+        self.assertEqual(report["exact"], 0)
+
     def test_full_gate_and_partial_coverage(self):
         rows = [{"fen": START, "move": "e2e4", "phase": phase} for phase in positions.PHASES]
 

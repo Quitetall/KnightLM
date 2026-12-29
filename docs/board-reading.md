@@ -22,7 +22,9 @@ extra pawn on an empty square fails that board. Require 990 of 1,000 **complete 
 each phase. A model missing one square on every board scores 98.4375% by square and 0% by board.
 See `reading` for occupied and empty accuracy, invalid token counts, errors by square, and
 confusions such as `p->P`. The best of the 13 piece and empty tokens is a separate diagnostic.
-A large gap between that accuracy and the raw score suggests difficulty emitting the right
+Compare it with `always_empty_accuracy` and inspect `piece_only_occupied_accuracy`.
+On a board with nine pieces, always answering empty scores 55/64 (85.94%) while
+identifying zero pieces. A large gap between that accuracy and the raw score suggests difficulty emitting the right
 token type. It does not prove that the board representation is correct.
 
 Seven more independent questions measure turn, en passant, check and four castling rights.
