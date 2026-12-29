@@ -141,7 +141,11 @@ def encode_batch(records, targets, base, pad_id, board=None):
 
 def question_batch(records, tasks, rng, base, pad_id, board, shuffle_rng=None):
     """One independent query per row. Only the queried answer contributes loss."""
-    questions = [reading.sample(r["fen"], rng.choice(tasks), rng) for r in records]
+    questions = [reading.sample(r["fen"], rng.choice(tasks), rng, enrich=True) for r in records]
+    return pack_questions(records, questions, base, pad_id, board, shuffle_rng)
+
+
+def pack_questions(records, questions, base, pad_id, board, shuffle_rng=None):
     rows = [board(r["fen"]) + [base + t for t in q.suffix] for r, q in zip(records, questions, strict=True)]
     width = max(map(len, rows))
     mask = [[1] * len(row) + [0] * (width - len(row)) for row in rows]
@@ -159,6 +163,26 @@ def question_batch(records, tasks, rng, base, pad_id, board, shuffle_rng=None):
             for i, label in zip(indices, shuffled, strict=True):
                 labels[i] = label
     return rows, mask, positions, labels
+
+
+def reconstruction_batches(records, depth, rng, base, pad_id, board):
+    """One independent forward pass per query, at most the main batch size at once."""
+    from model.eval.explain import Board
+
+    by_row = []
+    for record in records:
+        root = Board(record["fen"])
+        nxt = root
+        moves = []
+        for _ in range(depth):
+            legal = sorted(nxt.legal_moves())
+            if not legal:
+                break
+            moves.append(rng.choice(legal))
+            nxt = nxt.after(moves[-1])
+        by_row.append(reading.successor(root, moves))
+    for group in zip(*by_row, strict=True):
+        yield pack_questions(records, group, base, pad_id, board)
 
 
 def batches(stream, batch_size, targets, base, pad_id, skipped, board=None):
@@ -334,6 +358,7 @@ def train(args):
     board = card.board_view(args.board, base, tokenizer)
     feed = prefetch(batches(stream, args.batch_size, args.targets, base, pad_id, skipped, board))
     query_rng = random.Random(f"{args.seed}-questions")
+    reconstruction_rng = random.Random(f"{args.seed}-reconstruction")
     shuffle_rng = random.Random(f"{args.seed}-shuffle") if args.shuffle_questions else None
     sample_seed = args.seed + 1 if args.eval_seed is None else args.eval_seed
     holdout = card.holdout_rows(args.data, args.holdout_rows, sample_seed)
@@ -352,9 +377,11 @@ def train(args):
         "board": args.board,
         "read_boards_per_stage": args.read_boards,
         "shuffle_questions": args.shuffle_questions,
+        "successor_depths": args.successor_depths,
+        "reconstruct_depth": args.reconstruct_depth,
         "question_tasks": list(args.questions),
-        "question_weight": args.question_weight if args.questions else 0,
-        "question_protocol": reading.PROTOCOL if args.questions else None,
+        "question_weight": args.question_weight if args.questions or args.reconstruct_depth else 0,
+        "question_protocol": reading.PROTOCOL if args.questions or args.reconstruct_depth else None,
         "batch_size": args.batch_size,
         "lr": args.lr,
         "rank": args.rank if args.mode == "lora" else None,
@@ -401,6 +428,16 @@ def train(args):
             qids, qmask, qpos, qlabels = to_tensors(aux, device)
             qloss = torch.nn.functional.cross_entropy(forward_targets(core, qids, qmask, qpos), qlabels)
             (args.question_weight * qloss).backward()
+        if args.reconstruct_depth:
+            reconstruction_loss = 0.0
+            for aux in reconstruction_batches(records, args.reconstruct_depth, reconstruction_rng, base, pad_id, board):
+                qids, qmask, qpos, qlabels = to_tensors(aux, device)
+                part = (
+                    torch.nn.functional.cross_entropy(forward_targets(core, qids, qmask, qpos), qlabels)
+                    / reading.BOARD_QUESTIONS
+                )
+                (args.question_weight * part).backward()
+                reconstruction_loss = reconstruction_loss + part.detach()
         torch.nn.utils.clip_grad_norm_(trainable, 1.0)
         optimizer.step()
         optimizer.zero_grad(set_to_none=True)
@@ -429,6 +466,8 @@ def train(args):
             }
             if args.questions:
                 row["question_loss"] = round(qloss.item(), 4)
+            if args.reconstruct_depth:
+                row["reconstruction_loss"] = round(reconstruction_loss.item(), 4)
             record_metric(row)
             status("step", step=step, total=total or 0, loss=row["loss"], lr=lr, vram_mb=vram)
         if args.score_every and step % args.score_every == 0 and curve_rows:
@@ -458,6 +497,7 @@ def train(args):
             cpl_depth=args.cpl_depth,
             scorer=scorer,
             read_boards=args.read_boards,
+            successor_depths=args.successor_depths,
         )
         scores["sample_seed"] = sample_seed
         scores["curve"] = curve
@@ -555,6 +595,21 @@ def parse(argv=None):
         default=0,
         help="holdout boards per phase to read (0: off, match --holdout-rows to gate)",
     )
+    p.add_argument(
+        "--successor-depths",
+        type=int,
+        nargs="+",
+        choices=range(1, ctok2.MAX_LINE + 1),
+        default=[],
+        help="also score full successors for these ply depths",
+    )
+    p.add_argument(
+        "--reconstruct-depth",
+        type=int,
+        choices=range(ctok2.MAX_LINE + 1),
+        default=0,
+        help="train on all 71 successor queries at this depth per row (expensive)",
+    )
     p.add_argument("--holdout-rows", type=int, default=1000, help="holdout positions per game stage, scored at the end")
     p.add_argument("--puzzles", type=int, default=300, help="holdout puzzles per game stage, scored at the end")
     p.add_argument("--cpl-depth", type=int, default=0, help="Stockfish depth for centipawn loss at the end (0: off)")
@@ -573,6 +628,10 @@ def parse(argv=None):
         p.error("require 0 <= --read-boards <= --holdout-rows")
     if not math.isfinite(args.question_weight) or args.question_weight <= 0:
         p.error("--question-weight must be finite and positive")
+    if args.successor_depths and not args.read_boards:
+        p.error("--successor-depths requires --read-boards")
+    if args.reconstruct_depth and args.questions:
+        p.error("choose either full reconstruction or sampled questions")
     if args.shuffle_questions and not args.questions:
         p.error("--shuffle-questions requires --questions")
     if len(set(args.questions)) != len(args.questions):

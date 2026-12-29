@@ -98,7 +98,10 @@ class Reading(unittest.TestCase):
 
         report = reading.diagnostics(rows, always_no, 17)
         self.assertEqual(report, reading.diagnostics(rows, always_no, 8))
-        self.assertEqual(sum(group["questions"] for group in report.values()), 250)
+        self.assertEqual(sum(group["questions"] for group in report.values()), 400)
+        self.assertEqual(report["exchange"]["sign_accuracy"], 0)
+        self.assertEqual(report["exchange"]["valid_scores"], 0)
+        self.assertIsNone(report["exchange"]["mean_abs_error_valid"])
         self.assertEqual(report["legal"]["positive_accuracy"], 0)
         self.assertEqual(report["legal"]["negative_accuracy"], 1)
         self.assertIsNone(report["pin"]["positive_accuracy"])
@@ -190,7 +193,7 @@ class Reading(unittest.TestCase):
             ids, masks, positions_, labels = train.question_batch(rows, *args)
             rng = random.Random(4)
             for i, record in enumerate(rows):
-                q = reading.sample(record["fen"], rng.choice([task]), rng)
+                q = reading.sample(record["fen"], rng.choice([task]), rng, enrich=True)
                 self.assertEqual(labels[i], [5000 + q.answer])
                 self.assertEqual(positions_[i], [sum(masks[i]) - 1])
                 self.assertEqual(ids[i][: sum(masks[i])], args[-1](record["fen"]) + [5000 + t for t in q.suffix])
