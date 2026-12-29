@@ -168,3 +168,50 @@ Repeat promising results with another training seed, leaving the evaluation seed
 Before the overnight decision, score all 1,000 reading boards per phase and check the
 existing legality and rising-curve gates. Record centipawn loss at the same engine depth.
 Every GPU training command still requires explicit owner approval.
+
+## Follow-up pilots A3, B1 and B2
+
+Use `balanced-transition/1` for the three new runs. Keep the same training positions, ctok/2
+base, batch 32, full fine-tuning, learning rate, seeds, number of updates and question weight
+as A1. Start from the pinned base for each arm. Each row still has one main move loss and
+one independent question. The extra labels never enter the move prompt.
+
+| Arm | Additional flags | Per batch of 32 |
+|---|---|---|
+| A3 | `--questions balanced` | 16 occupied and 16 empty current squares |
+| B1 | `--questions transition` | 8 occupied and 8 empty current squares plus 16 one-ply questions |
+| B2 | `--questions transition --shuffle-transitions` | Same inputs as B1, with only the 16 successor labels permuted |
+
+Choose the question slots before examining the board. For the transition half, target six
+vacated squares (including two opportunities for en passant removal), six destinations
+(four capture preferences and two quiet preferences), two unchanged pieces and two unchanged
+empty squares. If the desired destination type is unavailable, sample a legal alternative
+on that same board and count the fallback. An unavailable en passant removal becomes a
+normal origin. Castling and promotion use the actual resulting board. A3 accepts positive
+even batch sizes. B1 and B2 require multiples of 16.
+
+Require identical `question_input_sha256` in B1 and B2. It hashes the ordered root FEN and
+question suffix without answers. B2 preserves the batch histogram. Repeated occupants mean
+permutation need not change every label. Inspect `supervision.labels_changed` relative to
+`transition_rows` before interpreting results. The separate shuffle random stream protects
+later prompt selection.
+
+Keep the evaluation distribution unchanged. Compare A3 with A1 for occupied-square recall,
+empty-square regressions and exact board counts. Compare B1 with B2 first for successor
+accuracy, especially occupied destinations, then with A3 for the cost of replacing half of
+the static questions. Under `successors`, `by_change` splits vacated origins, arrivals into
+empty squares, captures onto occupied squares, en passant removals, stable pieces and stable
+empty squares. At multiple plies labels describe net changes from root to final placement.
+They cannot establish whether an intermediate capture occurred. Empty groups report null.
+Report raw legality, masked agreement, puzzle outcomes and wall time alongside these metrics.
+Twenty boards per phase are a pilot, insufficient for the full reading gate.
+
+### Exact ties
+
+The masked decoder breaks exact score ties by ascending UCI text, including continuation
+moves and equal lookahead evaluations. Raw predictions still use the model's full vocabulary
+argmax. A scorecard records `tie_policy`, `tie_rows` and `tie_expected_top1`. The latter
+credits 1/k when the reference move belongs to a k-way maximum and zero otherwise.
+Do not compare the old unordered masked counts directly against these pilots. Recompute
+the older control with the same policy or use the retained tied sets. This removes order
+dependence, while small numerical changes in the logits can still change outcomes.

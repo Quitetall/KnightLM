@@ -27,6 +27,7 @@ Every GPU run needs the owner's go on the exact command.
 
 import argparse
 import glob
+import hashlib
 import json
 import math
 import os
@@ -35,6 +36,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 from queue import Queue
@@ -43,6 +45,7 @@ from model.corpus.lichess_evals import standard_rights
 from model.eval import positions as card
 from model.eval import reading
 from model.tokenizer import ctok2
+from model.train import grounding
 
 PHASES = ("opening", "middlegame", "endgame")
 NIGHT_HOURS = 10
@@ -359,7 +362,9 @@ def train(args):
     feed = prefetch(batches(stream, args.batch_size, args.targets, base, pad_id, skipped, board))
     query_rng = random.Random(f"{args.seed}-questions")
     reconstruction_rng = random.Random(f"{args.seed}-reconstruction")
-    shuffle_rng = random.Random(f"{args.seed}-shuffle") if args.shuffle_questions else None
+    shuffle_rng = random.Random(f"{args.seed}-shuffle") if args.shuffle_questions or args.shuffle_transitions else None
+    supervision = Counter()
+    question_inputs = hashlib.sha256()
     sample_seed = args.seed + 1 if args.eval_seed is None else args.eval_seed
     holdout = card.holdout_rows(args.data, args.holdout_rows, sample_seed)
     puzzles = card.puzzle_rows(args.data, args.puzzles, sample_seed)
@@ -377,6 +382,9 @@ def train(args):
         "board": args.board,
         "read_boards_per_stage": args.read_boards,
         "shuffle_questions": args.shuffle_questions,
+        "shuffle_transitions": args.shuffle_transitions,
+        "grounding_protocol": grounding.PROTOCOL if set(args.questions) & set(grounding.TASKS) else None,
+        "tie_policy": card.TIE_POLICY,
         "successor_depths": args.successor_depths,
         "reconstruct_depth": args.reconstruct_depth,
         "question_tasks": list(args.questions),
@@ -424,7 +432,16 @@ def train(args):
         loss.backward()
         del logits
         if args.questions:
-            aux = question_batch(records, args.questions, query_rng, base, pad_id, board, shuffle_rng)
+            if args.questions[0] in grounding.TASKS:
+                qs, counts = grounding.batch(records, args.questions[0], query_rng, shuffle_rng)
+                supervision.update(counts)
+                for record, query in zip(records, qs, strict=True):
+                    question_inputs.update(
+                        json.dumps([record["fen"], query.suffix], separators=(",", ":")).encode() + b"\n"
+                    )
+                aux = pack_questions(records, qs, base, pad_id, board)
+            else:
+                aux = question_batch(records, args.questions, query_rng, base, pad_id, board, shuffle_rng)
             qids, qmask, qpos, qlabels = to_tensors(aux, device)
             qloss = torch.nn.functional.cross_entropy(forward_targets(core, qids, qmask, qpos), qlabels)
             (args.question_weight * qloss).backward()
@@ -466,6 +483,12 @@ def train(args):
             }
             if args.questions:
                 row["question_loss"] = round(qloss.item(), 4)
+                if supervision:
+                    row["supervision"] = dict(supervision)
+                    if args.shuffle_transitions:
+                        row["transition_changed_fraction"] = (
+                            supervision["labels_changed"] / supervision["transition_rows"]
+                        )
             if args.reconstruct_depth:
                 row["reconstruction_loss"] = round(reconstruction_loss.item(), 4)
             record_metric(row)
@@ -517,6 +540,8 @@ def train(args):
         "peak_vram_mb": round(torch.cuda.max_memory_allocated() / 2**20) if device == "cuda" else None,
         "final_loss": round(loss.item(), 4),
         "skipped_rows": skipped,
+        "supervision": dict(supervision),
+        "question_input_sha256": question_inputs.hexdigest() if supervision else None,
         "holdout": scores,
     }
     if args.save:
@@ -581,12 +606,17 @@ def parse(argv=None):
     p.add_argument(
         "--questions",
         nargs="+",
-        choices=reading.TASKS,
+        choices=reading.TASKS + grounding.TASKS,
         default=[],
         help="one uniformly sampled auxiliary task per training row",
     )
     p.add_argument(
         "--shuffle-questions", action="store_true", help="negative control: shuffle labels within each kind in a batch"
+    )
+    p.add_argument(
+        "--shuffle-transitions",
+        action="store_true",
+        help="shuffle only the after-move answers in the transition recipe",
     )
     p.add_argument("--question-weight", type=float, default=0.25, help="multiplier on mean question cross-entropy")
     p.add_argument(
@@ -636,6 +666,14 @@ def parse(argv=None):
         p.error("--shuffle-questions requires --questions")
     if len(set(args.questions)) != len(args.questions):
         p.error("duplicate --questions task")
+    if set(args.questions) & set(grounding.TASKS):
+        if len(args.questions) != 1 or args.shuffle_questions:
+            p.error("balanced and transition are standalone recipes; use --shuffle-transitions for B2")
+        multiple = 16 if args.questions == ["transition"] else 2
+        if args.batch_size <= 0 or args.batch_size % multiple:
+            p.error(f"this recipe requires a positive batch multiple of {multiple}")
+    if args.shuffle_transitions and args.questions != ["transition"]:
+        p.error("--shuffle-transitions requires --questions transition")
     args.targets = tuple(t.strip() for t in args.targets.split(",") if t.strip())
     known = all(t in ctok2.TARGETS for t in args.targets)
     if not args.targets or not known or len(set(args.targets)) < len(args.targets):
@@ -655,6 +693,8 @@ def parse(argv=None):
         os.environ["CUDA_VISIBLE_DEVICES"] = ""
         args.batch_size, args.max_steps, args.max_minutes, args.max_positions = 2, 2, 0, 0
         args.holdout_rows, args.log_every, args.warmup_timing_steps, args.warmup_steps = 2, 1, 1, 1
+        if args.questions == ["transition"]:
+            args.batch_size = 16
         args.read_boards = min(args.read_boards, args.holdout_rows)
         args.puzzles, args.cpl_depth, args.score_every, args.curve_rows = 1, 0, 1, 1
     return args

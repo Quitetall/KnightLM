@@ -52,6 +52,24 @@ def row(fen, move, wc=0.5, phase="opening"):
 
 
 class Decode(unittest.TestCase):
+    def test_legal_ties_use_ascending_uci_without_changing_raw_top(self):
+        moves = ["e2e4", "a2a3", "b1c3"]
+        scores = [0.0] * ctok2.SIZE
+        for m in moves[::2]:
+            scores[ctok2.move_token(m)] = 1.0
+        for order in (moves, moves[::-1], set(moves)):
+            answer = {}
+            card.first_move(ctok2.move_token("e2e4"), scores, order, answer)
+            self.assertEqual(answer["move"], "b1c3")
+            self.assertEqual(answer["unmasked"], "e2e4")
+            self.assertEqual(answer["tied"], ["b1c3", "e2e4"])
+            result = card.score_rows([row(START, "e2e4")], [answer])["opening"]
+            self.assertEqual(result["move_top1"], 0)
+            self.assertEqual(result["tie_rows"], 1)
+            self.assertEqual(result["tie_expected_top1"], 0.5)
+        scores[ctok2.move_token("e2e4")] += 1e-7
+        self.assertEqual(card.best_legal(moves, scores), "e2e4")
+
     def test_each_target_follows_the_models_own_earlier_answer(self):
         # It plays the best move only when told the true win chance; it says a wrong one, so the move must be wrong.
         fake = Fake({START: "e2e4"}, wc={START: 0.9}, trust={START: 0.5}, doubt={START: "a2a3"})
@@ -362,6 +380,16 @@ class TorchPredictTests(unittest.TestCase):
         self.training_step(["--questions", "square", "state"], "question_loss")
         self.training_step(["--reconstruct-depth", "2", "--successor-depths", "1", "2"], "reconstruction_loss")
 
+    def test_paired_training(self):
+        a = self.training_step(["--questions", "balanced"], "question_loss")
+        b = self.training_step(["--questions", "transition"], "question_loss")
+        c = self.training_step(["--questions", "transition", "--shuffle-transitions"], "question_loss")
+        self.assertEqual(a["supervision"]["square_empty"], 1)
+        self.assertEqual(b["supervision"]["transition_rows"], 8)
+        self.assertEqual(b["question_input_sha256"], c["question_input_sha256"])
+        self.assertTrue(c["question_input_sha256"])
+        self.assertGreater(c["supervision"]["labels_changed"], 0)
+
     def training_step(self, options, metric):
         from unittest.mock import patch
 
@@ -397,7 +425,7 @@ class TorchPredictTests(unittest.TestCase):
             tokenizer = type("Tokenizer", (), {"pad_token_id": 0})()
             with (
                 patch.object(train, "load", return_value=(core, core, tokenizer, 100, False)),
-                patch.object(train, "mixed_stream", return_value=iter(records)),
+                patch.object(train, "mixed_stream", return_value=iter(records * 6)),
                 patch.object(train, "prefetch", side_effect=lambda iterator: iterator),
                 patch("builtins.print"),
             ):
@@ -410,6 +438,7 @@ class TorchPredictTests(unittest.TestCase):
                 self.assertEqual(scores["2"]["opening"]["squares"], 128)
             self.assertEqual(result["holdout"]["reading"]["opening"]["boards"], 2)
             self.assertFalse(result["holdout"]["gates"]["board_read_99_every_stage"])
+            return result
 
     def test_padding_and_offsets(self):
         base, pad = 100, 3
