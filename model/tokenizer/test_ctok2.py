@@ -65,6 +65,9 @@ class Rows(unittest.TestCase):
             "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP w KQkq -",
             START.replace(" w ", " x "),
             START.replace("KQkq", "QK"),
+            START.replace("KQkq", "KK"),
+            START.replace("8/8", "7/81"),
+            START.replace("8/8", "80/8"),
             START[:-1] + "e3",  # white to move needs a rank-6 en passant square
             START + " 200 1",
             START + " 0 01",

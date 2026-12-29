@@ -279,6 +279,15 @@ class Data(unittest.TestCase):
         self.assertEqual(rows, card.holdout_rows(self.dir, 20, seed=1))
         self.assertNotEqual(rows, card.holdout_rows(self.dir, 20, seed=2))
 
+    def test_standard_pool_keeps_quota_when_legacy_shard_contains_variant(self):
+        variant = "rbbnkqr1/pppp1ppp/4p1n1/8/3P1P2/2P5/PP2P1PP/RBBNKQRN b KQkq -"
+        write_zst(self.dir / "holdout-opening-00002.jsonl.zst", [row(variant, "a7a6")])
+        rows = card.holdout_rows(self.dir, 100, seed=43)
+        self.assertEqual(len(rows), 300)
+        self.assertNotIn(variant, [r["fen"] for r in rows])
+        with self.assertRaises(ValueError):
+            card.holdout_rows(self.dir, 101, seed=43)
+
     def test_reject_short_or_corrupt_samples(self):
         with self.assertRaisesRegex(ValueError, "opening"):
             card.holdout_rows(self.dir, 101, seed=1)
@@ -329,6 +338,72 @@ class TorchPredictTests(unittest.TestCase):
                 self.lm_head = torch.nn.Linear(16, base + ctok2.SIZE + 64, bias=False)
 
         return Core()
+
+    def test_question_backward_and_unmasked_readout(self):
+        import random
+
+        from model.eval import reading
+        from model.train import positions as train
+
+        base, pad = 100, 3
+        core = self.core(base)
+        records = [row(START, "e2e4"), row(ENDGAME, "d5e5")]
+        batch = train.question_batch(records, ["square"], random.Random(4), base, pad, card.board_view("ctok2", base))
+        ids, mask, pos, labels = train.to_tensors(batch, "cpu")
+        loss = torch.nn.functional.cross_entropy(train.forward_targets(core, ids, mask, pos), labels)
+        loss.backward()
+        self.assertTrue(torch.isfinite(loss))
+        self.assertGreater(core.lm_head.weight.grad.abs().sum().item(), 0)
+        result = reading.measure(records, card.TorchPredict(core, base, pad, "cpu"), 16)
+        self.assertEqual(result["squares"], 128)
+        self.assertTrue(core.training)
+
+    def test_auxiliary_training_step_and_final_card(self):
+        from unittest.mock import patch
+
+        from model.train import positions as train
+
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder)
+            out = data / "run"
+            out.mkdir()
+            (data / "manifest.json").write_text(json.dumps({"format": "knightlm-evals/1", "counts": {}}))
+            records = [row(START, "e2e4", phase=phase) for phase in card.PHASES]
+            for rec in records:
+                for split in ("train", "holdout"):
+                    write_zst(data / f"{split}-{rec['phase']}-00000.jsonl.zst", [rec] * 3)
+            args = train.parse(
+                [
+                    "--data",
+                    folder,
+                    "--out",
+                    str(out),
+                    "--targets",
+                    "move",
+                    "--questions",
+                    "square",
+                    "state",
+                    "--read-boards",
+                    "2",
+                ]
+            )
+            args.puzzles = 0
+            args.max_steps = 1
+            args.score_every = 0
+            core = self.core(100)
+            initial = core.lm_head.weight.detach().clone()
+            tokenizer = type("Tokenizer", (), {"pad_token_id": 0})()
+            with (
+                patch.object(train, "load", return_value=(core, core, tokenizer, 100, False)),
+                patch.object(train, "mixed_stream", return_value=iter(records)),
+                patch.object(train, "prefetch", side_effect=lambda iterator: iterator),
+                patch("builtins.print"),
+            ):
+                result = train.train(args)
+            self.assertFalse(torch.equal(initial, core.lm_head.weight))
+            self.assertGreater(json.loads((out / "metrics.jsonl").read_text())["question_loss"], 0)
+            self.assertEqual(result["holdout"]["reading"]["opening"]["boards"], 2)
+            self.assertFalse(result["holdout"]["gates"]["board_read_99_every_stage"])
 
     def test_padding_and_offsets(self):
         base, pad = 100, 3

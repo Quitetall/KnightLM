@@ -18,7 +18,7 @@ the move cannot leak into the move's score. For each game stage (opening, middle
 With `--games N` it also plays N games against Stockfish at `--opponent-depth` (stage 5), through `model.eval.player`,
 once for each `--lookahead` setting, so strength on instinct and with search are reported apart.
 
-Board reading, the other stage 4 gate, is not scored yet. The trainer (`model/train/positions.py`) calls `scorecard`
+Use --read-boards N for N independent 64-square tests per phase (0: disabled). The trainer (`model/train/positions.py`) calls `scorecard`
 at the end of a run and, with `--score-every`, during it for the curve. Stockfish only scores; it never chooses a move.
 """
 
@@ -32,7 +32,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from model.corpus.lichess_evals import board_fen
+from model.corpus.lichess_evals import board_fen, standard_rights
+from model.eval import reading
 from model.eval.explain import Board
 from model.tokenizer import ctok2
 
@@ -263,7 +264,16 @@ def gates(card):
     legal = len(phases) == len(PHASES) and all(
         e["rows"] > 0 and 100 * e["legal_count"] >= GATE_LEGAL_PERCENT * e["rows"] for e in phases
     )
-    return {"legal_unmasked_99_every_stage": legal, "board_read_99_every_stage": None, "curve_rising": None}
+    read = None
+    if "reading" in card:
+        report = card["reading"]
+        complete = all(
+            p in report and p in card["holdout"] and report[p]["boards"] == card["holdout"][p]["rows"] > 0
+            for p in PHASES
+        )
+        if complete:
+            read = all(100 * report[p]["exact"] >= 99 * report[p]["boards"] for p in PHASES)
+    return {"legal_unmasked_99_every_stage": legal, "board_read_99_every_stage": read, "curve_rising": None}
 
 
 def sample_identity(records):
@@ -272,7 +282,7 @@ def sample_identity(records):
     return {"rows": len(records), "sha256": hashlib.sha256(data.encode()).hexdigest()}
 
 
-def scorecard(rows, targets, predict, puzzles=(), cpl_depth=0, batch_size=64, scorer=None):
+def scorecard(rows, targets, predict, puzzles=(), cpl_depth=0, batch_size=64, scorer=None, read_boards=0):
     """The whole card for holdout `rows` (stage 2 records) and optional `puzzles` (stage 2 puzzle records)."""
     if not {"move", "line"} & set(targets):
         raise ValueError("a scorecard needs the move or line target")
@@ -282,6 +292,16 @@ def scorecard(rows, targets, predict, puzzles=(), cpl_depth=0, batch_size=64, sc
     card["inputs"] = {"holdout": sample_identity(rows), "puzzles": sample_identity(puzzles)}
     if puzzles:
         card["puzzles"] = score_puzzles(puzzles, solve_puzzles(puzzles, targets, predict, batch_size))
+    if read_boards:
+        if read_boards < 0:
+            raise ValueError("negative board sample size")
+        selected = {p: [r for r in rows if r["phase"] == p][:read_boards] for p in PHASES}
+        if any(len(group) != read_boards for group in selected.values()):
+            raise ValueError("insufficient holdout boards for reading")
+        card["reading"] = {p: reading.measure(group, predict, batch_size) for p, group in selected.items()}
+        card["inputs"]["reading"] = sample_identity([r for group in selected.values() for r in group])
+        card["reading_protocol"] = reading.PROTOCOL
+        card["primitives"] = {p: reading.diagnostics(group, predict, batch_size) for p, group in selected.items()}
     card["gates"] = gates(card)
     return card
 
@@ -316,15 +336,18 @@ def holdout_rows(data, per_phase, seed):
             for line in read_jsonl_zst(path):
                 if not line.strip():
                     continue
+                # Older stage 2 shards include positions with Chess960 rights.
+                record = json.loads(line)
+                if not standard_rights(record["fen"]):
+                    continue
                 seen += 1
                 if len(picked) < per_phase:
-                    picked.append(line)
+                    picked.append(record)
                 elif (k := rng.randrange(seen)) < per_phase:  # reservoir sampling: every row equally likely
-                    picked[k] = line
+                    picked[k] = record
         if len(picked) != per_phase:
             raise ValueError(f"{phase}: requested {per_phase} holdout rows, found {len(picked)}")
-        for line in picked:
-            record = json.loads(line)
+        for record in picked:
             if record["phase"] != phase:
                 raise ValueError(f"{phase}: wrong phase in holdout shard")
             rows.append(record)
@@ -348,6 +371,8 @@ def puzzle_rows(data, per_phase, seed, every=64):
         if not line.strip() or int(hashlib.sha1(salt + line.encode()).hexdigest()[:8], 16) % every:
             continue
         record = json.loads(line)
+        if not standard_rights(record["fen"]):
+            continue
         if len(picked[record["phase"]]) < per_phase:
             picked[record["phase"]].append(record)
         if all(len(v) >= per_phase for v in picked.values()):
@@ -449,6 +474,7 @@ def main(argv=None):
     p.add_argument("--model", type=Path, required=True, help="a directory the trainer wrote with --save")
     p.add_argument("--data", type=Path, required=True, help="a stage 2 directory (knightlm-evals/1)")
     p.add_argument("--out", type=Path, default=os.environ.get("BLUT_OUT_DIR"), help="where scorecard.json goes")
+    p.add_argument("--read-boards", type=int, default=0, help="boards to read per phase (0: off, match --rows to gate)")
     p.add_argument("--rows", type=int, default=1000, help="holdout positions per game stage")
     p.add_argument("--puzzles", type=int, default=300, help="holdout puzzles per game stage (0: none)")
     p.add_argument("--cpl-depth", type=int, default=12, help="Stockfish depth for centipawn loss (0: off)")
@@ -462,6 +488,8 @@ def main(argv=None):
     args = p.parse_args(argv)
     if args.out is None:
         p.error("--out (or BLUT_OUT_DIR) is required")
+    if not 0 <= args.read_boards <= args.rows or args.batch_size < 1:
+        p.error("require 0 <= --read-boards <= --rows and a positive batch size")
     if args.games % 2:
         p.error("--games must be even: every opening is played with both colours")
     args.lookahead = [int(n) for n in args.lookahead.split(",")]
@@ -479,6 +507,7 @@ def main(argv=None):
             puzzles=puzzle_rows(args.data, args.puzzles, args.seed),
             cpl_depth=args.cpl_depth,
             batch_size=args.batch_size,
+            read_boards=args.read_boards,
         )
     if args.rows:
         card["sample_seed"] = args.seed
