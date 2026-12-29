@@ -22,7 +22,7 @@ and 300 puzzles per phase. The trainer still defaults to its training seed plus 
 Check the ordered row hashes in `scorecard.json` under `inputs` before comparing results.
 Matching sample hashes alone do not establish matching search depth, scoring engine,
 game openings or compute budgets. The unmasked legality gate uses exact counts.
-Board reading remains unmeasured. A missing measurement cannot qualify a run.
+[Board reading](board-reading.md) is opt-in. A missing or partial measurement cannot qualify a run.
 
 KnightLM is **one plain language model** that learns chess itself and talks about it. No chess network is built into it
 or connected to it: not Leela, not our own board encoder.
@@ -70,7 +70,7 @@ The same data and budget; each adds one thing.
 | basic | the board, then the best move | the control | `--targets move` |
 | +judge | the win chance | does knowing who is winning help? | `--targets wc,move` |
 | +lines | the best lines with their verdicts | does thinking in lines help play and truth? | `--targets line` |
-| +pieces | questions about attacks, defences, pins and loose pieces | does it help? Dropped if shuffled answers help as much | not built yet |
+| +pieces | questions about attacks, defences, pins and loose pieces | does it help? Dropped if shuffled answers help as much | `--questions geometry` |
 | raw-fen | basic, with the FEN as ordinary text | what one token per square is worth | `--targets move --board fen` |
 
 Yardsticks, never parts of KnightLM: DeepMind's 9M searchless model, Stockfish at limited strength.
@@ -98,8 +98,7 @@ Yardsticks, never parts of KnightLM: DeepMind's 9M searchless model, Stockfish a
    which the trainer also writes as `scorecard.json`) scores each stage apart: the move it plays against Stockfish's,
    the unmasked legal rate, the win-chance error, centipawn loss, and Lichess puzzles played out with its own moves.
    Every answer is predicted after the model's own earlier ones, never the true ones, so a win chance said first
-   cannot leak into the move's score. `--score-every` scores a fixed holdout during the run for the curve. Board
-   reading is not measured yet.
+   cannot leak into the move's score. `--score-every` scores a fixed holdout during the run for the curve. Use `--read-boards 1000` with 1,000 holdout rows per phase for [board reading](board-reading.md).
 5. **One night on the winner**, then games against the yardsticks. *Stop:* under about 1200 after one night and one
    follow-up, or a flat curve. `python -m model.eval.positions --games N --opponent-depth D --lookahead 0,1` plays a
    saved model against Stockfish at a fixed depth through `knightlm-match` (`model/eval/player.py`), once on instinct

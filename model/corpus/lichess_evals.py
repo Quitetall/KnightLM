@@ -176,6 +176,24 @@ def board_fen(board):
     return f"{'/'.join(ranks)} {board.turn} {board.castling or '-'} {ep}"
 
 
+def standard_rights(fen):
+    """Reject rights incompatible with orthodox chess. Blocked castling is still a right."""
+    rights = fen.split()[2]
+    if rights == "-":
+        return True
+    if not CASTLING.fullmatch(rights):
+        return False
+    if parse_fen(fen) is None:
+        raise ValueError("malformed FEN with castling rights")
+    pieces = Board(fen).pieces
+    for right in rights:
+        side, rank = ("w", "1") if right.isupper() else ("b", "8")
+        rook = ("h" if right.lower() == "k" else "a") + rank
+        if pieces.get("e" + rank) != (side, "K") or pieces.get(rook) != (side, "R"):
+            return False
+    return True
+
+
 def standard_castling(placement, moves):
     """The line with castling written as the king's two-square move (`e1g1`).
 
@@ -235,6 +253,8 @@ def eval_row(line, min_depth):
     fen, side, placement = parsed
     if impossible(placement):
         return "impossible_position"
+    if not standard_rights(fen):
+        return "nonstandard_castling"
     if not isinstance(evals, list) or not evals:
         return "no_evals"
     try:
@@ -302,6 +322,8 @@ def puzzle_row(fields):
     parsed = parse_fen(fen_text)
     if len(moves) < 2 or parsed is None:
         return "malformed_fen" if parsed is None else "malformed_row"
+    if not standard_rights(parsed[0]):
+        return "nonstandard_castling"
     board = Board(parsed[0])
     if moves[0] not in board.legal_moves():
         return "illegal_opponent_move"

@@ -39,7 +39,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from queue import Queue
 
+from model.corpus.lichess_evals import standard_rights
 from model.eval import positions as card
+from model.eval import reading
 from model.tokenizer import ctok2
 
 PHASES = ("opening", "middlegame", "endgame")
@@ -137,6 +139,28 @@ def encode_batch(records, targets, base, pad_id, board=None):
     return rows, mask, positions, labels
 
 
+def question_batch(records, tasks, rng, base, pad_id, board, shuffle_rng=None):
+    """One independent query per row. Only the queried answer contributes loss."""
+    questions = [reading.sample(r["fen"], rng.choice(tasks), rng) for r in records]
+    rows = [board(r["fen"]) + [base + t for t in q.suffix] for r, q in zip(records, questions, strict=True)]
+    width = max(map(len, rows))
+    mask = [[1] * len(row) + [0] * (width - len(row)) for row in rows]
+    positions = [[len(row) - 1] for row in rows]
+    rows = [row + [pad_id] * (width - len(row)) for row in rows]
+    labels = [[base + q.answer] for q in questions]
+    if shuffle_rng is not None:
+        # Shuffle within the answer type. Never substitute a piece for a check flag.
+        groups = {}
+        for index, question in enumerate(questions):
+            groups.setdefault(question.kind, []).append(index)
+        for indices in groups.values():
+            shuffled = [labels[i] for i in indices]
+            shuffle_rng.shuffle(shuffled)
+            for i, label in zip(indices, shuffled, strict=True):
+                labels[i] = label
+    return rows, mask, positions, labels
+
+
 def batches(stream, batch_size, targets, base, pad_id, skipped, board=None):
     while True:
         records = []
@@ -146,6 +170,9 @@ def batches(stream, batch_size, targets, base, pad_id, skipped, board=None):
                 ctok2.encode_row(record, targets)
             except ctok2.EncodeError:
                 skipped["encode"] += 1
+                continue
+            if not standard_rights(record["fen"]):
+                skipped["nonstandard_castling"] = skipped.get("nonstandard_castling", 0) + 1
                 continue
             records.append(record)
         yield records, encode_batch(records, targets, base, pad_id, board)
@@ -306,6 +333,8 @@ def train(args):
     stream = mixed_stream(args.data, "train", args.phase_weights, args.seed)
     board = card.board_view(args.board, base, tokenizer)
     feed = prefetch(batches(stream, args.batch_size, args.targets, base, pad_id, skipped, board))
+    query_rng = random.Random(f"{args.seed}-questions")
+    shuffle_rng = random.Random(f"{args.seed}-shuffle") if args.shuffle_questions else None
     sample_seed = args.seed + 1 if args.eval_seed is None else args.eval_seed
     holdout = card.holdout_rows(args.data, args.holdout_rows, sample_seed)
     puzzles = card.puzzle_rows(args.data, args.puzzles, sample_seed)
@@ -321,6 +350,11 @@ def train(args):
         "mode": args.mode,
         "targets": list(args.targets),
         "board": args.board,
+        "read_boards_per_stage": args.read_boards,
+        "shuffle_questions": args.shuffle_questions,
+        "question_tasks": list(args.questions),
+        "question_weight": args.question_weight if args.questions else 0,
+        "question_protocol": reading.PROTOCOL if args.questions else None,
         "batch_size": args.batch_size,
         "lr": args.lr,
         "rank": args.rank if args.mode == "lora" else None,
@@ -338,7 +372,13 @@ def train(args):
         "cpl_depth": args.cpl_depth or None,
     }
     print(json.dumps(header), flush=True)
-    log = (args.out / "metrics.jsonl").open("w")
+    metrics = args.out / "metrics.jsonl"
+    metrics.write_text("")
+
+    def record_metric(entry):
+        with metrics.open("a") as log:
+            log.write(json.dumps(entry) + "\n")
+
     model.train()
     step, positions, start, timed_start, timed_positions = 0, 0, time.perf_counter(), None, 0
     limit_s = args.max_minutes * 60 if args.max_minutes else None
@@ -347,7 +387,7 @@ def train(args):
             break
         if limit_s and time.perf_counter() - start >= limit_s:
             break
-        _, batch = next(feed)
+        records, batch = next(feed)
         ids, mask, pos, labels = to_tensors(batch, device)
         lr = lr_at(step, total, args.lr, args.warmup_steps)
         for group in optimizer.param_groups:
@@ -355,6 +395,12 @@ def train(args):
         logits = forward_targets(core, ids, mask, pos)
         loss = torch.nn.functional.cross_entropy(logits, labels)
         loss.backward()
+        del logits
+        if args.questions:
+            aux = question_batch(records, args.questions, query_rng, base, pad_id, board, shuffle_rng)
+            qids, qmask, qpos, qlabels = to_tensors(aux, device)
+            qloss = torch.nn.functional.cross_entropy(forward_targets(core, qids, qmask, qpos), qlabels)
+            (args.question_weight * qloss).backward()
         torch.nn.utils.clip_grad_norm_(trainable, 1.0)
         optimizer.step()
         optimizer.zero_grad(set_to_none=True)
@@ -381,15 +427,15 @@ def train(args):
                 "elapsed_s": round(now - start, 1),
                 "vram_mb": vram,
             }
-            log.write(json.dumps(row) + "\n")
-            log.flush()
+            if args.questions:
+                row["question_loss"] = round(qloss.item(), 4)
+            record_metric(row)
             status("step", step=step, total=total or 0, loss=row["loss"], lr=lr, vram_mb=vram)
         if args.score_every and step % args.score_every == 0 and curve_rows:
             began = time.perf_counter()
             point = {"step": step, "positions": positions, **curve_point(curve_rows, args.targets, predict)}
             curve.append(point)
-            log.write(json.dumps({"curve": point}) + "\n")
-            log.flush()
+            record_metric({"curve": point})
             status("eval", **point)
             if timed_start:  # the speed clock leaves out the time spent scoring
                 paused += time.perf_counter() - began
@@ -405,7 +451,13 @@ def train(args):
     if holdout and {"move", "line"} & set(args.targets):  # every run plays a move
         status("eval", rows=len(holdout), puzzles=len(puzzles))
         scores = card.scorecard(
-            holdout, args.targets, predict, puzzles=puzzles, cpl_depth=args.cpl_depth, scorer=scorer
+            holdout,
+            args.targets,
+            predict,
+            puzzles=puzzles,
+            cpl_depth=args.cpl_depth,
+            scorer=scorer,
+            read_boards=args.read_boards,
         )
         scores["sample_seed"] = sample_seed
         scores["curve"] = curve
@@ -486,6 +538,23 @@ def parse(argv=None):
     p.add_argument("--max-positions", type=int, default=0)
     p.add_argument("--max-minutes", type=float, default=0)
     p.add_argument("--phase-weights", default="1,1,1", help="opening,middlegame,endgame")
+    p.add_argument(
+        "--questions",
+        nargs="+",
+        choices=reading.TASKS,
+        default=[],
+        help="one uniformly sampled auxiliary task per training row",
+    )
+    p.add_argument(
+        "--shuffle-questions", action="store_true", help="negative control: shuffle labels within each kind in a batch"
+    )
+    p.add_argument("--question-weight", type=float, default=0.25, help="multiplier on mean question cross-entropy")
+    p.add_argument(
+        "--read-boards",
+        type=int,
+        default=0,
+        help="holdout boards per phase to read (0: off, match --holdout-rows to gate)",
+    )
     p.add_argument("--holdout-rows", type=int, default=1000, help="holdout positions per game stage, scored at the end")
     p.add_argument("--puzzles", type=int, default=300, help="holdout puzzles per game stage, scored at the end")
     p.add_argument("--cpl-depth", type=int, default=0, help="Stockfish depth for centipawn loss at the end (0: off)")
@@ -500,6 +569,14 @@ def parse(argv=None):
     args = p.parse_args(argv)
     if args.out is None:
         p.error("--out (or BLUT_OUT_DIR) is required")
+    if not 0 <= args.read_boards <= args.holdout_rows:
+        p.error("require 0 <= --read-boards <= --holdout-rows")
+    if not math.isfinite(args.question_weight) or args.question_weight <= 0:
+        p.error("--question-weight must be finite and positive")
+    if args.shuffle_questions and not args.questions:
+        p.error("--shuffle-questions requires --questions")
+    if len(set(args.questions)) != len(args.questions):
+        p.error("duplicate --questions task")
     args.targets = tuple(t.strip() for t in args.targets.split(",") if t.strip())
     known = all(t in ctok2.TARGETS for t in args.targets)
     if not args.targets or not known or len(set(args.targets)) < len(args.targets):
@@ -519,6 +596,7 @@ def parse(argv=None):
         os.environ["CUDA_VISIBLE_DEVICES"] = ""
         args.batch_size, args.max_steps, args.max_minutes, args.max_positions = 2, 2, 0, 0
         args.holdout_rows, args.log_every, args.warmup_timing_steps, args.warmup_steps = 2, 1, 1, 1
+        args.read_boards = min(args.read_boards, args.holdout_rows)
         args.puzzles, args.cpl_depth, args.score_every, args.curve_rows = 1, 0, 1, 1
     return args
 

@@ -88,13 +88,16 @@ class EncodeError(ValueError):
 def _board_tokens(placement):
     out = []
     for rank in placement.split("/"):
+        start = len(out)
         for ch in rank:
-            if ch.isdigit():
+            if ch in "12345678":
                 out.extend([ID["<pc:.>"]] * int(ch))
             elif ch in vocab.PIECES:
                 out.append(ID[f"<pc:{ch}>"])
             else:
                 raise EncodeError(f"bad piece {ch!r}")
+        if len(out) - start != 8:
+            raise EncodeError(f"rank {rank!r} must have eight squares")
     if len(out) != 64 or placement.count("/") != 7:
         raise EncodeError(f"board has {len(out)} squares")
     return out
@@ -112,8 +115,10 @@ def encode_position(fen):
     if castling == "-":
         ids.append(ID["<cr:none>"])
     else:
-        if any(c not in vocab.CASTLE_RIGHTS for c in castling) or list(castling) != sorted(
-            castling, key=vocab.CASTLE_RIGHTS.index
+        if (
+            len(set(castling)) != len(castling)
+            or any(c not in vocab.CASTLE_RIGHTS for c in castling)
+            or list(castling) != sorted(castling, key=vocab.CASTLE_RIGHTS.index)
         ):
             raise EncodeError(f"bad castling {castling!r}")
         ids.extend(ID[f"<cr:{c}>"] for c in castling)
