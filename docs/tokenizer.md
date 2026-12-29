@@ -2,7 +2,7 @@
 
 Status: specification and Python reference library (`model/tokenizer/`), with prompts, rules-question corpora and
 an extended base model built on it. Nothing has trained on it. Arms T1 and T3, described below, are dropped. The
-[current design](one-model.md) builds on it instead: `ctok/2` will add win-chance and unknown-clock tokens.
+[current design](one-model.md) uses `ctok/2`, which adds win-chance and unknown-clock tokens.
 
 ## Why
 

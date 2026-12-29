@@ -1,8 +1,28 @@
 # One model: KnightLM plays chess and talks about it
 
-Status: the owner's direction since 2026-12-10. Nothing on this page has trained. Step 1 is under way: the facts
-command and the writer (`model/coach`) are done; the owner's 50-position review is next. The direction replaces the arms that gave the
-LLM help from a second network (T4, T5, the move head) and the text arms that had not run (T1, T3, reasoning v2).
+## Current checkpoint
+
+The owner accepted the first coach on 2026-12-26 after a partial review. The original
+30-of-50 threshold was waived. Version 7 kept the wording and made the moves clickable.
+The data conversion and two batch-32 speed trials are complete. Stage 4 is next.
+The speed trials measured throughput. They do not establish playing strength.
+
+| Stage 2 split | Opening | Middlegame | Endgame |
+| --- | ---: | ---: | ---: |
+| Training | 38,176,346 | 231,738,710 | 121,208,698 |
+| Holdout | 391,894 | 2,489,291 | 1,298,347 |
+
+The December dataset uses a depth floor of 20. The checksum audit covered all 399
+evaluation shards and the puzzle file. All 60 review inputs are in the forced holdout list.
+Training samples the three phases equally by default despite different raw counts.
+
+For stage 4, keep the evaluation sample fixed across arms. Use `--eval-seed 43` with
+`model.train.positions` and `--seed 43` with `model.eval.positions`, with 1,000 positions
+and 300 puzzles per phase. The trainer still defaults to its training seed plus one.
+Check the ordered row hashes in `scorecard.json` under `inputs` before comparing results.
+Matching sample hashes alone do not establish matching search depth, scoring engine,
+game openings or compute budgets. The unmasked legality gate uses exact counts.
+Board reading remains unmeasured. A missing measurement cannot qualify a run.
 
 KnightLM is **one plain language model** that learns chess itself and talks about it. No chess network is built into it
 or connected to it: not Leela, not our own board encoder.
@@ -112,7 +132,7 @@ Every GPU run needs the owner's go on a named command.
   unmasked, and a win-chance error of 0.13. That scoring gave the model the true win chance before its move, which
   may flatter the move numbers; the stage 4 card predicts each answer after the model's own.
 - General chess talk. A claim about a board can be checked; most claims about openings or history cannot.
-- Playing and talking in one set of weights may cost each other strength. No published model we know of does both.
+- Playing and talking in one set of weights may cost each other strength. The [QUEEN HCE-4 model](https://huggingface.co/princeton-nlp/queen_hce-4) is an external comparison point. It uses a separate board encoder.
 
 ## The engine rule: wording waiting for the owner
 
