@@ -74,8 +74,9 @@ class Gradients(unittest.TestCase):
         y = torch.tensor([1, 2, 3])
         for _ in range(3):
             ref = torch.nn.functional.cross_entropy(x, y)
-            got, extra = l.objective(x, y)
+            got, extra, ce = l.objective(x, y)
             self.assertIsNone(extra)
+            self.assertTrue(torch.equal(ref, ce))
             self.assertTrue(torch.equal(ref, got))
             grad = torch.autograd.grad(got, x)[0]
             self.assertTrue(torch.equal(grad, torch.autograd.grad(ref, x)[0]))
@@ -84,7 +85,8 @@ class Gradients(unittest.TestCase):
     def test_full_gradient_and_padding(self):
         x = torch.tensor([[1.0, 2.0, 3.0, 4.0], [4.0, 3.0, 2.0, 1.0]]).log().requires_grad_()
         y = torch.tensor([1, 3])
-        loss, extra = l.objective(x, y, [(0, 2), (1,)], 1, 0.25)
+        loss, extra, ce = l.objective(x, y, [(0, 2), (1,)], 1, 0.25)
+        self.assertTrue(torch.equal(ce, torch.nn.functional.cross_entropy(x, y)))
         self.assertAlmostEqual(extra.item(), -(math.log(0.6) + math.log(0.2)) / 2, places=6)
         full = x.detach().exp() / 10
         inside = torch.tensor([[0, 1 / 3, 0, 2 / 3], [0, 0, 1, 0]])

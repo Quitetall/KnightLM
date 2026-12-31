@@ -445,7 +445,7 @@ def train(args):
                 if rows[i][:2] != (r["phase"], r["fen"]):
                     raise Refused("move supervision stream changed")
                 sets.append(legality.expand(rows[order[i]][2], args.move_mass))
-        loss, extra = legality.objective(logits, labels, sets, base, args.move_weight)
+        loss, extra, move_ce = legality.objective(logits, labels, sets, base, args.move_weight)
         loss.backward()
         del logits
         if args.questions:
@@ -500,7 +500,7 @@ def train(args):
             }
             if extra is not None:
                 row["move_penalty"] = round(extra.item(), 6)
-                row["move_ce"] = round(loss.item() - args.move_weight * extra.item(), 6)
+                row["move_ce"] = round(move_ce.item(), 6)
             if args.questions:
                 row["question_loss"] = round(qloss.item(), 4)
                 if supervision:

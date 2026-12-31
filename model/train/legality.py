@@ -115,9 +115,9 @@ def objective(logits, labels, token_sets=None, base=0, weight=0.0):
 
     ce = torch.nn.functional.cross_entropy(logits, labels)
     if not weight:
-        return ce, None
+        return ce, None, ce.detach()
     extra = penalty(logits, token_sets, base)
     total = ce + weight * extra
     if not torch.isfinite(total):
         raise ValueError("nonfinite move objective")
-    return total, extra.detach()
+    return total, extra.detach(), ce.detach()
