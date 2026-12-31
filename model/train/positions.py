@@ -45,7 +45,7 @@ from model.corpus.lichess_evals import standard_rights
 from model.eval import positions as card
 from model.eval import reading
 from model.tokenizer import ctok2
-from model.train import grounding
+from model.train import grounding, legality
 
 PHASES = ("opening", "middlegame", "endgame")
 NIGHT_HOURS = 10
@@ -357,9 +357,17 @@ def train(args):
     n_trainable = sum(p.numel() for p in trainable)
     optimizer = torch.optim.AdamW(trainable, lr=args.lr, weight_decay=0.0, fused=device == "cuda")
     skipped = {"encode": 0}
-    stream = mixed_stream(args.data, "train", args.phase_weights, args.seed)
     board = card.board_view(args.board, base, tokenizer)
-    feed = prefetch(batches(stream, args.batch_size, args.targets, base, pad_id, skipped, board))
+
+    def training_batches(counts):
+        stream = mixed_stream(args.data, "train", args.phase_weights, args.seed)
+        return batches(stream, args.batch_size, args.targets, base, pad_id, counts, board)
+
+    move_plan = None
+    if args.move_weight:
+        rows = legality.collect(training_batches(Counter()), args.max_steps)
+        order, move_plan = legality.plan(rows, args.move_mass, args.shuffle_mass, args.seed)
+    feed = prefetch(training_batches(skipped))
     query_rng = random.Random(f"{args.seed}-questions")
     reconstruction_rng = random.Random(f"{args.seed}-reconstruction")
     shuffle_rng = random.Random(f"{args.seed}-shuffle") if args.shuffle_questions or args.shuffle_transitions else None
@@ -381,6 +389,8 @@ def train(args):
         "targets": list(args.targets),
         "board": args.board,
         "read_boards_per_stage": args.read_boards,
+        "move_mass": move_plan,
+        "move_weight": args.move_weight,
         "shuffle_questions": args.shuffle_questions,
         "shuffle_transitions": args.shuffle_transitions,
         "grounding_protocol": grounding.PROTOCOL if set(args.questions) & set(grounding.TASKS) else None,
@@ -428,7 +438,14 @@ def train(args):
         for group in optimizer.param_groups:
             group["lr"] = lr
         logits = forward_targets(core, ids, mask, pos)
-        loss = torch.nn.functional.cross_entropy(logits, labels)
+        sets = None
+        if move_plan:
+            sets = []
+            for i, r in enumerate(records, positions):
+                if rows[i][:2] != (r["phase"], r["fen"]):
+                    raise Refused("move supervision stream changed")
+                sets.append(legality.expand(rows[order[i]][2], args.move_mass))
+        loss, extra = legality.objective(logits, labels, sets, base, args.move_weight)
         loss.backward()
         del logits
         if args.questions:
@@ -481,6 +498,9 @@ def train(args):
                 "elapsed_s": round(now - start, 1),
                 "vram_mb": vram,
             }
+            if extra is not None:
+                row["move_penalty"] = round(extra.item(), 6)
+                row["move_ce"] = round(loss.item() - args.move_weight * extra.item(), 6)
             if args.questions:
                 row["question_loss"] = round(qloss.item(), 4)
                 if supervision:
@@ -651,6 +671,9 @@ def parse(argv=None):
     p.add_argument("--seed", type=int, default=int(os.environ.get("BLUT_SEED", "42")))
     p.add_argument("--save", action="store_true")
     p.add_argument("--gpu", action="store_true", help="train on the GPU; without it, the CPU preflight")
+    p.add_argument("--move-mass", choices=("origin", "legal"), help="reward probability on this move set")
+    p.add_argument("--move-weight", type=float, default=0.0, help="move set penalty coefficient")
+    p.add_argument("--shuffle-mass", action="store_true", help="reassign sets within phase and side")
     args = p.parse_args(argv)
     if args.out is None:
         p.error("--out (or BLUT_OUT_DIR) is required")
@@ -680,6 +703,15 @@ def parse(argv=None):
         p.error("--targets takes wc and/or move, or line")
     if "line" in args.targets and len(args.targets) > 1:
         p.error("--targets line stands alone: it starts with the move and ends with the win chance")
+    if not math.isfinite(args.move_weight) or args.move_weight < 0:
+        p.error("--move-weight must be finite and nonnegative")
+    if bool(args.move_mass) != bool(args.move_weight) or args.shuffle_mass and not args.move_mass:
+        p.error("--move-mass requires a positive --move-weight and vice versa, including for --shuffle-mass")
+    if args.move_mass:
+        if args.targets != ("move",) or args.questions or args.reconstruct_depth:
+            p.error("--move-mass requires move only, without auxiliary questions")
+        if args.max_steps <= 0 or args.max_minutes or args.max_positions or args.batch_size <= 0:
+            p.error("--move-mass requires a fixed positive batch size and --max-steps only")
     args.phase_weights = tuple(float(w) for w in args.phase_weights.split(","))
     if len(args.phase_weights) != 3 or min(args.phase_weights) < 0 or not any(args.phase_weights):
         p.error("--phase-weights takes three non-negative numbers, not all zero")
@@ -695,6 +727,8 @@ def parse(argv=None):
         args.holdout_rows, args.log_every, args.warmup_timing_steps, args.warmup_steps = 2, 1, 1, 1
         if args.questions == ["transition"]:
             args.batch_size = 16
+        if args.move_mass:
+            args.batch_size = 16  # two batches need enough donors for all six strata
         args.read_boards = min(args.read_boards, args.holdout_rows)
         args.puzzles, args.cpl_depth, args.score_every, args.curve_rows = 1, 0, 1, 1
     return args

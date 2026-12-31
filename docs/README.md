@@ -113,6 +113,7 @@ through it; neither has run on the GPU yet. `knightlm_blut.task` has no recipe y
 | --- | --- | --- |
 | `model/eval/reading.py` | Independent board questions, labels and metrics | [Board reading](board-reading.md) |
 | `model/train/grounding.py` | Balanced square and one-ply transition sampling for A3, B1 and B2 | [Board reading](board-reading.md) |
+| `model/train/legality.py` | Move probability objectives and phase and side controls | [Group C](group-c.md) |
 | `model/eval/primitives.py` | Exchange, tactical motifs and pawn structure labels | [Board reading](board-reading.md) |
 | `model.eval.positions` | the stage 4 card of a `model.train.positions` model, per game stage: moves against Stockfish's, unmasked legality, win chance, centipawn loss, Lichess puzzles; every answer follows the model's own earlier ones. With `--games`, stage 5 games against Stockfish, on instinct and looking ahead (`model/eval/player.py`) | [one model](one-model.md), stages 4 and 5 |
 | `model.eval.illegal` | Classify saved unmasked decisions against ordered holdout rows | [Group C](group-c.md) |

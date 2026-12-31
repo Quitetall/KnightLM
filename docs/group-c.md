@@ -94,3 +94,17 @@ drops by at most 0.5 points versus A0. Prefer C1 if both qualify and C3 adds les
 one point of legality. Inspect phase regressions and valid castle suppression before
 advancing. If neither qualifies, inspect probability mass and rank on legal moves before
 scaling. Confirm on untouched games after selection. Legality alone cannot establish playing strength.
+
+## Training switches
+
+Use `--targets move --move-mass origin --move-weight 0.25` for C1. Add
+`--shuffle-mass` for C2. C3 and C4 use `legal` in place of `origin`.
+Omitting these flags keeps the original cross-entropy path. Use a fixed positive
+step count. The trainer makes a deterministic first pass over accepted training
+rows to form the sets, then verifies the phase and FEN on replay. Each control
+rotates randomly ordered blocks of equal piece placements within phase and side
+by the largest block size. Impossible strata fail before optimization. The
+summary records ordered input and assignment digests, changed sets, overlap with
+legal moves and total selected tokens. Metrics report combined loss, move
+cross-entropy and unweighted penalty. The CPU preflight uses two batches of 16
+for these objectives to provide same-stratum donors for the pilot seed.
